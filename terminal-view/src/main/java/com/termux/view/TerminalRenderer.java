@@ -18,7 +18,6 @@ import java.util.Map;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
 import com.termux.terminal.TerminalRow;
-import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.WcWidth;
 
@@ -702,20 +701,6 @@ public final class TerminalRenderer {
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_FRAME);
-        try {
-            renderInternal(source, canvas, topRow, selectionY1, selectionY2, selectionX1,
-                    selectionX2, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
-                    allowRowCache);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void renderInternal(TerminalRenderSource source, Canvas canvas, int topRow,
-                                int selectionY1, int selectionY2, int selectionX1, int selectionX2,
-                                float xOffset, float yOffset, int viewWidth,
-                                Rect dirtyRect, boolean pixelsValid, boolean allowRowCache) {
         // B4: bring the Paint back to the baseline style *and* record that in the cache. The Paint is
         // a field shared by every frame, so a frame whose last drawn run was italic/bold/underline/
         // struck-through leaves the Paint in that state. Only resetting the cache to "clean" here
@@ -796,14 +781,8 @@ public final class TerminalRenderer {
         // erase the untouched rows in it — the canvas keeps the previous frame's pixels (the same
         // invariant the translucent SRC fill relies on), so leaving them alone is both correct and
         // cheaper.
-        final boolean backgroundTrace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_BACKGROUND);
-        try {
-            if (dirtyRect == null) {
-                canvas.drawColor(bgColor, PorterDuff.Mode.SRC);
-            }
-        } finally {
-            TerminalTrace.endSection(backgroundTrace);
+        if (dirtyRect == null) {
+            canvas.drawColor(bgColor, PorterDuff.Mode.SRC);
         }
 
         // Translate the whole grid so the leftover space (from glyphs that do not fit the
@@ -863,13 +842,6 @@ public final class TerminalRenderer {
             if (allowRowCache) dropOffscreenDirtyRowCache(source, topRow, endRow);
         }
 
-        int tracedRows = 0;
-        int tracedRuns = 0;
-        int tracedCacheHits = 0;
-        int tracedCacheMisses = 0;
-        int tracedCacheRecords = 0;
-        int tracedDirectRows = 0;
-        int tracedCacheFillDeferred = 0;
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
@@ -907,9 +879,6 @@ public final class TerminalRenderer {
                 if (cached != null && cachedRowMatches(cached, lineObject, columns, cursorX,
                         cursorShape, selx1, selx2)) {
                     drawCachedRow(canvas, cached, rowTop);
-                    tracedRows++;
-                    tracedRuns += cached.runs;
-                    tracedCacheHits++;
                     continue;
                 }
             }
@@ -928,44 +897,25 @@ public final class TerminalRenderer {
                 && (rowDirty ? recordDirtyRows
                              : cleanCacheRecordsThisFrame < MAX_CACHE_RECORDS_PER_FRAME);
 
-            final int runs;
             if (recordThisRow) {
                 if (cached == null) cached = new CachedRow();
-                final boolean cacheTrace = TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_CACHE);
-                try {
-                    runs = recordRowPicture(cached, source, lineObject, columns, cursorX, selx1, selx2,
-                            cursorShape, reverseVideo, palette, rawBgColor);
-                } finally {
-                    TerminalTrace.endSection(cacheTrace);
-                }
+                final int runs = recordRowPicture(cached, source, lineObject, columns, cursorX,
+                        selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor);
                 cached.runs = runs;
                 mRowCache.put(lineObject, cached);
                 drawCachedRow(canvas, cached, rowTop);
                 // Dirty records are bounded by the dirty gate; only clean fills consume the
                 // clean budget, so one frame can record at most 8 dirty + 8 clean rows.
                 if (!rowDirty) cleanCacheRecordsThisFrame++;
-                tracedCacheRecords++;
-                // cacheMisses keeps its N1 meaning: a clean row with no valid Picture. A dirty
-                // row is a direct row or a dirty record, never a cache miss.
-                if (!rowDirty) tracedCacheMisses++;
             } else {
-                if (cacheableRow && !rowDirty) {
-                    // Clean row without a valid Picture: the record budget is exhausted, so draw
-                    // it directly now and defer the Picture to a later frame.
-                    tracedCacheMisses++;
-                    tracedCacheFillDeferred++;
-                }
-                if (rowDirty) tracedDirectRows++;
                 if (dirtyRect != null) {
                     canvas.save();
                     canvas.clipRect(0f, gridTop, gridRight, gridBottom);
                 }
-                runs = renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
                         cursorShape, reverseVideo, palette, rawBgColor, heightOffset);
                 if (dirtyRect != null) canvas.restore();
             }
-            tracedRows++;
-            tracedRuns += runs;
         }
 
         if (fullFrame) {
@@ -973,21 +923,6 @@ public final class TerminalRenderer {
         }
 
         canvas.restore();
-
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_ROWS, tracedRows);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_RUNS, tracedRuns);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_COLUMNS, columns);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_FULL_FRAMES, fullFrame ? 1 : 0);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_PARTIAL_FRAMES, fullFrame ? 0 : 1);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_DIRTY_ROWS, dirtyVisible);
-        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_DIRECT_ROWS, tracedDirectRows);
-        if (allowRowCache) {
-            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_HITS, tracedCacheHits);
-            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_MISSES, tracedCacheMisses);
-            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_ROWS, mRowCache.size());
-            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_RECORDS, tracedCacheRecords);
-            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_FILL_DEFERRED, tracedCacheFillDeferred);
-        }
 
         // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
         // Rows that were dirty but outside the clip keep their bit and are redrawn when they
@@ -1494,55 +1429,43 @@ public final class TerminalRenderer {
         // batching - drawPath() records the path into the display list and replays it after
         // onDraw() returns, which is fragile (e.g. rewinding or reusing the path too early
         // yields garbage primitives on some GPU drivers), so plain drawRect() calls are used.
-        final boolean runBackgroundTrace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_RUN_BACKGROUND);
-        try {
-            for (int i = 0; i < mRunCount; i++) {
-                if (mRunFontWidthMismatch[i]) continue;
-                final int backColor = mRunBackColor[i];
-                // Skip runs whose background equals the base fill — it is already on the canvas.
-                // The comparison must use rawBgColor, the *effective* base colour: reverse video
-                // swaps fore/back in resolveRunColors, so there the default cells carry the
-                // foreground palette entry as their background (comparing against
-                // COLOR_INDEX_BACKGROUND would repaint the whole screen opaque and kill the
-                // transparency in reverse-video mode).
-                if (backColor == rawBgColor) continue;
+        for (int i = 0; i < mRunCount; i++) {
+            if (mRunFontWidthMismatch[i]) continue;
+            final int backColor = mRunBackColor[i];
+            // Skip runs whose background equals the base fill — it is already on the canvas.
+            // The comparison must use rawBgColor, the *effective* base colour: reverse video
+            // swaps fore/back in resolveRunColors, so there the default cells carry the
+            // foreground palette entry as their background (comparing against
+            // COLOR_INDEX_BACKGROUND would repaint the whole screen opaque and kill the
+            // transparency in reverse-video mode).
+            if (backColor == rawBgColor) continue;
 
-                int endRun = i + 1;
-                while (endRun < mRunCount && !mRunFontWidthMismatch[endRun]) {
-                    if (mRunBackColor[endRun] != backColor) break;
-                    endRun++;
-                }
-
-                final float left = mRunStartColumn[i] * mFontWidth;
-                final float right = (mRunStartColumn[endRun - 1] + mRunWidthColumns[endRun - 1]) * mFontWidth;
-                // Painted backgrounds (explicit SGR/truecolor colours, inverse video,
-                // selection) get the same alpha as the default fill so the wallpaper shows
-                // through them at the same rate as through the default background. The fill
-                // must use SRC: it replaces the base fill instead of stacking on it — an
-                // SRC_OVER translucent layer over the translucent base would compose to a
-                // higher alpha (2A−A²), leaving painted cells more opaque than (and tinted
-                // by) their neighbours. bgFillPaint() picks SRC_OVER or SRC accordingly.
-                canvas.drawRect(left, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent, right, heightOffset, bgFillPaint(backColor));
-
-                i = endRun - 1;
+            int endRun = i + 1;
+            while (endRun < mRunCount && !mRunFontWidthMismatch[endRun]) {
+                if (mRunBackColor[endRun] != backColor) break;
+                endRun++;
             }
-        } finally {
-            TerminalTrace.endSection(runBackgroundTrace);
+
+            final float left = mRunStartColumn[i] * mFontWidth;
+            final float right = (mRunStartColumn[endRun - 1] + mRunWidthColumns[endRun - 1]) * mFontWidth;
+            // Painted backgrounds (explicit SGR/truecolor colours, inverse video,
+            // selection) get the same alpha as the default fill so the wallpaper shows
+            // through them at the same rate as through the default background. The fill
+            // must use SRC: it replaces the base fill instead of stacking on it — an
+            // SRC_OVER translucent layer over the translucent base would compose to a
+            // higher alpha (2A−A²), leaving painted cells more opaque than (and tinted
+            // by) their neighbours. bgFillPaint() picks SRC_OVER or SRC accordingly.
+            canvas.drawRect(left, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent, right, heightOffset, bgFillPaint(backColor));
+
+            i = endRun - 1;
         }
 
         // Pass B: text (and cursor, and any scaled background) drawn on top of the backgrounds.
-        final boolean runTextTrace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_RUN_TEXT);
-        try {
-            for (int i = 0; i < mRunCount; i++) {
-                drawRunText(canvas, line, heightOffset, mRunStartColumn[i], mRunWidthColumns[i],
-                    mRunTextColumns[i], mRunStartChar[i], mRunCharCount[i], mRunMeasuredWidth[i],
-                    mRunCursorColor[i], mRunCursorStyle[i], mRunEffect[i],
-                    mRunForeColor[i], mRunBackColor[i], mRunFontWidthMismatch[i], rawBgColor, mRunBlockFill[i]);
-            }
-        } finally {
-            TerminalTrace.endSection(runTextTrace);
+        for (int i = 0; i < mRunCount; i++) {
+            drawRunText(canvas, line, heightOffset, mRunStartColumn[i], mRunWidthColumns[i],
+                mRunTextColumns[i], mRunStartChar[i], mRunCharCount[i], mRunMeasuredWidth[i],
+                mRunCursorColor[i], mRunCursorStyle[i], mRunEffect[i],
+                mRunForeColor[i], mRunBackColor[i], mRunFontWidthMismatch[i], rawBgColor, mRunBlockFill[i]);
         }
 
         return mRunCount;

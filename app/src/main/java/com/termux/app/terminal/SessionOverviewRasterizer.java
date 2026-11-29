@@ -9,7 +9,6 @@ import android.os.Process;
 import androidx.annotation.NonNull;
 
 import com.termux.terminal.TerminalRenderSnapshot;
-import com.termux.terminal.TerminalTrace;
 import com.termux.view.TerminalPreviewRenderer;
 
 import java.util.concurrent.ExecutorService;
@@ -53,8 +52,7 @@ final class SessionOverviewRasterizer {
                        int backgroundTransparencyPercent, int generation,
                        @NonNull Completion completion) {
         submit(mPreviewExecutor, snapshot, target, textSizePx, typeface,
-                backgroundTransparencyPercent, generation, completion,
-                TerminalTrace.TAG_PREVIEW_LANE);
+                backgroundTransparencyPercent, generation, completion);
     }
 
     void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
@@ -62,28 +60,23 @@ final class SessionOverviewRasterizer {
                      int backgroundTransparencyPercent, int generation,
                      @NonNull Completion completion) {
         submit(mFrameExecutor, snapshot, target, textSizePx, typeface,
-                backgroundTransparencyPercent, generation, completion,
-                TerminalTrace.TAG_FRAME_LANE);
+                backgroundTransparencyPercent, generation, completion);
     }
 
     private void submit(@NonNull ExecutorService executor,
                         @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                         int textSizePx, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, int generation,
-                        @NonNull Completion completion, @NonNull String traceTag) {
+                        @NonNull Completion completion) {
         if (mReleased) return;
         try {
             executor.execute(() -> {
-                final boolean trace = TerminalTrace.beginSection(traceTag);
                 try {
-                    try {
-                        TerminalPreviewRenderer.render(snapshot, target, textSizePx, typeface,
-                                snapshot.getTopRow(), backgroundTransparencyPercent);
-                    } catch (Throwable ignored) {
-                        // Keep the previous surface; the completion still releases the in-flight flag.
-                    }
+                    TerminalPreviewRenderer.render(snapshot, target, textSizePx, typeface,
+                            snapshot.getTopRow(), backgroundTransparencyPercent);
+                } catch (Throwable ignored) {
+                    // Keep the previous surface; the completion still releases the in-flight flag.
                 } finally {
-                    TerminalTrace.endSection(trace);
                     if (!mReleased) {
                         mMainHandler.post(() -> {
                             if (!mReleased) completion.onRasterComplete(generation);

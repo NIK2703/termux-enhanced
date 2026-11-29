@@ -101,16 +101,11 @@ public final class TerminalSession extends TerminalOutput {
 
     /** Inform the attached pty of the new size and reflow or initialize the emulator. */
     public void updateSize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_SESSION_UPDATE_SIZE);
-        try {
-            if (mEmulator == null) {
-                initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
-            } else {
-                JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
-                mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-            }
-        } finally {
-            TerminalTrace.endSection(trace);
+        if (mEmulator == null) {
+            initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
+        } else {
+            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+            mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
     }
 
@@ -227,12 +222,7 @@ public final class TerminalSession extends TerminalOutput {
 
     /** Notify the {@link #mClient} that the screen has changed. */
     protected void notifyScreenUpdate() {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_SESSION_NOTIFY);
-        try {
-            mClient.onTextChanged(this);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
+        mClient.onTextChanged(this);
     }
 
     /**
@@ -390,13 +380,8 @@ public final class TerminalSession extends TerminalOutput {
         public void handleMessage(Message msg) {
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
-                final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_SESSION_OUTPUT);
-                try {
-                    mEmulator.append(mReceiveBuffer, bytesRead);
-                    notifyScreenUpdateCoalesced();
-                } finally {
-                    TerminalTrace.endSection(trace);
-                }
+                mEmulator.append(mReceiveBuffer, bytesRead);
+                notifyScreenUpdateCoalesced();
             }
 
             if (msg.what == MSG_PROCESS_EXITED) {

@@ -54,7 +54,6 @@ import com.termux.terminal.TerminalConstants;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
-import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 
 import com.termux.view.textselection.TextSelectionCursorController;
@@ -873,15 +872,6 @@ public final class TerminalView extends View {
 
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SCREEN_UPDATE);
-        try {
-            onScreenUpdatedInternal(skipScrolling);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void onScreenUpdatedInternal(boolean skipScrolling) {
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
 
@@ -970,15 +960,6 @@ public final class TerminalView extends View {
      * invalidated.</p>
      */
     private void repaintAfterUpdate() {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_REPAINT);
-        try {
-            repaintAfterUpdateInternal();
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void repaintAfterUpdateInternal() {
         updateScrollbarThumbView();
         TerminalBuffer screen = mEmulator.getScreen();
 
@@ -2064,18 +2045,9 @@ public final class TerminalView extends View {
     }
 
     @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_TOUCH);
-        try {
-            return handleTouchEvent(event);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     @TargetApi(23)
-    private boolean handleTouchEvent(MotionEvent event) {
+    public boolean onTouchEvent(MotionEvent event) {
         if (mEmulator == null) {
             // The placeholder ("new session") page hosts an intentionally unbound TerminalView
             // (no session yet). A bound view clears the parent ViewPager2's
@@ -2391,18 +2363,6 @@ public final class TerminalView extends View {
      */
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent,
                                boolean shiftDownFromEvent, boolean fnDownFromEvent) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_KEY);
-        try {
-            inputCodePointInternal(eventSource, codePoint, controlDownFromEvent,
-                    leftAltDownFromEvent, shiftDownFromEvent, fnDownFromEvent);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void inputCodePointInternal(int eventSource, int codePoint, boolean controlDownFromEvent,
-                                        boolean leftAltDownFromEvent, boolean shiftDownFromEvent,
-                                        boolean fnDownFromEvent) {
         if (mTermSession == null) return;
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
@@ -2525,13 +2485,8 @@ public final class TerminalView extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_LAYOUT);
-        try {
-            updateSize();
-            updateScrollbarThumbView();
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
+        updateSize();
+        updateScrollbarThumbView();
     }
 
     /**
@@ -2564,15 +2519,6 @@ public final class TerminalView extends View {
 
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_UPDATE_SIZE);
-        try {
-            updateSizeInternal();
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void updateSizeInternal() {
         int viewWidth = getWidth();
         int viewHeight = getHeight();
         if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
@@ -2666,15 +2612,6 @@ public final class TerminalView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_DRAW);
-        try {
-            drawTerminal(canvas);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void drawTerminal(Canvas canvas) {
         if (mEmulator == null) {
             // Use the static COLOR_SCHEME's default background as a placeholder while no emulator
             // is attached. This avoids a hardcoded 0XFF000000 being shown during the gap between
@@ -2709,16 +2646,6 @@ public final class TerminalView extends View {
             boolean hasClip = canvas.getClipBounds(mClipBounds);
             boolean isFullClip = !hasClip || isFullRepaint(mClipBounds);
             Rect dirtyRect = (isFullClip || !mPixelsValid) ? null : mClipBounds;
-            if (TerminalTrace.ENABLED && dirtyRect == null) {
-                // N0: why this frame is full. 1 = surface still unknown, 2 = buffer marked every
-                // row dirty, 3 = selection, 4 = scrollbar drag, 5 = anchor/other full invalidation.
-                final int fullFrameReason = !mPixelsValid ? 1
-                    : (mEmulator.getScreen().isAllDirty() ? 2
-                    : (isSelectingText() ? 3
-                    : (mScrollbarDragging ? 4 : 5)));
-                TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_FULL_FRAME_REASON,
-                    fullFrameReason);
-            }
             // With the surface still "unknown" this frame painted every visible row, but only
             // inside the clip. Whatever the clip left out still holds the pixels of an older
             // frame, and nothing else will come for it: no program output, no cursor blink, no
@@ -2969,15 +2896,6 @@ public final class TerminalView extends View {
      * setter has not been called yet (e.g. before the activity fully wires up).
      */
     private void drawScrollbar(Canvas canvas) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SCROLLBAR);
-        try {
-            drawScrollbarInternal(canvas);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void drawScrollbarInternal(Canvas canvas) {
         // The real thumb View owns drawing in this mode.
         if (mScrollbarThumbView != null) {
             clearThumbExtent();
@@ -3515,13 +3433,8 @@ public final class TerminalView extends View {
     }
 
     private void renderTextSelection() {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SELECTION);
-        try {
-            if (mTextSelectionCursorController != null)
-                mTextSelectionCursorController.render();
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
+        if (mTextSelectionCursorController != null)
+            mTextSelectionCursorController.render();
     }
 
     public boolean isSelectingText() {
