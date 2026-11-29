@@ -45,6 +45,15 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
      * snapshot's {@link #getTopRow()} can be passed back to the renderer unchanged.</p>
      */
     public static TerminalRenderSnapshot capture(TerminalRenderSource source, int topRow) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_SNAPSHOT_CAPTURE);
+        try {
+            return captureInternal(source, topRow);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private static TerminalRenderSnapshot captureInternal(TerminalRenderSource source, int topRow) {
         final int columns = source.getColumns();
         final int rows = source.getRows();
         if (columns <= 0 || rows <= 0) {

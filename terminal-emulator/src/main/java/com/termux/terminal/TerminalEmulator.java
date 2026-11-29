@@ -476,6 +476,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     public void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_RESIZE);
+        try {
+            resizeInternal(columns, rows, cellWidthPixels, cellHeightPixels);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void resizeInternal(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         this.mCellWidthPixels = cellWidthPixels;
         this.mCellHeightPixels = cellHeightPixels;
 
@@ -621,8 +630,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * @param length the number of bytes in the array to process
      */
     public void append(byte[] buffer, int length) {
-        for (int i = 0; i < length; i++)
-            processByte(buffer[i]);
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_APPEND);
+        try {
+            for (int i = 0; i < length; i++)
+                processByte(buffer[i]);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
     }
 
     private void processByte(byte byteToProcess) {

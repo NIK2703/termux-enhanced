@@ -710,6 +710,7 @@ public final class TerminalBuffer {
             // "every cell has the same style" invariant the A2 fast path relies on is no longer
             // something we know — drop the flag rather than try to prove uniformity.
             line.mBlankAndUniform = false;
+            line.noteContentChanged();
             int startOfLine = (rectangular || y == top) ? left : leftMargin;
             int endOfLine = (rectangular || y + 1 == bottom) ? right : rightMargin;
             // G3: same reason as mBlankAndUniform above, but this bound is only *raised*: the

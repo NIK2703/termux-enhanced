@@ -1,11 +1,26 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
+def terminalTrace = (System.getenv("TERMUX_TERMINAL_TRACE")
+        ?: project.findProperty("termuxTerminalTrace")
+        ?: "false").toString().toBoolean()
+
 android {
     namespace "com.termux.emulator"
 
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
+
+    sourceSets {
+        main {
+            java {
+                // Java has no preprocessor. Select the TerminalTrace implementation at Gradle
+                // configuration time instead: the real one imports android.os.Trace, the no-op
+                // one does not, and only one of them is ever compiled.
+                srcDirs += (terminalTrace ? "src/terminalTrace/java" : "src/noTrace/java")
+            }
+        }
+    }
 
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()

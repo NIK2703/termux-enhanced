@@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
+import com.termux.terminal.TerminalTrace;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -483,6 +484,19 @@ public final class TerminalPreviewRenderer {
     private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_PREVIEW_RENDER);
+        try {
+            renderLockedInternal(source, target, textSizePx, typeface, topRow,
+                    backgroundTransparencyPercent);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private static void renderLockedInternal(@NonNull TerminalRenderSource source,
+                                             @NonNull Bitmap target, int textSizePx,
+                                             @NonNull Typeface typeface, int topRow,
+                                             int backgroundTransparencyPercent) {
         if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) return;
         if (source.getColumns() <= 0 || source.getRows() <= 0) return;
         final TerminalRenderer renderer = rendererFor(textSizePx, typeface);

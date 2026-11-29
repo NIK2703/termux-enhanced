@@ -70,6 +70,25 @@ public final class TerminalRow {
     private int mStyleUniformFrom;
 
     /**
+     * Monotonic content version, bumped by every operation that can change the pixels of this
+     * row. The renderer's row-picture cache stores the version it recorded and rejects a picture
+     * whose version no longer matches. Dirty bits alone are not sufficient: a dirty row can move
+     * from the screen into the transcript without being drawn, and the view then clears the
+     * dirty set wholesale after a full frame.
+     */
+    private long mContentVersion;
+
+    /** Bumped by every pixel-affecting mutation; see {@link #mContentVersion}. */
+    void noteContentChanged() {
+        mContentVersion++;
+    }
+
+    /** Version of this row's rendered content. */
+    public long getContentVersion() {
+        return mContentVersion;
+    }
+
+    /**
      * G3: record that the style of column {@code column} may have changed. See
      * {@link #mStyleUniformFrom} for why {@code column + 1} is the new bound.
      */
@@ -115,6 +134,7 @@ public final class TerminalRow {
         mHasNonOneWidthOrSurrogateChars = source.mHasNonOneWidthOrSurrogateChars;
         mBlankAndUniform = source.mBlankAndUniform;
         mStyleUniformFrom = source.mStyleUniformFrom;
+        mContentVersion = source.mContentVersion;
     }
 
     /**
@@ -143,6 +163,7 @@ public final class TerminalRow {
         if (sourceX + length > line.mStyle.length || destinationX + length > mStyle.length) return false;
         if (sourceX + length > line.mText.length || destinationX + length > mText.length) return false;
 
+        noteContentChanged();
         // E4: the copy keeps the row blank & uniform only when both rows already were, under the
         // same style — otherwise the destination ends up with two different styles in it.
         final boolean staysUniform = line.mBlankAndUniform && mBlankAndUniform && line.mStyle[0] == mStyle[0];
@@ -166,6 +187,7 @@ public final class TerminalRow {
     public void copyInterval(TerminalRow line, int sourceX1, int sourceX2, int destinationX) {
         // B2/F6: plain rows are two arraycopies instead of one setChar() per cell.
         if (copyPlainInterval(line, sourceX1, destinationX, sourceX2 - sourceX1)) return;
+        noteContentChanged();
         mHasNonOneWidthOrSurrogateChars |= line.mHasNonOneWidthOrSurrogateChars;
         // E4: a bulk copy can leave the row blank, but proving that costs a scan. Just drop the
         // flag — blockCopy() is rare (scroll regions, insert/delete line) and correctness first.
@@ -294,6 +316,7 @@ public final class TerminalRow {
     }
 
     public void clear(long style) {
+        noteContentChanged();
         Arrays.fill(mText, ' ');
         Arrays.fill(mStyle, style);
         mSpaceUsed = (short) mColumns;
@@ -321,6 +344,7 @@ public final class TerminalRow {
         if (columnToSet  < 0 || columnToSet >= mStyle.length)
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
 
+        noteContentChanged();
         // E4: read the reference style *before* overwriting it, otherwise a space written with a
         // foreign style at column 0 would compare equal to itself and leave the flag wrongly set.
         final boolean wasBlankAndUniform = mBlankAndUniform;

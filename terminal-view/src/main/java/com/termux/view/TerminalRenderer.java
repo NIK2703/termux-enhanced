@@ -4,6 +4,7 @@ import com.termux.terminal.TerminalConstants;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Picture;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -11,9 +12,13 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.util.SparseArray;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
 import com.termux.terminal.TerminalRow;
+import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.WcWidth;
 
@@ -216,6 +221,8 @@ public final class TerminalRenderer {
     private int[] mRunCharCount;
     private float[] mRunMeasuredWidth;
     private long[] mRunStyle;
+    /** Decoded effect bits for the run, shared by resolve, merge and draw. */
+    private int[] mRunEffect;
     private int[] mRunCursorColor;
     private int[] mRunCursorStyle;
     private boolean[] mRunReverseVideo;
@@ -231,6 +238,44 @@ public final class TerminalRenderer {
     private int[] mRunForeColor;
     private int[] mRunBackColor;
     private int mRunCount;
+
+    /**
+     * Live-view-only display-list cache, one picture per unchanged terminal row.
+     *
+     * <p>The key is the row object identity: TerminalRow does not override equals/hashCode, and a
+     * ring slot keeps its identity while the screen scrolls. A row that the buffer marked dirty is
+     * never taken from this map, so a cache entry only ever describes the content it was recorded
+     * from. The map is access-ordered and bounded; it never grows with the transcript.</p>
+     */
+    private static final int ROW_CACHE_MAX_ROWS = 256;
+    private final LinkedHashMap<TerminalRow, CachedRow> mRowCache =
+        new LinkedHashMap<TerminalRow, CachedRow>(ROW_CACHE_MAX_ROWS, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<TerminalRow, CachedRow> eldest) {
+                return size() > ROW_CACHE_MAX_ROWS;
+            }
+        };
+    private boolean mRowCacheInitialized;
+    private int mRowCacheColumns;
+    private int mRowCacheRows;
+    private boolean mRowCacheReverseVideo;
+    private long mRowCachePaletteHash;
+    private int mRowCacheSelectionY1;
+    private int mRowCacheSelectionY2;
+    private int mRowCacheSelectionX1;
+    private int mRowCacheSelectionX2;
+
+    /** One cached row picture plus the per-row state that is not part of the row's cells. */
+    private static final class CachedRow {
+        Picture picture;
+        int columns;
+        int cursorX;
+        int cursorStyle;
+        int selectionX1;
+        int selectionX2;
+        int runs;
+        long version;
+    }
     /** Paint for the background rectangles - never carries text attributes. */
     private final Paint mBgPaint = new Paint();
     /**
@@ -503,7 +548,19 @@ public final class TerminalRenderer {
     public void setBackgroundTransparencyPercent(int percent) {
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
-        mBackgroundAlpha = Math.round(255f * (100 - percent) / 100f);
+        final int alpha = Math.round(255f * (100 - percent) / 100f);
+        if (alpha == mBackgroundAlpha) return;
+        mBackgroundAlpha = alpha;
+        clearRowCache();
+    }
+
+    /**
+     * Drop every cached row picture. Called on lifecycle/theme transitions that can change the
+     * pixels without touching the buffer's dirty bits.
+     */
+    public void clearRowCache() {
+        mRowCache.clear();
+        mRowCacheInitialized = false;
     }
 
     /**
@@ -606,6 +663,35 @@ public final class TerminalRenderer {
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid) {
+        render(source, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
+                xOffset, yOffset, viewWidth, dirtyRect, pixelsValid, false);
+    }
+
+    /**
+     * Render with an explicit row-cache switch.
+     *
+     * <p>The live view passes {@code true}; the preview rasterizer keeps the historical overload
+     * above, which passes {@code false}. Preview renderers are thread-local and reused across
+     * different snapshots, so a row picture from one snapshot must never be replayed for another.</p>
+     */
+    public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             float xOffset, float yOffset, int viewWidth,
+                             Rect dirtyRect, boolean pixelsValid, boolean allowRowCache) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_FRAME);
+        try {
+            renderInternal(source, canvas, topRow, selectionY1, selectionY2, selectionX1,
+                    selectionX2, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                    allowRowCache);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void renderInternal(TerminalRenderSource source, Canvas canvas, int topRow,
+                                int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                                float xOffset, float yOffset, int viewWidth,
+                                Rect dirtyRect, boolean pixelsValid, boolean allowRowCache) {
         // B4: bring the Paint back to the baseline style *and* record that in the cache. The Paint is
         // a field shared by every frame, so a frame whose last drawn run was italic/bold/underline/
         // struck-through leaves the Paint in that state. Only resetting the cache to "clean" here
@@ -640,6 +726,11 @@ public final class TerminalRenderer {
         final int[] palette = source.getPalette();
         final int cursorShape = source.getCursorStyle();
 
+        if (allowRowCache) {
+            prepareRowCache(columns, source.getRows(), reverseVideo, palette,
+                    selectionY1, selectionY2, selectionX1, selectionX2);
+        }
+
         int renderStartRow = topRow;
         int renderEndRow = endRow; // exclusive
         if (dirtyRect != null) {
@@ -670,8 +761,14 @@ public final class TerminalRenderer {
         // erase the untouched rows in it — the canvas keeps the previous frame's pixels (the same
         // invariant the translucent SRC fill relies on), so leaving them alone is both correct and
         // cheaper.
-        if (dirtyRect == null) {
-            canvas.drawColor(bgColor, PorterDuff.Mode.SRC);
+        final boolean backgroundTrace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_BACKGROUND);
+        try {
+            if (dirtyRect == null) {
+                canvas.drawColor(bgColor, PorterDuff.Mode.SRC);
+            }
+        } finally {
+            TerminalTrace.endSection(backgroundTrace);
         }
 
         // Translate the whole grid so the leftover space (from glyphs that do not fit the
@@ -716,6 +813,25 @@ public final class TerminalRenderer {
         final float gridBottom = mRenderLineSpacingAndAscent
             + (endRow - topRow) * mRenderLineSpacing + mRenderLineSpacing;
 
+        // P0: the clip is constant for the whole frame. On a full repaint the base fill is
+        // drawColor() above, so it is safe to install the clip once instead of once per row.
+        // A partial repaint must keep the base fill outside the clip (it has to reach the view
+        // margins), so those rows still install their own clip around the direct path.
+        final boolean fullFrame = dirtyRect == null;
+        if (fullFrame) {
+            canvas.save();
+            canvas.clipRect(0f, gridTop, gridRight, gridBottom);
+            // The view clears the buffer's dirty set after a full-clip frame. That set also covers
+            // screen rows below the viewport while the user is scrolled into history; those rows
+            // were not drawn, so a cached picture for one of them would survive the clear and be
+            // replayed after its content changed. Drop those entries before the clear happens.
+            if (allowRowCache) dropOffscreenDirtyRowCache(source, topRow, endRow);
+        }
+
+        int tracedRows = 0;
+        int tracedRuns = 0;
+        int tracedCacheHits = 0;
+        int tracedCacheMisses = 0;
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
@@ -724,45 +840,18 @@ public final class TerminalRenderer {
             if (row < renderStartRow || row >= renderEndRow) continue;
 
             // E2: skip rows whose content did not change. The pixels they show are still the ones
-            // from the previous frame, so neither the base fill nor any glyph is needed: "the
-            // program touched 2 rows out of 48" costs 2 rows of work instead of 48. The cursor
-            // is not part of the row's content, so the view marks the old and new cursor rows
-            // dirty itself when the cursor moves.
-            //
-            // Safety: the "previous frame still shows this row" invariant only holds once the view
-            // has done a true full-frame repaint since the last structural event. Until then the
-            // surface may not hold the row's pixels at all (first frame on a newly paged-in pager
-            // page, transparent-scheme change, etc.) and skipping would leave the row transparent
-            // — the black-row regression. The view passes {@code pixelsValid=false} in that case,
-            // and we draw every visible row (clipped to dirtyRect) to be safe.
-            if (dirtyRect != null && pixelsValid && !forceDraw && !source.isRowDirty(row)) continue;
+            // from the previous frame, so neither the base fill nor any glyph is needed. The
+            // cursor is not part of the row's content, so the view marks the old and new cursor
+            // rows dirty itself when the cursor moves.
+            final boolean rowDirty = source.isRowDirty(row);
+            if (dirtyRect != null && pixelsValid && !forceDraw && !rowDirty) continue;
+
             final float rowTop = heightOffset - mRenderLineSpacing;
-            // F1: on a full repaint drawColor() above has already covered the whole canvas with
-            // bgColor, so filling every row again with that same colour over that same area is a
-            // second full-screen pass per frame for nothing — and this is the hottest path there
-            // is (live bottom, fling).
-            //
-            // F4: on a partial repaint the fill spans the whole *view*, not dirtyRect's horizontal
-            // extent. dirtyRect is canvas.getClipBounds(), i.e. the bounding box of the damage:
-            // when two differently-sized rects coalesce into one frame (a narrow scrollbar strip
-            // plus a row band, or a clip imposed by a parent) the bbox is wider than either, and
-            // deriving the fill from it erases part of a row without repainting it. The canvas
-            // clips the rect to the real damage anyway, so the painted area is unchanged — the
-            // same clipped quad, just no longer able to out-run the text.
-            //
-            // The fill also deliberately reaches past the glyph grid on both sides. `columns` is
-            // the *emulator's* column count while the grid's position is derived from the view's
-            // own width, so the two can disagree (a session resized by the bubble window, or by
-            // an offscreen pager page that holds size authority), and what is left over is then a
-            // band of columns the fill used to skip. Nothing ever replaces pixels out there: every
-            // invalidation the view issues is a row band, and a full repaint's drawColor() is the
-            // only other thing that touches the margins — so one frame that painted a glyph into
-            // such a column left it there for good, which is how a column of Devanagari piled up
-            // along both edges of the grid and survived every scroll.
+            // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
+            // whole view band, margins included, before the glyph grid is clipped.
             if (dirtyRect != null) {
                 canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
             }
-            if (dirtyRect != null) source.clearRowDirty(row);
 
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = -1, selx2 = -1;
@@ -771,348 +860,567 @@ public final class TerminalRenderer {
                 selx2 = (row == selectionY2) ? selectionX2 : columns;
             }
 
-            TerminalRow lineObject = source.getLineOrBlank(row);
-            final char[] line = lineObject.mText;
-            final int charsUsedInLine = lineObject.getSpaceUsed();
-            // G2: the row-wide flag the tail pre-scan and the combining-char eater both consult.
-            final boolean rowHasComplexChars = lineObject.hasNonOneWidthOrSurrogateChars();
+            final TerminalRow lineObject = source.getLineOrBlank(row);
+            final boolean blankRow = lineObject.isBlankAndUniform();
 
-            // T8 ("tail-run"): for plain rows, find the first column of the blank tail before the
-            // main column loop, so the loop can run in a cheaper "tail mode" from that column on.
-            // Every cell in the tail is ' ' with WcWidth 1, which skips the WcWidth table
-            // lookup, the isHighSurrogate branch, the code-point decode and the per-cell
-            // measureText — the four biggest per-cell costs in the hot loop. The pre-scan is a true
-            // char compare only when one char == one column (no wide, no surrogate, no
-            // combining), so the fast path is gated on `!mHasNonOneWidthOrSurrogateChars`;
-            // other rows walk all `columns` cells the same as today.
-            int tailStartCol = columns;
-            boolean spaceMismatch = false;
-            if (!rowHasComplexChars) {
-                int c = columns - 1;
-                while (c >= 0 && line[c] == ' ') c--;
-                tailStartCol = c + 1;
-                if (tailStartCol < columns) {
-                    // The tail-mode assumption "measured(' ') == mFontWidth" must hold, otherwise
-                    // the tail run's measured width would be wrong. Measure once (line/index/count
-                    // are only consulted for supplementary code points; ' ' is BMP so they're
-                    // effectively ignored).
-                    spaceMismatch = Math.abs(measureCodePoint(' ', line, 0, 1) - mFontWidth) > mFontWidthTolerance;
-                    if (spaceMismatch) tailStartCol = columns; // disable tail mode this row
+            CachedRow cached = null;
+            if (allowRowCache && !blankRow && !rowDirty) {
+                cached = mRowCache.get(lineObject);
+                if (cached != null && cachedRowMatches(cached, lineObject, columns, cursorX,
+                        cursorShape, selx1, selx2)) {
+                    drawCachedRow(canvas, cached, rowTop);
+                    tracedRows++;
+                    tracedRuns += cached.runs;
+                    tracedCacheHits++;
+                    continue;
                 }
             }
 
-            // A2 fast path: a row that is nothing but spaces under a single uniform style, with no
-            // cursor and no selection, has no glyph to draw — the only thing it can contribute to
-            // the frame is a background rectangle when that style paints a non-default background.
-            // Skipping the run split saves the per-column wcwidth + measure work and the
-            // drawTextRun() of `columns` blanks. This is the common case for the empty rows below
-            // the prompt, for cleared regions and for the tail of the alternate screen.
-            if (cursorX < 0 && selx1 < 0 && selx2 < 0 && lineObject.isBlankAndUniform()) {
-                final long uniformStyle = lineObject.getStyle(0);
-                {
-                    // Underline and strike-through are text decorations: drawTextRun() paints them
-                    // across blank cells too, so a decorated row of spaces is *not* blank on screen
-                    // and must go through the normal path.
-                    final int effect = TextStyle.decodeEffect(uniformStyle);
-                    if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) == 0) {
-                        resolveRunColors(uniformStyle, reverseVideo, palette, mColorOut);
-                        final int backColor = mColorOut[1];
-                        if (backColor != rawBgColor) {
-                            canvas.drawRect(0f, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
-                                columns * mFontWidth, heightOffset, bgFillPaint(backColor));
-                        }
-                        continue;
-                    }
-                }
-            }
+            // E2: the dirty bit is dropped only after the row is known to be rendered. On a full
+            // frame the view clears the whole pending set after a successful frame.
+            if (dirtyRect != null) source.clearRowDirty(row);
 
-            // G3: everything from `g3Start` to the right edge is provably
-            //   · a blank (' ') cell — the T8 pre-scan above,
-            //   · one char wide — the row has no wide/surrogate/combining char,
-            //   · under one single style — TerminalRow's maintained uniform-suffix bound,
-            //   · and outside the cursor and the selection.
-            // So it is exactly one run and the loop can stop there: emitting it directly replaces
-            // `columns - g3Start` iterations of getStyle/cursor/selection/run-break bookkeeping
-            // with two addRun() calls. This is the difference between "the tail is cheap" (T8) and
-            // "the tail is free". Measured on the render scan stand: 16.6 -> 5.6 µs/frame with the
-            // ASCII path. The bound is only ever an over-estimate, so when in doubt the whole
-            // optimisation simply does not fire and the row is walked as before.
-            int g3Start = columns;
+            final int runs;
+            if (allowRowCache && !blankRow) {
+                if (cached == null) cached = new CachedRow();
+                final boolean cacheTrace = TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_CACHE);
+                try {
+                    runs = recordRowPicture(cached, source, lineObject, columns, cursorX, selx1, selx2,
+                            cursorShape, reverseVideo, palette, rawBgColor);
+                } finally {
+                    TerminalTrace.endSection(cacheTrace);
+                }
+                cached.runs = runs;
+                mRowCache.put(lineObject, cached);
+                drawCachedRow(canvas, cached, rowTop);
+                tracedCacheMisses++;
+            } else {
+                if (dirtyRect != null) {
+                    canvas.save();
+                    canvas.clipRect(0f, gridTop, gridRight, gridBottom);
+                }
+                runs = renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                        cursorShape, reverseVideo, palette, rawBgColor, heightOffset);
+                if (dirtyRect != null) canvas.restore();
+            }
+            tracedRows++;
+            tracedRuns += runs;
+        }
+
+        if (fullFrame) {
+            canvas.restore();
+        }
+
+        canvas.restore();
+
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_ROWS, tracedRows);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_RUNS, tracedRuns);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_COLUMNS, columns);
+        if (allowRowCache) {
+            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_HITS, tracedCacheHits);
+            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_MISSES, tracedCacheMisses);
+            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_ROWS, mRowCache.size());
+        }
+
+        // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
+        // Rows that were dirty but outside the clip keep their bit and are redrawn when they
+        // scroll back into view; dropping the whole pending set up-front would lose those bits if
+        // the view forced a full draw into a partial clip while the surface was still "unknown",
+        // so the global clearDirtyState() lives in the view, called only after a real
+        // full-frame draw.
+    }
+
+    /**
+     * Drop cache entries when a frame-wide input changes. Row content itself is invalidated by
+     * the buffer's dirty bits, not here.
+     */
+    private void prepareRowCache(int columns, int rows, boolean reverseVideo, int[] palette,
+                                 int selectionY1, int selectionY2, int selectionX1,
+                                 int selectionX2) {
+        final long paletteHash = paletteHash(palette);
+        if (!mRowCacheInitialized) {
+            mRowCacheInitialized = true;
+            mRowCacheColumns = columns;
+            mRowCacheRows = rows;
+            mRowCacheReverseVideo = reverseVideo;
+            mRowCachePaletteHash = paletteHash;
+            mRowCacheSelectionY1 = selectionY1;
+            mRowCacheSelectionY2 = selectionY2;
+            mRowCacheSelectionX1 = selectionX1;
+            mRowCacheSelectionX2 = selectionX2;
+            return;
+        }
+        if (columns == mRowCacheColumns
+                && rows == mRowCacheRows
+                && reverseVideo == mRowCacheReverseVideo
+                && paletteHash == mRowCachePaletteHash
+                && selectionY1 == mRowCacheSelectionY1
+                && selectionY2 == mRowCacheSelectionY2
+                && selectionX1 == mRowCacheSelectionX1
+                && selectionX2 == mRowCacheSelectionX2) {
+            return;
+        }
+        mRowCache.clear();
+        mRowCacheColumns = columns;
+        mRowCacheRows = rows;
+        mRowCacheReverseVideo = reverseVideo;
+        mRowCachePaletteHash = paletteHash;
+        mRowCacheSelectionY1 = selectionY1;
+        mRowCacheSelectionY2 = selectionY2;
+        mRowCacheSelectionX1 = selectionX1;
+        mRowCacheSelectionX2 = selectionX2;
+    }
+
+    /**
+     * Invalidate cache entries for dirty screen rows that this full frame does not draw.
+     *
+     * <p>The view calls {@link TerminalRenderSource#clearRowDirty(int)} wholesale after a
+     * full-clip frame. Screen rows below the viewport can be dirty while the user is scrolled
+     * into history; they are not drawn, so dropping their cache entries keeps the map from
+     * retaining known-stale pictures. The row content version is the final correctness check for
+     * dirty rows that moved into the transcript before the clear.</p>
+     */
+    private void dropOffscreenDirtyRowCache(TerminalRenderSource source, int topRow, int endRow) {
+        final int rows = source.getRows();
+        // At the live bottom (the common case) every screen row is in the frame.
+        if (topRow <= 0 && endRow >= rows) return;
+        for (int row = 0; row < rows; row++) {
+            if ((row < topRow || row >= endRow) && source.isRowDirty(row)) {
+                mRowCache.remove(source.getLineOrBlank(row));
+            }
+        }
+    }
+
+    /** Palette is mutated in place by OSC 4 / theme changes, so identity comparison is not enough. */
+    private static long paletteHash(int[] palette) {
+        long hash = 1L;
+        for (int color : palette) hash = 31L * hash + color;
+        return hash;
+    }
+
+    private static boolean cachedRowMatches(CachedRow cached, TerminalRow lineObject, int columns,
+                                            int cursorX, int cursorStyle, int selectionX1, int selectionX2) {
+        return cached.picture != null
+            && cached.version == lineObject.getContentVersion()
+            && cached.columns == columns
+            && cached.cursorX == cursorX
+            && cached.cursorStyle == cursorStyle
+            && cached.selectionX1 == selectionX1
+            && cached.selectionX2 == selectionX2;
+    }
+
+    /** Draw a row picture recorded in row-local coordinates. */
+    private void drawCachedRow(Canvas canvas, CachedRow cached, float rowTop) {
+        canvas.save();
+        // recordRowPicture() shifts the row down by one line so the picture's clip can start at
+        // y=0 and still leave a full line of vertical overhang above the row. Undo that shift.
+        canvas.translate(0f, rowTop - mRenderLineSpacing);
+        canvas.drawPicture(cached.picture);
+        canvas.restore();
+    }
+
+    /**
+     * Record one row into a local-coordinate display list.
+     *
+     * <p>The picture is drawn in a coordinate system shifted down by one line: the row itself
+     * starts at y = lineSpacing, so the picture clip [0, 3 * lineSpacing] leaves a full line of
+     * vertical overhang above and below the row. drawCachedRow() removes the shift. That keeps the
+     * existing block/box-drawing overhang while making the picture independent of the view's
+     * scroll position.</p>
+     */
+    private int recordRowPicture(CachedRow cached, TerminalRenderSource source,
+                                 TerminalRow lineObject, int columns, int cursorX,
+                                 int selx1, int selx2, int cursorShape, boolean reverseVideo,
+                                 int[] palette, int rawBgColor) {
+        final float lineSpacing = mRenderLineSpacing;
+        final float gridRight = columns * mFontWidth;
+        final int width = Math.max(1, (int) Math.ceil(gridRight));
+        final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
+        if (cached.picture == null) cached.picture = new Picture();
+        final Canvas pictureCanvas = cached.picture.beginRecording(width, height);
+        final int runs;
+        try {
+            // Clip in picture coordinates first: translating before the clip would shift the
+            // clip down with the row and leave no overhang above it.
+            pictureCanvas.clipRect(0f, 0f, gridRight, 3f * lineSpacing);
+            pictureCanvas.translate(0f, lineSpacing);
+            runs = renderRow(pictureCanvas, source, lineObject, columns, cursorX, selx1, selx2,
+                    cursorShape, reverseVideo, palette, rawBgColor, lineSpacing);
+        } finally {
+            cached.picture.endRecording();
+            cached.columns = columns;
+            cached.cursorX = cursorX;
+            cached.cursorStyle = cursorShape;
+            cached.selectionX1 = selx1;
+            cached.selectionX2 = selx2;
+            cached.version = lineObject.getContentVersion();
+        }
+        return runs;
+    }
+
+    /**
+     * Draw one terminal row at {@code heightOffset}, without installing a clip.
+     *
+     * <p>The frame loop owns the full-frame clip; a partial repaint installs the grid clip
+     * around this call, and the row-picture path records the row into its own clipped
+     * picture. The method returns the number of runs it produced so the frame counters keep
+     * their meaning.</p>
+     */
+    private int renderRow(Canvas canvas, TerminalRenderSource source, TerminalRow lineObject,
+                          int columns, int cursorX, int selx1, int selx2, int cursorShape,
+                          boolean reverseVideo, int[] palette, int rawBgColor,
+                          float heightOffset) {
+        mRunCount = 0;
+        final char[] line = lineObject.mText;
+        final int charsUsedInLine = lineObject.getSpaceUsed();
+        // G2: the row-wide flag the tail pre-scan and the combining-char eater both consult.
+        final boolean rowHasComplexChars = lineObject.hasNonOneWidthOrSurrogateChars();
+
+        // T8 ("tail-run"): for plain rows, find the first column of the blank tail before the
+        // main column loop, so the loop can run in a cheaper "tail mode" from that column on.
+        // Every cell in the tail is ' ' with WcWidth 1, which skips the WcWidth table
+        // lookup, the isHighSurrogate branch, the code-point decode and the per-cell
+        // measureText — the four biggest per-cell costs in the hot loop. The pre-scan is a true
+        // char compare only when one char == one column (no wide, no surrogate, no
+        // combining), so the fast path is gated on `!mHasNonOneWidthOrSurrogateChars`;
+        // other rows walk all `columns` cells the same as today.
+        int tailStartCol = columns;
+        boolean spaceMismatch = false;
+        if (!rowHasComplexChars) {
+            int c = columns - 1;
+            while (c >= 0 && line[c] == ' ') c--;
+            tailStartCol = c + 1;
             if (tailStartCol < columns) {
-                final int uniformFrom = lineObject.getStyleUniformFromColumn();
-                final int candidate = (uniformFrom > tailStartCol) ? uniformFrom : tailStartCol;
-                // A cursor or a selection inside the tail would have to split it, so bail out
-                // instead — correctness before speed, and both are rare.
-                if (candidate < columns && cursorX < candidate && (selx1 < 0 || selx2 < candidate)) {
-                    g3Start = candidate;
+                // The tail-mode assumption "measured(' ') == mFontWidth" must hold, otherwise
+                // the tail run's measured width would be wrong. Measure once (line/index/count
+                // are only consulted for supplementary code points; ' ' is BMP so they're
+                // effectively ignored).
+                spaceMismatch = Math.abs(measureCodePoint(' ', line, 0, 1) - mFontWidth) > mFontWidthTolerance;
+                if (spaceMismatch) tailStartCol = columns; // disable tail mode this row
+            }
+        }
+
+        // A2 fast path: a row that is nothing but spaces under a single uniform style, with no
+        // cursor and no selection, has no glyph to draw — the only thing it can contribute to
+        // the frame is a background rectangle when that style paints a non-default background.
+        // Skipping the run split saves the per-column wcwidth + measure work and the
+        // drawTextRun() of `columns` blanks. This is the common case for the empty rows below
+        // the prompt, for cleared regions and for the tail of the alternate screen.
+        if (cursorX < 0 && selx1 < 0 && selx2 < 0 && lineObject.isBlankAndUniform()) {
+            final long uniformStyle = lineObject.getStyle(0);
+            {
+                // Underline and strike-through are text decorations: drawTextRun() paints them
+                // across blank cells too, so a decorated row of spaces is *not* blank on screen
+                // and must go through the normal path.
+                final int effect = TextStyle.decodeEffect(uniformStyle);
+                if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) == 0) {
+                    resolveRunColors(uniformStyle, effect, reverseVideo, palette, mColorOut);
+                    final int backColor = mColorOut[1];
+                    if (backColor != rawBgColor) {
+                        canvas.drawRect(0f, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
+                            columns * mFontWidth, heightOffset, bgFillPaint(backColor));
+                    }
+                    return 0;
                 }
             }
-            final int lastColumn = (g3Start < columns) ? g3Start : columns;
+        }
 
-            // Nothing drawn for this row may paint outside the glyph grid's columns.
-            //
-            // The metrics the renderer works from are a per-code-point sum (see measureCodePoint),
-            // but canvas.drawTextRun() runs the real shaper: Devanagari conjuncts, emoji ZWJ
-            // sequences and the dotted circle substituted for a mark with no base all make the
-            // shaped advance differ from that sum, and a run that ends at the last column is then
-            // free to paint past gridRight. Because the view's damage rects are row bands, such a
-            // pixel is never in any of them, so a partial repaint replaces it never and the glyph
-            // stays on screen until the next full repaint — or, when the rows below it are skipped
-            // as clean, not even that. One clip per row (not per run) makes the guarantee
-            // unconditional for every draw that follows, including the ones with no metrics at all.
-            //
-            // The vertical extent is deliberately the whole grid rather than the row's own band.
-            // Box-drawing and block-element glyphs (█ ▀ ▄ █ ┃ ┏) are drawn by the font tall enough
-            // to reach slightly into the rows above and below, and that overhang is what makes a
-            // frame or a filled bar look continuous instead of striped: a full block covers the
-            // baseline area of its cell and a little past it, so consecutive cells meet. Clipping to
-            // [rowTop, heightOffset] shaved that overhang off and left a 1 px line of background
-            // between every pair of rows — measured at exactly one pixel, repeating at the row
-            // pitch, across every frame in the terminal. Horizontal containment is what the damage
-            // model needs; vertical containment is not, and rows legitimately overlap.
-            canvas.save();
-            canvas.clipRect(0f, gridTop, gridRight, gridBottom);
+        // G3: everything from `g3Start` to the right edge is provably
+        //   · a blank (' ') cell — the T8 pre-scan above,
+        //   · one char wide — the row has no wide/surrogate/combining char,
+        //   · under one single style — TerminalRow's maintained uniform-suffix bound,
+        //   · and outside the cursor and the selection.
+        // So it is exactly one run and the loop can stop there: emitting it directly replaces
+        // `columns - g3Start` iterations of getStyle/cursor/selection/run-break bookkeeping
+        // with two addRun() calls. This is the difference between "the tail is cheap" (T8) and
+        // "the tail is free". Measured on the render scan stand: 16.6 -> 5.6 µs/frame with the
+        // ASCII path. The bound is only ever an over-estimate, so when in doubt the whole
+        // optimisation simply does not fire and the row is walked as before.
+        int g3Start = columns;
+        if (tailStartCol < columns) {
+            final int uniformFrom = lineObject.getStyleUniformFromColumn();
+            final int candidate = (uniformFrom > tailStartCol) ? uniformFrom : tailStartCol;
+            // A cursor or a selection inside the tail would have to split it, so bail out
+            // instead — correctness before speed, and both are rare.
+            if (candidate < columns && cursorX < candidate && (selx1 < 0 || selx2 < candidate)) {
+                g3Start = candidate;
+            }
+        }
+        final int lastColumn = (g3Start < columns) ? g3Start : columns;
 
-            mRunCount = 0;
-            long lastRunStyle = 0;
-            boolean lastRunInsideCursor = false;
-            boolean lastRunInsideSelection = false;
-            int lastRunStartColumn = -1;
-            int lastRunStartIndex = 0;
-            boolean lastRunFontWidthMismatch = false;
-            boolean lastRunBlockFill = false;
-            // A3: scale factor (measured / expected) of the current run's mismatched glyphs, -1 = none.
-            float lastRunMismatchRatio = -1.f;
-            int currentCharIndex = 0;
-            float measuredWidthForRun = 0.f;
-            // F0: char index just past the last non-space code point seen in the current run, and
-            // the two reasons a run must keep its trailing blanks.
-            int runContentEnd = 0;
-            int runContentColumn = 0;
-            boolean runHasCombining = false;
-            boolean lastRunNoTrim = false;
+        // Nothing drawn for this row may paint outside the glyph grid's columns.
+        //
+        // The metrics the renderer works from are a per-code-point sum (see measureCodePoint),
+        // but canvas.drawTextRun() runs the real shaper: Devanagari conjuncts, emoji ZWJ
+        // sequences and the dotted circle substituted for a mark with no base all make the
+        // shaped advance differ from that sum, and a run that ends at the last column is then
+        // free to paint past gridRight. Because the view's damage rects are row bands, such a
+        // pixel is never in any of them, so a partial repaint replaces it never and the glyph
+        // stays on screen until the next full repaint — or, when the rows below it are skipped
+        // as clean, not even that. The caller installs exactly one clip for the row: the frame
+        // clip on a full repaint, a per-row clip on a partial direct draw, or the local clip
+        // inside a cached Picture. That makes the guarantee unconditional for every draw,
+        // including the ones with no metrics at all.
+        //
+        // The vertical extent is deliberately wider than the row's own band. Box-drawing and
+        // block-element glyphs (█ ▀ ▄ █ ┃ ┏) are drawn by the font tall enough to reach slightly
+        // into the rows above and below, and that overhang is what makes a frame or a filled bar
+        // look continuous instead of striped: a full block covers the baseline area of its cell
+        // and a little past it, so consecutive cells meet. Clipping to [rowTop, heightOffset]
+        // shaved that overhang off and left a 1 px line of background between every pair of
+        // rows — measured at exactly one pixel, repeating at the row pitch, across every frame
+        // in the terminal. Horizontal containment is what the damage model needs; vertical
+        // containment is not, and rows legitimately overlap.
+        mRunCount = 0;
+        // A real encoded style is never negative, so this forces the first column to start a run
+        // even for an all-default row. Without it a style word of 0 would leave lastRunStartColumn
+        // at -1 and the final addRun() below would emit a bogus run starting one column left.
+        long lastRunStyle = -1L;
+        int lastRunEffect = 0;
+        boolean lastRunInsideCursor = false;
+        boolean lastRunInsideSelection = false;
+        int lastRunStartColumn = -1;
+        int lastRunStartIndex = 0;
+        boolean lastRunFontWidthMismatch = false;
+        boolean lastRunBlockFill = false;
+        // A3: scale factor (measured / expected) of the current run's mismatched glyphs, -1 = none.
+        float lastRunMismatchRatio = -1.f;
+        int currentCharIndex = 0;
+        float measuredWidthForRun = 0.f;
+        // F0: char index just past the last non-space code point seen in the current run, and
+        // the two reasons a run must keep its trailing blanks.
+        int runContentEnd = 0;
+        int runContentColumn = 0;
+        boolean runHasCombining = false;
+        boolean lastRunNoTrim = false;
 
-            for (int column = 0; column < lastColumn; ) {
-                final boolean inTail = column >= tailStartCol;
-                final char charAtIndex;
-                final boolean charIsHighsurrogate;
-                final int charsForCodePoint;
-                final int codePoint;
-                final int codePointWcWidth;
-                final float measuredCodePointWidth;
-                if (inTail) {
-                    charAtIndex = ' ';
+        for (int column = 0; column < lastColumn; ) {
+            final boolean inTail = column >= tailStartCol;
+            final char charAtIndex;
+            final boolean charIsHighsurrogate;
+            final int charsForCodePoint;
+            final int codePoint;
+            final int codePointWcWidth;
+            final float measuredCodePointWidth;
+            if (inTail) {
+                charAtIndex = ' ';
+                charIsHighsurrogate = false;
+                charsForCodePoint = 1;
+                codePoint = ' ';
+                codePointWcWidth = 1;
+                measuredCodePointWidth = mFontWidth;
+            } else {
+                charAtIndex = line[currentCharIndex];
+                // G1: ASCII needs no WcWidth table lookup, no surrogate branch and no
+                // measureCodePoint() call — three array reads instead.
+                if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
                     charIsHighsurrogate = false;
                     charsForCodePoint = 1;
-                    codePoint = ' ';
-                    codePointWcWidth = 1;
-                    measuredCodePointWidth = mFontWidth;
+                    codePoint = charAtIndex;
+                    codePointWcWidth = asciiWc[charAtIndex];
+                    measuredCodePointWidth = asciiMeasure[charAtIndex];
                 } else {
-                    charAtIndex = line[currentCharIndex];
-                    // G1: ASCII needs no WcWidth table lookup, no surrogate branch and no
-                    // measureCodePoint() call — three array reads instead.
-                    if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
-                        charIsHighsurrogate = false;
-                        charsForCodePoint = 1;
-                        codePoint = charAtIndex;
-                        codePointWcWidth = asciiWc[charAtIndex];
-                        measuredCodePointWidth = asciiMeasure[charAtIndex];
-                    } else {
-                        charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
-                        charsForCodePoint = charIsHighsurrogate ? 2 : 1;
-                        codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
-                        codePointWcWidth = WcWidth.width(codePoint);
-                        measuredCodePointWidth = measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
-                    }
-                }
-                // G5: the width the cell is supposed to occupy — wcwidth is 0, 1 or 2, so
-                // the multiply is avoided for the (by far most common) single-width case.
-                final float expectedCodePointWidth = (codePointWcWidth == 1) ? mFontWidth
-                    : (codePointWcWidth == 2) ? mFontWidth2 : codePointWcWidth * mFontWidth;
-                final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
-                final boolean insideSelection = column >= selx1 && column <= selx2;
-                final long style = lineObject.getStyle(column);
-
-                // A glyph whose measured width differs from what wcwidth() predicts — a font that is not
-                // truly monospace, or an exotic character like a smiley that android's font
-                // renders wide — is drawn scaled to the width wcwidth() expects.
-                // F5: same test as before, expressed as a multiply — one float division per code
-                // point of every frame removed from the hottest loop in the renderer.
-                // T8: the tail's ' ' is already known to match (the row was disqualified above when
-                // it didn't), so this collapses to false with no multiply.
-                final boolean fontWidthMismatch = inTail ? false
-                    : (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) ? asciiMismatch[charAtIndex]
-                    : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > mFontWidthTolerance;
-
-                // A3: how much this code point's measured width deviates from the cell width it is
-                // supposed to occupy. A run is drawn with a single canvas scale derived from its
-                // totals (see drawRunText), so a run may only hold mismatched code points that need
-                // the *same* scale — mixing different factors is what makes an emoji get clipped
-                // (glyph wider than its cell) or squeezed (glyph narrower than its cell).
-                //
-                // Adjacent mismatched glyphs with a bit-identical factor (a row of box-drawing
-                // characters, a run of the same emoji, braille) are therefore merged into one run:
-                // one save/scale/restore + one drawTextRun + one background rect instead of one of
-                // each per glyph. The result is pixel-identical — every glyph in the run is scaled
-                // by exactly the factor it would have had on its own. Anything less than exact
-                // equality goes back to the old one-run-per-glyph behaviour.
-                final float mismatchRatio = (fontWidthMismatch && codePointWcWidth > 0)
-                    ? measuredCodePointWidth / expectedCodePointWidth : -1.f;
-                final boolean scaleChanged = fontWidthMismatch && lastRunFontWidthMismatch
-                    && (mismatchRatio < 0.f || lastRunMismatchRatio < 0.f || mismatchRatio != lastRunMismatchRatio);
-
-                // H1: a block element (U+2580..U+259F) paints an area, not a glyph outline — the cell
-                // it sits in reads as a background, not as text. Such a run has to honour the
-                // configured background transparency (see drawRunText), so it may not share a run
-                // with neighbouring text: break on the flag. The tail's ' ' and every ASCII cell
-                // fall outside the range, so the hot path only pays one compare.
-                final boolean blockFill = codePoint >= 0x2580 && codePoint <= 0x259F;
-
-                if (blockFill != lastRunBlockFill || style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged) {
-                    if (column != 0) {
-                        final int columnWidthSinceLastRun = column - lastRunStartColumn;
-                        int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-                        int textColumnsSinceLastRun = columnWidthSinceLastRun;
-                        // F0: hand drawTextRun() only up to the last non-blank code point of
-                        // the run. The text span is trimmed with it, so cell fitting still uses
-                        // the cells the visible glyphs actually occupy.
-                        if (!lastRunNoTrim && !runHasCombining && runContentEnd < currentCharIndex) {
-                            charsSinceLastRun = runContentEnd - lastRunStartIndex;
-                            textColumnsSinceLastRun = runContentColumn - lastRunStartColumn;
-                        }
-                        addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            lastRunStyle, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                            lastRunBlockFill);
-                    }
-                    measuredWidthForRun = 0.f;
-                    lastRunStyle = style;
-                    lastRunInsideCursor = insideCursor;
-                    lastRunInsideSelection = insideSelection;
-                    lastRunStartColumn = column;
-                    lastRunStartIndex = currentCharIndex;
-                    lastRunFontWidthMismatch = fontWidthMismatch;
-                    lastRunBlockFill = blockFill;
-                    lastRunMismatchRatio = mismatchRatio;
-                    // F0: whether the run may be trimmed at all is decided by what the run *is*:
-                    //  · underline / strike-through are text decorations that drawTextRun() paints
-                    //    across blank cells as well, so trimming would shorten the line;
-                    //  · a mismatched run is drawn with a single canvas scale derived from the
-                    //    measured width of all its code points, so dropping some would rescale it.
-                    lastRunNoTrim = fontWidthMismatch
-                        || (TextStyle.decodeEffect(style) & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
-                    runContentEnd = currentCharIndex;
-                    runContentColumn = column;
-                    runHasCombining = false;
-                }
-                measuredWidthForRun += measuredCodePointWidth;
-                column += codePointWcWidth;
-                currentCharIndex += charsForCodePoint;
-                // F0: remember how far the run's real content reaches. A trailing blank is a
-                // genuine ' ' that has gone through clear(): `mSpaceUsed` is the column count (not
-                // the content length), so the loop above walks all `columns` cells of every row
-                // and every one of those blanks used to be shaped and drawn.
-                if (codePoint != ' ') {
-                    runContentEnd = currentCharIndex;
-                    runContentColumn = column;
-                }
-                // G2: the combining-char eater called WcWidth.width(line, i) for *every* cell of
-                // every row — a 64 KB static table read per cell, on the hot path, to almost always
-                // conclude "nothing to eat". `hasNonOneWidthOrSurrogateChars()` is a maintained
-                // per-row flag that is exactly "this row contains a code point whose display width
-                // is not 1, or a surrogate pair": a zero-width (combining) char sets it, so a row
-                // without it provably has no combining mark here and the loop can be skipped
-                // wholesale. Measured on the render scan stand: 16.6 -> 14.3 µs/frame on its own.
-                if (rowHasComplexChars) {
-                    while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
-                        // Eat combining chars so that they are treated as part of the last non-combining code point,
-                        // instead of e.g. being considered inside the cursor in the next run.
-                        currentCharIndex += Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;
-                        // F0: a combining mark over a *space* is visible, and a mark belongs to the
-                        // code point before it, so a run that swallowed any must keep its full text.
-                        runHasCombining = true;
-                    }
+                    charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
+                    charsForCodePoint = charIsHighsurrogate ? 2 : 1;
+                    codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
+                    codePointWcWidth = WcWidth.width(codePoint);
+                    measuredCodePointWidth = measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
                 }
             }
+            // G5: the width the cell is supposed to occupy — wcwidth is 0, 1 or 2, so
+            // the multiply is avoided for the (by far most common) single-width case.
+            final float expectedCodePointWidth = (codePointWcWidth == 1) ? mFontWidth
+                : (codePointWcWidth == 2) ? mFontWidth2 : codePointWcWidth * mFontWidth;
+            final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
+            final boolean insideSelection = column >= selx1 && column <= selx2;
+            final long style = lineObject.getStyle(column);
 
-            int columnWidthSinceLastRun = columns - lastRunStartColumn;
-            int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-            int textColumnsSinceLastRun = columnWidthSinceLastRun;
-            // G3: g3Start == 0 means the loop never ran and there is no run in
-            // progress; `lastRunStartColumn == -1` would otherwise produce a bogus one.
-            final boolean g3 = g3Start < columns;
-            if (g3) columnWidthSinceLastRun = g3Start - lastRunStartColumn;
-            // F0: trim the final run too — it is the one that holds the whole tail of the row,
-            // which is where essentially all the wasted blanks live.
+            // A glyph whose measured width differs from what wcwidth() predicts — a font that is not
+            // truly monospace, or an exotic character like a smiley that android's font
+            // renders wide — is drawn scaled to the width wcwidth() expects.
+            // F5: same test as before, expressed as a multiply — one float division per code
+            // point of every frame removed from the hottest loop in the renderer.
+            // T8: the tail's ' ' is already known to match (the row was disqualified above when
+            // it didn't), so this collapses to false with no multiply.
+            final boolean fontWidthMismatch = inTail ? false
+                : (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) ? asciiMismatch[charAtIndex]
+                : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > mFontWidthTolerance;
+
+            // A3: how much this code point's measured width deviates from the cell width it is
+            // supposed to occupy. A run is drawn with a single canvas scale derived from its
+            // totals (see drawRunText), so a run may only hold mismatched code points that need
+            // the *same* scale — mixing different factors is what makes an emoji get clipped
+            // (glyph wider than its cell) or squeezed (glyph narrower than its cell).
             //
-            // Safe because everything that is visible on a blank cell is drawn from *columns*,
-            // never from the run's char count: the base fill, pass A (background / selection),
-            // the cursor rectangle and the scale of a mismatch run are all derived from
-            // startColumn/runWidthColumns. Only drawTextRun() itself consumes the char count, and
-            // a trailing space contributes no glyph. Underlined and mismatched runs are excluded
-            // above (decorations and scale), runs with combining marks just above (a mark over a
-            // space is visible).
-            if (!lastRunNoTrim && !runHasCombining && runContentEnd < currentCharIndex) {
-                charsSinceLastRun = runContentEnd - lastRunStartIndex;
-                textColumnsSinceLastRun = runContentColumn - lastRunStartColumn;
-            } else {
-                textColumnsSinceLastRun = columnWidthSinceLastRun;
-            }
-            // When g3Start == 0 there is nothing to the left of the tail.
-            if (!g3 || g3Start > 0) {
-                addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                    lastRunStyle, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                    lastRunBlockFill);
-            }
-            if (g3) {
-                // The tail run's char count is 0 unless the style carries a text
-                // decoration — underline and strike-through are painted by drawTextRun() across
-                // blank cells too, so those runs keep their blanks (F0's `lastRunNoTrim` rule).
-                final int tailColumns = columns - g3Start;
-                final long tailStyle = lineObject.getStyle(g3Start);
-                final boolean tailNoTrim = (TextStyle.decodeEffect(tailStyle)
-                    & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
-                addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
-                    tailColumns * mFontWidth, tailStyle, false, cursorShape, reverseVideo, false,
-                    false, false);
-            }
+            // Adjacent mismatched glyphs with a bit-identical factor (a row of box-drawing
+            // characters, a run of the same emoji, braille) are therefore merged into one run:
+            // one save/scale/restore + one drawTextRun + one background rect instead of one of
+            // each per glyph. The result is pixel-identical — every glyph in the run is scaled
+            // by exactly the factor it would have had on its own. Anything less than exact
+            // equality goes back to the old one-run-per-glyph behaviour.
+            final float mismatchRatio = (fontWidthMismatch && codePointWcWidth > 0)
+                ? measuredCodePointWidth / expectedCodePointWidth : -1.f;
+            final boolean scaleChanged = fontWidthMismatch && lastRunFontWidthMismatch
+                && (mismatchRatio < 0.f || lastRunMismatchRatio < 0.f || mismatchRatio != lastRunMismatchRatio);
 
-            // Resolve each run's colors once here so that pass A (backgrounds) and pass B (text)
-            // below do not each re-run the palette lookup + reverse-video swap per run per frame.
-            for (int i = 0; i < mRunCount; i++) {
-                resolveRunColors(mRunStyle[i], mRunReverseVideo[i], palette, mColorOut);
-                mRunForeColor[i] = mColorOut[0];
-                mRunBackColor[i] = mColorOut[1];
-            }
+            // H1: a block element (U+2580..U+259F) paints an area, not a glyph outline — the cell
+            // it sits in reads as a background, not as text. Such a run has to honour the
+            // configured background transparency (see drawRunText), so it may not share a run
+            // with neighbouring text: break on the flag. The tail's ' ' and every ASCII cell
+            // fall outside the range, so the hot path only pays one compare.
+            final boolean blockFill = codePoint >= 0x2580 && codePoint <= 0x259F;
 
-            // G4: merge adjacent runs that are indistinguishable on screen. Pass A already collapses
-            // same-colour background rects, but pass B still issues one drawTextRun() per run, and
-            // two neighbouring cells that carry *different* raw style words can still be identical
-            // once resolved — a 256-colour index that maps to the same ARGB, a bold flag that only
-            // matters for the first 8 palette entries, a protected/blink bit nothing renders.
-            //
-            // This is a post-pass over the finished run list rather than a change to the run-break
-            // condition: resolving colours per *cell* (to compare them) would put two palette
-            // lookups and a handful of branches into the hottest loop in the renderer, which is
-            // exactly the trade the plan flagged as "measure first". Over the ~10 runs of a row it
-            // costs a dozen long compares.
-            if (mRunCount > 1) {
-                int w = 0;
-                for (int r = 1; r < mRunCount; r++) {
-                    if (runsMerge(w, r)) {
-                        mergeRunInto(w, r);
-                    } else {
-                        w++;
-                        if (w != r) copyRun(r, w);
+            if (blockFill != lastRunBlockFill || style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged) {
+                if (column != 0) {
+                    final int columnWidthSinceLastRun = column - lastRunStartColumn;
+                    int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
+                    int textColumnsSinceLastRun = columnWidthSinceLastRun;
+                    // F0: hand drawTextRun() only up to the last non-blank code point of
+                    // the run. The text span is trimmed with it, so cell fitting still uses
+                    // the cells the visible glyphs actually occupy.
+                    if (!lastRunNoTrim && !runHasCombining && runContentEnd < currentCharIndex) {
+                        charsSinceLastRun = runContentEnd - lastRunStartIndex;
+                        textColumnsSinceLastRun = runContentColumn - lastRunStartColumn;
                     }
+                    addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
+                        lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
+                        lastRunBlockFill);
                 }
-                mRunCount = w + 1;
+                measuredWidthForRun = 0.f;
+                lastRunStyle = style;
+                lastRunEffect = TextStyle.decodeEffect(style);
+                lastRunInsideCursor = insideCursor;
+                lastRunInsideSelection = insideSelection;
+                lastRunStartColumn = column;
+                lastRunStartIndex = currentCharIndex;
+                lastRunFontWidthMismatch = fontWidthMismatch;
+                lastRunBlockFill = blockFill;
+                lastRunMismatchRatio = mismatchRatio;
+                // F0: whether the run may be trimmed at all is decided by what the run *is*:
+                //  · underline / strike-through are text decorations that drawTextRun() paints
+                //    across blank cells as well, so trimming would shorten the line;
+                //  · a mismatched run is drawn with a single canvas scale derived from the
+                //    measured width of all its code points, so dropping some would rescale it.
+                lastRunNoTrim = fontWidthMismatch
+                    || (lastRunEffect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
+                runContentEnd = currentCharIndex;
+                runContentColumn = column;
+                runHasCombining = false;
             }
+            measuredWidthForRun += measuredCodePointWidth;
+            column += codePointWcWidth;
+            currentCharIndex += charsForCodePoint;
+            // F0: remember how far the run's real content reaches. A trailing blank is a
+            // genuine ' ' that has gone through clear(): `mSpaceUsed` is the column count (not
+            // the content length), so the loop above walks all `columns` cells of every row
+            // and every one of those blanks used to be shaped and drawn.
+            if (codePoint != ' ') {
+                runContentEnd = currentCharIndex;
+                runContentColumn = column;
+            }
+            // G2: the combining-char eater called WcWidth.width(line, i) for *every* cell of
+            // every row — a 64 KB static table read per cell, on the hot path, to almost always
+            // conclude "nothing to eat". `hasNonOneWidthOrSurrogateChars()` is a maintained
+            // per-row flag that is exactly "this row contains a code point whose display width
+            // is not 1, or a surrogate pair": a zero-width (combining) char sets it, so a row
+            // without it provably has no combining mark here and the loop can be skipped
+            // wholesale. Measured on the render scan stand: 16.6 -> 14.3 µs/frame on its own.
+            if (rowHasComplexChars) {
+                while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
+                    // Eat combining chars so that they are treated as part of the last non-combining code point,
+                    // instead of e.g. being considered inside the cursor in the next run.
+                    currentCharIndex += Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;
+                    // F0: a combining mark over a *space* is visible, and a mark belongs to the
+                    // code point before it, so a run that swallowed any must keep its full text.
+                    runHasCombining = true;
+                }
+            }
+        }
 
-            // Pass A: background rectangles, drawn immediately with drawRect(). Mismatch runs (scaled
-            // glyphs) are skipped here and drawn in pass B with their scale. Note: no Path
-            // batching - drawPath() records the path into the display list and replays it after
-            // onDraw() returns, which is fragile (e.g. rewinding or reusing the path too early
-            // yields garbage primitives on some GPU drivers), so plain drawRect() calls are used.
+        int columnWidthSinceLastRun = columns - lastRunStartColumn;
+        int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
+        int textColumnsSinceLastRun = columnWidthSinceLastRun;
+        // G3: g3Start == 0 means the loop never ran and there is no run in
+        // progress; `lastRunStartColumn == -1` would otherwise produce a bogus one.
+        final boolean g3 = g3Start < columns;
+        if (g3) columnWidthSinceLastRun = g3Start - lastRunStartColumn;
+        // F0: trim the final run too — it is the one that holds the whole tail of the row,
+        // which is where essentially all the wasted blanks live.
+        //
+        // Safe because everything that is visible on a blank cell is drawn from *columns*,
+        // never from the run's char count: the base fill, pass A (background / selection),
+        // the cursor rectangle and the scale of a mismatch run are all derived from
+        // startColumn/runWidthColumns. Only drawTextRun() itself consumes the char count, and
+        // a trailing space contributes no glyph. Underlined and mismatched runs are excluded
+        // above (decorations and scale), runs with combining marks just above (a mark over a
+        // space is visible).
+        if (!lastRunNoTrim && !runHasCombining && runContentEnd < currentCharIndex) {
+            charsSinceLastRun = runContentEnd - lastRunStartIndex;
+            textColumnsSinceLastRun = runContentColumn - lastRunStartColumn;
+        } else {
+            textColumnsSinceLastRun = columnWidthSinceLastRun;
+        }
+        // When g3Start == 0 there is nothing to the left of the tail. A zero-column render (or a
+        // malformed row) must not emit the sentinel -1 run.
+        if ((!g3 || g3Start > 0) && lastRunStartColumn >= 0) {
+            addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
+                lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
+                lastRunBlockFill);
+        }
+        if (g3) {
+            // The tail run's char count is 0 unless the style carries a text
+            // decoration — underline and strike-through are painted by drawTextRun() across
+            // blank cells too, so those runs keep their blanks (F0's `lastRunNoTrim` rule).
+            final int tailColumns = columns - g3Start;
+            final long tailStyle = lineObject.getStyle(g3Start);
+            final int tailEffect = TextStyle.decodeEffect(tailStyle);
+            final boolean tailNoTrim = (tailEffect
+                & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
+            addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
+                tailColumns * mFontWidth, tailStyle, tailEffect, false, cursorShape, reverseVideo, false,
+                false, false);
+        }
+
+        // Resolve each run's colors once here so that pass A (backgrounds) and pass B (text)
+        // below do not each re-run the palette lookup + reverse-video swap per run per frame.
+        for (int i = 0; i < mRunCount; i++) {
+            resolveRunColors(mRunStyle[i], mRunEffect[i], mRunReverseVideo[i], palette, mColorOut);
+            mRunForeColor[i] = mColorOut[0];
+            mRunBackColor[i] = mColorOut[1];
+        }
+
+        // G4: merge adjacent runs that are indistinguishable on screen. Pass A already collapses
+        // same-colour background rects, but pass B still issues one drawTextRun() per run, and
+        // two neighbouring cells that carry *different* raw style words can still be identical
+        // once resolved — a 256-colour index that maps to the same ARGB, a bold flag that only
+        // matters for the first 8 palette entries, a protected/blink bit nothing renders.
+        //
+        // This is a post-pass over the finished run list rather than a change to the run-break
+        // condition: resolving colours per *cell* (to compare them) would put two palette
+        // lookups and a handful of branches into the hottest loop in the renderer, which is
+        // exactly the trade the plan flagged as "measure first". Over the ~10 runs of a row it
+        // costs a dozen long compares.
+        if (mRunCount > 1) {
+            int w = 0;
+            for (int r = 1; r < mRunCount; r++) {
+                if (runsMerge(w, r)) {
+                    mergeRunInto(w, r);
+                } else {
+                    w++;
+                    if (w != r) copyRun(r, w);
+                }
+            }
+            mRunCount = w + 1;
+        }
+
+        // Pass A: background rectangles, drawn immediately with drawRect(). Mismatch runs (scaled
+        // glyphs) are skipped here and drawn in pass B with their scale. Note: no Path
+        // batching - drawPath() records the path into the display list and replays it after
+        // onDraw() returns, which is fragile (e.g. rewinding or reusing the path too early
+        // yields garbage primitives on some GPU drivers), so plain drawRect() calls are used.
+        final boolean runBackgroundTrace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_RUN_BACKGROUND);
+        try {
             for (int i = 0; i < mRunCount; i++) {
                 if (mRunFontWidthMismatch[i]) continue;
                 final int backColor = mRunBackColor[i];
@@ -1143,26 +1451,25 @@ public final class TerminalRenderer {
 
                 i = endRun - 1;
             }
+        } finally {
+            TerminalTrace.endSection(runBackgroundTrace);
+        }
 
-            // Pass B: text (and cursor, and any scaled background) drawn on top of the backgrounds.
+        // Pass B: text (and cursor, and any scaled background) drawn on top of the backgrounds.
+        final boolean runTextTrace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_RUN_TEXT);
+        try {
             for (int i = 0; i < mRunCount; i++) {
                 drawRunText(canvas, line, heightOffset, mRunStartColumn[i], mRunWidthColumns[i],
                     mRunTextColumns[i], mRunStartChar[i], mRunCharCount[i], mRunMeasuredWidth[i],
-                    mRunCursorColor[i], mRunCursorStyle[i], mRunStyle[i],
+                    mRunCursorColor[i], mRunCursorStyle[i], mRunEffect[i],
                     mRunForeColor[i], mRunBackColor[i], mRunFontWidthMismatch[i], rawBgColor, mRunBlockFill[i]);
             }
-
-            canvas.restore();  // the row-band clip installed just before mRunCount = 0
+        } finally {
+            TerminalTrace.endSection(runTextTrace);
         }
 
-        canvas.restore();
-
-        // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
-        // Rows that were dirty but outside the clip keep their bit and are redrawn when they
-        // scroll back into view; dropping the whole pending set up-front would lose those bits if
-        // the view forced a full draw into a partial clip while the surface was still "unknown",
-        // so the global clearDirtyState() lives in the view, called only after a real
-        // full-frame draw.
+        return mRunCount;
     }
 
     private void ensureRunCapacity(int columns) {
@@ -1174,6 +1481,7 @@ public final class TerminalRenderer {
             mRunCharCount = new int[columns];
             mRunMeasuredWidth = new float[columns];
             mRunStyle = new long[columns];
+            mRunEffect = new int[columns];
             mRunCursorColor = new int[columns];
             mRunCursorStyle = new int[columns];
             mRunReverseVideo = new boolean[columns];
@@ -1202,7 +1510,7 @@ public final class TerminalRenderer {
             && mRunCursorColor[a] == mRunCursorColor[b]
             && mRunBlockFill[a] == mRunBlockFill[b]
             && !mRunFontWidthMismatch[a] && !mRunFontWidthMismatch[b]
-            && TextStyle.decodeEffect(mRunStyle[a]) == TextStyle.decodeEffect(mRunStyle[b]);
+            && mRunEffect[a] == mRunEffect[b];
     }
 
     /**
@@ -1235,6 +1543,7 @@ public final class TerminalRenderer {
         mRunCharCount[to] = mRunCharCount[from];
         mRunMeasuredWidth[to] = mRunMeasuredWidth[from];
         mRunStyle[to] = mRunStyle[from];
+        mRunEffect[to] = mRunEffect[from];
         mRunCursorColor[to] = mRunCursorColor[from];
         mRunCursorStyle[to] = mRunCursorStyle[from];
         mRunReverseVideo[to] = mRunReverseVideo[from];
@@ -1246,11 +1555,10 @@ public final class TerminalRenderer {
 
     private void addRun(TerminalRenderSource source, int startColumn, int runWidthColumns, int runTextColumns,
                         int startCharIndex, int runWidthChars, float measuredWidth,
-                        long style, boolean insideCursor, int cursorStyle, boolean reverseVideo, boolean insideSelection,
+                        long style, int effect, boolean insideCursor, int cursorStyle, boolean reverseVideo, boolean insideSelection,
                         boolean fontWidthMismatch, boolean blockFill) {
         final int cursorColor = insideCursor ? source.getPalette()[TextStyle.COLOR_INDEX_CURSOR] : 0;
         final boolean invertCursorTextColor = insideCursor && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
-        ensureRunCapacity(mRunCount + 1);
         mRunStartColumn[mRunCount] = startColumn;
         mRunWidthColumns[mRunCount] = runWidthColumns;
         mRunTextColumns[mRunCount] = runTextColumns;
@@ -1258,6 +1566,7 @@ public final class TerminalRenderer {
         mRunCharCount[mRunCount] = runWidthChars;
         mRunMeasuredWidth[mRunCount] = measuredWidth;
         mRunStyle[mRunCount] = style;
+        mRunEffect[mRunCount] = effect;
         mRunCursorColor[mRunCount] = cursorColor;
         mRunCursorStyle[mRunCount] = cursorStyle;
         mRunReverseVideo[mRunCount] = reverseVideo || invertCursorTextColor || insideSelection;
@@ -1287,9 +1596,8 @@ public final class TerminalRenderer {
     }
 
     /** Resolve a run's style into foreground/background colors (with bold + reverse-video handling). */
-    private void resolveRunColors(long textStyle, boolean reverseVideo, int[] palette, int[] out) {
+    private void resolveRunColors(long textStyle, int effect, boolean reverseVideo, int[] palette, int[] out) {
         int foreColor = TextStyle.decodeForeColor(textStyle);
-        final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
 
@@ -1379,11 +1687,10 @@ public final class TerminalRenderer {
 
     private void drawRunText(Canvas canvas, char[] text, float y, int startColumn, int runWidthColumns,
                              int runTextColumns, int startCharIndex, int runWidthChars, float mes,
-                             int cursor, int cursorStyle, long textStyle, int foreColor, int backColor,
+                             int cursor, int cursorStyle, int effect, int foreColor, int backColor,
                              boolean fontWidthMismatch, int baseBgColor, boolean blockFill) {
         // foreColor/backColor are pre-resolved ARGB colors (palette lookup + reverse-video swap done
         // once per run in render()); only the effect bits and the dim adjustment are handled here.
-        final int effect = TextStyle.decodeEffect(textStyle);
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
@@ -1393,7 +1700,6 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
-        mes = mes / mFontWidth;
         boolean savedMatrix = false;
         // Compensate only when the factor is a real measurement ratio.
         //
@@ -1410,14 +1716,19 @@ public final class TerminalRenderer {
         // An explicit-grid renderer fits the actual shaped run below. That fit is exact for both
         // monospace and fallback glyphs, so it must not be combined with the old per-code-point
         // measurement scale: applying both would scale the run twice and reintroduce a gap.
-        final boolean scalable = fontWidthMismatch && !mCellFitted
-            && isMismatchScaleUsable(runWidthColumns, mes);
-        if (scalable && Math.abs(mes - runWidthColumns) > 0.01) {
-            canvas.save();
-            canvas.scale(runWidthColumns / mes, 1.f);
-            left *= mes / runWidthColumns;
-            right *= mes / runWidthColumns;
-            savedMatrix = true;
+        //
+        // The division is intentionally inside the mismatch branch: ordinary monospace runs
+        // never need the cell-relative measurement and must not pay for it on every run.
+        if (fontWidthMismatch && !mCellFitted) {
+            final float mesCells = mes / mFontWidth;
+            if (isMismatchScaleUsable(runWidthColumns, mesCells)
+                    && Math.abs(mesCells - runWidthColumns) > 0.01f) {
+                canvas.save();
+                canvas.scale(runWidthColumns / mesCells, 1.f);
+                left *= mesCells / runWidthColumns;
+                right *= mesCells / runWidthColumns;
+                savedMatrix = true;
+            }
         }
 
         // Background for mismatch (scaled) runs only; non-mismatch backgrounds are batched in pass A.
@@ -1454,7 +1765,13 @@ public final class TerminalRenderer {
 
         // F0: runWidthChars == 0 after trimming means the run holds nothing but trailing blanks —
         // there is no glyph to shape or draw. The cursor/background rectangles above are still
-        // drawn, which is the whole point of keeping the run around.
+        // drawn, which is the whole point of keeping the run around. Invisible text likewise
+        // contributes no glyph. Both can leave before the paint state and shaping work below.
+        if (runWidthChars <= 0 || (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
+            if (savedMatrix) canvas.restore();
+            return;
+        }
+
         if (runWidthChars > 0 && (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
             if (dim) {
                 int red = (0xFF & (foreColor >> 16));

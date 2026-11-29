@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      Included only when the build is configured with -PtermuxTerminalTrace=true.
+      Release builds must stay profileable so Perfetto/atrace can capture the Java
+      Trace slices without making the APK debuggable. Normal release builds do not
+      include this manifest or the profileable element.
+    -->
+    <application tools:targetApi="29">
+        <profileable android:shell="true" />
+    </application>
+
+</manifest>

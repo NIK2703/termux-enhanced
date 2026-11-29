@@ -54,6 +54,7 @@ import com.termux.terminal.TerminalConstants;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 
 import com.termux.view.textselection.TextSelectionCursorController;
@@ -699,6 +700,7 @@ public final class TerminalView extends View {
 
         mTermSession = session;
         mEmulator = null;
+        if (mRenderer != null) mRenderer.clearRowCache();
         mCombiningAccent = 0;
         mLastCursorRow = Integer.MIN_VALUE;
         mLastCursorCol = -1;
@@ -871,7 +873,15 @@ public final class TerminalView extends View {
 
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) return;
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SCREEN_UPDATE);
+        try {
+            onScreenUpdatedInternal(skipScrolling);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
 
+    private void onScreenUpdatedInternal(boolean skipScrolling) {
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
 
@@ -960,6 +970,15 @@ public final class TerminalView extends View {
      * invalidated.</p>
      */
     private void repaintAfterUpdate() {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_REPAINT);
+        try {
+            repaintAfterUpdateInternal();
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void repaintAfterUpdateInternal() {
         updateScrollbarThumbView();
         TerminalBuffer screen = mEmulator.getScreen();
 
@@ -1609,23 +1628,36 @@ public final class TerminalView extends View {
     void doScroll(MotionEvent event, int rowsDown) {
         boolean up = rowsDown < 0;
         int amount = Math.abs(rowsDown);
+        if (amount == 0 || mEmulator == null) return;
         boolean scrolled = false;
+        boolean scrolledRows = false;
+        // These flags describe the emulator mode for the whole gesture. Scrolling only writes to
+        // the pty (or changes mTopRow), so they cannot change between iterations of this loop.
+        final boolean mouseTracking = mEmulator.isMouseTrackingActive();
+        final boolean alternateBuffer = mEmulator.isAlternateBufferActive();
         for (int i = 0; i < amount; i++) {
-            if (mEmulator.isMouseTrackingActive()) {
+            if (mouseTracking) {
                 sendMouseEventCode(event, up ? TerminalEmulator.MOUSE_WHEELUP_BUTTON : TerminalEmulator.MOUSE_WHEELDOWN_BUTTON, true);
-            } else if (mEmulator.isAlternateBufferActive()) {
+            } else if (alternateBuffer) {
                 // Send up and down key events for scrolling, which is what some terminals do to make scroll work in
                 // e.g. less, which shifts to the alt screen without mouse handling.
                 handleKeyCode(up ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN, 0);
             } else {
+                final int oldTopRow = mTopRow;
                 mTopRow = Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1)));
-                // While the user is scrolled up, follow the text instead of the
-                // buffer: onScreenUpdated() compensates mTopRow for the rows
-                // shifted out of the transcript when it grows past the limit.
-                // Re-enable auto-scrolling once the user reaches the bottom.
-                mEmulator.setAutoScrollDisabled(mTopRow != 0);
-                scrolled = true;
+                scrolledRows = true;
+                // At either end of the transcript the clamp above makes the whole wheel/drag
+                // delta a no-op. Repainting then would only redraw identical pixels, so only a
+                // real row change counts as a scroll.
+                if (mTopRow != oldTopRow) scrolled = true;
             }
+        }
+        if (scrolledRows) {
+            // While the user is scrolled up, follow the text instead of the buffer:
+            // onScreenUpdated() compensates mTopRow for the rows shifted out of the transcript
+            // when it grows past the limit. Re-enable auto-scrolling at the bottom. One update
+            // for the whole batch instead of one per row.
+            mEmulator.setAutoScrollDisabled(mTopRow != 0);
         }
         // B6: a single invalidate (and a single awakenScrollBars) for the whole batch — previously
         // each of the ~mRows iterations (PageUp/PageDown, wheel macro) called invalidate() separately.
@@ -2031,10 +2063,19 @@ public final class TerminalView extends View {
         return (int) (scrollFraction * range - range);
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     @Override
-    @TargetApi(23)
     public boolean onTouchEvent(MotionEvent event) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_TOUCH);
+        try {
+            return handleTouchEvent(event);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    @TargetApi(23)
+    private boolean handleTouchEvent(MotionEvent event) {
         if (mEmulator == null) {
             // The placeholder ("new session") page hosts an intentionally unbound TerminalView
             // (no session yet). A bound view clears the parent ViewPager2's
@@ -2350,6 +2391,18 @@ public final class TerminalView extends View {
      */
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent,
                                boolean shiftDownFromEvent, boolean fnDownFromEvent) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_KEY);
+        try {
+            inputCodePointInternal(eventSource, codePoint, controlDownFromEvent,
+                    leftAltDownFromEvent, shiftDownFromEvent, fnDownFromEvent);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void inputCodePointInternal(int eventSource, int codePoint, boolean controlDownFromEvent,
+                                        boolean leftAltDownFromEvent, boolean shiftDownFromEvent,
+                                        boolean fnDownFromEvent) {
         if (mTermSession == null) return;
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
@@ -2472,8 +2525,13 @@ public final class TerminalView extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        updateSize();
-        updateScrollbarThumbView();
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_LAYOUT);
+        try {
+            updateSize();
+            updateScrollbarThumbView();
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
     }
 
     /**
@@ -2506,6 +2564,15 @@ public final class TerminalView extends View {
 
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_UPDATE_SIZE);
+        try {
+            updateSizeInternal();
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void updateSizeInternal() {
         int viewWidth = getWidth();
         int viewHeight = getHeight();
         if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
@@ -2599,6 +2666,15 @@ public final class TerminalView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_DRAW);
+        try {
+            drawTerminal(canvas);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void drawTerminal(Canvas canvas) {
         if (mEmulator == null) {
             // Use the static COLOR_SCHEME's default background as a placeholder while no emulator
             // is attached. This avoids a hardcoded 0XFF000000 being shown during the gap between
@@ -2651,7 +2727,7 @@ public final class TerminalView extends View {
             final int minTopRow = -mEmulator.getScreen().getActiveTranscriptRows();
             if (mTopRow < minTopRow) mTopRow = minTopRow;
             mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3],
-                mGridOffsetX, glyphYOffset(), getWidth(), dirtyRect, mPixelsValid);
+                mGridOffsetX, glyphYOffset(), getWidth(), dirtyRect, mPixelsValid, true);
             // A full-clip frame really did paint every visible row — the surface now holds the
             // correct pixels for them, so the next partial repaint can safely skip non-dirty rows.
             // It is also the only moment it's safe to drop the dirty set wholesale: rows outside a
@@ -2883,6 +2959,15 @@ public final class TerminalView extends View {
      * setter has not been called yet (e.g. before the activity fully wires up).
      */
     private void drawScrollbar(Canvas canvas) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SCROLLBAR);
+        try {
+            drawScrollbarInternal(canvas);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void drawScrollbarInternal(Canvas canvas) {
         // The real thumb View owns drawing in this mode.
         if (mScrollbarThumbView != null) {
             clearThumbExtent();
@@ -3420,8 +3505,13 @@ public final class TerminalView extends View {
     }
 
     private void renderTextSelection() {
-        if (mTextSelectionCursorController != null)
-            mTextSelectionCursorController.render();
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_VIEW_SELECTION);
+        try {
+            if (mTextSelectionCursorController != null)
+                mTextSelectionCursorController.render();
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
     }
 
     public boolean isSelectingText() {
@@ -3514,6 +3604,7 @@ public final class TerminalView extends View {
         // A detached view can no longer be sprung back, and the displacement must not survive
         // into the next attachment (the pager rebinds these views across sessions).
         resetOverdrag();
+        if (mRenderer != null) mRenderer.clearRowCache();
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception
