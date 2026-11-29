@@ -51,6 +51,13 @@ public final class TerminalTrace {
     public static final String COUNTER_RENDER_CACHE_HITS = "";
     public static final String COUNTER_RENDER_CACHE_MISSES = "";
     public static final String COUNTER_RENDER_CACHE_ROWS = "";
+    public static final String COUNTER_RENDER_FULL_FRAMES = "";
+    public static final String COUNTER_RENDER_PARTIAL_FRAMES = "";
+    public static final String COUNTER_RENDER_FULL_FRAME_REASON = "";
+    public static final String COUNTER_RENDER_DIRTY_ROWS = "";
+    public static final String COUNTER_RENDER_CACHE_RECORDS = "";
+    public static final String COUNTER_RENDER_DIRECT_ROWS = "";
+    public static final String COUNTER_RENDER_CACHE_FILL_DEFERRED = "";
 
     private TerminalTrace() {
     }

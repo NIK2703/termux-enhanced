@@ -2709,6 +2709,16 @@ public final class TerminalView extends View {
             boolean hasClip = canvas.getClipBounds(mClipBounds);
             boolean isFullClip = !hasClip || isFullRepaint(mClipBounds);
             Rect dirtyRect = (isFullClip || !mPixelsValid) ? null : mClipBounds;
+            if (TerminalTrace.ENABLED && dirtyRect == null) {
+                // N0: why this frame is full. 1 = surface still unknown, 2 = buffer marked every
+                // row dirty, 3 = selection, 4 = scrollbar drag, 5 = anchor/other full invalidation.
+                final int fullFrameReason = !mPixelsValid ? 1
+                    : (mEmulator.getScreen().isAllDirty() ? 2
+                    : (isSelectingText() ? 3
+                    : (mScrollbarDragging ? 4 : 5)));
+                TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_FULL_FRAME_REASON,
+                    fullFrameReason);
+            }
             // With the surface still "unknown" this frame painted every visible row, but only
             // inside the clip. Whatever the clip left out still holds the pixels of an older
             // frame, and nothing else will come for it: no program output, no cursor blink, no

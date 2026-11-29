@@ -62,6 +62,13 @@ public final class TerminalTrace {
     public static final String COUNTER_RENDER_CACHE_HITS = "termux.render.cacheHits";
     public static final String COUNTER_RENDER_CACHE_MISSES = "termux.render.cacheMisses";
     public static final String COUNTER_RENDER_CACHE_ROWS = "termux.render.cacheRows";
+    public static final String COUNTER_RENDER_FULL_FRAMES = "termux.render.fullFrames";
+    public static final String COUNTER_RENDER_PARTIAL_FRAMES = "termux.render.partialFrames";
+    public static final String COUNTER_RENDER_FULL_FRAME_REASON = "termux.render.fullFrameReason";
+    public static final String COUNTER_RENDER_DIRTY_ROWS = "termux.render.dirtyRows";
+    public static final String COUNTER_RENDER_CACHE_RECORDS = "termux.render.cacheRecords";
+    public static final String COUNTER_RENDER_DIRECT_ROWS = "termux.render.directRows";
+    public static final String COUNTER_RENDER_CACHE_FILL_DEFERRED = "termux.render.cacheFillDeferred";
 
     private TerminalTrace() {
     }

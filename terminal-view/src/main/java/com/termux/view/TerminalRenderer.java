@@ -248,6 +248,30 @@ public final class TerminalRenderer {
      * from. The map is access-ordered and bounded; it never grows with the transcript.</p>
      */
     private static final int ROW_CACHE_MAX_ROWS = 256;
+
+    /**
+     * N1: admit dirty rows into the row cache only while a frame is still sparse.
+     *
+     * <p>A dirty row must be recorded before it can be replayed, and a record costs roughly
+     * 2.7&times; a direct draw in the measured profile (119.6 µs vs 44.8 µs). Recording every
+     * dirty row is therefore a win for one changed line and a large loss for full-screen output,
+     * where all 77 rows are dirty at once. The threshold keeps the current sparse-dirty
+     * behaviour; above it, dirty rows are drawn directly and only clean rows may fill the cache.
+     * The per-frame budget below bounds the first clean frame after such output.</p>
+     */
+    private static final int MAX_DIRTY_ROWS_TO_RECORD = 8;
+
+    /**
+     * N1: maximum number of clean row pictures recorded in one frame.
+     *
+     * <p>The budget applies to clean cache fills; dirty rows are separately bounded by
+     * {@link #MAX_DIRTY_ROWS_TO_RECORD}. Together they cap one frame at 16 records. This prevents
+     * a full-screen repaint from turning into one 9 ms cache-fill frame: at 8 clean records per
+     * frame the 77-row viewport fills over about ten frames, while a normal sparse-dirty frame
+     * (2.06 misses on average) still records exactly what it used to.</p>
+     */
+    private static final int MAX_CACHE_RECORDS_PER_FRAME = 8;
+
     private final LinkedHashMap<TerminalRow, CachedRow> mRowCache =
         new LinkedHashMap<TerminalRow, CachedRow>(ROW_CACHE_MAX_ROWS, 0.75f, true) {
             @Override
@@ -743,6 +767,17 @@ public final class TerminalRenderer {
             renderEndRow = Math.min(r1 + 1, endRow);
         }
 
+        // N1: count dirty rows once, before the row loop, because the admission decision has to
+        // be the same for every row in the frame. The scan only covers the clip that will actually
+        // be drawn; on a full frame that is the whole viewport.
+        final int dirtyVisible = allowRowCache
+            ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
+        final boolean recordDirtyRows = dirtyVisible <= MAX_DIRTY_ROWS_TO_RECORD;
+        // N1: the clean-fill budget is separate from the dirty gate. A sparse dirty frame may
+        // record up to 8 dirty rows and up to 8 clean rows; dirty records must not consume the
+        // clean budget, otherwise the total would be capped at 8 instead of 16.
+        int cleanCacheRecordsThisFrame = 0;
+
         // Background. A full repaint clears the entire canvas — this is what keeps theme /
         // OSC color-scheme swaps correct. A partial repaint clears only the dirty region; the
         // framework has already clipped the canvas to it, and we bound the fill explicitly so
@@ -832,6 +867,9 @@ public final class TerminalRenderer {
         int tracedRuns = 0;
         int tracedCacheHits = 0;
         int tracedCacheMisses = 0;
+        int tracedCacheRecords = 0;
+        int tracedDirectRows = 0;
+        int tracedCacheFillDeferred = 0;
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
@@ -880,8 +918,18 @@ public final class TerminalRenderer {
             // frame the view clears the whole pending set after a successful frame.
             if (dirtyRect != null) source.clearRowDirty(row);
 
+            // N1 cache admission. A dirty row is recorded only while the frame is sparse; when
+            // many rows changed at once, recording all of them would cost more than the direct
+            // draw and would recreate the full-screen cache-fill spike. Clean rows may still fill
+            // the cache, but only up to the per-frame budget. Dirty records are bounded by the
+            // dirty gate, clean records by the budget; together they cap the frame at 16.
+            final boolean cacheableRow = allowRowCache && !blankRow;
+            final boolean recordThisRow = cacheableRow
+                && (rowDirty ? recordDirtyRows
+                             : cleanCacheRecordsThisFrame < MAX_CACHE_RECORDS_PER_FRAME);
+
             final int runs;
-            if (allowRowCache && !blankRow) {
+            if (recordThisRow) {
                 if (cached == null) cached = new CachedRow();
                 final boolean cacheTrace = TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_CACHE);
                 try {
@@ -893,8 +941,21 @@ public final class TerminalRenderer {
                 cached.runs = runs;
                 mRowCache.put(lineObject, cached);
                 drawCachedRow(canvas, cached, rowTop);
-                tracedCacheMisses++;
+                // Dirty records are bounded by the dirty gate; only clean fills consume the
+                // clean budget, so one frame can record at most 8 dirty + 8 clean rows.
+                if (!rowDirty) cleanCacheRecordsThisFrame++;
+                tracedCacheRecords++;
+                // cacheMisses keeps its N1 meaning: a clean row with no valid Picture. A dirty
+                // row is a direct row or a dirty record, never a cache miss.
+                if (!rowDirty) tracedCacheMisses++;
             } else {
+                if (cacheableRow && !rowDirty) {
+                    // Clean row without a valid Picture: the record budget is exhausted, so draw
+                    // it directly now and defer the Picture to a later frame.
+                    tracedCacheMisses++;
+                    tracedCacheFillDeferred++;
+                }
+                if (rowDirty) tracedDirectRows++;
                 if (dirtyRect != null) {
                     canvas.save();
                     canvas.clipRect(0f, gridTop, gridRight, gridBottom);
@@ -916,10 +977,16 @@ public final class TerminalRenderer {
         TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_ROWS, tracedRows);
         TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_RUNS, tracedRuns);
         TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_COLUMNS, columns);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_FULL_FRAMES, fullFrame ? 1 : 0);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_PARTIAL_FRAMES, fullFrame ? 0 : 1);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_DIRTY_ROWS, dirtyVisible);
+        TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_DIRECT_ROWS, tracedDirectRows);
         if (allowRowCache) {
             TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_HITS, tracedCacheHits);
             TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_MISSES, tracedCacheMisses);
             TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_ROWS, mRowCache.size());
+            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_RECORDS, tracedCacheRecords);
+            TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_CACHE_FILL_DEFERRED, tracedCacheFillDeferred);
         }
 
         // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
@@ -969,6 +1036,15 @@ public final class TerminalRenderer {
         mRowCacheSelectionY2 = selectionY2;
         mRowCacheSelectionX1 = selectionX1;
         mRowCacheSelectionX2 = selectionX2;
+    }
+
+    /** N1: count dirty rows in the clip that this frame will actually draw. */
+    private static int countDirtyRows(TerminalRenderSource source, int startRow, int endRow) {
+        int count = 0;
+        for (int row = startRow; row < endRow; row++) {
+            if (source.isRowDirty(row)) count++;
+        }
+        return count;
     }
 
     /**
