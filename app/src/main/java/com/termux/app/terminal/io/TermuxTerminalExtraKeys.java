@@ -166,7 +166,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
             mActivity.sendTextInputPanelWithoutEnter();
         } else if ("TOGGLE_INPUT_PANEL".equals(key)) {
             mActivity.toggleTextInputPanel();
-        }  else if ("SCROLL".equals(key)) {
+        } else if ("SCROLL".equals(key)) {
             TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getActiveTerminalView();
             if (terminalView != null && terminalView.mEmulator != null)
                 terminalView.mEmulator.toggleAutoScrollDisabled();

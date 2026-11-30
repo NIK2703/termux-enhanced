@@ -473,9 +473,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      *  signal is only trusted when the platform actually delivers it. */
     private boolean mImeInsetsSeen = false;
 
-    /** The {@code text_input_enabled} setting as last applied; null until it is first read. */
-    private Boolean mTextInputPanelEnabled = null;
-
     /** True while the press being tracked must not dismiss the input panel. */
     private boolean mPressKeepsPanel;
     /** Whether the press being tracked went down on the terminal, where a gesture keeps the panel. */
@@ -3498,10 +3495,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 return false;
             });
 
-            boolean enabled = isTextInputEnabled();
-            toggleTextInputButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            boolean buttonEnabled = isTextInputToggleButtonEnabled();
+            toggleTextInputButton.setVisibility(buttonEnabled ? View.VISIBLE : View.GONE);
 
-            if (enabled) {
+            if (buttonEnabled) {
                 updateToggleTextInputButtonIcon();
             }
 
@@ -3838,7 +3835,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         toggleTextInputButton.setVisibility(
                 returnMorphOwnsToggle ? View.INVISIBLE
                         : morphOwnsPencil ? View.VISIBLE
-                                : overviewShowing || panelOwnsTheButtonSpot || !isTextInputEnabled()
+                                : overviewShowing || panelOwnsTheButtonSpot || !isTextInputToggleButtonEnabled()
                                         ? View.GONE : View.VISIBLE);
         if (!returnMorphOwnsToggle) {
             toggleTextInputButton.setImageResource(isVisible
@@ -3963,14 +3960,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /**
      * Capture the floating pencil before the overview hides it. Called while the input panel
      * button is still on screen; the actual move starts only after the add button has its final
-     * layout. A disabled input panel or an already-hidden pencil leaves the add button in its
+     * layout. A hidden toggle button or an already-hidden pencil leaves the add button in its
      * normal state.
      */
     public void prepareOverviewAddButtonMorph() {
         cancelOverviewAddButtonMorph();
 
         final ImageButton toggle = getFloatingButton();
-        if (toggle == null || !isTextInputEnabled()
+        if (toggle == null || !isTextInputToggleButtonEnabled()
                 || toggle.getVisibility() != View.VISIBLE || !toggle.isShown()) {
             return;
         }
@@ -4057,6 +4054,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
+     * Whether the opening captured a real floating pencil to morph into the overview add button.
+     *
+     * <p>This is the source of truth for choosing between the two opening animations. The
+     * preference alone is not enough: the floating toggle can be enabled and still be hidden
+     * while the input panel owns its spot, and then there is no pencil to take over.</p>
+     */
+    public boolean isOverviewAddButtonMorphPrepared() {
+        return mOverviewAddButtonMorphPending && !mOverviewAddButtonMorphReturning;
+    }
+
+    /**
      * Where the floating pencil will sit once {@code targetSession} is current.
      *
      * <p>The overview can close into a different session than the one it was opened from. The
@@ -4111,7 +4119,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return false;
         }
         final ImageButton toggle = getFloatingButton();
-        if (toggle == null || !isTextInputEnabled()
+        if (toggle == null || !isTextInputToggleButtonEnabled()
                 || toggle.getParent() != addButton.getParent()) {
             return false;
         }
@@ -4530,7 +4538,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         if (mInputPanelActions == null) return;
         final int wanted = !isSessionOverviewShowing()
-                && isTextInputVisible() && isTextInputPanelOnScreen() && isTextInputEnabled()
+                && isTextInputVisible() && isTextInputPanelOnScreen()
                 && areInputPanelQuickActionsEnabled() ? View.VISIBLE : View.GONE;
         if (mInputPanelActions.getVisibility() != wanted) {
             mInputPanelActions.setVisibility(wanted);
@@ -5258,11 +5266,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public boolean isCachedSchemeLight() { return mColorSchemeManager.isSchemeLight(); }
 
     /**
-     * Check if text input field is enabled in settings.
-     * @return true if text input field should be shown, false otherwise
+     * Whether the floating input-panel toggle button is enabled.
+     *
+     * <p>The panel itself is independent of this setting: an extra key bound to
+     * {@code TOGGLE_INPUT_PANEL} can still open it while the button is hidden.</p>
      */
-    public boolean isTextInputEnabled() {
-        return termuxPrefs().getBoolean(TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED, true);
+    public boolean isTextInputToggleButtonEnabled() {
+        return termuxPrefs().getBoolean(
+                TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED, true);
     }
 
     /** Whether the open input panel shows the additional paste, attach and history buttons. */
@@ -5283,37 +5294,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Re-read the input-panel auto-complete settings and apply them live. */
     public void reloadAutoCompletePreferences() {
         if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.reloadPreferences();
-    }
-
-    /**
-     * Apply the {@code text_input_enabled} setting: with it off there is no panel and no button
-     * to open one, with it on the panel comes back in whichever state this tab left it.
-     */
-    public void updateToggleTextInputButtonVisibility() {
-        View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (textInputContainer == null) return;
-
-        final boolean enabled = isTextInputEnabled();
-        // The PREVIOUS setting decides whether this is a switch-on, not the button's visibility:
-        // the button is also gone whenever the panel is open, which is not what "was disabled"
-        // means. Null on the first call, i.e. no transition — the panel is then restored from the
-        // saved per-session state instead of being forced open at every start.
-        final Boolean wasEnabled = mTextInputPanelEnabled;
-        mTextInputPanelEnabled = enabled;
-
-        if (!enabled) {
-            // Through the one path that owns the panel's state, not straight at the view's
-            // visibility: the per-session store is what isTextInputVisible() answers from, and
-            // hiding the container behind its back left the two disagreeing — Back then took the
-            // "hide the panel" branch and did nothing, and every tap ran the whole close sequence.
-            setTextInputVisible(false);
-        } else if (Boolean.FALSE.equals(wasEnabled)) {
-            setTextInputVisible(true);
-        } else {
-            setTextInputVisible(isTextInputVisible());
-        }
-
-        updateToggleTextInputButtonIcon();
     }
 
     private void setToggleKeyboardView() {
@@ -6676,7 +6656,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void restoreTextInputPanelAfterOverview(boolean fadeControls) {
         final View container = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (container == null || !isTextInputEnabled()) return;
+        if (container == null) return;
         // The current session owns the answer: it may have changed while the overview was open.
         // Do nothing when its panel is closed, or when the panel is already on screen.
         if (!isTextInputVisible() || isTextInputPanelOnScreen()) return;
@@ -6827,11 +6807,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /**
      * Toggle the text input panel from an extra-keys signal.
      *
-     * <p>Does nothing while the panel is disabled in settings: that setting owns both the panel
-     * and its floating toggle button, so an extra key must not bypass it.</p>
+     * <p>The floating toggle button can be hidden in settings without disabling the panel: this
+     * path is the supported way to open it when no pencil is on screen.</p>
      */
     public void toggleTextInputPanel() {
-        if (!isTextInputEnabled()) return;
         setTextInputVisible(!isTextInputVisible());
     }
 
@@ -6870,15 +6849,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 && !(mTermuxTerminalViewClient != null
                         && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending());
 
-        boolean enabled = isTextInputEnabled();
         boolean hasRecorded = session != null && mTextInputState.hasVisible(session.mHandle);
         // No record + tab create: fall back to the CURRENT record would read "hidden" for the new
         // session and CLOSE the panel the user was typing in (IME drops with the EditText). Use
         // what is on screen instead so the create reconcile is a no-op for the panel.
         boolean visible;
-        if (!enabled) {
-            visible = false;
-        } else if (hasRecorded) {
+        if (hasRecorded) {
             visible = mTextInputState.isVisible(session.mHandle);
         } else if (mKbStateCreateInProgress) {
             visible = textInputContainer.getVisibility() == View.VISIBLE;

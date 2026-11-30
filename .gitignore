@@ -37,7 +37,10 @@ javac.*.args
 *.so
 config/
 tmp-prootdbg/
-terminal-view/.cxx/
+.cxx/
+
+# Perf traces
+*.pftrace
 
 # Build / artifact downloads
 /downloads/

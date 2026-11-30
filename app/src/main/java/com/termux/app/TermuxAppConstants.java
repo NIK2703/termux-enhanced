@@ -67,7 +67,8 @@ public final class TermuxAppConstants {
     public static final class Preferences {
         public static final String FILE_NAME = "termux_prefs";
 
-        public static final String TEXT_INPUT_ENABLED = "text_input_enabled";
+        /** Whether the floating input-panel toggle button is shown; the panel itself stays usable. */
+        public static final String TEXT_INPUT_TOGGLE_BUTTON_ENABLED = "text_input_enabled";
         public static final String MESSAGE_HISTORY_MAX = "message_history_max";
         public static final String PER_DIRECTORY_MESSAGE_HISTORY = "per_directory_message_history";
         public static final String MESSAGE_HISTORY_ABSORB_PREFIXES = "message_history_absorb_prefixes";
@@ -100,7 +101,8 @@ public final class TermuxAppConstants {
     /** Broadcast actions used between the settings screens and a live activity. */
     public static final class Broadcasts {
         public static final String TEXT_INPUT_VISIBILITY_CHANGED = "com.termux.TEXT_INPUT_VISIBILITY_CHANGED";
-        public static final String TEXT_INPUT_ENABLED_CHANGED = "com.termux.TEXT_INPUT_ENABLED_CHANGED";
+        /** The action string stays for compatibility; the setting now controls only the button. */
+        public static final String TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED = "com.termux.TEXT_INPUT_ENABLED_CHANGED";
         public static final String TAB_PANEL_POSITION_CHANGED = "com.termux.TAB_PANEL_POSITION_CHANGED";
         public static final String TAB_HEIGHT_MODE_CHANGED = "com.termux.TAB_HEIGHT_MODE_CHANGED";
         public static final String TEXT_INPUT_OVER_TERMINAL_CHANGED = "com.termux.TEXT_INPUT_OVER_TERMINAL_CHANGED";

@@ -66,6 +66,29 @@ public final class SessionOverviewTransitionMath {
     }
 
     /**
+     * Whether the tab-strip + supplies the add-button animation instead of the floating pencil.
+     *
+     * <p>The preference is only half the opening decision: an enabled toggle can still be
+     * hidden because the open input panel owns its spot, in which case no pencil was captured
+     * and the strip plus has to travel instead. The return uses the source that was chosen on
+     * the way in, so the overview plus gives its paint back to the same button, or falls back to
+     * a strip morph when the toggle is disabled and no pencil can return.</p>
+     *
+     * @param returning true for the overview-close animation
+     * @param pencilMorphPrepared true when the opening captured a real floating pencil
+     * @param stripMorphOwnsOverview true when the opening used the strip-plus morph
+     * @param toggleEnabled whether the floating input-panel toggle is enabled
+     */
+    public static boolean usesStripAddButtonMorph(boolean returning,
+                                                  boolean pencilMorphPrepared,
+                                                  boolean stripMorphOwnsOverview,
+                                                  boolean toggleEnabled) {
+        return returning
+                ? stripMorphOwnsOverview || !toggleEnabled
+                : !pencilMorphPrepared;
+    }
+
+    /**
      * A fade that stays at zero until {@code start}, then rises linearly to one at the end of
      * the transition.
      */
@@ -245,37 +268,52 @@ public final class SessionOverviewTransitionMath {
     public static final float SCROLLBAR_THUMB_SHIFT_DP = 20f;
 
     /**
-     * Fraction of the overview flight by which the thumb has finished its whole exit or return:
-     * it has covered the full shift and is fully transparent or fully opaque. The remaining half
-     * of the terminal flight is left to the terminal frame, which is the main motion; a handle
-     * that kept fading until the very end competed with it.
+     * Fraction of the overview flight at which the thumb's opacity hands over: the opening copy
+     * has finished fading out here, and the closing copy starts fading in from here. Movement is
+     * not shortened; the handle still travels the whole path over the full flight in both
+     * directions.
      */
-    public static final float SCROLLBAR_THUMB_MOTION_END = 0.5f;
+    public static final float SCROLLBAR_THUMB_FADE_SPLIT = 0.5f;
 
-    /** Opening thumb offset: from rest to {@code shiftPx} right over the first half. */
+    /** Opening thumb offset: from rest to {@code shiftPx} right across the whole flight. */
     public static float openingScrollbarThumbTranslation(float progress, float shiftPx) {
-        return scrollbarThumbExitFraction(progress) * shiftPx;
+        return clamp01(progress) * shiftPx;
     }
 
     /** Opening thumb opacity: fully visible at the start, fully transparent at the midpoint. */
     public static float openingScrollbarThumbAlpha(float progress) {
-        return 1f - scrollbarThumbExitFraction(progress);
+        return 1f - scrollbarThumbFadeOutFraction(progress);
     }
 
-    /** Closing thumb offset: the exact reverse, back to rest by the midpoint. */
+    /** Closing thumb offset: the exact reverse, from the shifted position back to rest. */
     public static float closingScrollbarThumbTranslation(float progress, float shiftPx) {
-        return (1f - scrollbarThumbExitFraction(progress)) * shiftPx;
+        return (1f - clamp01(progress)) * shiftPx;
     }
 
-    /** Closing thumb opacity: the exact reverse, fully visible again by the midpoint. */
+    /**
+     * Closing thumb opacity: stays transparent through the first half, then fades in over the
+     * second half and is fully visible exactly when the expansion lands.
+     */
     public static float closingScrollbarThumbAlpha(float progress) {
-        return scrollbarThumbExitFraction(progress);
+        return scrollbarThumbFadeInFraction(progress);
     }
 
-    /** Progress through the thumb's own shortened flight, clamped to 0..1. */
-    private static float scrollbarThumbExitFraction(float progress) {
-        if (SCROLLBAR_THUMB_MOTION_END <= 0f) return 1f;
-        return clamp01(clamp01(progress) / SCROLLBAR_THUMB_MOTION_END);
+    /** Progress through the opening fade, which ends at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
+    private static float scrollbarThumbFadeOutFraction(float progress) {
+        final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);
+        if (split <= 0f) return 1f;
+        return clamp01(clamp01(progress) / split);
+    }
+
+    /** Progress through the closing fade, which starts at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
+    private static float scrollbarThumbFadeInFraction(float progress) {
+        final float p = clamp01(progress);
+        final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);
+        // The endpoint stays fully opaque even if the split is configured at 1: without this
+        // check the generic "before the split" branch would also swallow progress == 1.
+        if (p >= 1f) return 1f;
+        if (p <= split) return 0f;
+        return clamp01((p - split) / (1f - split));
     }
 
     public static int lerp(int start, int end, float progress) {

@@ -79,7 +79,8 @@ public class TermuxActivityBroadcastManager {
         intentFilter.addAction(TERMUX_ACTIVITY.ACTION_RELOAD_STYLE);
         intentFilter.addAction(TERMUX_ACTIVITY.ACTION_REQUEST_PERMISSIONS);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TEXT_INPUT_VISIBILITY_CHANGED);
-        intentFilter.addAction(TermuxAppConstants.Broadcasts.TEXT_INPUT_ENABLED_CHANGED);
+        intentFilter.addAction(
+                TermuxAppConstants.Broadcasts.TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TEXT_INPUT_OVER_TERMINAL_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.AUTOCOMPLETE_SETTINGS_CHANGED);
@@ -123,8 +124,9 @@ public class TermuxActivityBroadcastManager {
                 return;
             }
 
-            if (TermuxAppConstants.Broadcasts.TEXT_INPUT_ENABLED_CHANGED.equals(action)) {
-                termuxActivity.updateToggleTextInputButtonVisibility();
+            if (TermuxAppConstants.Broadcasts.TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED
+                    .equals(action)) {
+                termuxActivity.updateToggleTextInputButtonIcon();
                 return;
             }
 

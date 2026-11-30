@@ -25,14 +25,10 @@
         android:background="?android:attr/listDivider"
         android:layout_marginBottom="8dp" />
 
-    <GridView
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/signal_grid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:numColumns="2"
-        android:verticalSpacing="8dp"
-        android:horizontalSpacing="8dp"
-        android:gravity="center"
-        android:stretchMode="columnWidth" />
+        android:scrollbars="vertical" />
 
 </LinearLayout>

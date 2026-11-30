@@ -15,6 +15,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -183,25 +184,49 @@ public final class SessionOverviewController {
     private boolean mAddButtonHideForOverview;
 
     /**
-     * Direct ghost of the tab-strip + that travels between the strip and the overview add
-     * button. It lives in the content area rather than the overlay's ghost layer: a close
-     * without an expansion removes the overlay immediately, while this flight still has to land
-     * on the restored strip.
+     * Ghost of the tab-strip + that travels between the strip and the overview add button. It
+     * lives in the content area rather than the overlay's ghost layer: a close without an
+     * expansion removes the overlay immediately, while this flight still has to land on the
+     * restored strip.
+     *
+     * <p>The flight with no floating pencil uses a full-screen drawing ghost so the strip button
+     * can acquire the overview button's paint while it travels, and give it back on the way out.
+     * Every other case keeps the plain {@link ImageView} copy.</p>
      */
-    @Nullable private ImageView mTabAddButtonFlightGhost;
+    @Nullable private View mTabAddButtonFlightGhost;
     @Nullable private ValueAnimator mTabAddButtonFlightAnimator;
     @Nullable private View mTabAddButtonFlightTabButton;
     /** Fixed window-space start of the flight; the destination is read live every frame. */
     private final Rect mTabAddButtonFlightSource = new Rect();
     private final int[] mTabAddButtonFlightLocation = new int[2];
     private final int[] mTabAddButtonFlightParentLocation = new int[2];
-    /** Layout size of the ghost, used to turn the interpolated rect into scale factors. */
+    /** Layout size of the plain ghost, used to turn the interpolated rect into scale factors. */
     private int mTabAddButtonFlightGhostWidth;
     private int mTabAddButtonFlightGhostHeight;
     private boolean mTabAddButtonFlightReturning;
     private boolean mTabAddButtonFlightStartPosted;
     /** Invalidates posted starts from a previous prepared flight. */
     private int mTabAddButtonFlightGeneration;
+    /** True when the tab + is morphing into the resting overview + with no pencil involved. */
+    private boolean mTabAddButtonFlightMorphsIntoAddButton;
+    /** True when the resting overview + is morphing back into the strip + on the way out. */
+    private boolean mTabAddButtonFlightMorphsIntoStrip;
+    /**
+     * True when this overview's plus was reached by the strip-plus morph instead of the pencil
+     * morph. The close must give the paint back to the same strip button, even if a floating
+     * pencil became available in the meantime.
+     */
+    private boolean mOverviewAddButtonMorphedFromStrip;
+    /** Exact start/end paint blended by the morph. */
+    private int mTabAddButtonFlightSourceFill = Color.TRANSPARENT;
+    private int mTabAddButtonFlightSourceIconTint = Color.TRANSPARENT;
+    private float mTabAddButtonFlightSourceIconSizePx;
+    private int mTabAddButtonFlightTargetFill = Color.TRANSPARENT;
+    private int mTabAddButtonFlightTargetStroke = Color.TRANSPARENT;
+    private float mTabAddButtonFlightTargetStrokeWidthPx;
+    private int mTabAddButtonFlightTargetIconTint = Color.TRANSPARENT;
+    private float mTabAddButtonFlightTargetIconSizePx;
+    @Nullable private Drawable mTabAddButtonFlightPlus;
 
     // ── Add-session flight from the overview "+" button ──────────────────────
     @Nullable private OverviewAddTabGhostView mAddTabFlightGhost;
@@ -337,12 +362,26 @@ public final class SessionOverviewController {
     /** Card currently under the finger of the gesture that opened the overview. */
     @Nullable
     private Card mHoverCard;
-    /** True once the opening gesture is old enough to hit-test and select cards. */
+    /**
+     * True while the finger/release that opened the overview still belongs to this controller.
+     * This is deliberately independent of whether the grid exists: the IME hand-off can release
+     * and rebuild the cards while the gesture is still in progress.
+     */
+    private boolean mOpeningGestureActive;
+    /**
+     * Uptime deadline before which the opening gesture must not select a card. It is measured
+     * from recognition, not from grid readiness, so a slow IME hand-off does not add a second
+     * delay after the overview finally appears.
+     */
+    private long mOpeningGestureEligibleAtMs;
+    /** True once the opening grid has been built and laid out. */
+    private boolean mOpeningGestureGridReady;
+    /** True once the gesture is old enough and the grid exists: hover/selection may run. */
     private boolean mGestureSelectionArmed;
-    private final Runnable mArmGestureSelectionRunnable = this::armGestureSelection;
+    private final Runnable mOpeningGestureEligibilityRunnable = this::onOpeningGestureEligible;
     /** Last hover point, in the window's coordinate space, reused after every auto-scroll step. */
-    private float mHoverWindowX;
-    private float mHoverWindowY;
+    private float mHoverWindowX = Float.NaN;
+    private float mHoverWindowY = Float.NaN;
     /** Finger release that arrived while the opening was still waiting for the full terminal. */
     private boolean mPendingGestureRelease;
     private float mPendingGestureReleaseX;
@@ -517,6 +556,9 @@ public final class SessionOverviewController {
                 updateGridAspect();
                 markResizedPreviewsDirty();
                 requestVisibleDirtyPreviews();
+                // A rebuild can replace the cards under the opening gesture. The grid is ready
+                // again only after this pass; the gesture itself stays active across the rebuild.
+                if (!mRestoreScrollOnOpen) onOpeningGridReady();
             });
         }
 
@@ -535,7 +577,10 @@ public final class SessionOverviewController {
 
                 @Override
                 public void onOverviewRequested() {
-                    if (show()) armGestureSelectionAfterDelay();
+                    // Start the gesture before show(): the keyboard hand-off can defer the grid
+                    // build, and the release must stay owned across that gap.
+                    beginOpeningGesture();
+                    if (!show()) cancelOpeningGesture();
                 }
 
                 @Override
@@ -546,9 +591,7 @@ public final class SessionOverviewController {
                 @Override
                 public void onOverviewGestureCancelled() {
                     if (mOpeningPreparationPending) cancelOpeningPreparation(true);
-                    disarmGestureSelection();
-                    stopAutoScroll();
-                    resetGestureHover();
+                    cancelOpeningGesture();
                 }
 
                 @Override
@@ -652,7 +695,16 @@ public final class SessionOverviewController {
         }
         if (mAddButton != null) {
             OverviewAppearanceAnimation.reset(mAddButton);
+            mAddButton.setImageAlpha(255);
             mAddButton.setEnabled(true);
+            // A hide that was cancelled while the strip ghost is still arriving must not
+            // uncover the destination. The flight re-arms it every frame; keep that state here
+            // too, because this method is the common reset path for all add-button animations.
+            if (isTabAddButtonMorphOpening()) {
+                mAddButton.setVisibility(View.INVISIBLE);
+                mAddButton.setAlpha(0f);
+                mAddButton.setImageAlpha(0);
+            }
         }
     }
 
@@ -736,10 +788,14 @@ public final class SessionOverviewController {
      */
     private void showAddButtonWithAppearance() {
         if (mAddButton == null) return;
+        // The landing strip-plus ghost owns the destination until finishTabAddButtonFlight()
+        // hands the pixels over. A session-list callback must not reveal the real plus early.
+        if (isTabAddButtonMorphOpening()) return;
         cancelAddButtonHideAnimation();
         mAddButton.setVisibility(View.VISIBLE);
         mAddButton.setEnabled(true);
         mAddButton.animate().cancel();
+        mAddButton.setImageAlpha(255);
         OverviewAppearanceAnimation.arm(mAddButton);
         showAddButtonWithAppearanceWhenLaidOut(mAddButton, 20);
     }
@@ -759,6 +815,37 @@ public final class SessionOverviewController {
         } else {
             OverviewAppearanceAnimation.reset(addButton);
         }
+    }
+
+    /**
+     * Keep the real overview + laid out but invisible while the strip ghost morphs into it.
+     * The destination must already have its final bounds, or the flight would chase a view that
+     * is still being measured.
+     */
+    private void armAddButtonForTabAddMorph() {
+        final ImageButton addButton = mAddButton;
+        if (addButton == null) return;
+        cancelAddButtonHideAnimation();
+        addButton.animate().cancel();
+        mActivity.syncOverviewAddButtonTranslation();
+        // INVISIBLE, not just alpha zero: the button is a layout anchor for the flight, so it
+        // must keep its measured bounds, but nothing may paint there before the ghost lands.
+        // That includes the elevation shadow, which some platforms do not multiply by alpha.
+        addButton.setVisibility(View.INVISIBLE);
+        addButton.setEnabled(false);
+        addButton.setSelected(false);
+        addButton.setPressed(false);
+        OverviewAppearanceAnimation.reset(addButton);
+        resetAddButtonHover();
+        addButton.setAlpha(0f);
+        addButton.setImageAlpha(0);
+    }
+
+    /** True while the opening strip-plus ghost owns the destination and its pixels. */
+    private boolean isTabAddButtonMorphOpening() {
+        return mTabAddButtonFlightMorphsIntoAddButton
+                && !mTabAddButtonFlightReturning
+                && mTabAddButtonFlightGhost != null;
     }
 
     // ── Add-session flight from the overview "+" button ─────────────────────
@@ -1485,6 +1572,20 @@ public final class SessionOverviewController {
         return result;
     }
 
+    /** Read the painted fill of the strip + rather than assuming the scheme's current field. */
+    private int tabAddButtonFill(@NonNull ImageView source) {
+        Drawable background = source.getBackground();
+        if (background instanceof StateListDrawable) {
+            background = ((StateListDrawable) background).getCurrent();
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                && background instanceof GradientDrawable) {
+            final ColorStateList color = ((GradientDrawable) background).getColor();
+            if (color != null) return color.getDefaultColor();
+        }
+        return mActivity.getButtonBg();
+    }
+
     /**
      * Direct replacement for a captured tab-strip + bitmap: copy the button's drawable,
      * background, tint, padding and alpha into a plain {@link ImageView}.
@@ -1524,6 +1625,9 @@ public final class SessionOverviewController {
      */
     private boolean prepareTabAddButtonFlight(boolean returning) {
         cancelTabAddButtonFlight();
+        // A fresh opening decides again whether the strip plus owns the overview plus. Do this
+        // before any early return so a failed preparation cannot leave stale ownership behind.
+        if (!returning) mOverviewAddButtonMorphedFromStrip = false;
         if (!mActivity.isTabPanelAtBottom() || mAddButton == null
                 || !(mContentArea instanceof ViewGroup)) {
             return false;
@@ -1561,9 +1665,31 @@ public final class SessionOverviewController {
         final ViewGroup parent = (ViewGroup) mContentArea;
         final int[] parentLocation = mTabAddButtonFlightParentLocation;
         parent.getLocationInWindow(parentLocation);
-        // Lay the ghost out at the copied button's size, not at the flight rect. The flight
-        // scales the whole ghost to that rect, so the plus icon keeps the same proportion to
-        // its background as in the strip. Laying it out at the destination size instead made
+        // The strip button becomes the overview button directly when there is no pencil to
+        // hand over from: the floating-control pencil is the only source for that other morph.
+        // The setting alone is not enough to answer that question. The toggle can be enabled and
+        // still be hidden because the open input panel owns its spot; then the opening captured
+        // no pencil and the strip plus must supply the animation. On the way out, use the same
+        // choice that was made on the way in, so the overview plus gives its paint back to the
+        // same source instead of starting a second, overlapping flight.
+        final boolean useStripMorph = SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                returning, mActivity.isOverviewAddButtonMorphPrepared(),
+                mOverviewAddButtonMorphedFromStrip,
+                mActivity.isTextInputToggleButtonEnabled());
+        // Draw the whole paint on a full-screen ghost instead of scaling a copied ImageView,
+        // because the icon must change size independently of its growing background. The return
+        // flight uses the same ghost with the endpoints reversed, so the button gives the strip
+        // paint back in the exact reverse order.
+        if (useStripMorph) {
+            final boolean prepared = prepareTabAddButtonMorphFlight(returning, sourceButton,
+                    tabButton, source, parent, parentLocation);
+            if (prepared && !returning) mOverviewAddButtonMorphedFromStrip = true;
+            return prepared;
+        }
+
+        // Lay the plain ghost out at the copied button's size, not at the flight rect. The
+        // flight scales the whole ghost to that rect, so the plus icon keeps the same proportion
+        // to its background as in the strip. Laying it out at the destination size instead made
         // the returning icon shrink with the view and land visibly smaller than the real one.
         final int ghostWidth = Math.max(1, sourceButton.getWidth());
         final int ghostHeight = Math.max(1, sourceButton.getHeight());
@@ -1596,9 +1722,125 @@ public final class SessionOverviewController {
         mTabAddButtonFlightGhostWidth = ghostWidth;
         mTabAddButtonFlightGhostHeight = ghostHeight;
         mTabAddButtonFlightReturning = returning;
+        mTabAddButtonFlightMorphsIntoAddButton = false;
+        mTabAddButtonFlightMorphsIntoStrip = false;
+        mTabAddButtonFlightTargetIconSizePx = 0f;
         // The strip copies are built after this point, so their add
         // slot must stay empty until the ghost lands.
         tabButton.setVisibility(View.INVISIBLE);
+        return true;
+    }
+
+    /**
+     * Install the full-screen painting ghost for the strip-plus ↔ overview-plus morph used when
+     * no floating pencil can take part.
+     *
+     * <p>The opening direction starts with the strip paint and lands on the overview paint: fill
+     * and icon colour cross-fade, the icon grows or shrinks independently of the background, and
+     * the hairline appears gradually. The returning direction keeps the same endpoints but runs
+     * them backwards, so the resting overview plus gives the strip plus back its own colour,
+     * transparency and hairline over the same 300 ms. The ghost never casts its own shadow here:
+     * the real overview button owns that shadow at both endpoints, so drawing it on the moving
+     * copy would show a second shadow under the button during the flight.</p>
+     */
+    private boolean prepareTabAddButtonMorphFlight(boolean returning,
+                                                   @NonNull ImageView stripButton,
+                                                   @NonNull View tabButton,
+                                                   @NonNull Rect source,
+                                                   @NonNull ViewGroup parent,
+                                                   @NonNull int[] parentLocation) {
+        final ImageButton addButton = mAddButton;
+        if (addButton == null) return false;
+        final Drawable plus = cloneDrawable(stripButton.getDrawable(), null);
+        if (plus == null) return false;
+        // The source ImageView carries its applied filter on the drawable. Clear it so the
+        // per-frame tint list is the only thing colouring the morphing glyph.
+        plus.setColorFilter(null);
+        final ColorStateList stripTintList = stripButton.getImageTintList();
+        // applyPanelColors() paints the strip + with an explicit scheme-foreground colour
+        // filter. That filter wins over the XML tint list and has no colour getter, so use
+        // the same live scheme colour here instead of the stale colorOnSurface attribute.
+        int stripIconTint = mActivity.getButtonText();
+        if (stripButton.getColorFilter() == null && stripTintList != null) {
+            stripIconTint = stripTintList.getDefaultColor();
+        }
+        final int intrinsicWidth = plus.getIntrinsicWidth();
+        final int intrinsicHeight = plus.getIntrinsicHeight();
+        final float stripIconSize = Math.max(1f,
+                intrinsicWidth > 0 && intrinsicHeight > 0
+                        ? Math.min(intrinsicWidth, intrinsicHeight)
+                        : Math.min(source.width(), source.height()));
+        final int stripFill = tabAddButtonFill(stripButton);
+
+        final Resources res = mActivity.getResources();
+        final int overviewStrokeWidth = Math.round(
+                res.getDimension(R.dimen.terminal_text_input_stroke));
+        final int overviewPadding =
+                addButton.getPaddingLeft() + addButton.getPaddingRight();
+        final float overviewIconSize = SessionOverviewAddButtonTerminalMath.scaledContentSize(
+                addButton.getWidth(), addButton.getHeight(), overviewPadding, 1f);
+        final int overviewFill = mActivity.getFloatingButtonFill();
+        final int overviewStroke = mActivity.getFloatingButtonStroke();
+        final int overviewIconTint = mActivity.getButtonText();
+
+        final int startFill = returning ? overviewFill : stripFill;
+        final int startIconTint = returning ? overviewIconTint : stripIconTint;
+        final float startIconSize = returning ? overviewIconSize : stripIconSize;
+        final int endFill = returning ? stripFill : overviewFill;
+        final int endIconTint = returning ? stripIconTint : overviewIconTint;
+        final float endIconSize = returning ? stripIconSize : overviewIconSize;
+
+        plus.setTintList(ColorStateList.valueOf(startIconTint));
+        final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mActivity);
+        ghost.setPlusIcon(plus, startIconSize);
+        ghost.setStroke(returning ? overviewStrokeWidth : 0f, overviewStroke);
+        ghost.setFlightFrame(
+                source.left - parentLocation[0], source.top - parentLocation[1],
+                source.right - parentLocation[0], source.bottom - parentLocation[1],
+                Math.min(source.width(), source.height()) / 2f,
+                startFill, 1f, 0f);
+        final RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        final int addIndex = parent.indexOfChild(addButton);
+        if (addIndex >= 0) {
+            parent.addView(ghost, addIndex, params);
+        } else {
+            parent.addView(ghost, params);
+        }
+
+        mTabAddButtonFlightGhost = ghost;
+        mTabAddButtonFlightTabButton = tabButton;
+        mTabAddButtonFlightSource.set(source);
+        mTabAddButtonFlightGhostWidth = Math.max(1, source.width());
+        mTabAddButtonFlightGhostHeight = Math.max(1, source.height());
+        mTabAddButtonFlightReturning = returning;
+        mTabAddButtonFlightMorphsIntoAddButton = !returning;
+        mTabAddButtonFlightMorphsIntoStrip = returning;
+        mTabAddButtonFlightSourceFill = startFill;
+        mTabAddButtonFlightSourceIconTint = startIconTint;
+        mTabAddButtonFlightSourceIconSizePx = startIconSize;
+        mTabAddButtonFlightTargetFill = endFill;
+        mTabAddButtonFlightTargetStroke = overviewStroke;
+        mTabAddButtonFlightTargetStrokeWidthPx = overviewStrokeWidth;
+        mTabAddButtonFlightTargetIconTint = endIconTint;
+        mTabAddButtonFlightTargetIconSizePx = endIconSize;
+        mTabAddButtonFlightPlus = plus;
+        // The strip copies are built after this point, so their add slot must stay empty
+        // until the ghost lands.
+        tabButton.setVisibility(View.INVISIBLE);
+        if (returning) {
+            // The ghost already paints the button's exact source frame. Hide the real button
+            // in the same frame so a shrinking copy cannot appear underneath the morph. GONE
+            // also keeps the close path from starting its own hide animation or a second
+            // return flight over the next layout pass.
+            addButton.animate().cancel();
+            cancelAddButtonHideAnimation();
+            resetAddButtonHover();
+            addButton.setEnabled(false);
+            addButton.setSelected(false);
+            addButton.setPressed(false);
+            addButton.setVisibility(View.GONE);
+        }
         return true;
     }
 
@@ -1695,6 +1937,9 @@ public final class SessionOverviewController {
                 || mAddButton == null || mTabAddButtonFlightTabButton == null) {
             return;
         }
+        // Re-assert the invisible destination on the frame the motion starts. The opening may
+        // have waited for the panel fade while another callback reset the button's appearance.
+        if (mTabAddButtonFlightMorphsIntoAddButton) armAddButtonForTabAddMorph();
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mTabAddButtonFlightAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
@@ -1705,6 +1950,9 @@ public final class SessionOverviewController {
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (mTabAddButtonFlightAnimator != animation) return;
+                // Land on the exact final paint before the real add button takes over. This
+                // matters for the strip-to-overview morph, whose hand-off must be invisible.
+                applyTabAddButtonFlightProgress(1f);
                 finishTabAddButtonFlight();
             }
         });
@@ -1718,7 +1966,7 @@ public final class SessionOverviewController {
      * closing destination follows the strip, which can move while the extra-keys panel returns.
      */
     private void applyTabAddButtonFlightProgress(float progress) {
-        final ImageView ghost = mTabAddButtonFlightGhost;
+        final View ghost = mTabAddButtonFlightGhost;
         final ImageButton addButton = mAddButton;
         if (ghost == null || addButton == null) return;
         // A session-list refresh can restore the real strip button while the ghost is still on
@@ -1758,6 +2006,11 @@ public final class SessionOverviewController {
         final float width = source.width() + (target.getWidth() - source.width()) * p;
         final float height = source.height() + (target.getHeight() - source.height()) * p;
 
+        if (mTabAddButtonFlightMorphsIntoAddButton || mTabAddButtonFlightMorphsIntoStrip) {
+            applyTabAddButtonMorphProgress(
+                    ghost, target, left, top, width, height, p);
+            return;
+        }
         ghost.setX(left);
         ghost.setY(top);
         ghost.setScaleX(width / mTabAddButtonFlightGhostWidth);
@@ -1765,32 +2018,134 @@ public final class SessionOverviewController {
         ghost.setAlpha(mTabAddButtonFlightReturning ? p : 1f - p);
     }
 
+    /**
+     * Blend the two button paints while the flight carries the ghost between them. The fill and
+     * icon colour cross-fade, the icon keeps its own endpoint size instead of scaling with the
+     * background, and the overview hairline is present only in proportion to how much of the
+     * flight still belongs to the overview button. The returning direction is the exact mirror:
+     * at progress zero it matches the resting overview plus, and at one the strip plus. The ghost
+     * casts no shadow so the real button's shadow cannot be doubled while the copy is in flight.
+     */
+    private void applyTabAddButtonMorphProgress(@NonNull View ghost, @NonNull View target,
+                                                float left, float top, float width, float height,
+                                                float progress) {
+        if (!(ghost instanceof OverviewAddTabGhostView)) return;
+        final OverviewAddTabGhostView morphGhost = (OverviewAddTabGhostView) ghost;
+        final float p = SessionOverviewTransitionMath.clamp01(progress);
+        if (mTabAddButtonFlightMorphsIntoAddButton) {
+            // The destination is only a layout anchor until the ghost lands. Keep it out of the
+            // paint on every frame so a stray reset elsewhere cannot leave a bare circle at the
+            // landing spot while the strip plus is still travelling.
+            target.setAlpha(0f);
+            if (target instanceof ImageView) ((ImageView) target).setImageAlpha(0);
+            if (target.getVisibility() != View.INVISIBLE) {
+                target.setVisibility(View.INVISIBLE);
+            }
+        }
+        final float endIconSize;
+        if (mTabAddButtonFlightMorphsIntoAddButton) {
+            final int targetPadding = target.getPaddingLeft() + target.getPaddingRight();
+            endIconSize = SessionOverviewAddButtonTerminalMath.scaledContentSize(
+                    target.getWidth(), target.getHeight(), targetPadding, 1f);
+        } else {
+            endIconSize = mTabAddButtonFlightTargetIconSizePx;
+        }
+        final float iconSize = SessionOverviewTransitionMath.lerp(
+                mTabAddButtonFlightSourceIconSizePx, endIconSize, p);
+        final int iconTint = SessionOverviewTransitionMath.blendColor(
+                mTabAddButtonFlightSourceIconTint,
+                mTabAddButtonFlightTargetIconTint, p);
+        final int fill = SessionOverviewTransitionMath.blendColor(
+                mTabAddButtonFlightSourceFill, mTabAddButtonFlightTargetFill, p);
+        // One at the overview end, zero at the strip end. The opening flight grows the hairline
+        // from zero; the returning flight gives it back to zero.
+        final float overviewBlend = mTabAddButtonFlightMorphsIntoAddButton ? p : 1f - p;
+        final float strokeWidth = mTabAddButtonFlightTargetStrokeWidthPx * overviewBlend;
+        final float radius = Math.min(width, height) / 2f;
+
+        final Drawable plus = mTabAddButtonFlightPlus;
+        if (plus != null) {
+            plus.setTintList(ColorStateList.valueOf(iconTint));
+            morphGhost.setPlusIcon(plus, iconSize);
+        }
+        morphGhost.setStroke(strokeWidth, mTabAddButtonFlightTargetStroke);
+        morphGhost.setFlightFrame(
+                left, top, left + width, top + height, radius, fill, 1f, 0f);
+    }
+
     private void finishTabAddButtonFlight() {
-        final ImageView ghost = mTabAddButtonFlightGhost;
+        final View ghost = mTabAddButtonFlightGhost;
         final View tabButton = mTabAddButtonFlightTabButton;
+        final boolean revealAddButton = mTabAddButtonFlightMorphsIntoAddButton;
+        final boolean hideAddButton = mTabAddButtonFlightMorphsIntoStrip;
 
         mTabAddButtonFlightAnimator = null;
         mTabAddButtonFlightGhost = null;
         mTabAddButtonFlightTabButton = null;
         mTabAddButtonFlightReturning = false;
+        mTabAddButtonFlightMorphsIntoAddButton = false;
+        mTabAddButtonFlightMorphsIntoStrip = false;
         mTabAddButtonFlightStartPosted = false;
         mTabAddButtonFlightGeneration++;
         mTabAddButtonFlightSource.setEmpty();
         mTabAddButtonFlightGhostWidth = 0;
         mTabAddButtonFlightGhostHeight = 0;
+        mTabAddButtonFlightPlus = null;
+        mTabAddButtonFlightSourceFill = Color.TRANSPARENT;
+        mTabAddButtonFlightSourceIconTint = Color.TRANSPARENT;
+        mTabAddButtonFlightSourceIconSizePx = 0f;
+        mTabAddButtonFlightTargetFill = Color.TRANSPARENT;
+        mTabAddButtonFlightTargetStroke = Color.TRANSPARENT;
+        mTabAddButtonFlightTargetStrokeWidthPx = 0f;
+        mTabAddButtonFlightTargetIconTint = Color.TRANSPARENT;
+        mTabAddButtonFlightTargetIconSizePx = 0f;
 
-        if (ghost != null) {
-            ghost.setImageDrawable(null);
+        if (ghost instanceof ImageView) {
+            ((ImageView) ghost).setImageDrawable(null);
             ghost.setBackground(null);
-            if (ghost.getParent() instanceof ViewGroup) {
-                ((ViewGroup) ghost.getParent()).removeView(ghost);
-            }
+        } else if (ghost instanceof OverviewAddTabGhostView) {
+            ((OverviewAddTabGhostView) ghost).setPlusIcon(null, 1f);
+        }
+        if (ghost != null && ghost.getParent() instanceof ViewGroup) {
+            ((ViewGroup) ghost.getParent()).removeView(ghost);
         }
         restoreTabAddButtonVisibility(tabButton);
+        if (revealAddButton && !mAddButtonHiding) {
+            if (isAtSessionLimit()) {
+                setAddButtonVisible(false);
+            } else {
+                revealAddButtonAfterTabAddMorph();
+            }
+        } else if (hideAddButton) {
+            // The returning morph landed on the strip plus. The overview is closing, so the
+            // floating plus must not stay behind at the landing frame.
+            setAddButtonVisible(false);
+        }
+    }
+
+    /**
+     * Hand the landing ghost's pixels back to the real overview +. The ghost reaches the
+     * button's exact final paint, so the swap shows no jump.
+     */
+    private void revealAddButtonAfterTabAddMorph() {
+        if (mAddButton == null) return;
+        restoreAddButtonAfterFlight(mAddButton);
+    }
+
+    /** Put the real overview + back at rest after a completed or cancelled morph flight. */
+    private void restoreAddButtonAfterFlight(@NonNull ImageButton addButton) {
+        addButton.setVisibility(View.VISIBLE);
+        addButton.setEnabled(true);
+        addButton.setSelected(false);
+        addButton.setPressed(false);
+        OverviewAppearanceAnimation.reset(addButton);
+        resetAddButtonHover();
+        addButton.setImageAlpha(255);
     }
 
     /** Drop the flight and put the real tab button back at its normal visibility. */
     private void cancelTabAddButtonFlight() {
+        final boolean restoreAddButton = mTabAddButtonFlightMorphsIntoStrip && mShowing;
         final ValueAnimator animator = mTabAddButtonFlightAnimator;
         mTabAddButtonFlightAnimator = null;
         if (animator != null) {
@@ -1799,6 +2154,12 @@ public final class SessionOverviewController {
             animator.cancel();
         }
         finishTabAddButtonFlight();
+        if (restoreAddButton && mAddButton != null && !isAtSessionLimit()) {
+            // A cancelled return morph leaves the overview open. Put its plus back instead of
+            // leaving the button at the GONE state the landing would have used.
+            cancelAddButtonHideAnimation();
+            restoreAddButtonAfterFlight(mAddButton);
+        }
     }
 
     private void restoreTabAddButtonVisibility(@Nullable View tabButton) {
@@ -2075,9 +2436,7 @@ public final class SessionOverviewController {
         releaseOpeningPreparationTerminal();
         mOpeningTargetWidth = 0;
         mOpeningTargetHeight = 0;
-        disarmGestureSelection();
-        mPendingGestureRelease = false;
-        resetGestureHover();
+        cancelOpeningGesture();
         mShowing = false;
         mOpeningBackgroundPending = false;
         mActivity.applySchemeColors();
@@ -2149,8 +2508,7 @@ public final class SessionOverviewController {
         if (mCards.isEmpty()) {
             mOpeningBackgroundPending = false;
             mShowing = false;
-            mPendingGestureRelease = false;
-            disarmGestureSelection();
+            cancelOpeningGesture();
             releaseCards();
             discardTransition(transition);
             mActivity.cancelExtraKeysPanelOverview();
@@ -2194,13 +2552,19 @@ public final class SessionOverviewController {
             setAddButtonVisible(true);
             final boolean morphStarted = mActivity.startOverviewAddButtonMorph(mAddButton);
             if (!morphStarted) {
-                // No pencil to take over, usually because the input-panel toggle is disabled.
-                // Reveal the resting plus with the same grow-and-fade used when a tab closes
-                // below the session limit.
-                showAddButtonWithAppearance();
+                if (mTabAddButtonFlightMorphsIntoAddButton
+                        && mTabAddButtonFlightGhost != null) {
+                    // There is no pencil, but the strip + is on screen. Keep the destination
+                    // laid out and invisible until the morphed ghost lands on it.
+                    armAddButtonForTabAddMorph();
+                } else {
+                    // No flight source either. Reveal the resting plus with the same
+                    // grow-and-fade used when a tab closes below the session limit.
+                    showAddButtonWithAppearance();
+                }
             }
-            // With a pencil, this waits out the same panel fade as the morph; without one it
-            // leaves with the add button's ordinary reveal.
+            // With a pencil, this waits out the same panel fade as the morph. Without one, the
+            // strip + either lands as the real overview button or follows the plain reveal.
             startTabAddButtonOpeningFlight(morphStarted);
         }
         // The overlay is on screen, so the panel is no longer the user's live bottom strip.
@@ -2211,23 +2575,13 @@ public final class SessionOverviewController {
         schedulePreviewRender();
         // The grid layout listener usually does this during the first traversal. Posting it as
         // well covers a reopening with the same session count, where the grid's cached geometry
-        // means the listener may not fire again.
-        mGrid.post(this::scrollToActiveCard);
-        // The opening gesture can outlive the keyboard hand-off. If the finger was already old
-        // enough for recognition when it lifted, select now that the cards have bounds. If it is
-        // still down, apply the hover point that was collected while the grid did not exist.
-        if (mPendingGestureRelease) {
-            final float windowX = mPendingGestureReleaseX;
-            final float windowY = mPendingGestureReleaseY;
-            mPendingGestureRelease = false;
-            mGrid.post(() -> {
-                if (mShowing && !mOpeningPreparationPending) {
-                    selectTargetUnderFinger(windowX, windowY);
-                }
-            });
-        } else if (mGestureSelectionArmed) {
-            mGrid.post(this::applyHoverTarget);
-        }
+        // means the listener may not fire again. Only mark the grid ready once the cards really
+        // have bounds: a release that waited out the keyboard hand-off must not be hit-tested
+        // against the zero-sized children that exist before the first layout pass.
+        mGrid.post(() -> {
+            scrollToActiveCard();
+            if (isOpeningGridLaidOut()) onOpeningGridReady();
+        });
         if (transition != null) {
             mTransition = transition;
             installTransitionVisuals(transition);
@@ -2322,9 +2676,7 @@ public final class SessionOverviewController {
             if (isTerminalAddFlightActive()) cancelTerminalAddFlight(true, false);
             if (isAddTabFlightActive()) cancelAddTabFlight(animateAddButton, false);
         }
-        disarmGestureSelection();
-        stopAutoScroll();
-        resetGestureHover();
+        cancelOpeningGesture();
         cancelCardCloseAnimation();
 
         // Keep the position the user left. If the opening restore has not run yet, the previous
@@ -2422,9 +2774,9 @@ public final class SessionOverviewController {
             setAddButtonVisible(false);
         } else if (!addButtonReturning) {
             if (animateAddButton) {
-                // No pencil to fly back to. Use the same shrink-and-fade as the add button at
-                // the session limit, whether the hide already started with the exit animation
-                // or the overview is closing without one.
+                // No pencil to fly back to. The reverse strip morph, when armed above, already
+                // owns the button's pixels. Otherwise use the same shrink-and-fade as the add
+                // button at the session limit.
                 hideAddButtonWithAppearance(true);
             } else {
                 // The window is leaving the foreground; do not start an animation that would
@@ -2464,6 +2816,7 @@ public final class SessionOverviewController {
                         scrollToActiveCard();
                         mRestoreScrollOnOpen = false;
                         revealPendingCard();
+                        onOpeningGridReady();
                     }
                 };
         mScrollRestoreObserver = observer;
@@ -3677,8 +4030,7 @@ public final class SessionOverviewController {
         // A delayed retry cannot render while stopped; cancel it instead of waking the main
         // looper only to hit the mActivityStopped guard. Resume re-marks dirty cards.
         cancelPreviewRetries();
-        disarmGestureSelection();
-        resetAddButtonHover();
+        cancelOpeningGesture();
         mActivity.cancelOverviewAddButtonMorph();
 
         cancelCardCloseAnimation();
@@ -4233,8 +4585,8 @@ public final class SessionOverviewController {
     /**
      * Copy the captured scrollbar thumb into the opening flight. The terminal frame never
      * contains the sibling thumb View, so without this copy the handle would vanish in the frame
-     * the live content is hidden. The copy sits above that frame and slides right and fades out
-     * over exactly the opening animation.
+     * the live content is hidden. The copy sits above that frame, slides right across the whole
+     * opening flight, and reaches full transparency at the midpoint.
      */
     private void installOpeningScrollbarThumbGhost(@NonNull Transition transition,
                                                    @NonNull int[] origin) {
@@ -4745,8 +5097,8 @@ public final class SessionOverviewController {
             mActivity.applyWindowBackgroundColor(SessionOverviewTransitionMath.blendColor(
                     transition.backgroundStart, transition.backgroundEnd, p));
         }
-        // The scrollbar thumb runs its own shortened flight: it clears the right edge and
-        // reaches full transparency by the midpoint, then the terminal frame owns the motion.
+        // The scrollbar thumb keeps moving right for the whole flight, but its fade finishes at
+        // the midpoint so it does not compete with the terminal frame on the way in.
         if (transition.scrollbarThumbGhost != null) {
             transition.scrollbarThumbGhost.setTranslationX(
                     SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
@@ -5243,10 +5595,10 @@ public final class SessionOverviewController {
     }
 
     /**
-     * The reverse of the opening thumb copy: start shifted right and transparent, reach the
-     * target terminal's resting handle and full opacity by the midpoint of the expansion. Only a
-     * target that actually shows a scrollbar gets a copy, so closing into a short transcript has
-     * no orphan.
+     * The reverse of the opening thumb copy: start shifted right and transparent, slide back to
+     * the target terminal's resting handle over the whole expansion, and fade in only during the
+     * second half. Only a target that actually shows a scrollbar gets a copy, so closing into a
+     * short transcript has no orphan.
      */
     private void installClosingScrollbarThumbGhost(@NonNull ClosingTransition transition,
                                                    @NonNull int[] origin) {
@@ -5593,9 +5945,9 @@ public final class SessionOverviewController {
         } else {
             // The plus travels home during the expansion, not after it. This makes the toggle
             // layout-ready while keeping it unpainted, so the return flight has its destination
-            // from the first frame of the exit animation. With no pencil to return to, the plus
-            // shrinks and fades away over the same exit instead of lingering until the overlay is
-            // removed.
+            // from the first frame of the exit animation. With no pencil to return to, the
+            // reverse strip morph armed in prepareClosingTransition already owns the button; any
+            // other case uses the existing shrink-and-fade.
             if (!mActivity.startOverviewAddButtonReturnMorphEarly(mAddButton, transition.session)) {
                 hideAddButtonWithAppearance(true);
             }
@@ -5640,8 +5992,8 @@ public final class SessionOverviewController {
             mActivity.applyWindowBackgroundColor(SessionOverviewTransitionMath.blendColor(
                     transition.backgroundStart, transition.backgroundEnd, p));
         }
-        // The reverse thumb copy slides back left and fades in during the first half of the
-        // expansion; it rests on its target while the terminal finishes growing.
+        // The reverse thumb copy slides back left across the whole expansion and fades in during
+        // the second half, landing fully visible as the terminal reaches its final frame.
         if (transition.scrollbarThumbGhost != null) {
             transition.scrollbarThumbGhost.setTranslationX(
                     SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
@@ -6233,32 +6585,46 @@ public final class SessionOverviewController {
      * keep the hit-test correct.</p>
      */
     private void selectTargetUnderFinger(float windowX, float windowY) {
-        if (mActivityStopped) return;
-        if (mOpeningPreparationPending) {
-            // The finger can lift while the keyboard is still hiding. Remember the point only
-            // if the normal recognition delay had already elapsed; otherwise this is the same
-            // quick flick that would not select in the immediately-shown overview either.
-            if (mGestureSelectionArmed) {
-                mPendingGestureRelease = true;
-                mPendingGestureReleaseX = windowX;
-                mPendingGestureReleaseY = windowY;
-                if (mGrid != null) {
-                    mGrid.removeCallbacks(mArmGestureSelectionRunnable);
-                }
-            } else {
-                disarmGestureSelection();
-                mPendingGestureRelease = false;
+        if (!mOpeningGestureActive) return;
+        if (mActivityStopped || !mShowing) {
+            cancelOpeningGesture();
+            return;
+        }
+
+        // The release point is the authoritative hover point for the final hit-test.
+        mHoverWindowX = windowX;
+        mHoverWindowY = windowY;
+
+        if (SystemClock.uptimeMillis() < mOpeningGestureEligibleAtMs) {
+            // Quick flick: the overview opened, but the finger lifted before the recognition
+            // delay elapsed, so it must not select a card in the newly revealed grid.
+            cancelOpeningGesture();
+            return;
+        }
+
+        if (mOpeningPreparationPending || !mOpeningGestureGridReady) {
+            // The keyboard hand-off or the grid build is still in progress. Remember the point;
+            // onOpeningGridReady() applies it once the cards exist.
+            mPendingGestureRelease = true;
+            mPendingGestureReleaseX = windowX;
+            mPendingGestureReleaseY = windowY;
+            if (mGrid != null) {
+                mGrid.removeCallbacks(mOpeningGestureEligibilityRunnable);
             }
             return;
         }
-        if (!mShowing) return;
-        // Capture the state before clearing it: disarmGestureSelection() sets the flag to false,
-        // so testing the field afterwards would reject every legitimate selection.
-        final boolean armed = mGestureSelectionArmed;
-        // The gesture is over whether or not recognition had begun. Cancel a pending arm so a
-        // fast flick cannot produce a hover shadow (or a selection) after the finger is gone.
-        disarmGestureSelection();
-        if (!armed) return;
+
+        if (!mGestureSelectionArmed) {
+            tryArmOpeningGesture();
+            if (!mGestureSelectionArmed) {
+                // The grid disappeared or the overview stopped between the checks above.
+                cancelOpeningGesture();
+                return;
+            }
+        }
+
+        // The gesture is over. Keep the hover card so captureLiftStart() can use it.
+        finishOpeningGesture();
         if (mClosingTransition != null
                 || mPendingClosingCard != null || mClosingCardAnimation != null) {
             resetGestureHover();
@@ -6307,40 +6673,176 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Start the recognition delay for the gesture that just opened the overview. Until it expires
-     * the grid is deliberately inert to that finger, so a fast flick cannot drop onto a card.
+     * Start tracking the finger that opened the overview. Called before {@link #show()} because
+     * the IME hand-off can defer the grid build; the gesture must stay owned across that gap.
      */
-    private void armGestureSelectionAfterDelay() {
-        disarmGestureSelection();
-        if (mGrid == null) return;
-        mGrid.postDelayed(mArmGestureSelectionRunnable, GESTURE_SELECTION_DELAY_MS);
-    }
-
-    private void armGestureSelection() {
-        if (!mShowing) return;
-        mGestureSelectionArmed = true;
-        // The finger may have been stationary during the delay; hit-test the last point now.
-        applyHoverTarget();
-    }
-
-    /** Drop any pending or active recognition of the gesture that opened the overview. */
-    private void disarmGestureSelection() {
-        if (mGrid != null) mGrid.removeCallbacks(mArmGestureSelectionRunnable);
+    private void beginOpeningGesture() {
+        mOpeningGestureActive = true;
+        mOpeningGestureEligibleAtMs =
+                SystemClock.uptimeMillis() + GESTURE_SELECTION_DELAY_MS;
+        mOpeningGestureGridReady = false;
         mGestureSelectionArmed = false;
+        mPendingGestureRelease = false;
+        mHoverWindowX = Float.NaN;
+        mHoverWindowY = Float.NaN;
+        stopAutoScroll();
+        clearCardHover();
+        scheduleOpeningGestureEligibility();
+    }
+
+    /** Schedule the recognition delay from its original deadline, not from grid readiness. */
+    private void scheduleOpeningGestureEligibility() {
+        if (mGrid == null) return;
+        mGrid.removeCallbacks(mOpeningGestureEligibilityRunnable);
+        final long remaining = Math.max(0L,
+                mOpeningGestureEligibleAtMs - SystemClock.uptimeMillis());
+        mGrid.postDelayed(mOpeningGestureEligibilityRunnable, remaining);
+    }
+
+    private void onOpeningGestureEligible() {
+        tryArmOpeningGesture();
+    }
+
+    /**
+     * The opening grid now has real card bounds. Publishing readiness here instead of from
+     * {@link #show()} makes the gesture independent of whether the IME hand-off deferred the
+     * build. Safe to call more than once.
+     */
+    private void onOpeningGridReady() {
+        if (!mOpeningGestureActive) return;
+        if (!mShowing || mOpeningPreparationPending || mActivityStopped) return;
+        // Four layout paths can publish readiness for the same opening. The first one wins; a
+        // later rebuild clears the flag through applyOpeningGestureToReadyGrid() and can publish
+        // again. Without this guard each path queued another identical hit-test pass.
+        if (mOpeningGestureGridReady) return;
+        mOpeningGestureGridReady = true;
+        if (mGrid != null) mGrid.post(this::applyOpeningGestureToReadyGrid);
+    }
+
+    /**
+     * Re-publish grid readiness after a rebuild even when the grid's own bounds do not change.
+     * The listener is one-shot and self-removing; it only runs while a gesture owns the grid.
+     */
+    private void scheduleOpeningGridReadyAfterLayout() {
+        if (!mOpeningGestureActive || mGrid == null) return;
+        final ViewTreeObserver observer = mGrid.getViewTreeObserver();
+        if (!observer.isAlive()) return;
+        observer.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override
+            public void onGlobalLayout() {
+                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(this);
+                if (isOpeningGridLaidOut()) onOpeningGridReady();
+            }
+        });
+    }
+
+    /** True only when every card has real bounds, not just the grid container. */
+    private boolean isOpeningGridLaidOut() {
+        if (mGrid == null || !mGrid.isLaidOut()
+                || mGrid.getWidth() <= 0 || mGrid.getHeight() <= 0 || mCards.isEmpty()) {
+            return false;
+        }
+        for (Card card : mCards) {
+            if (!card.root.isLaidOut()
+                    || card.root.getWidth() <= 0 || card.root.getHeight() <= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Re-evaluate the gesture after a layout pass, including passes that arrive after it was
+     * already armed. A later pass can move the cards under a stationary finger, so the hit-test
+     * must be repeated, not only performed on the first ready signal.
+     */
+    private void applyOpeningGestureToReadyGrid() {
+        if (!mOpeningGestureActive || !mOpeningGestureGridReady
+                || !mShowing || mActivityStopped || mOpeningPreparationPending) return;
+        if (!mGestureSelectionArmed) {
+            tryArmOpeningGesture();
+            return;
+        }
+        if (mPendingGestureRelease) {
+            dispatchPendingGestureRelease();
+        } else {
+            applyHoverTarget();
+        }
+    }
+
+    /**
+     * The current cards are being released/rebuilt. Drop hit-testing against them, but leave the
+     * opening gesture active: in the IME path releaseCards() runs before the new grid exists.
+     */
+    private void onOpeningGridLost() {
+        mOpeningGestureGridReady = false;
+        mGestureSelectionArmed = false;
+        stopAutoScroll();
+        resetGestureHover();
+    }
+
+    /**
+     * Arm the gesture only when both independent conditions are true: the recognition delay has
+     * elapsed and the grid that can be hit-tested exists. Either condition may arrive first.
+     */
+    private void tryArmOpeningGesture() {
+        if (!mOpeningGestureActive || mGestureSelectionArmed) return;
+        if (!mShowing || mActivityStopped || mOpeningPreparationPending) return;
+        if (!mOpeningGestureGridReady || mGrid == null || mCards.isEmpty()) return;
+        if (SystemClock.uptimeMillis() < mOpeningGestureEligibleAtMs) return;
+
+        mGestureSelectionArmed = true;
+        if (mPendingGestureRelease) {
+            dispatchPendingGestureRelease();
+        } else {
+            // The finger may have been stationary during the delay; hit-test the last point now.
+            applyHoverTarget();
+        }
+    }
+
+    private void dispatchPendingGestureRelease() {
+        if (!mPendingGestureRelease) return;
+        final float windowX = mPendingGestureReleaseX;
+        final float windowY = mPendingGestureReleaseY;
+        mPendingGestureRelease = false;
+        selectTargetUnderFinger(windowX, windowY);
+    }
+
+    /** End the gesture but keep the hover card for the selection lift that is about to start. */
+    private void finishOpeningGesture() {
+        mOpeningGestureActive = false;
+        mGestureSelectionArmed = false;
+        mPendingGestureRelease = false;
+        mOpeningGestureEligibleAtMs = 0L;
+        if (mGrid != null) mGrid.removeCallbacks(mOpeningGestureEligibilityRunnable);
+    }
+
+    /** Abandon the opening gesture entirely, including any hover and edge scroll. */
+    private void cancelOpeningGesture() {
+        finishOpeningGesture();
+        mOpeningGestureGridReady = false;
+        mHoverWindowX = Float.NaN;
+        mHoverWindowY = Float.NaN;
+        stopAutoScroll();
+        resetGestureHover();
     }
 
     /** Track the finger, highlight the drop target and scroll the list at its edges. */
     private void updateGestureHover(float windowX, float windowY) {
-        if (!mShowing || mActivityStopped || mClosingTransition != null
+        if (!mOpeningGestureActive || !mShowing || mActivityStopped
+                || mClosingTransition != null
                 || mPendingClosingCard != null || mClosingCardAnimation != null) return;
         // Remember the point even while recognition is delayed, so the first eligible frame can
         // highlight the card the finger is actually over.
         mHoverWindowX = windowX;
         mHoverWindowY = windowY;
-        // The grid does not exist yet while the terminal is growing. Keep the point; showNow()
-        // applies it once the cards have been laid out.
-        if (mOpeningPreparationPending) return;
-        if (!mGestureSelectionArmed) return;
+        // The grid does not exist yet while the terminal is growing. Keep the point;
+        // onOpeningGridReady() applies it once the cards have been laid out.
+        if (mOpeningPreparationPending || !mOpeningGestureGridReady) return;
+        if (!mGestureSelectionArmed) {
+            tryArmOpeningGesture();
+            return;
+        }
         updateAutoScrollEdge(windowX, windowY);
         applyHoverTarget();
     }
@@ -6810,6 +7312,9 @@ public final class SessionOverviewController {
         // card its own exact glyph grid and refresh the reference slot.
         updateGridAspect();
         mGrid.requestLayout();
+        // A rebuild replaces the cards under an active opening gesture. The grid container's own
+        // bounds may not change, so its layout listener cannot be the only readiness signal.
+        scheduleOpeningGridReadyAfterLayout();
     }
 
     /**
@@ -7774,9 +8279,7 @@ public final class SessionOverviewController {
         cancelTerminalAddFlight(false, false);
         mTerminalAddGridHeld = false;
         mPendingRevealCard = null;
-        disarmGestureSelection();
-        stopAutoScroll();
-        resetGestureHover();
+        onOpeningGridLost();
         if (mDragController != null) mDragController.cancelForModelChange();
         for (Card card : mCards) {
             card.root.animate().cancel();

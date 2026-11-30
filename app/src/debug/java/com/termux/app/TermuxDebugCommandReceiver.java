@@ -592,7 +592,7 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
             failures += verifyLiveSync(activity, "r" + r + " live after kb churn reopen", markers[cur]);
 
             // 6. toggle-button visibility churn (styling-like path)
-            runOnUiThreadSync(activity, () -> activity.updateToggleTextInputButtonVisibility());
+            runOnUiThreadSync(activity, () -> activity.updateToggleTextInputButtonIcon());
             failures += verifyStoreSync(activity, "r" + r + " after toggle visibility churn", markers);
             failures += verifyLiveSync(activity, "r" + r + " live after toggle churn", markers[cur]);
 

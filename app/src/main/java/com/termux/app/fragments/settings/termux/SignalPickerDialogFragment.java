@@ -4,15 +4,16 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
-import android.widget.GridView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.view.inputmethod.InputMethodManager;
 import androidx.core.view.WindowCompat;
@@ -24,6 +25,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.chip.Chip;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -73,6 +76,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
     private static final Set<String> MODIFIERS = new HashSet<>(Arrays.asList("CTRL", "ALT", "SHIFT", "FN"));
 
+    /** Number of columns in the signal grid; the item offsets below must use the same span. */
+    private static final int SIGNAL_GRID_COLUMNS = 2;
+
     private ArrayList<String> mSelected;
     private ViewGroup mChipsContainer;
     private AlertDialog mDialog;
@@ -85,7 +91,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
     /** Whether this picker is in session-shortcut mode (drives the phased enabled state below). */
     private boolean mSessionShortcutMode;
     /** Adapter backing the grid; kept so the enabled/dim state can be refreshed after each change. */
-    private ArrayAdapter<String> mAdapter;
+    private RecyclerView.Adapter<?> mAdapter;
 
     public static SignalPickerDialogFragment newInstance(int row, int col, BindTarget target, ArrayList<String> currentSignals) {
         Bundle args = new Bundle();
@@ -158,7 +164,24 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
         View view = getLayoutInflater().inflate(R.layout.extra_keys_signal_grid, null);
         mChipsContainer = view.findViewById(R.id.chips_container);
-        GridView grid = view.findViewById(R.id.signal_grid);
+        RecyclerView grid = view.findViewById(R.id.signal_grid);
+        final int gridGap = dpToPx(context, 8);
+        grid.setLayoutManager(new GridLayoutManager(context, SIGNAL_GRID_COLUMNS));
+        grid.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override
+            public void getItemOffsets(@NonNull Rect outRect, @NonNull View child,
+                                       @NonNull RecyclerView parent,
+                                       @NonNull RecyclerView.State state) {
+                final int position = parent.getChildAdapterPosition(child);
+                if (position == RecyclerView.NO_POSITION) return;
+                final int column = position % SIGNAL_GRID_COLUMNS;
+                outRect.left = column == 0 ? 0 : gridGap / 2;
+                outRect.right = column == SIGNAL_GRID_COLUMNS - 1 ? 0 : gridGap / 2;
+                outRect.top = position >= SIGNAL_GRID_COLUMNS ? gridGap : 0;
+                outRect.bottom = 0;
+            }
+        });
+        grid.setItemAnimator(null);
 
         String title;
         if (sessionShortcutMode) {
@@ -207,57 +230,50 @@ public class SignalPickerDialogFragment extends DialogFragment {
                 dismiss();
             }));
 
-        mAdapter = new ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, entries) {
-            @Override
-            public boolean areAllItemsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isEnabled(int position) {
-                if (position < 0 || position >= values.length) return false;
-                return isSignalSelectable(values[position]);
-            }
-
-            @Override
+        mAdapter = new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             @NonNull
-            public View getView(int position, View convertView, @NonNull ViewGroup parent) {
-                View row = super.getView(position, convertView, parent);
-                boolean enabled = isEnabled(position);
+            @Override
+            public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+                View row = LayoutInflater.from(parent.getContext())
+                        .inflate(android.R.layout.simple_list_item_1, parent, false);
+                return new RecyclerView.ViewHolder(row) { };
+            }
+
+            @Override
+            public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+                final TextView row = (TextView) holder.itemView;
+                final String value = values[position];
+                final boolean enabled = isSignalSelectable(value);
+                row.setText(entries[position]);
                 row.setEnabled(enabled);
                 row.setAlpha(enabled ? 1.0f : 0.38f);
-                return row;
+                row.setOnClickListener(v -> onSignalPicked(value));
+            }
+
+            @Override
+            public int getItemCount() {
+                return Math.min(entries.length, values.length);
             }
         };
         grid.setAdapter(mAdapter);
-        grid.setOnItemClickListener((parent, v, position, id) -> {
-            if (position < 0 || position >= values.length) return;
-            String value = values[position];
-
-            // In session-shortcut mode the grid is phased: a disabled signal must be ignored even
-            // if the framework lets the click through (belt-and-suspenders with isEnabled() above).
-            if (mSessionShortcutMode && !isSignalSelectable(value)) return;
-
-            if ("__CUSTOM__".equals(value)) {
-                openCustomTextDialog();
-            } else if ("__DELAY_PICKER__".equals(value)) {
-                mEditingDelayIndex = -1;
-                openDelayInputDialog("100");
-            } else {
-                if (mSelected.size() >= 8) {
-                    Toast.makeText(context, getString(R.string.extra_keys_editor_max_signals), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                mSelected.add(value);
-                rebuildChipsWithGrouping();
-                updateDoneButton();
-            }
-        });
 
         rebuildChipsWithGrouping();
         updateDoneButton();
 
         return mDialog;
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+
+        // The signal labels wrap badly at the Material dialog's default width on phones.
+        // Use most of the screen, but keep a sane maximum on tablets and in landscape.
+        Dialog dialog = getDialog();
+        if (dialog == null || dialog.getWindow() == null) return;
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min((int) (screenWidth * 0.90f), dpToPx(requireContext(), 600));
+        dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
     private void rebuildChipsWithGrouping() {
@@ -375,6 +391,27 @@ public class SignalPickerDialogFragment extends DialogFragment {
         }
 
         mChipsContainer.addView(chip);
+    }
+
+    private void onSignalPicked(@NonNull String value) {
+        // In session-shortcut mode the grid is phased: a disabled signal must be ignored.
+        if (mSessionShortcutMode && !isSignalSelectable(value)) return;
+
+        if ("__CUSTOM__".equals(value)) {
+            openCustomTextDialog();
+        } else if ("__DELAY_PICKER__".equals(value)) {
+            mEditingDelayIndex = -1;
+            openDelayInputDialog("100");
+        } else {
+            if (mSelected.size() >= 8) {
+                Toast.makeText(requireContext(),
+                        getString(R.string.extra_keys_editor_max_signals), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            mSelected.add(value);
+            rebuildChipsWithGrouping();
+            updateDoneButton();
+        }
     }
 
     /**

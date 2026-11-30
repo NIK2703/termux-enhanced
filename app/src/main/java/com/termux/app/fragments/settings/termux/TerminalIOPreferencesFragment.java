@@ -65,10 +65,12 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
             configureNeverDisablesSection(extraKeysVisibility, "never");
         }
 
-        SwitchPreferenceCompat textInputPref = findPreference(TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED);
+        SwitchPreferenceCompat textInputPref = findPreference(
+                TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED);
         if (textInputPref != null) {
             textInputPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                android.content.Intent intent = new android.content.Intent(TermuxAppConstants.Broadcasts.TEXT_INPUT_ENABLED_CHANGED);
+                android.content.Intent intent = new android.content.Intent(
+                        TermuxAppConstants.Broadcasts.TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED);
                 intent.setPackage(context.getPackageName());
                 context.sendBroadcast(intent);
                 return true;
@@ -302,8 +304,9 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
             case "hide-soft-keyboard-on-startup":
                 mPreferences.setSoftKeyboardHiddenOnStartup(value);
                 break;
-            case TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED:
-                getTermuxPrefs().edit().putBoolean(TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED, value).apply();
+            case TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED:
+                getTermuxPrefs().edit().putBoolean(
+                        TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED, value).apply();
                 break;
             case "text-input-over-terminal":
                 if (mPreferences != null) mPreferences.setTextInputOverTerminalEnabled(value);
@@ -372,8 +375,9 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
                 return mPreferences.shouldOpenTerminalTranscriptURLOnClick();
             case "hide-soft-keyboard-on-startup":
                 return mPreferences.shouldSoftKeyboardBeHiddenOnStartup();
-            case TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED:
-                return getTermuxPrefs().getBoolean(TermuxAppConstants.Preferences.TEXT_INPUT_ENABLED, true);
+            case TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED:
+                return getTermuxPrefs().getBoolean(
+                        TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED, true);
             case "text-input-over-terminal":
                 return mPreferences == null || mPreferences.isTextInputOverTerminalEnabled();
             case "input-panel-quick-actions":

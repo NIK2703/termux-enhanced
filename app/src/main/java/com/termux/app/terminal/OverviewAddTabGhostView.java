@@ -17,14 +17,15 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 /**
- * Full-screen, non-interactive ghost for the add-session flight.
+ * Full-screen, non-interactive ghost for button and card morphs.
  *
- * <p>One container draws the whole morph: the button's exact fill and stroke, a fixed "+"
- * icon that fades out, and an optional direct copy of the real card that fades in. The card copy
- * is ordinary views, not a bitmap, so the preview keeps the same raster the live card owns and
- * the tab title does not need a second layout pass. The view's outline follows the current
- * rounded rectangle, so the platform elevation shadow starts as the button's circular shadow and
- * fades out with the flight instead of staying a hard rectangle.</p>
+ * <p>One container draws the whole morph: the button's exact fill and stroke, a "+" icon whose
+ * size and colour the caller can animate, and an optional direct copy of the real card that fades
+ * in. The card copy is ordinary views, not a bitmap, so the preview keeps the same raster the live
+ * card owns and the tab title does not need a second layout pass. The view's outline follows the
+ * current rounded rectangle, so the platform elevation shadow follows the morphing shape instead
+ * of staying a hard rectangle. Besides the add-session flight, the same paint stack lets the
+ * tab-strip "+" acquire the overview "+" colour, opacity and shadow on its way to the corner.</p>
  */
 public final class OverviewAddTabGhostView extends FrameLayout {
 
@@ -144,7 +145,7 @@ public final class OverviewAddTabGhostView extends FrameLayout {
         }
     }
 
-    /** Fixed-size "+" icon; it fades out, it is not scaled with the card. */
+    /** Set the "+" glyph; unlike the card copy, its size is independent of the flight frame. */
     public void setPlusIcon(@Nullable Drawable icon, float sizePx) {
         mPlusIcon = icon;
         mPlusIconSizePx = Math.max(1f, sizePx);

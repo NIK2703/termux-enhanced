@@ -18,6 +18,35 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
+    public void stripPlusMorphIsUsedExactlyWhenNoPencilWasCaptured() {
+        // Opening with a captured pencil uses the pencil morph, whatever the setting says.
+        Assert.assertFalse(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                false, true, false, true));
+        // Opening with the toggle disabled captures no pencil.
+        Assert.assertTrue(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                false, false, false, false));
+        // Opening with the toggle enabled but hidden behind the input panel also captures no
+        // pencil; the earlier setting-only check picked the plain ghost here and left the real
+        // overview plus visible at its destination during the flight.
+        Assert.assertTrue(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                false, false, false, true));
+    }
+
+    @Test
+    public void closeGivesTheOverviewPlusBackToTheSameSource() {
+        // A strip-morph opening always gets the reverse strip morph on close.
+        Assert.assertTrue(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                true, false, true, true));
+        // A pencil opening keeps the pencil return flight.
+        Assert.assertFalse(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                true, false, false, true));
+        // With no toggle there is no pencil to return to, even after a state restore where the
+        // opening ownership flag is not available.
+        Assert.assertTrue(SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                true, false, false, false));
+    }
+
+    @Test
     public void openingPreviewAppearsOnlyOnTheFinalFrame() {
         Assert.assertEquals(0f, SessionOverviewTransitionMath.previewAlpha(0f), EPS);
         Assert.assertEquals(0f, SessionOverviewTransitionMath.previewAlpha(0.5f), EPS);
@@ -363,17 +392,17 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
-    public void scrollbarThumbOpeningSlidesRightAndFadesOutByTheMidpoint() {
+    public void scrollbarThumbOpeningMovesAcrossTheWholeFlightButFadesOutByTheMidpoint() {
         final float shift = 16f;
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(0f, shift), EPS);
-        Assert.assertEquals(shift / 2f,
+        Assert.assertEquals(shift / 4f,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(0.25f, shift),
                 EPS);
-        // Both the travel and the fade are complete halfway through the overview flight.
-        Assert.assertEquals(shift,
+        Assert.assertEquals(shift / 2f,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
-                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END, shift), EPS);
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_FADE_SPLIT, shift), EPS);
+        // The travel continues over the second half, even though the handle is already gone.
         Assert.assertEquals(shift,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(1f, shift), EPS);
         // Out-of-range progress is clamped.
@@ -386,7 +415,7 @@ public class SessionOverviewTransitionMathTest {
                 SessionOverviewTransitionMath.openingScrollbarThumbAlpha(0.25f), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.openingScrollbarThumbAlpha(
-                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END), EPS);
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_FADE_SPLIT), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.openingScrollbarThumbAlpha(1f), EPS);
     }
@@ -410,20 +439,22 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
-    public void scrollbarThumbClosingSlidesBackLeftAndFadesInByTheMidpoint() {
+    public void scrollbarThumbClosingMovesAcrossTheWholeFlightButFadesInAfterTheMidpoint() {
         final float shift = 16f;
         Assert.assertEquals(shift,
                 SessionOverviewTransitionMath.closingScrollbarThumbTranslation(0f, shift), EPS);
-        Assert.assertEquals(0f,
+        Assert.assertEquals(shift / 2f,
                 SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
-                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END, shift), EPS);
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_FADE_SPLIT, shift), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.closingScrollbarThumbTranslation(1f, shift), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.closingScrollbarThumbAlpha(0f), EPS);
-        Assert.assertEquals(1f,
+        Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.closingScrollbarThumbAlpha(
-                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END), EPS);
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_FADE_SPLIT), EPS);
+        Assert.assertEquals(0.5f,
+                SessionOverviewTransitionMath.closingScrollbarThumbAlpha(0.75f), EPS);
         Assert.assertEquals(1f,
                 SessionOverviewTransitionMath.closingScrollbarThumbAlpha(1f), EPS);
     }
