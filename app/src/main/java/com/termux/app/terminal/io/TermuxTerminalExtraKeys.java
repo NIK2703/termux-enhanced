@@ -164,6 +164,8 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
         } else if ("SEND_INPUT".equals(key)) {
             mActivity.sendTextInputPanelWithoutEnter();
+        } else if ("TOGGLE_INPUT_PANEL".equals(key)) {
+            mActivity.toggleTextInputPanel();
         }  else if ("SCROLL".equals(key)) {
             TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getActiveTerminalView();
             if (terminalView != null && terminalView.mEmulator != null)

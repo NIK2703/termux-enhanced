@@ -84,6 +84,7 @@ import com.termux.app.terminal.TermuxActivityBroadcastManager;
 import com.termux.app.terminal.TermuxDialogs;
 import com.termux.app.terminal.TermuxActivityPopupController;
 import com.termux.app.terminal.ExtraKeysVisibilityPolicy;
+import com.termux.app.terminal.InputPanelToggleGesturePolicy;
 import com.termux.app.terminal.io.TextInputPanelController;
 import com.termux.app.terminal.io.autocomplete.AutoCompleteController;
 import com.termux.app.terminal.io.autocomplete.DirectoryHistoryController;
@@ -3375,9 +3376,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             //     picks it, releasing elsewhere just dismisses;
             //   - a swipe down pastes the clipboard;
             //   - a swipe left opens the system document picker.
-            // With the panel open and the quick actions enabled the row owns these actions, so
-            // the swipes are suppressed and only a tap toggles. With the row switched off they
-            // stay available whether the panel is open or closed.
+            // With the quick actions enabled the row owns paste and attach, so those two swipes
+            // stay suppressed whether the panel is open or closed. The history swipe remains
+            // available while the panel is closed and is suppressed while the row is on screen.
+            // With the row switched off every swipe is available as the fallback.
             final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
             final float[] downXY = new float[2];
             final boolean[] gestureActive = { false };
@@ -3420,16 +3422,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
                             gestureMoved[0] = true;
                         }
-                        // With the row visible, a swipe left here would duplicate the file button
-                        // next to it; defer the swipes while the panel owns the actions.
-                        if (!panelOpenAtDown[0] || !areInputPanelQuickActionsEnabled()) {
-                            // Open the history popup once the finger has dragged up past
-                            // the touch slop (and the drag is more vertical than sideways).
-                            if (!mPopupCtrl.isHistoryPopupShowing()
-                                    && !swipeDownPending[0] && !swipeLeftPending[0]
-                                    && dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
-                                mPopupCtrl.showMessageHistoryPopup(v);
-                            }
+                        final boolean quickActionsEnabled =
+                                areInputPanelQuickActionsEnabled();
+                        // The row owns paste and attach as soon as the preference is on, even
+                        // while the panel is closed and the row itself is not on screen.
+                        if (InputPanelToggleGesturePolicy.handlesPasteAndAttachSwipes(
+                                quickActionsEnabled)) {
                             // Swipe down past the touch slop (more vertical than sideways) pastes
                             // the clipboard text into the text input panel at the cursor, firing
                             // immediately upon recognition (not on release). Latched so a wiggle
@@ -3448,6 +3446,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                     && dx < -touchSlop && Math.abs(dx) > Math.abs(dy)) {
                                 swipeLeftPending[0] = true;
                                 launchAttachmentFilePicker();
+                            }
+                        }
+                        if (InputPanelToggleGesturePolicy.handlesHistorySwipe(
+                                panelOpenAtDown[0], quickActionsEnabled)) {
+                            // Open the history popup once the finger has dragged up past
+                            // the touch slop (and the drag is more vertical than sideways).
+                            if (!mPopupCtrl.isHistoryPopupShowing()
+                                    && !swipeDownPending[0] && !swipeLeftPending[0]
+                                    && dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
+                                mPopupCtrl.showMessageHistoryPopup(v);
                             }
                         }
                         if (mPopupCtrl.isHistoryPopupShowing()) {
@@ -6814,6 +6822,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         // New sessions (no recorded per-session state) default to hidden.
         return false;
+    }
+
+    /**
+     * Toggle the text input panel from an extra-keys signal.
+     *
+     * <p>Does nothing while the panel is disabled in settings: that setting owns both the panel
+     * and its floating toggle button, so an extra key must not bypass it.</p>
+     */
+    public void toggleTextInputPanel() {
+        if (!isTextInputEnabled()) return;
+        setTextInputVisible(!isTextInputVisible());
     }
 
     /**

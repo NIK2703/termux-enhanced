@@ -363,14 +363,19 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
-    public void scrollbarThumbOpeningSlidesRightAndFadesOut() {
+    public void scrollbarThumbOpeningSlidesRightAndFadesOutByTheMidpoint() {
         final float shift = 16f;
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(0f, shift), EPS);
+        Assert.assertEquals(shift / 2f,
+                SessionOverviewTransitionMath.openingScrollbarThumbTranslation(0.25f, shift),
+                EPS);
+        // Both the travel and the fade are complete halfway through the overview flight.
+        Assert.assertEquals(shift,
+                SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END, shift), EPS);
         Assert.assertEquals(shift,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(1f, shift), EPS);
-        Assert.assertEquals(shift / 2f,
-                SessionOverviewTransitionMath.openingScrollbarThumbTranslation(0.5f, shift), EPS);
         // Out-of-range progress is clamped.
         Assert.assertEquals(shift,
                 SessionOverviewTransitionMath.openingScrollbarThumbTranslation(2f, shift), EPS);
@@ -378,7 +383,10 @@ public class SessionOverviewTransitionMathTest {
         Assert.assertEquals(1f,
                 SessionOverviewTransitionMath.openingScrollbarThumbAlpha(0f), EPS);
         Assert.assertEquals(0.5f,
-                SessionOverviewTransitionMath.openingScrollbarThumbAlpha(0.5f), EPS);
+                SessionOverviewTransitionMath.openingScrollbarThumbAlpha(0.25f), EPS);
+        Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.openingScrollbarThumbAlpha(
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.openingScrollbarThumbAlpha(1f), EPS);
     }
@@ -402,14 +410,20 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
-    public void scrollbarThumbClosingSlidesBackLeftAndFadesIn() {
+    public void scrollbarThumbClosingSlidesBackLeftAndFadesInByTheMidpoint() {
         final float shift = 16f;
         Assert.assertEquals(shift,
                 SessionOverviewTransitionMath.closingScrollbarThumbTranslation(0f, shift), EPS);
         Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END, shift), EPS);
+        Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.closingScrollbarThumbTranslation(1f, shift), EPS);
         Assert.assertEquals(0f,
                 SessionOverviewTransitionMath.closingScrollbarThumbAlpha(0f), EPS);
+        Assert.assertEquals(1f,
+                SessionOverviewTransitionMath.closingScrollbarThumbAlpha(
+                        SessionOverviewTransitionMath.SCROLLBAR_THUMB_MOTION_END), EPS);
         Assert.assertEquals(1f,
                 SessionOverviewTransitionMath.closingScrollbarThumbAlpha(1f), EPS);
     }

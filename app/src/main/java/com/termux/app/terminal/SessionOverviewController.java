@@ -2312,12 +2312,15 @@ public final class SessionOverviewController {
         // Drop any add-session flight; restore the button instantly so the existing closing
         // pencil morph can use it (no 160 ms grow competing with it). No grow when not animating.
         // The consumed add-button close has no button to restore: the terminal owns its pixels.
+        // Only call the restorers when a flight actually owns the button. They make it VISIBLE
+        // unconditionally, and with no flight to cancel the exit fade has already hidden it:
+        // restoring it here would flash the plus for a frame and replay the fade at the end.
         if (consumedAddButton) {
-            cancelTerminalAddFlight(false, false);
-            cancelAddTabFlight(false, false);
+            if (isTerminalAddFlightActive()) cancelTerminalAddFlight(false, false);
+            if (isAddTabFlightActive()) cancelAddTabFlight(false, false);
         } else {
-            cancelTerminalAddFlight(true, false);
-            cancelAddTabFlight(animateAddButton, false);
+            if (isTerminalAddFlightActive()) cancelTerminalAddFlight(true, false);
+            if (isAddTabFlightActive()) cancelAddTabFlight(animateAddButton, false);
         }
         disarmGestureSelection();
         stopAutoScroll();
@@ -4742,7 +4745,8 @@ public final class SessionOverviewController {
             mActivity.applyWindowBackgroundColor(SessionOverviewTransitionMath.blendColor(
                     transition.backgroundStart, transition.backgroundEnd, p));
         }
-        // The scrollbar thumb slides right and fades out over the same 300 ms as the flight.
+        // The scrollbar thumb runs its own shortened flight: it clears the right edge and
+        // reaches full transparency by the midpoint, then the terminal frame owns the motion.
         if (transition.scrollbarThumbGhost != null) {
             transition.scrollbarThumbGhost.setTranslationX(
                     SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
@@ -4849,14 +4853,19 @@ public final class SessionOverviewController {
             if (ghost.targetApplied) {
                 ghost.view.setAlpha(targetAlpha);
                 if (ghost.targetBounds != null) {
-                    // The target copy is already at card size and style. Only its start edge and
-                    // vertical centre move for the rest of the flight, so the title is never
-                    // re-truncated.
+                    // Read the destination again every frame: the grid can be scrolled while the
+                    // flight runs, and the tab (and its card) must land on the slot's current
+                    // position, not the one captured when the target style was applied. The
+                    // layout rect stays frozen, so only the translation moves and the title is
+                    // never re-truncated.
+                    final Rect liveTarget = cardTabTarget(
+                            ghost.card, origin, mScratchTargetRect)
+                            ? mScratchTargetRect : ghost.targetBounds;
                     moveGhostAlongPath(ghost.view, ghost.targetBounds,
-                            ghost.sourceBounds, ghost.targetBounds, targetPath);
+                            ghost.sourceBounds, liveTarget, targetPath);
                     if (companion) {
-                        moveCardWithTab(ghost.card.root, ghost.targetBounds,
-                                ghost.sourceBounds, ghost.targetBounds, targetPath);
+                        moveCardWithTab(ghost.card.root, liveTarget,
+                                ghost.sourceBounds, liveTarget, targetPath);
                     }
                 }
                 if (ghost.closeGhost != null) {
@@ -5234,9 +5243,10 @@ public final class SessionOverviewController {
     }
 
     /**
-     * The reverse of the opening thumb copy: start shifted right and transparent, land on the
-     * target terminal's resting handle exactly when the expansion finishes. Only a target that
-     * actually shows a scrollbar gets a copy, so closing into a short transcript has no orphan.
+     * The reverse of the opening thumb copy: start shifted right and transparent, reach the
+     * target terminal's resting handle and full opacity by the midpoint of the expansion. Only a
+     * target that actually shows a scrollbar gets a copy, so closing into a short transcript has
+     * no orphan.
      */
     private void installClosingScrollbarThumbGhost(@NonNull ClosingTransition transition,
                                                    @NonNull int[] origin) {
@@ -5630,7 +5640,8 @@ public final class SessionOverviewController {
             mActivity.applyWindowBackgroundColor(SessionOverviewTransitionMath.blendColor(
                     transition.backgroundStart, transition.backgroundEnd, p));
         }
-        // The reverse thumb copy slides back left and fades in over the same 300 ms expansion.
+        // The reverse thumb copy slides back left and fades in during the first half of the
+        // expansion; it rests on its target while the terminal finishes growing.
         if (transition.scrollbarThumbGhost != null) {
             transition.scrollbarThumbGhost.setTranslationX(
                     SessionOverviewTransitionMath.closingScrollbarThumbTranslation(

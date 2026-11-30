@@ -237,27 +237,45 @@ public final class SessionOverviewTransitionMath {
      * to the live terminal, which the overview hides in one frame; a flying copy follows this
      * offset so the hand-off reads as the handle sliding out from under the terminal instead of
      * blinking away.
+     *
+     * <p>One full thumb width: the handle visibly clears the right edge before it fades, which
+     * makes the slide read as an exit rather than a small nudge. The closing flight reverses the
+     * same travel, so the handle slides back in from the edge.</p>
      */
-    public static final float SCROLLBAR_THUMB_SHIFT_DP = 6f;
+    public static final float SCROLLBAR_THUMB_SHIFT_DP = 20f;
 
-    /** Opening thumb offset: from the resting position to the right by {@code shiftPx}. */
+    /**
+     * Fraction of the overview flight by which the thumb has finished its whole exit or return:
+     * it has covered the full shift and is fully transparent or fully opaque. The remaining half
+     * of the terminal flight is left to the terminal frame, which is the main motion; a handle
+     * that kept fading until the very end competed with it.
+     */
+    public static final float SCROLLBAR_THUMB_MOTION_END = 0.5f;
+
+    /** Opening thumb offset: from rest to {@code shiftPx} right over the first half. */
     public static float openingScrollbarThumbTranslation(float progress, float shiftPx) {
-        return clamp01(progress) * shiftPx;
+        return scrollbarThumbExitFraction(progress) * shiftPx;
     }
 
-    /** Opening thumb opacity: fully visible at the start, fully transparent at the end. */
+    /** Opening thumb opacity: fully visible at the start, fully transparent at the midpoint. */
     public static float openingScrollbarThumbAlpha(float progress) {
-        return 1f - clamp01(progress);
+        return 1f - scrollbarThumbExitFraction(progress);
     }
 
-    /** Closing thumb offset: the exact reverse, from the shifted position back to rest. */
+    /** Closing thumb offset: the exact reverse, back to rest by the midpoint. */
     public static float closingScrollbarThumbTranslation(float progress, float shiftPx) {
-        return (1f - clamp01(progress)) * shiftPx;
+        return (1f - scrollbarThumbExitFraction(progress)) * shiftPx;
     }
 
-    /** Closing thumb opacity: the exact reverse, from transparent back to fully visible. */
+    /** Closing thumb opacity: the exact reverse, fully visible again by the midpoint. */
     public static float closingScrollbarThumbAlpha(float progress) {
-        return clamp01(progress);
+        return scrollbarThumbExitFraction(progress);
+    }
+
+    /** Progress through the thumb's own shortened flight, clamped to 0..1. */
+    private static float scrollbarThumbExitFraction(float progress) {
+        if (SCROLLBAR_THUMB_MOTION_END <= 0f) return 1f;
+        return clamp01(clamp01(progress) / SCROLLBAR_THUMB_MOTION_END);
     }
 
     public static int lerp(int start, int end, float progress) {
