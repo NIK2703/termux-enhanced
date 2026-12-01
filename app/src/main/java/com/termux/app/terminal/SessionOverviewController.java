@@ -4231,8 +4231,10 @@ public final class SessionOverviewController {
                 int closeFootprint = 0;
                 Rect closeBounds = null;
                 int closeTint = title != null ? title.getCurrentTextColor() : Color.WHITE;
+                float closeAlpha = 0.7f;
                 if (closeButton != null && closeButton.getVisibility() == View.VISIBLE) {
                     closeFootprint = closeButton.getWidth();
+                    closeAlpha = closeButton.getAlpha();
                     final ViewGroup.LayoutParams closeParams = closeButton.getLayoutParams();
                     if (closeParams instanceof ViewGroup.MarginLayoutParams) {
                         closeFootprint += ((ViewGroup.MarginLayoutParams) closeParams)
@@ -4265,7 +4267,8 @@ public final class SessionOverviewController {
                         tabView.getPaddingBottom(),
                         bounds,
                         closeBounds,
-                        closeTint));
+                        closeTint,
+                        closeAlpha));
             }
         }
 
@@ -4848,9 +4851,10 @@ public final class SessionOverviewController {
         final ImageView closeGhost = new ImageView(mActivity);
         closeGhost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         closeGhost.setImageResource(R.drawable.ic_close);
-        closeGhost.setImageTintList(ColorStateList.valueOf(
-                source.closeBounds != null ? source.closeTint : card.textColor));
-        closeGhost.setAlpha(source.closeBounds != null ? 0.7f : 0f);
+        final View sourceClose = source.tabView.findViewById(R.id.session_tab_close);
+        applyCloseAppearance(closeGhost, sourceClose,
+                source.closeBounds != null ? source.closeTint : card.textColor);
+        closeGhost.setAlpha(source.closeBounds != null ? source.closeAlpha : 0f);
         closeGhost.setImportantForAccessibility(
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         final Rect closeSourceLocal = source.closeBounds != null
@@ -4861,7 +4865,8 @@ public final class SessionOverviewController {
         mGhostLayer.addView(closeGhost);
 
         transition.tabGhosts.add(new TabGhost(card, ghost, background, sourceRect,
-                closeGhost, closeSourceLocal, cardVisible));
+                closeGhost, closeSourceLocal, cardVisible,
+                source.closeBounds != null ? source.closeAlpha : 0f));
     }
 
     /**
@@ -4998,19 +5003,8 @@ public final class SessionOverviewController {
             final ImageView close = new ImageView(mActivity);
             close.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             close.setImageResource(R.drawable.ic_close);
-            final ColorFilter closeFilter = sourceClose instanceof ImageView
-                    ? ((ImageView) sourceClose).getColorFilter() : null;
-            if (closeFilter != null) {
-                close.setColorFilter(closeFilter);
-            } else {
-                int tint = sourceTitle != null ? sourceTitle.getCurrentTextColor() : Color.WHITE;
-                if (sourceClose instanceof ImageButton) {
-                    final ColorStateList tintList =
-                            ((ImageButton) sourceClose).getImageTintList();
-                    if (tintList != null) tint = tintList.getDefaultColor();
-                }
-                close.setImageTintList(ColorStateList.valueOf(tint));
-            }
+            applyCloseAppearance(close, sourceClose,
+                    sourceTitle != null ? sourceTitle.getCurrentTextColor() : Color.WHITE);
             close.setAlpha(sourceClose != null ? sourceClose.getAlpha() : 0.7f);
             close.setClickable(false);
             close.setFocusable(false);
@@ -5079,6 +5073,34 @@ public final class SessionOverviewController {
         // to paint the tab shadow.
         view.setOutlineProvider(elevationPx > 0 ? ViewOutlineProvider.BACKGROUND : null);
         FloatingShadow.apply(view, elevationPx, shadowColor);
+    }
+
+    /**
+     * Copy the close cross's actual paint from the view it is leaving or landing on. The strip
+     * close paints the scheme colour through a colour filter, which wins over its theme tint;
+     * the card close has only a tint. Use one path or the other so the two paints are never
+     * combined, which would make the icon dimmer than the real cross.
+     */
+    private static void applyCloseAppearance(@NonNull ImageView ghost,
+                                             @Nullable View sourceClose,
+                                             int fallbackTint) {
+        if (sourceClose instanceof ImageView) {
+            final ImageView source = (ImageView) sourceClose;
+            final ColorFilter filter = source.getColorFilter();
+            if (filter != null) {
+                ghost.setImageTintList(null);
+                ghost.setColorFilter(filter);
+                return;
+            }
+            final ColorStateList tint = source.getImageTintList();
+            if (tint != null) {
+                ghost.setColorFilter(null);
+                ghost.setImageTintList(tint);
+                return;
+            }
+        }
+        ghost.setColorFilter(null);
+        ghost.setImageTintList(ColorStateList.valueOf(fallbackTint));
     }
 
     private boolean transitionTargetsReady(@NonNull Transition transition) {
@@ -5289,7 +5311,7 @@ public final class SessionOverviewController {
                         // translation as the title, so it cannot drift on its own.
                         ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
                         ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                        ghost.closeGhost.setAlpha(0.7f * targetAlpha);
+                        ghost.closeGhost.setAlpha(ghost.card.close.getAlpha() * targetAlpha);
                     } else {
                         ghost.closeGhost.setAlpha(0f);
                     }
@@ -5311,8 +5333,7 @@ public final class SessionOverviewController {
                     // strip tab has none, so its target cross stays invisible until the hand-off.
                     ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
                     ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                    ghost.closeGhost.setAlpha(ghost.closeSourceBounds != null
-                            ? 0.7f * sourceAlpha : 0f);
+                    ghost.closeGhost.setAlpha(ghost.closeSourceAlpha * sourceAlpha);
                 }
             }
         }
@@ -5352,7 +5373,7 @@ public final class SessionOverviewController {
                 && cardChildTarget(ghost.card, ghost.card.close, origin, mScratchCloseRect)
                 && !mScratchCloseRect.isEmpty()) {
             ghost.closeGhost.setLayoutParams(frameParams(mScratchCloseRect));
-            ghost.closeGhost.setImageTintList(ColorStateList.valueOf(ghost.card.textColor));
+            applyCloseAppearance(ghost.closeGhost, ghost.card.close, ghost.card.textColor);
             ghost.closeTargetApplied = true;
         }
         return true;
@@ -5801,8 +5822,10 @@ public final class SessionOverviewController {
             Rect targetCloseBounds = null;
             int targetCloseTint = targetTitle != null
                     ? targetTitle.getCurrentTextColor() : card.textColor;
+            float targetCloseAlpha = 0.7f;
             if (targetClose != null && targetClose.getVisibility() == View.VISIBLE) {
                 closeFootprint = targetClose.getWidth();
+                targetCloseAlpha = targetClose.getAlpha();
                 final ViewGroup.LayoutParams params = targetClose.getLayoutParams();
                 if (params instanceof ViewGroup.MarginLayoutParams) {
                     closeFootprint += ((ViewGroup.MarginLayoutParams) params).getMarginStart();
@@ -5892,10 +5915,10 @@ public final class SessionOverviewController {
                 closeGhost = new ImageView(mActivity);
                 closeGhost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
                 closeGhost.setImageResource(R.drawable.ic_close);
-                closeGhost.setImageTintList(ColorStateList.valueOf(startCloseTint));
+                applyCloseAppearance(closeGhost, card.close, startCloseTint);
                 // startCloseBounds is already the scaled visual rect; CENTER_INSIDE fits the
                 // drawable to it, so scaling the view again would enlarge the icon a second time.
-                closeGhost.setAlpha(0.7f);
+                closeGhost.setAlpha(card.close.getAlpha());
                 closeGhost.setImportantForAccessibility(
                         View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 closeGhost.setLayoutParams(frameParams(startCloseBounds));
@@ -5910,7 +5933,7 @@ public final class SessionOverviewController {
                     targetPadBottom,
                     targetTitle != null ? targetTitle.getPaintFlags() : card.tab.getPaintFlags(),
                     targetTab, targetBounds, closeGhost,
-                    targetClose, targetCloseBounds, targetCloseTint);
+                    targetClose, targetCloseBounds, targetCloseTint, targetCloseAlpha);
             tabGhost.cardVisible = cardVisible;
             tabGhost.tabBaseAlpha = card.tab.getAlpha();
             tabGhost.closeBaseAlpha = card.close.getAlpha();
@@ -6313,7 +6336,7 @@ public final class SessionOverviewController {
                     // translation keeps it attached instead of letting it fly independently.
                     ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
                     ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                    ghost.closeGhost.setAlpha(0.7f * targetAlpha);
+                    ghost.closeGhost.setAlpha(ghost.targetCloseAlpha * targetAlpha);
                 } else {
                     ghost.closeGhost.setAlpha(0f);
                 }
@@ -6327,7 +6350,7 @@ public final class SessionOverviewController {
                 // while the pair fades out.
                 ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
                 ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                ghost.closeGhost.setAlpha(0.7f * sourceAlpha);
+                ghost.closeGhost.setAlpha(ghost.closeBaseAlpha * sourceAlpha);
             }
         }
 
@@ -6395,8 +6418,8 @@ public final class SessionOverviewController {
             final Rect targetClose = liveClose != null ? liveClose : ghost.targetCloseBounds;
             if (targetClose != null && !targetClose.isEmpty()) {
                 ghost.closeGhost.setLayoutParams(frameParams(targetClose));
-                ghost.closeGhost.setImageTintList(
-                        ColorStateList.valueOf(ghost.targetCloseTint));
+                applyCloseAppearance(ghost.closeGhost, ghost.targetCloseView,
+                        ghost.targetCloseTint);
                 ghost.closeTargetApplied = true;
             }
         }
@@ -8408,11 +8431,12 @@ public final class SessionOverviewController {
         @Nullable
         final Rect closeBounds;
         final int closeTint;
+        final float closeAlpha;
 
         SourceTab(TerminalSession session, View tabView, int textColor, float textSize,
                   @Nullable Typeface typeface, int backgroundColor, int cornerRadius,
                   int padStart, int padTop, int padEnd, int padBottom, Rect bounds,
-                  @Nullable Rect closeBounds, int closeTint) {
+                  @Nullable Rect closeBounds, int closeTint, float closeAlpha) {
             this.session = session;
             this.tabView = tabView;
             this.textColor = textColor;
@@ -8427,6 +8451,7 @@ public final class SessionOverviewController {
             this.bounds = new Rect(bounds);
             this.closeBounds = closeBounds != null ? new Rect(closeBounds) : null;
             this.closeTint = closeTint;
+            this.closeAlpha = closeAlpha;
         }
     }
 
@@ -8452,6 +8477,7 @@ public final class SessionOverviewController {
         final ImageView closeGhost;
         @Nullable
         final Rect closeSourceBounds;
+        final float closeSourceAlpha;
         final boolean cardVisible;
         @Nullable
         Rect targetBounds;
@@ -8460,7 +8486,8 @@ public final class SessionOverviewController {
 
         TabGhost(Card card, SessionOverviewTabTitleView view, GradientDrawable background,
                  Rect sourceBounds, @Nullable ImageView closeGhost,
-                 @Nullable Rect closeSourceBounds, boolean cardVisible) {
+                 @Nullable Rect closeSourceBounds, boolean cardVisible,
+                 float closeSourceAlpha) {
             this.card = card;
             this.view = view;
             this.background = background;
@@ -8469,6 +8496,7 @@ public final class SessionOverviewController {
             this.closeSourceBounds = closeSourceBounds != null
                     ? new Rect(closeSourceBounds) : null;
             this.cardVisible = cardVisible;
+            this.closeSourceAlpha = closeSourceAlpha;
         }
     }
 
@@ -8510,6 +8538,7 @@ public final class SessionOverviewController {
         @Nullable
         final Rect targetCloseBounds;
         final int targetCloseTint;
+        final float targetCloseAlpha;
         /** True when the card thumbnail was inside the viewport before the expansion. */
         boolean cardVisible;
         boolean targetApplied;
@@ -8530,7 +8559,8 @@ public final class SessionOverviewController {
                         View targetTabView, Rect targetBounds,
                         @Nullable ImageView closeGhost,
                         @Nullable View targetCloseView,
-                        @Nullable Rect targetCloseBounds, int targetCloseTint) {
+                        @Nullable Rect targetCloseBounds, int targetCloseTint,
+                        float targetCloseAlpha) {
             this.card = card;
             this.view = view;
             this.background = background;
@@ -8552,6 +8582,7 @@ public final class SessionOverviewController {
             this.targetCloseBounds = targetCloseBounds != null
                     ? new Rect(targetCloseBounds) : null;
             this.targetCloseTint = targetCloseTint;
+            this.targetCloseAlpha = targetCloseAlpha;
         }
     }
 
