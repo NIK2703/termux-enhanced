@@ -1190,7 +1190,9 @@ public class TermuxSessionTabsController {
             return new TitleRender(text, false);
         }
         final int safeWidth = Math.max(1, maxWidthPx);
-        return renderLines(tv, text, safeWidth, safeWidth, maxLines);
+        // Generic faded text keeps the platform's word-aware wrapping. Tab titles below use
+        // character wrapping so their visual line breaks do not change with word lengths.
+        return renderLines(tv, text, safeWidth, safeWidth, maxLines, false);
     }
 
     /**
@@ -1198,8 +1200,10 @@ public class TermuxSessionTabsController {
      * must fit in both the selected and unselected strip states; the overview passes the same
      * width twice. Single-line titles use {@code maxWidthPx} directly, as they did before the
      * renderer was unified, so hiding the close button still gives them its full reclaimed
-     * width. Every line count uses the same line-filling loop and the same
-     * {@link #buildFadedTitle} tail, so no path can fall back to a platform ellipsis.
+     * width. Two-line titles break at character boundaries, ignoring word boundaries: the
+     * close button then changes only the available edge, never the wrapping style. Every line
+     * count uses the same line-filling loop and the same {@link #buildFadedTitle} tail, so no
+     * path can fall back to a platform ellipsis.
      *
      * <p>A trailing truncation marker is treated as though this renderer had cut the title:
      * the marker is removed and the last real code points are faded. The marker does not make
@@ -1228,7 +1232,7 @@ public class TermuxSessionTabsController {
                 ? safeWidth
                 : Math.max(1, Math.min(firstLineWidthPx, safeWidth));
         final TitleRender render =
-                renderLines(tv, source, safeWidth, safeFirstWidth, maxLines);
+                renderLines(tv, source, safeWidth, safeFirstWidth, maxLines, maxLines > 1);
         if (!markedTruncated) return render;
         // The source may still fit both lines now that the marker and its preceding space are
         // gone (the overview card is wide enough); fade the tail in that case too.
@@ -1240,10 +1244,16 @@ public class TermuxSessionTabsController {
      * states; later lines use the current edge. The final visible line is measured with
      * {@link #breakTextEnd} and faded, so one-line, two-line and hard-newline titles all end in
      * the same alpha fade.
+     *
+     * <p>When {@code characterWrap} is true, non-final lines also use
+     * {@link #breakTextEnd}. Tab titles set it for two-line mode so a close button changing the
+     * available width cannot switch a title between word and character wrapping. Generic faded
+     * text leaves it false and keeps normal word-aware wrapping.</p>
      */
     @androidx.annotation.NonNull
     private static TitleRender renderLines(TextView tv, String source, int maxWidthPx,
-                                           int firstLineWidthPx, int maxLines) {
+                                           int firstLineWidthPx, int maxLines,
+                                           boolean characterWrap) {
         final Paint paint = tv.getPaint();
         final StringBuilder visible = new StringBuilder(source.length());
         int lineStart = 0;
@@ -1283,7 +1293,7 @@ public class TermuxSessionTabsController {
             final int end = lineIndex >= maxLines - 1
                     ? breakTextEnd(paint, source, lineStart, lineLimit, lineWidth)
                     : softBreakEnd(tv, source, lineStart, lineLimit, lineWidth,
-                            lineIndex == 0 ? maxWidthPx : lineWidth);
+                            lineIndex == 0 ? maxWidthPx : lineWidth, characterWrap);
             final int safeEnd = end > lineStart
                     ? Math.min(end, lineLimit)
                     : Math.min(lineLimit, lineStart
@@ -1346,12 +1356,18 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * Best soft break for a non-final line: the strip's shared first-line break when this is the
-     * first line, otherwise the platform's word-aware line break. Character breaking is the
-     * fallback for a single word wider than the tab.
+     * Best soft break for a non-final line. Tab titles ask for character wrapping directly.
+     * Generic faded text uses the strip's shared first-line break when this is the first line,
+     * otherwise the platform's word-aware line break; character breaking is the fallback for a
+     * single word wider than the target.
      */
     private static int softBreakEnd(TextView tv, String source, int start, int end,
-                                    int lineWidth, int wideWidth) {
+                                    int lineWidth, int wideWidth, boolean characterWrap) {
+        if (characterWrap) {
+            final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
+            if (charEnd > start) return charEnd;
+            return Math.min(end, start + Character.charCount(source.codePointAt(start)));
+        }
         if (start == 0 && end == source.length()) {
             final int shared = sharedFirstLineEnd(tv, source, lineWidth, wideWidth);
             if (shared > 0 && shared < end
