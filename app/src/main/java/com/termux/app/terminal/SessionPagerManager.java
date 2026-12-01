@@ -1598,7 +1598,8 @@ public final class SessionPagerManager {
      * until the window is physically resized.
      *
      * <p>Free when nothing changed: {@link TerminalView#reassertSessionSize()} only reaches the pty
-     * when the size it computes differs from the session emulator's.
+     * when the size it computes differs from the session emulator's. No-op while the session
+     * overview has suspended live size claims.
      */
     private static void reassertLandedPageSize(@Nullable TerminalView view) {
         if (view == null) return;
@@ -1617,6 +1618,16 @@ public final class SessionPagerManager {
     public void setWindowInFront(boolean inFront) {
         if (mTerminalPagerAdapter == null) return;
         mTerminalPagerAdapter.setWindowInFront(inFront);
+    }
+
+    /**
+     * Stop or restore bound pages publishing their geometry while the session overview owns the
+     * pty grid. A card reorder moves pager pages; without this gate the active page's rebind
+     * would resize its session back to the live terminal grid underneath the overview.
+     */
+    public void setSizeClaimsSuspended(boolean suspended) {
+        if (mTerminalPagerAdapter == null) return;
+        mTerminalPagerAdapter.setSizeClaimsSuspended(suspended);
     }
 
     /** No specific target session: keep the active page (or land on the newly added one). */

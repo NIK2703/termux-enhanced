@@ -80,6 +80,15 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     private boolean mWindowInFront = false;
 
     /**
+     * Whether bound pages are currently forbidden to publish their geometry to their pty.
+     *
+     * <p>The session overview owns the grid while it is open. Reordering a card also moves its
+     * pager page, and a rebound page would otherwise write the live terminal size back into the
+     * active session, reflowing it while the overview is still on screen.</p>
+     */
+    private boolean mSizeClaimsSuspended = false;
+
+    /**
      * Declare whether this window is in the front, and apply it to every bound page.
      *
      * <p><b>Every bound page, not just the selected one</b>: ViewPager2 keeps the neighbours bound
@@ -89,16 +98,42 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      *
      * <p>What this does not restore is a session no page of this window has bound — a tab several
      * pages away, repaired on the switch to it instead
-     * ({@code SessionPagerManager.reassertLandedPageSize}).
+     * ({@code SessionPagerManager.reassertLandedPageSize}). While the session overview owns the
+     * grid, claims stay released even in the front; see {@link #setSizeClaimsSuspended(boolean)}.
      */
     public void setWindowInFront(boolean inFront) {
         if (mWindowInFront == inFront) return;
         mWindowInFront = inFront;
+        applySizeAuthorityToBoundPages();
+    }
+
+    /**
+     * Suspend or resume pty size claims for every bound page.
+     *
+     * <p>The overview applies its own font size to every session, so a rebind during a card
+     * reorder must not let the page's live terminal view resize that session. New binds read
+     * this flag in {@link #onBindViewHolder}; resuming claims every currently bound page when
+     * this window is in front, so the active one republishes its live geometry.</p>
+     */
+    public void setSizeClaimsSuspended(boolean suspended) {
+        if (mSizeClaimsSuspended == suspended) return;
+        mSizeClaimsSuspended = suspended;
+        applySizeAuthorityToBoundPages();
+    }
+
+    /** The single rule for whether a bound page may publish its geometry to its pty. */
+    private boolean shouldClaimSize() {
+        return mWindowInFront && !mSizeClaimsSuspended;
+    }
+
+    /** Apply the current front/suspension state to every bound page. */
+    private void applySizeAuthorityToBoundPages() {
         // Snapshot first: taking authority runs updateSize(), which fires that session's callbacks —
         // code free to bind or recycle a page, i.e. to edit mSessionViews under this loop.
         final int count = mSessionViews.size();
         final TerminalView[] views = mSessionViews.values().toArray(new TerminalView[count]);
-        for (TerminalView view : views) view.setSizeAuthority(inFront);
+        final boolean authority = shouldClaimSize();
+        for (TerminalView view : views) view.setSizeAuthority(authority);
     }
 
     /**
@@ -454,8 +489,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         TerminalView terminalView = holder.mTerminalView;
         // Settle this page's pty claim BEFORE anything below can reach updateSize() — setTextSizeDp()
         // and attachSession() both call it. Deciding afterwards would let the first updateSize() of
-        // every bind run on the flag left over from the holder's previous life.
-        terminalView.setSizeAuthority(mWindowInFront);
+        // every bind run on the flag left over from the holder's previous life. The overview also
+        // suspends claims while it owns the grid, so a reorder cannot resize the active session.
+        terminalView.setSizeAuthority(shouldClaimSize());
         // Bind the shared client so input/IME/gestures route here.
         terminalView.setTerminalViewClient(mViewClient);
         // (Re)apply the per-page terminal margins: the view may be a recycled holder

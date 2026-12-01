@@ -2542,6 +2542,9 @@ public final class SessionOverviewController {
         // must not repaint the more transparent overview backdrop under the first frame.
         mOpeningBackgroundPending = true;
         mShowing = true;
+        // The live pages are hidden from here on, and the overview will publish its own font grid
+        // to the sessions. Do not let a pager rebind during a card reorder claim the pty back.
+        setPtySizeClaimsSuspended(true);
         // A quick close/reopen can still have the previous shrink-and-fade in flight. Drop it
         // before the new opening decides between the pencil morph and the plain reveal.
         cancelAddButtonHideAnimation();
@@ -2594,6 +2597,7 @@ public final class SessionOverviewController {
         if (mCards.isEmpty()) {
             mOpeningBackgroundPending = false;
             mShowing = false;
+            setPtySizeClaimsSuspended(false);
             cancelOpeningGesture();
             releaseCards();
             clearOpeningGridHandoff(transition != null ? transition.session : null);
@@ -2853,6 +2857,10 @@ public final class SessionOverviewController {
         // back to the scheme colour after the content is restored, never before: a transparent
         // overview over live content would flash the terminal through the grid.
         restoreLiveContentAfterOverview();
+        // The overview no longer owns the grid. Restore the pty claims only now, after the
+        // closing flight has finished, so a page rebound during the close cannot reflow the
+        // terminal before the overview is actually gone.
+        setPtySizeClaimsSuspended(false);
         // The overview may have published the normal content grid while this page was not laid
         // out again (the keyboard was already hidden, so onSizeChanged never fired). Republish
         // the view's own geometry before it becomes interactive; updateSize() is a no-op when
@@ -8223,6 +8231,16 @@ public final class SessionOverviewController {
         final TerminalEmulator emulator = session.getEmulator();
         if (emulator == null || grid.matches(emulator)) return;
         session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+    }
+
+    /**
+     * Keep pager pages from publishing their live terminal geometry while the overview owns the
+     * pty grid. A card reorder moves pages and can rebind the active one; without this gate the
+     * session is resized back to the terminal grid in the middle of the overview.
+     */
+    private void setPtySizeClaimsSuspended(boolean suspended) {
+        final SessionPagerManager pager = mActivity.getSessionPagerManager();
+        if (pager != null) pager.setSizeClaimsSuspended(suspended);
     }
 
     private void clearOpeningGridHandoff(@Nullable TerminalSession session) {

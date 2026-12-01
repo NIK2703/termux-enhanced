@@ -2551,9 +2551,14 @@ public final class TerminalView extends View {
      * <p>Idempotent and free when nothing changed: {@link #updateSize()} only reaches the pty when
      * the size it computes differs from the session emulator's, so calling this on every resume
      * costs one comparison in the common case.
+     *
+     * <p>No-op when this view does not hold {@link #setSizeAuthority(boolean) size authority}: a
+     * page landing under an unchanged index must not override the surface that currently owns the
+     * session's grid.
      */
     public void reassertSessionSize() {
         if (mTermSession == null) return;
+        if (!mSizeAuthority) return;
         // A view that has not been laid out yet has no meaningful column/row count to report, and a
         // renderer without font metrics would make the divisions inside updateSize() absurd.
         if (getWidth() == 0 || getHeight() == 0) return;
