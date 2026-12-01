@@ -47,9 +47,16 @@ public final class TermuxAppConstants {
         private Overview() {}
     }
 
-    /** Tab-strip gesture constants that differ from the ones in {@link Overview}. */
+    /** Tab-strip constants that differ from the ones in {@link Overview}. */
     public static final class TabStrip {
         public static final int STATE_DRAGGING = 3;
+
+        /**
+         * Width/centring reflow time for the tab row. The row's LayoutTransition.CHANGING and
+         * the fitted strip's centring offset must move together, or the whole strip jumps
+         * sideways while its tabs glide to their new bounds.
+         */
+        public static final long REFLOW_DURATION_MS = 220L;
 
         private TabStrip() {}
     }

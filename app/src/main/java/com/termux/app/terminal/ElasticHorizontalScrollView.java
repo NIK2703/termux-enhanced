@@ -9,6 +9,7 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.HorizontalScrollView;
 
 import androidx.annotation.Nullable;
@@ -63,6 +64,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      */
     private static final long FLING_IDLE_NANOS =
             TermuxAppConstants.Overview.FLING_IDLE_MS * 1_000_000L;
+
+    /**
+     * Time for the fitted strip's centring offset to follow a width change. Kept equal to the
+     * tab row's LayoutTransition.CHANGING so a selection that reveals/hides a close button
+     * moves the row and its centring together instead of jumping the whole strip sideways.
+     */
+    private static final long CENTER_REFLOW_DURATION_MS =
+            TermuxAppConstants.TabStrip.REFLOW_DURATION_MS;
 
     /** Accumulated (undamped) finger travel past the left / right end, in px. Never negative. */
     private float mLeftRawPx;
@@ -139,12 +148,30 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private boolean mCenterContentWhenFits;
 
     /**
-     * Persistent centering offset, kept separate from the elastic displacement. It is applied as
+     * Current centering offset, kept separate from the elastic displacement. It is applied as
      * translationX rather than by moving the child's layout left: a LayoutTransition or a normal
      * layout pass can re-run layout for the tab row without the old {@code getLeft()} offset, and
      * the strip then visibly snapped back to the leading edge. Translation is not reset by layout.
      */
     private float mCenterTranslationPx;
+
+    /**
+     * Target of the current centring move. Layout can run repeatedly while a width transition is
+     * in flight; comparing against the target, not the animated value, keeps those passes from
+     * restarting the same move.
+     */
+    private float mCenterTargetPx;
+
+    /** Animates a centring change between two fitted-strip offsets; null once settled. */
+    @Nullable
+    private ValueAnimator mCenterAnimator;
+
+    /**
+     * Set by a close animation that clears per-tab translations in the same layout that removes
+     * a tab slot. That layout must land the centring offset immediately; see
+     * {@link #snapCenterOnNextLayout()}.
+     */
+    private boolean mSnapCenterOnNextLayout;
 
     /** {@link #mFlingArmed}'s expiry — see {@link #armFlingLifetime()}. */
     private final Runnable mFlingDisarm = () -> mFlingArmed = false;
@@ -185,10 +212,21 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mCenterContentWhenFits = center;
         if (!center) {
             // Leaving overlay mode must not wait for the next layout to drop the offset.
-            mCenterTranslationPx = 0f;
-            applyContentTranslation();
+            settleCenterTranslation(0f);
         }
         requestLayout();
+    }
+
+    /**
+     * Make the next centring target change land in one frame instead of gliding.
+     *
+     * <p>The symmetric tab close removes a tab slot and clears the survivors' per-tab
+     * translations in the same layout. Those two changes normally cancel exactly; animating the
+     * centring offset there would move the survivors twice. The flag is consumed by the next
+     * {@link #onLayout}, even when no target change occurs.</p>
+     */
+    void snapCenterOnNextLayout() {
+        mSnapCenterOnNextLayout = true;
     }
 
     @Override
@@ -209,9 +247,18 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 centerTranslation = centeredLeft - content.getLeft();
             }
         }
-        if (centerTranslation != mCenterTranslationPx) {
-            mCenterTranslationPx = centerTranslation;
-            applyContentTranslation();
+        // A width change inside a fitted strip (selecting a tab reveals its close button) must
+        // glide: the tab row itself is already moving through LayoutTransition.CHANGING. A
+        // viewport change (rotation, split-screen) is a new frame, not a selection animation,
+        // so it snaps. Changes to/from an overflowing strip also snap: the scroll position takes
+        // over there, and animating the offset would pin scrollTo() to zero while it finishes.
+        final boolean snap = mSnapCenterOnNextLayout;
+        mSnapCenterOnNextLayout = false;
+        if (snap) {
+            settleCenterTranslation(centerTranslation);
+        } else {
+            moveCenterTranslation(centerTranslation,
+                !changed && centerTranslation != 0f && mCenterTranslationPx != 0f);
         }
         // A centered strip has no scroll range. A stale scroll position (from a wider set of tabs
         // before they were closed) would shift the centered row to the left, so pin it back.
@@ -434,6 +481,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // A view pulled out of the window can no longer be sprung back, and whatever displacement
         // it was holding must not survive into the next attachment.
         reset();
+        // Freeze a centring move at the offset that was last drawn. The next layout after
+        // reattachment recomputes the real target instead of resuming a stale animation.
+        cancelCenterAnimation();
+        mCenterTargetPx = mCenterTranslationPx;
         super.onDetachedFromWindow();
     }
 
@@ -583,9 +634,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     }
 
     /**
-     * Write the persistent centering offset plus the elastic displacement. The two are separate
-     * because layout may re-run at any time while the strip is settling, and only the centering
-     * part is a property of the measured widths.
+     * Write the centering offset plus the elastic displacement. The two are separate because
+     * layout may re-run at any time while the strip is settling, and only the centering part is a
+     * property of the measured widths.
      */
     private void applyContentTranslation() {
         View content = getChildAt(0);
@@ -593,6 +644,63 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         final float target = mCenterTranslationPx + mTranslationPx;
         if (content.getTranslationX() == target) return;
         content.setTranslationX(target);
+    }
+
+    /**
+     * Move the fitted strip's centring offset to {@code target}.
+     *
+     * <p>A selection that reveals or hides a tab's close button changes the row's measured
+     * width. The row's children glide to their new bounds through LayoutTransition.CHANGING;
+     * writing the new centring offset in one frame would slide the whole strip sideways under
+     * them. In that case the offset follows the same duration and interpolator. Viewport
+     * changes and transitions to/from an overflowing strip are passed with {@code animate=false}
+     * because there is no matching row animation to follow (and, while overflowed, the scroll
+     * position owns the strip).</p>
+     */
+    private void moveCenterTranslation(float target, boolean animate) {
+        if (target == mCenterTargetPx) return;
+        if (!animate || !isAttachedToWindow()) {
+            settleCenterTranslation(target);
+            return;
+        }
+        cancelCenterAnimation();
+        mCenterTargetPx = target;
+        ValueAnimator animator = ValueAnimator.ofFloat(mCenterTranslationPx, target);
+        animator.setDuration(CENTER_REFLOW_DURATION_MS);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(animation -> {
+            mCenterTranslationPx = (Float) animation.getAnimatedValue();
+            applyContentTranslation();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mCenterAnimator != animation) return;
+                mCenterAnimator = null;
+                mCenterTranslationPx = target;
+                applyContentTranslation();
+            }
+        });
+        mCenterAnimator = animator;
+        animator.start();
+    }
+
+    /** Land the centring offset on {@code target} now, aborting any move in flight. */
+    private void settleCenterTranslation(float target) {
+        cancelCenterAnimation();
+        mCenterTargetPx = target;
+        mCenterTranslationPx = target;
+        applyContentTranslation();
+    }
+
+    /** Stop the centring move at its current offset; the caller owns the next target. */
+    private void cancelCenterAnimation() {
+        ValueAnimator animator = mCenterAnimator;
+        mCenterAnimator = null;
+        if (animator == null) return;
+        animator.removeAllUpdateListeners();
+        animator.removeAllListeners();
+        animator.cancel();
     }
 
     /**

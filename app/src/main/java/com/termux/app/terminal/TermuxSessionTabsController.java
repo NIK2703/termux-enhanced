@@ -346,7 +346,7 @@ public class TermuxSessionTabsController {
         transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING);
         transition.disableTransitionType(LayoutTransition.DISAPPEARING);
         transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING);
-        transition.setDuration(220);
+        transition.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
         transition.setInterpolator(LayoutTransition.CHANGING,
                 new AccelerateDecelerateInterpolator());
         mTabsContainer.setLayoutTransition(transition);
@@ -1811,6 +1811,12 @@ public class TermuxSessionTabsController {
             return;
         }
 
+        // The removal shrinks the row by the closing slot while the survivors' translations are
+        // cleared. Both changes cancel, so the centring offset has to land in this same layout
+        // rather than glide to its new target over the next 220 ms.
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) mTabsScroll).snapCenterOnNextLayout();
+        }
         mTabsContainer.requestLayout();
         runAfterNextLayout(() -> {
             mSymmetricCloseRunning = false;
