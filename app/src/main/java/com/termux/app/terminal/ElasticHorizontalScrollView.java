@@ -167,6 +167,31 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private ValueAnimator mCenterAnimator;
 
     /**
+     * Temporary visual-only offset used when the strip crosses between fitted centring and
+     * overflow scrolling. The two layout models have no common scroll position at the moment
+     * they switch (a fitted strip has no scroll range at all), so the canonical values alone
+     * would move the whole row in one frame. This offset keeps the last drawn position for the
+     * first frame of the new model and then glides to zero with the normal reflow timing.
+     */
+    private float mHandoffTranslationPx;
+
+    /** Animates {@link #mHandoffTranslationPx} back to zero; null once settled. */
+    @Nullable
+    private ValueAnimator mHandoffAnimator;
+
+    /** Whether the previous layout had usable width information and whether it fit. */
+    private boolean mHasLayout;
+    private boolean mFits;
+
+    /**
+     * Keeps the trailing edge of an overflowing row at the viewport's end. The tabs controller
+     * owns the lifetime of this anchor around a tab add; applying it here makes the anchor part
+     * of the same layout pass as the width change instead of a second listener pass that can
+     * race the centring code.
+     */
+    private boolean mEndPinned;
+
+    /**
      * Set by a close animation that clears per-tab translations in the same layout that removes
      * a tab slot. That layout must land the centring offset immediately; see
      * {@link #snapCenterOnNextLayout()}.
@@ -212,9 +237,22 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mCenterContentWhenFits = center;
         if (!center) {
             // Leaving overlay mode must not wait for the next layout to drop the offset.
+            clearHandoff();
             settleCenterTranslation(0f);
         }
         requestLayout();
+    }
+
+    /**
+     * Keep the trailing edge of an overflowing row against the viewport's end.
+     *
+     * <p>The tabs controller turns this on while a new tab opens. The scroll position is then
+     * part of the same {@link #onLayout} pass that measures the new width, so the add button
+     * cannot be pinned by a later listener after the centring transition has already been
+     * captured. When the row still fits there is no scroll range and the anchor has no effect.</p>
+     */
+    public void setEndPinned(boolean pinned) {
+        mEndPinned = pinned;
     }
 
     /**
@@ -231,27 +269,37 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        // Capture the position of the last drawn frame before super.onLayout() re-lays out the
+        // row. The canonical fitted/overflow positions have no common scroll coordinate, so a
+        // mode switch has to be bridged; this is the only place that still has the old frame.
+        final View layoutContent = getChildCount() > 0 ? getChildAt(0) : null;
+        final boolean hadLayout = mHasLayout;
+        final boolean wasFits = mFits;
+        final int oldScrollX = getScrollX();
+        final float oldVisualLeft = layoutContent == null ? 0f
+                : layoutContent.getLeft() + layoutContent.getTranslationX()
+                    - mTranslationPx - oldScrollX;
+
         super.onLayout(changed, left, top, right, bottom);
+
         final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        final int contentWidth = content != null ? content.getMeasuredWidth() : 0;
+        final boolean geometryValid = content != null && viewportWidth > 0;
+        final boolean fits = geometryValid && contentWidth < viewportWidth;
         final float centerTranslation;
-        if (!mCenterContentWhenFits || content == null) {
+        if (!mCenterContentWhenFits || !geometryValid || !fits) {
             centerTranslation = 0f;
         } else {
-            final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
-            final int contentWidth = content.getMeasuredWidth();
-            if (contentWidth >= viewportWidth) {
-                centerTranslation = 0f;
-            } else {
-                final int centeredLeft =
-                    getPaddingLeft() + (viewportWidth - contentWidth) / 2;
-                centerTranslation = centeredLeft - content.getLeft();
-            }
+            final int centeredLeft =
+                getPaddingLeft() + (viewportWidth - contentWidth) / 2;
+            centerTranslation = centeredLeft - content.getLeft();
         }
         // A width change inside a fitted strip (selecting a tab reveals its close button) must
         // glide: the tab row itself is already moving through LayoutTransition.CHANGING. A
         // viewport change (rotation, split-screen) is a new frame, not a selection animation,
-        // so it snaps. Changes to/from an overflowing strip also snap: the scroll position takes
-        // over there, and animating the offset would pin scrollTo() to zero while it finishes.
+        // so it snaps. With usable width information, a transition to/from an overflowing strip
+        // is bridged below instead of being snapped.
         final boolean snap = mSnapCenterOnNextLayout;
         mSnapCenterOnNextLayout = false;
         if (snap) {
@@ -260,9 +308,42 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             moveCenterTranslation(centerTranslation,
                 !changed && centerTranslation != 0f && mCenterTranslationPx != 0f);
         }
+
+        // Keep the trailing edge anchored while the controller owns an add. Applying it here,
+        // before the bridged position is computed, makes the width layout, the centring change
+        // and the pin part of one visual frame.
+        if (mEndPinned && geometryValid) {
+            final int maxScroll = Math.max(0, contentWidth - viewportWidth);
+            if (getScrollX() != maxScroll) scrollTo(maxScroll, 0);
+        }
+
         // A centered strip has no scroll range. A stale scroll position (from a wider set of tabs
         // before they were closed) would shift the centered row to the left, so pin it back.
         if (mCenterTranslationPx != 0f && getScrollX() != 0) scrollTo(0, getScrollY());
+
+        if (changed) {
+            // A viewport change is a new frame, not a width animation. Drop any carried visual
+            // offset rather than finishing it against unrelated geometry.
+            clearHandoff();
+        } else if (hadLayout && geometryValid) {
+            final boolean modeChanged = fits != wasFits;
+            // HorizontalScrollView clamps scrollX when a shrinking row lowers its scroll range.
+            // That clamp is invisible to the centring animation and would otherwise move the
+            // whole row in one frame before the fitted/overflow threshold is even reached.
+            final boolean scrollClamped = !mEndPinned && getScrollX() < oldScrollX;
+            if (modeChanged || scrollClamped) {
+                final float newVisualLeft =
+                    content.getLeft() + mCenterTranslationPx - getScrollX();
+                bridgeVisualGap(oldVisualLeft - newVisualLeft);
+            }
+        }
+
+        if (geometryValid) {
+            mFits = fits;
+            mHasLayout = true;
+        } else {
+            mHasLayout = false;
+        }
     }
 
     // ── gesture input ──────────────────────────────────────────────────────────────────────
@@ -483,8 +564,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         reset();
         // Freeze a centring move at the offset that was last drawn. The next layout after
         // reattachment recomputes the real target instead of resuming a stale animation.
+        clearHandoff();
         cancelCenterAnimation();
         mCenterTargetPx = mCenterTranslationPx;
+        mHasLayout = false;
         super.onDetachedFromWindow();
     }
 
@@ -634,16 +717,73 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     }
 
     /**
-     * Write the centering offset plus the elastic displacement. The two are separate because
-     * layout may re-run at any time while the strip is settling, and only the centering part is a
-     * property of the measured widths.
+     * Write the centering offset, the fitted/overflow handoff, and the elastic displacement.
+     * They are separate because layout may re-run at any time while the strip is settling, the
+     * handoff is a temporary visual bridge, and only the centering part is a property of the
+     * measured widths.
      */
     private void applyContentTranslation() {
         View content = getChildAt(0);
         if (content == null) return;
-        final float target = mCenterTranslationPx + mTranslationPx;
+        final float target = mCenterTranslationPx + mHandoffTranslationPx + mTranslationPx;
         if (content.getTranslationX() == target) return;
         content.setTranslationX(target);
+    }
+
+    /**
+     * Add {@code deltaPx} to the visual handoff and animate the total back to zero.
+     *
+     * <p>Called only on a discontinuity: a fitted/overflow mode switch or a layout-driven
+     * scroll clamp. Continuous width changes already have their own animation, so adding a
+     * handoff on every layout would make the row trail the measured width instead of following
+     * it. A second discontinuity can arrive while the first is still settling; the running
+     * animation is then replaced with one starting from the newly captured position.</p>
+     */
+    private void bridgeVisualGap(float deltaPx) {
+        if (!isFinite(deltaPx) || Math.abs(deltaPx) < 0.5f) return;
+        cancelHandoffAnimation();
+        mHandoffTranslationPx += deltaPx;
+        applyContentTranslation();
+        if (!isAttachedToWindow()) {
+            clearHandoff();
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(mHandoffTranslationPx, 0f);
+        animator.setDuration(CENTER_REFLOW_DURATION_MS);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(animation -> {
+            mHandoffTranslationPx = (Float) animation.getAnimatedValue();
+            applyContentTranslation();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mHandoffAnimator != animation) return;
+                mHandoffAnimator = null;
+                mHandoffTranslationPx = 0f;
+                applyContentTranslation();
+            }
+        });
+        mHandoffAnimator = animator;
+        animator.start();
+    }
+
+    /** Stop a handoff at its current visual offset; the caller owns the replacement. */
+    private void cancelHandoffAnimation() {
+        ValueAnimator animator = mHandoffAnimator;
+        mHandoffAnimator = null;
+        if (animator == null) return;
+        animator.removeAllUpdateListeners();
+        animator.removeAllListeners();
+        animator.cancel();
+    }
+
+    /** Drop the visual handoff immediately. Used for viewport changes and detach. */
+    private void clearHandoff() {
+        cancelHandoffAnimation();
+        if (mHandoffTranslationPx == 0f) return;
+        mHandoffTranslationPx = 0f;
+        applyContentTranslation();
     }
 
     /**

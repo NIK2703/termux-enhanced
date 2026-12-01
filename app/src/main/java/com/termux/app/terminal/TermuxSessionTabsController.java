@@ -55,6 +55,19 @@ public class TermuxSessionTabsController {
     /** Tab index revealed by the pin, or -1. */
     private int mPinnedTabIndex = -1;
 
+    /**
+     * Set the pin flag and mirror it to the scroll view, which applies the trailing-edge anchor
+     * as part of the same layout pass that measures a width change. Keeping the two in sync here
+     * prevents a late layout listener from pinning after the visual handoff has already been
+     * captured.
+     */
+    private void setPinRightEdge(boolean pinned) {
+        mPinRightEdge = pinned;
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) mTabsScroll).setEndPinned(pinned);
+        }
+    }
+
     /** Open-width animators in flight. CHANGING stays off while this is non-zero. */
     private int mOpenAnimationsRunning = 0;
 
@@ -409,7 +422,7 @@ public class TermuxSessionTabsController {
                     @Override
                     public void onDragStarted() {
                         mEndScrollActive = false;
-                        mPinRightEdge = false;
+                        setPinRightEdge(false);
                         mPinnedTabIndex = -1;
                         mScrollSeqPending = -1;
                         cancelCentreScroll();
@@ -613,7 +626,7 @@ public class TermuxSessionTabsController {
                 // Pin before the first width change so the new tab pushes the others left
                 // instead of pushing the (+) button off-screen.
                 mTabsContainer.removeCallbacks(mReleaseInactivePin);
-                mPinRightEdge = true;
+                setPinRightEdge(true);
                 mPinnedTabIndex = newCount - 1;
             }
             for (int i = sessionCount; i < newCount; i++) {
@@ -634,7 +647,7 @@ public class TermuxSessionTabsController {
             mTabsContainer.removeViews(newCount, sessionCount - newCount);
             // A close invalidates the pin left by an earlier add.
             mEndScrollActive = false;
-            mPinRightEdge = false;
+            setPinRightEdge(false);
             mPinnedTabIndex = -1;
             resetExpectedSelectedNewTab();
         }
@@ -939,7 +952,7 @@ public class TermuxSessionTabsController {
         if (mPinnedTabIndex < 0 || mCurrentSessionIndex == mPinnedTabIndex) return;
         // The pager may still be settling towards the new tab.
         if (mActivity.isTerminalPageSwitchInProgress()) return;
-        mPinRightEdge = false;
+        setPinRightEdge(false);
         mPinnedTabIndex = -1;
         mEndScrollActive = false;
         clampActiveTabVisible();
@@ -1897,7 +1910,7 @@ public class TermuxSessionTabsController {
         // A late title callback must not re-pin after the user took over.
         if (!mEndScrollActive && !mPinRightEdge) return;
         mEndScrollActive = true;
-        mPinRightEdge = true;
+        setPinRightEdge(true);
         // A queued or running centre scroll would fight the pin.
         mScrollSeqPending = -1;
         cancelCentreScroll();
@@ -2036,7 +2049,7 @@ public class TermuxSessionTabsController {
         if (mOverviewClosingFrozen) return;
         if (!isStripReady()) return;
         mEndScrollActive = false;
-        mPinRightEdge = false;
+        setPinRightEdge(false);
         mPinnedTabIndex = -1;
         mScrollSeqPending = -1;
         cancelCentreScroll();
@@ -2083,7 +2096,7 @@ public class TermuxSessionTabsController {
         if (mTabsContainer == null) return;
         mTabsContainer.removeCallbacks(mReleaseInactivePin);
         mEndScrollActive = false;
-        mPinRightEdge = false;
+        setPinRightEdge(false);
         mPinnedTabIndex = -1;
         mScrollSeqPending = -1;
         cancelCentreScroll();
@@ -2311,7 +2324,7 @@ public class TermuxSessionTabsController {
         if (!isStripReady()) return;
         // A tab switch takes ownership: drop the add pin and any pending scroll.
         mEndScrollActive = false;
-        mPinRightEdge = false;
+        setPinRightEdge(false);
         mPinnedTabIndex = -1;
         cancelCentreScroll();
         cancelScrollAnim();
@@ -2455,7 +2468,7 @@ public class TermuxSessionTabsController {
         if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
         if (!reserved) {
             // The user took over: release the pin so the strip follows them.
-            mPinRightEdge = false;
+            setPinRightEdge(false);
             mPinnedTabIndex = -1;
         }
     }
@@ -2619,7 +2632,7 @@ public class TermuxSessionTabsController {
         // strip can follow the pager again.
         if (mPinRightEdge) {
             if (index == mPinnedTabIndex) return;
-            mPinRightEdge = false;
+            setPinRightEdge(false);
             mPinnedTabIndex = -1;
             mEndScrollActive = false;
             // onPageScrolled() already centres the landing tab during a settle; an extra
