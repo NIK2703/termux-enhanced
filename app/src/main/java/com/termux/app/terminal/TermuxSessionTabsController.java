@@ -87,15 +87,18 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * True while a fitted, centred strip is closing the gap after a tab's alpha fade. The row's
-     * centring offset must not change during that pass, and the final removal layout must land
-     * without CHANGING, because the survivors are already translated to their final positions.
+     * True from the start of a fitted, centred strip's symmetric close until its tab slot has
+     * been removed. The alpha fade keeps the slot, then the gap phase hands the active state to
+     * the heir while the survivors close around the widened tab. The final removal layout must
+     * land without CHANGING, because the survivors are already translated to their final
+     * positions.
      */
     private boolean mSymmetricCloseRunning = false;
 
     private static final long TAB_CLOSE_FADE_MS = 100L;
     private static final long TAB_CLOSE_COLLAPSE_MS = TAB_CLOSE_FADE_MS;
-    private static final long TAB_CLOSE_GAP_MS = 220L;
+    private static final long TAB_CLOSE_GAP_MS =
+            TermuxAppConstants.TabStrip.REFLOW_DURATION_MS;
 
     /** Time for the pager to settle before deciding whether the added tab became active. */
     private static final long PIN_RELEASE_CHECK_DELAY_MS = 300;
@@ -1928,7 +1931,7 @@ public class TermuxSessionTabsController {
      * stop short.
      */
     private android.animation.ValueAnimator buildScrollAnimator(int fromX, int toX,
-                                                                 int durationMs,
+                                                                 long durationMs,
                                                                  android.animation.TimeInterpolator interpolator) {
         cancelScrollAnim();
         android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofInt(fromX, toX);
@@ -2013,7 +2016,8 @@ public class TermuxSessionTabsController {
                 // against the live content width.
                 final int fromX = mTabsScroll.getScrollX();
                 if (fromX == scrollX) return;
-                buildScrollAnimator(fromX, scrollX, 220,
+                buildScrollAnimator(fromX, scrollX,
+                        TermuxAppConstants.TabStrip.REFLOW_DURATION_MS,
                         new android.view.animation.DecelerateInterpolator()).start();
             }
         };
