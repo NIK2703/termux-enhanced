@@ -304,7 +304,6 @@
     <string name="termux_tab_panel_position_bottom">Снизу</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">Снизу, в ландшафтной ориентации сверху</string>
     <string name="tab_panel_over_terminal_title">Панель вкладок поверх терминала</string>
-    <string name="tab_panel_over_terminal_summary">Панель вкладок располагается поверх терминала и появляется при перелистывании сессий.</string>
 
     
     <string name="text_input_toggle_button_title">Кнопка переключения панели ввода</string>

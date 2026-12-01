@@ -100,8 +100,8 @@
             app:title="@string/tab_panel_over_terminal_title"
             android:persistent="false"
             app:useSimpleSummaryProvider="true"
-            app:entries="@array/tab_panel_over_terminal_entries"
-            app:entryValues="@array/tab_panel_over_terminal_values"
+            app:entries="@array/fullscreen_mode_entries"
+            app:entryValues="@array/fullscreen_mode_values"
             app:defaultValue="off"
             app:iconSpaceReserved="false" />
 

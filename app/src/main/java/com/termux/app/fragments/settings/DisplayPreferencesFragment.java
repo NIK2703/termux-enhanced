@@ -622,7 +622,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         if (pref == null) return;
 
         final SharedPreferences termuxPrefs = termuxPrefs();
-        pref.setPersistent(false);
         pref.setValue(TabPanelOverTerminalMode.read(termuxPrefs));
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {

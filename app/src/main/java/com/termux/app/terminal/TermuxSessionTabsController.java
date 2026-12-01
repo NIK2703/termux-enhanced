@@ -71,13 +71,16 @@ public class TermuxSessionTabsController {
 
     /** The next appended session will become the current tab. */
     public void expectSelectedNewTab() {
+        resetExpectedSelectedNewTab();
         mAwaitingSelectedNewTab = true;
-        mExpectedSelectedTabIndex = -1;
-        mExpectedSelectionApplied = false;
     }
 
     /** The add was aborted before a session was appended. */
     public void clearExpectedSelectedNewTab() {
+        resetExpectedSelectedNewTab();
+    }
+
+    private void resetExpectedSelectedNewTab() {
         mAwaitingSelectedNewTab = false;
         mExpectedSelectedTabIndex = -1;
         mExpectedSelectionApplied = false;
@@ -91,6 +94,7 @@ public class TermuxSessionTabsController {
     private boolean mSymmetricCloseRunning = false;
 
     private static final long TAB_CLOSE_FADE_MS = 100L;
+    private static final long TAB_CLOSE_COLLAPSE_MS = TAB_CLOSE_FADE_MS;
     private static final long TAB_CLOSE_GAP_MS = 220L;
 
     /** Time for the pager to settle before deciding whether the added tab became active. */
@@ -589,8 +593,7 @@ public class TermuxSessionTabsController {
             mAwaitingSelectedNewTab = false;
         }
         if (mExpectedSelectedTabIndex >= newCount) {
-            mExpectedSelectedTabIndex = -1;
-            mExpectedSelectionApplied = false;
+            resetExpectedSelectedNewTab();
         }
         // The UI add path appends the session before the pager selects it. Lay the new tab out
         // as the current one right away so it opens once, to the width that includes the close
@@ -630,8 +633,7 @@ public class TermuxSessionTabsController {
             mEndScrollActive = false;
             mPinRightEdge = false;
             mPinnedTabIndex = -1;
-            mExpectedSelectedTabIndex = -1;
-            mExpectedSelectionApplied = false;
+            resetExpectedSelectedNewTab();
         }
 
         // Update titles, colors and selection state on ALL tabs in-place.
@@ -919,8 +921,7 @@ public class TermuxSessionTabsController {
             // The opening tab has reached its final width. A selection that already landed stays
             // guarded only until this point, so a late stale pager callback cannot undo it.
             if (mExpectedSelectionApplied) {
-                mExpectedSelectedTabIndex = -1;
-                mExpectedSelectionApplied = false;
+                resetExpectedSelectedNewTab();
             }
             setChangingTransitionEnabled(true);
         }
@@ -1618,7 +1619,7 @@ public class TermuxSessionTabsController {
         // performs the neighbour reflow.
         android.animation.ValueAnimator collapse =
                 android.animation.ValueAnimator.ofInt(startWidth, 0);
-        collapse.setDuration(100);
+        collapse.setDuration(TAB_CLOSE_COLLAPSE_MS);
         collapse.setInterpolator(new AccelerateDecelerateInterpolator());
         collapse.addUpdateListener(animation -> {
             lp.width = (int) animation.getAnimatedValue();
@@ -1629,7 +1630,7 @@ public class TermuxSessionTabsController {
 
         android.animation.AnimatorSet set = new android.animation.AnimatorSet();
         set.playTogether(collapse, alpha);
-        set.setDuration(100);
+        set.setDuration(TAB_CLOSE_COLLAPSE_MS);
         set.setInterpolator(new AccelerateDecelerateInterpolator());
         set.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -1647,7 +1648,10 @@ public class TermuxSessionTabsController {
      * closing tab first fades out in place; only after the fade do both sides close the gap.
      */
     private boolean canCloseSymmetrically() {
-        if (!mActivity.isTabPanelOverTerminal()) return false;
+        // The controller's own overlay palette is authoritative here: centring and the floating
+        // surface are switched together in applyOverlayAppearance(), so this cannot disagree with
+        // the geometry of the strip the user actually sees.
+        if (!mOverlayAppearance) return false;
         if (mTabsContainer == null || mTabsScroll == null) return false;
         // In RTL the child order is mirrored; keep the established collapse path there.
         if (mTabsContainer.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR) return false;
@@ -1760,8 +1764,7 @@ public class TermuxSessionTabsController {
         if (heirIndex < 0) return false;
 
         if (mExpectedSelectedTabIndex == closingIndex) {
-            mExpectedSelectedTabIndex = -1;
-            mExpectedSelectionApplied = false;
+            resetExpectedSelectedNewTab();
         }
 
         // CHANGING is held off for the close itself, but this selection must animate exactly like
@@ -1800,13 +1803,7 @@ public class TermuxSessionTabsController {
         for (View child : neighbours) {
             if (child.getParent() == mTabsContainer) child.setTranslationX(0f);
         }
-        tabView.setAlpha(1f);
-        ViewGroup.LayoutParams lp = tabView.getLayoutParams();
-        if (lp != null) {
-            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            tabView.setLayoutParams(lp);
-        }
-        tabView.setTag(R.id.session_tab_closing_tag, null);
+        resetClosedTabView(tabView);
 
         if (mTabsContainer == null) {
             mSymmetricCloseRunning = false;
@@ -1842,6 +1839,12 @@ public class TermuxSessionTabsController {
         }
         // Restore transient state on the (now detached) view in case it is ever
         // recycled by the layout system.
+        resetClosedTabView(tabView);
+        session.finishIfRunning();
+    }
+
+    /** Put a detached closing tab back into its reusable, fully opaque state. */
+    private static void resetClosedTabView(View tabView) {
         tabView.setAlpha(1f);
         ViewGroup.LayoutParams lp = tabView.getLayoutParams();
         if (lp != null) {
@@ -1849,7 +1852,6 @@ public class TermuxSessionTabsController {
             tabView.setLayoutParams(lp);
         }
         tabView.setTag(R.id.session_tab_closing_tag, null);
-        session.finishIfRunning();
     }
 
     /** Tab index for the queued centre scroll. */
@@ -2596,8 +2598,7 @@ public class TermuxSessionTabsController {
             }
             mExpectedSelectionApplied = true;
             if (mOpenAnimationsRunning == 0) {
-                mExpectedSelectedTabIndex = -1;
-                mExpectedSelectionApplied = false;
+                resetExpectedSelectedNewTab();
             }
         }
 

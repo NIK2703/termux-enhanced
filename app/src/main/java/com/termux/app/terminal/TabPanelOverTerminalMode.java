@@ -21,26 +21,36 @@ public final class TabPanelOverTerminalMode {
     public static final String ON = "on";
     public static final String DEFAULT = OFF;
 
+    private static final String KEY = TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL;
+
     private TabPanelOverTerminalMode() {}
 
+    /**
+     * Read the mode from {@code termux_prefs}, migrating the old boolean once.
+     *
+     * <p>A typed lookup is deliberate: {@link SharedPreferences#getAll()} would copy the entire
+     * preference map on every call, and this method is reached from the activity's layout and
+     * colour paths several times per rotation.</p>
+     */
     @NonNull
     public static String read(@Nullable SharedPreferences preferences) {
         if (preferences == null) return DEFAULT;
 
-        final Object stored = preferences.getAll()
-            .get(TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL);
-        if (stored instanceof Boolean) {
-            final String migrated = (Boolean) stored ? ON : OFF;
-            preferences.edit()
-                .putString(TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL, migrated)
-                .apply();
+        final String stored;
+        try {
+            stored = preferences.getString(KEY, null);
+        } catch (ClassCastException legacyBoolean) {
+            final boolean enabled;
+            try {
+                enabled = preferences.getBoolean(KEY, false);
+            } catch (ClassCastException unsupported) {
+                return DEFAULT;
+            }
+            final String migrated = enabled ? ON : OFF;
+            preferences.edit().putString(KEY, migrated).apply();
             return migrated;
         }
-        if (stored instanceof String) {
-            final String mode = (String) stored;
-            if (OFF.equals(mode) || LANDSCAPE.equals(mode) || ON.equals(mode)) return mode;
-        }
-        return DEFAULT;
+        return normalize(stored);
     }
 
     /** Whether the strip floats over the terminal for the current window shape. */
@@ -50,10 +60,11 @@ public final class TabPanelOverTerminalMode {
 
     public static void write(@Nullable SharedPreferences preferences, @Nullable String mode) {
         if (preferences == null) return;
-        final String normalized = OFF.equals(mode) || LANDSCAPE.equals(mode) || ON.equals(mode)
+        preferences.edit().putString(KEY, normalize(mode)).apply();
+    }
+
+    private static String normalize(@Nullable String mode) {
+        return OFF.equals(mode) || LANDSCAPE.equals(mode) || ON.equals(mode)
             ? mode : DEFAULT;
-        preferences.edit()
-            .putString(TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL, normalized)
-            .apply();
     }
 }

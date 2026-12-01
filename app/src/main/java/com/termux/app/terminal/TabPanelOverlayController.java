@@ -337,17 +337,7 @@ public final class TabPanelOverlayController {
      * floating controls to their final position.</p>
      */
     public void refreshLift() {
-        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_OPENING) {
-            animateLift(mHeldLiftPx, 0);
-            return;
-        }
-        final int lift = liftTarget();
-        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING) {
-            animateLift(lift, 0);
-            return;
-        }
-        if (mLiftAnimator != null && mLiftAnimatorTarget == lift) return;
-        animateLift(lift, 0);
+        refreshLift(false);
     }
 
     /**
@@ -457,10 +447,20 @@ public final class TabPanelOverlayController {
             animateLift(mHeldLiftPx, 0);
             return;
         }
-        final long duration = mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING ? 0L
-            : (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
-                : TabPanelOverlayPolicy.FADE_OUT_MS);
-        animateLift(liftTarget(), animate ? duration : 0);
+        final int lift = liftTarget();
+        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING) {
+            animateLift(lift, 0);
+            return;
+        }
+        // A tab switch or a layout pass can re-enter while the reveal's rise is still running.
+        // If the target has not changed, the running animator owns the motion; restarting it
+        // would cut the rise short and teleport the controls to their final position.
+        if (mLiftAnimator != null && mLiftAnimatorTarget == lift) return;
+        final long duration = animate
+            ? (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
+                : TabPanelOverlayPolicy.FADE_OUT_MS)
+            : 0L;
+        animateLift(lift, duration);
     }
 
     private int liftTarget() {
