@@ -56,6 +56,18 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
+    public void fontSwitchHappensExactlyAtTheMidpoint() {
+        Assert.assertFalse(SessionOverviewTransitionMath.fontSizeSwitched(-1f));
+        Assert.assertFalse(SessionOverviewTransitionMath.fontSizeSwitched(0f));
+        Assert.assertFalse(SessionOverviewTransitionMath.fontSizeSwitched(0.499f));
+        Assert.assertTrue(SessionOverviewTransitionMath.fontSizeSwitched(
+                SessionOverviewTransitionMath.FONT_SIZE_SWITCH_PROGRESS));
+        Assert.assertTrue(SessionOverviewTransitionMath.fontSizeSwitched(0.501f));
+        Assert.assertTrue(SessionOverviewTransitionMath.fontSizeSwitched(1f));
+        Assert.assertFalse(SessionOverviewTransitionMath.fontSizeSwitched(Float.NaN));
+    }
+
+    @Test
     public void openingTerminalDoesNotDissolveBeforeTheEnd() {
         for (int step = 0; step < 100; step++) {
             final float progress = step / 100f;

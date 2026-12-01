@@ -260,17 +260,20 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         updateBackgroundBlurPrefState(prefs);
 
         configureFontSizeSeekBar(prefs);
+        configureLandscapeFontSizeSeekBar(prefs);
+        configureOverviewFontSizeSeekBar(prefs);
 
         configureSwitch("scroll-on-new-output", prefs.isScrollOnNewOutputEnabled(),
             value -> prefs.setScrollOnNewOutputEnabled(value));
     }
 
     /**
-     * Font-size slider: same {@code fontsize} dp bounds as the pinch gesture, so the slider cannot
-     * reach a size the gesture cannot. {@link TermuxAppSharedPreferences#FONT_SIZE_STEP} only
-     * affects keyboard/DPAD stepping — a finger drag stays at full resolution so thumb and number
-     * cannot desync. Deliberately <em>not</em> {@link #configureSeekBarInt}: that helper recreates
-     * the activity on every value; here one broadcast is sent on finger release (default
+     * Base font-size slider: the size used in portrait and the fallback when landscape has no
+     * override. Same {@code fontsize} dp bounds as the pinch gesture, so the slider cannot reach a
+     * size the gesture cannot. {@link TermuxAppSharedPreferences#FONT_SIZE_STEP} only affects
+     * keyboard/DPAD stepping — a finger drag stays at full resolution so thumb and number cannot
+     * desync. Deliberately <em>not</em> {@link #configureSeekBarInt}: that helper recreates the
+     * activity on every value; here one broadcast is sent on finger release (default
      * {@code updatesContinuously = false}), not per frame.
      */
     private void configureFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
@@ -285,6 +288,69 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             prefs.setFontSize((Integer) newValue);
+            TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
+            return true;
+        });
+    }
+
+    /**
+     * Landscape font-size slider. Position {@code 0} is OFF and follows the base size; positions
+     * {@code 1..N} map to the same dp range as the base slider. The preference stores the real dp
+     * value (or {@code 0}), while {@link UnitSeekBarPreference#setValueOffset(int)} makes the label
+     * show dp instead of the raw position.
+     */
+    private void configureLandscapeFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
+        final UnitSeekBarPreference pref = findPreference("terminal-font-size-landscape");
+        if (pref == null) return;
+
+        final int minFontSize = prefs.getMinFontSize();
+        final int maxSliderValue = prefs.getMaxFontSize() - minFontSize + 1;
+
+        pref.setPersistent(false);
+        pref.setMin(0);
+        pref.setMax(maxSliderValue);
+        pref.setSeekBarIncrement(TermuxAppSharedPreferences.FONT_SIZE_STEP);
+        pref.setValueOffset(minFontSize - 1);
+
+        final int currentFontSize = prefs.getLandscapeFontSize();
+        pref.setValue(currentFontSize == 0 ? 0 : currentFontSize - minFontSize + 1);
+
+        pref.setOnPreferenceChangeListener((preference, newValue) -> {
+            final int sliderValue = (Integer) newValue;
+            final int fontSizeDp = sliderValue == 0 ? 0 : sliderValue + minFontSize - 1;
+            prefs.setLandscapeFontSize(fontSizeDp);
+            TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
+            return true;
+        });
+    }
+
+    /**
+     * Session-overview font-size slider. Position {@code 0} is OFF and follows the effective
+     * terminal size; positions {@code 1..N} map to the same dp range as the base slider. The
+     * preference stores the real dp value (or {@code 0}), while
+     * {@link UnitSeekBarPreference#setValueOffset(int)} makes the label show dp instead of the raw
+     * position.
+     */
+    private void configureOverviewFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
+        final UnitSeekBarPreference pref = findPreference("terminal-font-size-overview");
+        if (pref == null) return;
+
+        final int minFontSize = prefs.getMinFontSize();
+        final int maxSliderValue = prefs.getMaxFontSize() - minFontSize + 1;
+
+        pref.setPersistent(false);
+        pref.setMin(0);
+        pref.setMax(maxSliderValue);
+        pref.setSeekBarIncrement(TermuxAppSharedPreferences.FONT_SIZE_STEP);
+        pref.setValueOffset(minFontSize - 1);
+
+        final int currentFontSize = prefs.getOverviewFontSize();
+        pref.setValue(currentFontSize == 0 ? 0 : currentFontSize - minFontSize + 1);
+
+        pref.setOnPreferenceChangeListener((preference, newValue) -> {
+            final int sliderValue = (Integer) newValue;
+            final int fontSizeDp = sliderValue == 0 ? 0 : sliderValue + minFontSize - 1;
+            prefs.setOverviewFontSize(fontSizeDp);
             TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
             return true;
         });

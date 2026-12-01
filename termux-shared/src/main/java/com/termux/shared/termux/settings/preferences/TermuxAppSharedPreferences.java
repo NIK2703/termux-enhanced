@@ -310,10 +310,11 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
-     * The terminal font size in density-independent pixels.
+     * The base terminal font size in density-independent pixels.
      *
-     * <p>This is the persisted value and the unit every user-facing control works in. Convert it
-     * with {@link #getFontSizePx()} before handing it to a view that draws text.
+     * <p>This is the persisted value and the unit every user-facing control works in. It is the
+     * size used in portrait orientation and the fallback when no separate landscape size is set.
+     * Convert it with {@link #getFontSizePx(boolean)} before handing it to a view that draws text.
      */
     public int getFontSize() {
         int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences, TERMUX_APP.KEY_FONTSIZE, DEFAULT_FONTSIZE_DP);
@@ -321,19 +322,52 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
-     * The terminal font size in physical pixels, for views that paint text.
+     * The optional landscape terminal font size in density-independent pixels, or {@code 0} when
+     * the landscape size follows {@link #getFontSize()}.
+     */
+    public int getLandscapeFontSize() {
+        int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences,
+            TERMUX_APP.KEY_FONTSIZE_LANDSCAPE, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_LANDSCAPE);
+        return fontSize <= 0 ? 0 : DataUtils.clamp(fontSize, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+    }
+
+    /**
+     * The terminal font size in force for the given orientation, in density-independent pixels.
+     *
+     * <p>Landscape uses its own value only when one was configured; otherwise both orientations
+     * share {@link #getFontSize()}.
+     */
+    public int getEffectiveFontSize(boolean landscape) {
+        if (landscape) {
+            int landscapeFontSize = getLandscapeFontSize();
+            if (landscapeFontSize > 0) return landscapeFontSize;
+        }
+        return getFontSize();
+    }
+
+    /**
+     * The base terminal font size in physical pixels, for views that paint text.
      *
      * <p>{@code Paint.setTextSize()} and therefore {@code TerminalView.setTextSize()} work in
      * pixels. The conversion happens on every read rather than being cached, so a display-density
      * change is reflected by the next bind.
      */
     public int getFontSizePx() {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, getFontSize(),
-            mContext.getResources().getDisplayMetrics()));
+        return getFontSizePx(false);
     }
 
     /**
-     * Store the terminal font size, in density-independent pixels.
+     * The effective terminal font size in physical pixels for the given orientation.
+     *
+     * @see #getEffectiveFontSize(boolean)
+     */
+    public int getFontSizePx(boolean landscape) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
+            getEffectiveFontSize(landscape), mContext.getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * Store the base terminal font size, in density-independent pixels.
      *
      * <p>Clamped to the same bounds {@link #getFontSize()} uses, so a value from outside the app
      * (old preferences file, external UI) can never be persisted out of range; the read-side
@@ -345,32 +379,112 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
+     * Store the optional landscape terminal font size in density-independent pixels.
+     *
+     * <p>{@code 0} disables the override and makes landscape follow {@link #getFontSize()}. Any
+     * positive value is clamped to the same range as the base size.
+     */
+    public void setLandscapeFontSize(int value) {
+        if (value <= 0) {
+            value = 0;
+        } else {
+            value = DataUtils.clamp(value, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+        }
+        SharedPreferenceUtils.setIntStoredAsString(mSharedPreferences,
+            TERMUX_APP.KEY_FONTSIZE_LANDSCAPE, value, false);
+    }
+
+    /**
+     * The optional terminal font size used inside the session overview, in density-independent
+     * pixels, or {@code 0} when the previews follow the effective terminal size.
+     */
+    public int getOverviewFontSize() {
+        int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences,
+            TERMUX_APP.KEY_FONTSIZE_OVERVIEW, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_OVERVIEW);
+        return fontSize <= 0 ? 0 : DataUtils.clamp(fontSize, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+    }
+
+    /**
+     * Store the optional session-overview terminal font size in density-independent pixels.
+     *
+     * <p>{@code 0} disables the override and makes the overview previews follow the effective
+     * terminal font size. Any positive value is clamped to the same range as the base size.
+     */
+    public void setOverviewFontSize(int value) {
+        if (value <= 0) {
+            value = 0;
+        } else {
+            value = DataUtils.clamp(value, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+        }
+        SharedPreferenceUtils.setIntStoredAsString(mSharedPreferences,
+            TERMUX_APP.KEY_FONTSIZE_OVERVIEW, value, false);
+    }
+
+    /**
+     * The font size the session overview should draw at, in density-independent pixels.
+     *
+     * <p>The overview override wins when set; otherwise the effective terminal size is used, so
+     * the previews keep following both the base and landscape sizes until the user overrides them.
+     */
+    public int getEffectiveOverviewFontSize(boolean landscape) {
+        int overviewFontSize = getOverviewFontSize();
+        return overviewFontSize > 0 ? overviewFontSize : getEffectiveFontSize(landscape);
+    }
+
+    /**
+     * The session-overview font size in physical pixels.
+     *
+     * @see #getEffectiveOverviewFontSize(boolean)
+     */
+    public int getOverviewFontSizePx(boolean landscape) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
+            getEffectiveOverviewFontSize(landscape), mContext.getResources().getDisplayMetrics()));
+    }
+
+    /**
      * The smallest terminal font size, in density-independent pixels — the lower bound the pinch
-     * gesture, the {@code fontsize} preference and the Display settings slider all share.
+     * gesture, every terminal font-size preference and their Display settings sliders share.
      */
     public int getMinFontSize() {
         return MIN_FONTSIZE_DP;
     }
 
-    /** The largest terminal font size, in density-independent pixels, sharing the same three bounds. */
+    /** The largest terminal font size, in density-independent pixels, sharing the same bounds. */
     public int getMaxFontSize() {
         return MAX_FONTSIZE_DP;
     }
 
     /**
      * The adjustment step of the terminal font size, in density-independent pixels — how much the
-     * pinch gesture moves the size per step, and the granularity the Display settings slider snaps
-     * to. One dp keeps the physical step identical across screen densities, which a pixel step
-     * could not.
+     * pinch gesture moves the size per step, and the granularity every Display font-size slider
+     * snaps to. One dp keeps the physical step identical across screen densities, which a pixel
+     * step could not.
      */
     public static final int FONT_SIZE_STEP = 1;
 
+    /** Change the base font size by one step. */
     public void changeFontSize(boolean increase) {
-        int fontSize = getFontSize();
+        changeFontSize(increase, false);
+    }
 
-        fontSize += (increase ? 1 : -1) * FONT_SIZE_STEP;
+    /**
+     * Change the font size that applies to the given orientation by one step.
+     *
+     * <p>In landscape with an override configured, the pinch and keyboard shortcuts move the
+     * landscape value. Otherwise they move the base value, which landscape also follows.
+     */
+    public void changeFontSize(boolean increase, boolean landscape) {
+        final int delta = (increase ? 1 : -1) * FONT_SIZE_STEP;
 
-        setFontSize(fontSize);
+        if (landscape) {
+            int landscapeFontSize = getLandscapeFontSize();
+            if (landscapeFontSize > 0) {
+                setLandscapeFontSize(landscapeFontSize + delta);
+                return;
+            }
+        }
+
+        setFontSize(getFontSize() + delta);
     }
 
     public String getCurrentSession() {

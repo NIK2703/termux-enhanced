@@ -24,6 +24,11 @@ import java.util.regex.Pattern;
  * optionally rescaled with {@code app:valueDivisor} (the extra-keys button margin slider counts
  * tenths of a dp, so {@code app:valueDivisor="10"} renders 15 as {@code 1.5 dp}).
  *
+ * <p>The displayed number can also be shifted with {@link #setValueOffset(int)}. This lets a
+ * slider whose positions are indexes — for example {@code 0 = OFF, 1..9 = 8..16 dp} — still show
+ * the real dp value. The offset is display-only; the preference value stays the raw slider
+ * position.
+ *
  * <p>Units matter: the Display-screen sliders are not all the same kind of number — font size is
  * density-independent pixels, blur radius is pixels, transparency is percent, terminal margins are
  * dp. A bare {@code 12} next to a slider says nothing.
@@ -53,6 +58,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
 
     /** Divisor applied to the value before display, e.g. 10 for tenths of a dp. 1 = no scaling. */
     private final int mDivisor;
+
+    /** Added to the value before display, e.g. 7 for a slider whose position 1 means 8 dp. */
+    private int mValueOffset;
 
     /** Label for zero instead of "0", e.g. "OFF"; empty keeps the numeric zero. */
     private final String mZeroText;
@@ -100,6 +108,18 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         } finally {
             a.recycle();
         }
+    }
+
+    /**
+     * Shift the number shown in the value label without changing the preference value.
+     *
+     * <p>Useful when the slider positions are indexes rather than the final unit value. The next
+     * bind rebuilds the label from the raw value, so changing the offset also triggers a rebind.
+     */
+    public void setValueOffset(int offset) {
+        if (mValueOffset == offset) return;
+        mValueOffset = offset;
+        notifyChanged();
     }
 
     @Override
@@ -152,7 +172,11 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
      * has just reset to a bare number).
      */
     private String withUnit(String text) {
-        if (mUnit.isEmpty() && mDivisor <= 1) return text;
+        if (mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0) return text;
+
+        // An offset is not idempotent: applying it to an already rewritten "15 dp" would show
+        // 22 dp. Only shift a bare number; text that already carries the unit is left alone.
+        if (mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches()) return text;
 
         Matcher matcher = NUMBER.matcher(text);
         if (!matcher.find()) return text;
@@ -161,6 +185,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         if (!mZeroText.isEmpty()
                 && ("0".equals(number) || "+0".equals(number) || "-0".equals(number))) {
             return mZeroText;
+        }
+        if (mValueOffset != 0) {
+            number = Integer.toString(Integer.parseInt(number) + mValueOffset);
         }
         if (mDivisor > 1) {
             // BigDecimal, not String.format: no locale-dependent decimal separator, and

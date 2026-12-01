@@ -477,7 +477,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         mActivity.registerForContextMenu(terminalView);
 
         // Mirror the global terminal view configuration onto this page.
-        terminalView.setTextSize(mActivity.getPreferences().getFontSizePx());
+        terminalView.setTextSize(mActivity.getTerminalFontSizePx());
         terminalView.setKeepScreenOn(mActivity.getPreferences().shouldKeepScreenOn());
 
         // Attach the session. attachSession() reuses the session's existing TerminalEmulator

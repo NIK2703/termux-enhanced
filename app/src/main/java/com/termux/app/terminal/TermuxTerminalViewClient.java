@@ -151,7 +151,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // applied per page in TerminalPagerAdapter.onBindViewHolder, so skipping here is safe.
         TerminalView terminalView = mActivity.getTerminalView();
         if (terminalView != null) {
-            terminalView.setTextSize(mActivity.getPreferences().getFontSizePx());
+            terminalView.setTextSize(mActivity.getTerminalFontSizePx());
             terminalView.setKeepScreenOn(mActivity.getPreferences().shouldKeepScreenOn());
         }
     }
@@ -798,14 +798,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     /**
-     * Step the terminal font size up or down by one pinch step, then apply it everywhere. Applied via
-     * the session client so every bound page gets the new size, not just the active one: neighbours
-     * stay bound ({@code setOffscreenPageLimit(1)}) and are not rebound when they return, so they
-     * would keep the old size until recycled.
+     * Step the terminal font size used by the current orientation, then apply it everywhere.
+     *
+     * <p>In landscape with a landscape-only size configured, this changes that value; otherwise it
+     * changes the base size. The activity applies the result via the session client so every bound
+     * page gets the new size, not just the active one: neighbours stay bound
+     * ({@code setOffscreenPageLimit(1)}) and are not rebound when they return, so they would keep
+     * the old size until recycled.
      */
     public void changeFontSize(boolean increase) {
-        mActivity.getPreferences().changeFontSize(increase);
-        mTermuxTerminalSessionActivityClient.applyTerminalFontSizeToAllViews();
+        mActivity.changeTerminalFontSize(increase);
     }
 
     /**

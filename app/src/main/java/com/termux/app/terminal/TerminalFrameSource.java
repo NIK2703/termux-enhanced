@@ -39,7 +39,7 @@ final class TerminalFrameSource {
     private final TopRowProvider mTopRowProvider;
     private final int mWidth;
     private final int mHeight;
-    private final int mTextSizePx;
+    private int mTextSizePx;
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
@@ -100,6 +100,20 @@ final class TerminalFrameSource {
 
     int getHeight() {
         return mHeight;
+    }
+
+    /**
+     * Change the glyph pitch used by the next raster. The bitmap stays the same size; only the
+     * number of visible cells and their scale change.
+     *
+     * <p>The repaint is asynchronous, like every frame after the first one. A raster already in
+     * flight was submitted with the old pitch and may land for one frame; the dirty flag left
+     * here makes the following frame use the new pitch.</p>
+     */
+    void setTextSizePx(int textSizePx) {
+        if (mReleased || textSizePx == mTextSizePx) return;
+        mTextSizePx = textSizePx;
+        markDirty();
     }
 
     boolean isOpaque() {

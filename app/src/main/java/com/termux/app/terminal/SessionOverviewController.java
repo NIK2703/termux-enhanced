@@ -364,6 +364,16 @@ public final class SessionOverviewController {
     /** Natural-metric raster shared by every preview in this overview. */
     @Nullable
     private GridRaster mGridRaster;
+    /** Exact overview grid from the latest geometry pass, reused by the opening hand-off. */
+    @Nullable
+    private ViewportGrid mOverviewGrid;
+    /**
+     * Active session whose overview resize is deferred until the opening flight reaches its
+     * midpoint. The first half must keep the live terminal grid so the shrinking frame starts
+     * from the pixels the user was just looking at.
+     */
+    @Nullable
+    private TerminalSession mOpeningGridHandoffSession;
     /** Card currently under the finger of the gesture that opened the overview. */
     @Nullable
     private Card mHoverCard;
@@ -2454,7 +2464,7 @@ public final class SessionOverviewController {
         final TerminalSession session = mActivity.getCurrentSession();
         final TerminalEmulator emulator = session != null ? session.getEmulator() : null;
         final ViewportGrid grid = TerminalPreviewRenderer.viewportGrid(
-                terminal.getWidth(), terminal.getHeight(), previewTextSize(), previewTypeface());
+                terminal.getWidth(), terminal.getHeight(), terminalTextSize(), previewTypeface());
         if (grid != null && emulator != null && !grid.matches(emulator)) {
             session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
         }
@@ -2571,6 +2581,12 @@ public final class SessionOverviewController {
             transition.backgroundStart = backgroundStart;
             transition.backgroundEnd = overviewBackdropColor(mOverlayBackgroundColor);
             transition.backgroundTransition = true;
+            if (transition.frame != null) {
+                // The flight starts with the live glyph pitch. Keep the active session on its
+                // terminal grid until the midpoint, when the frame switches to the overview
+                // pitch and the previews take over.
+                mOpeningGridHandoffSession = transition.session;
+            }
         }
         updateGridAspect();
         buildCards(service.getTermuxSessions());
@@ -2579,6 +2595,7 @@ public final class SessionOverviewController {
             mShowing = false;
             cancelOpeningGesture();
             releaseCards();
+            clearOpeningGridHandoff(transition != null ? transition.session : null);
             discardTransition(transition);
             mActivity.cancelExtraKeysPanelOverview();
             mAnimatedExtraKeysPanel = null;
@@ -2885,7 +2902,7 @@ public final class SessionOverviewController {
 
         // The terminal is visible again. When this close already handed a full-opacity strip
         // copy off, the live strip must replace it without replaying the reveal fade; otherwise
-        // use the ordinary reveal path, including its 1.2-second idle timer.
+        // use the ordinary reveal path, including its 1.5-second idle timer.
         mActivity.onSessionOverviewClosed(tabPanelGhostHandedOff);
     }
 
@@ -4257,11 +4274,11 @@ public final class SessionOverviewController {
                     ? activeSession.getEmulator() : null;
             if (activeEmulator != null) {
                 try {
-                    // The live source owns the same glyph-grid raster as the cards, so output
-                    // produced during the flight is painted without a new bitmap allocation.
+                    // The flight starts at the live terminal pitch and switches to the overview
+                    // pitch at its midpoint, when the destination card's geometry takes over.
                     transition.frame = new TerminalFrameSource(activeSession, mRasterizer,
                             terminalContent.width(), terminalContent.height(),
-                            previewTextSize(), previewTypeface(),
+                            terminalTextSize(), previewTypeface(),
                             previewBackgroundTransparency(),
                             () -> scrollTopRow(activeSession));
                     transition.session = activeSession;
@@ -4617,6 +4634,11 @@ public final class SessionOverviewController {
                             mOverlayBackgroundColor, 0);
                 }
             } else {
+                // The flight has no destination card. Publish the overview grid now instead of
+                // leaving the active session on the live grid with no hand-off to finish it.
+                final TerminalSession deferred = transition.session;
+                clearOpeningGridHandoff(deferred);
+                applyGridToSession(mOverviewGrid, deferred);
                 releaseFrame(transition);
             }
         }
@@ -5245,6 +5267,11 @@ public final class SessionOverviewController {
         Rect hole = null;
         float holeCornerRadius = 0f;
 
+        if (!transition.fontHandoffApplied
+                && SessionOverviewTransitionMath.fontSizeSwitched(p)) {
+            transition.fontHandoffApplied = true;
+            finishOpeningFontHandoff(transition);
+        }
         if (transition.frame != null) transition.frame.syncTransientState();
 
         if (transition.terminalGhost != null && transition.activeCard != null && origin != null) {
@@ -5447,6 +5474,10 @@ public final class SessionOverviewController {
     private void cleanupTransition(@NonNull Transition transition) {
         if (mTransition != transition) return;
         mTransition = null;
+        // A flight cancelled before its midpoint never resized the active session. Later
+        // geometry passes will publish the overview grid if the overview stays open; a close
+        // wants to keep the live terminal grid it already has.
+        clearOpeningGridHandoff(transition.session);
         if (mGrid != null) mGrid.removeCallbacks(mStartTransitionRunnable);
         if (mOverlay != null && transition.startFallback != null) {
             mOverlay.removeCallbacks(transition.startFallback);
@@ -5554,24 +5585,25 @@ public final class SessionOverviewController {
         final TerminalEmulator targetEmulator = card.session.getEmulator();
         if (targetEmulator == null) return null;
 
-        // A background page keeps the grid it had when it was last active. Bring it to the
-        // viewport it is about to occupy before the source is created, so the live raster and
-        // the terminal that takes over at progress 1 share one cell grid. This is the same
-        // updateSize() the pager would run after the switch; doing it while the overview still
-        // covers the terminal only removes the one-frame aspect jump at the hand-off.
-        if (hasTerminalContent && terminal != null && card.session.isRunning()) {
-            final ViewportGrid targetGrid = TerminalPreviewRenderer.viewportGrid(
-                    terminal.getWidth(), terminal.getHeight(),
-                    previewTextSize(), previewTypeface());
-            if (targetGrid != null && !targetGrid.matches(targetEmulator)) {
-                card.session.updateSize(targetGrid.columns, targetGrid.rows,
-                        targetGrid.cellWidthPx, targetGrid.cellHeightPx);
-            }
-        }
+        // The first half of the expansion is the resting card growing, so make sure the session
+        // really carries the overview grid the card preview was rendered from. This is a no-op
+        // for the normal overview, which has already published that grid to every session.
+        applyGridToSession(mOverviewGrid, card.session);
+
+        // The live-terminal grid is applied at the midpoint, not here. Keeping the overview grid
+        // for the first half makes the frame start as an exact copy of the card; the second half
+        // then expands at the terminal pitch and lands on the live view without a late reflow.
+        final ViewportGrid terminalGrid = hasTerminalContent && terminal != null
+                && card.session.isRunning()
+                ? TerminalPreviewRenderer.viewportGrid(
+                        terminal.getWidth(), terminal.getHeight(),
+                        terminalTextSize(), previewTypeface())
+                : null;
 
         // The target terminal is live even when its page is not current. Output arriving during
         // the expansion repaints this raster through onSessionTextChanged(), and the fixed size
-        // keeps the flight geometry stable.
+        // keeps the flight geometry stable. The frame starts at the overview pitch and switches
+        // to the live terminal pitch halfway through the expansion.
         TerminalFrameSource frame;
         try {
             frame = new TerminalFrameSource(card.session, mRasterizer,
@@ -5585,6 +5617,7 @@ public final class SessionOverviewController {
 
         final ClosingTransition transition = new ClosingTransition(card, frame,
                 cardStart, terminalTarget);
+        transition.terminalGrid = terminalGrid;
         transition.startCornerRadius = card.thumbnailCornerRadius;
         if (liftStart != null) {
             transition.liftedStart = true;
@@ -6135,6 +6168,11 @@ public final class SessionOverviewController {
         // disappearing in the frame the ghost is installed.
         transition.card.root.setBorderAlpha(
                 SessionOverviewTransitionMath.clamp01(1f - p / 0.5f));
+        if (!transition.fontHandoffApplied
+                && SessionOverviewTransitionMath.fontSizeSwitched(p)) {
+            transition.fontHandoffApplied = true;
+            finishClosingFontHandoff(transition);
+        }
         if (transition.frame != null) transition.frame.syncTransientState();
         final int[] origin = contentOrigin(mScratchOrigin);
         if (origin == null) {
@@ -6514,8 +6552,16 @@ public final class SessionOverviewController {
         final ClosingTransition transition = mClosingTransition;
         if (transition == null) return;
         final boolean addButtonSource = transition.addButtonSource != null;
+        final boolean restoreOverviewGrid = transition.fontHandoffApplied;
         cancelTabAddButtonFlight();
         cleanupClosingTransition(transition);
+        if (restoreOverviewGrid) {
+            // The expansion had already moved the session to the live terminal grid. The
+            // overview stays open after a cancelled flight, so put its card grid back.
+            applyGridToSession(mOverviewGrid, transition.session);
+            final Card card = findCard(transition.session);
+            if (card != null) card.previewDirty = true;
+        }
         // Restore the strip's live updates before putting the highlight back; otherwise the
         // restore selection would be swallowed by the closing freeze.
         endClosingStripFreeze();
@@ -7529,6 +7575,22 @@ public final class SessionOverviewController {
     }
 
     /**
+     * Rebuild the card grid after the overview font size changed while the overlay is visible.
+     *
+     * <p>The preview font determines the reference columns and rows as well as the glyph raster,
+     * so this is the same geometry pass a configuration change runs. A stopped or closing
+     * overview deliberately does nothing: resume recomputes the grid from the preference, and a
+     * closing flight already captured the old glyph pitch.
+     */
+    public void onPreviewFontSizeChanged() {
+        if (!mShowing || mActivityStopped || mGrid == null) return;
+        if (mPendingClosingCard != null || mClosingTransition != null) return;
+        updateGridAspect();
+        markResizedPreviewsDirty();
+        schedulePreviewRender();
+    }
+
+    /**
      * Re-apply the strip's current tab height and line count to every card.
      *
      * <p>Used after a configuration change and on resume: a rotation can finish while the
@@ -8112,8 +8174,56 @@ public final class SessionOverviewController {
     private int previewTextSize() {
         final TermuxAppSharedPreferences prefs = mActivity.getPreferences();
         return prefs != null
-                ? prefs.getFontSizePx()
+                ? mActivity.getSessionOverviewFontSizePx()
                 : Math.round(14f * mActivity.getResources().getDisplayMetrics().scaledDensity);
+    }
+
+    /** Glyph pitch of the live terminal, including the landscape override when active. */
+    private int terminalTextSize() {
+        return mActivity.getTerminalFontSizePx();
+    }
+
+    /**
+     * Switch the opening flight from the live terminal pitch to the overview pitch at the
+     * midpoint. The active session is moved to the overview grid in the same pass, so the first
+     * frame with the new pitch also has the column and row count of the card it is shrinking to.
+     */
+    private void finishOpeningFontHandoff(@NonNull Transition transition) {
+        final TerminalSession session = transition.session;
+        if (session != null && session == mOpeningGridHandoffSession) {
+            mOpeningGridHandoffSession = null;
+            applyGridToSession(mOverviewGrid, session);
+            final Card card = transition.activeCard;
+            if (card != null && card.session == session) {
+                card.previewDirty = true;
+                requestCardPreview(card);
+            }
+        }
+        if (transition.frame != null) {
+            transition.frame.setTextSizePx(previewTextSize());
+        }
+    }
+
+    /** Switch the closing flight from the overview pitch to the live terminal pitch. */
+    private void finishClosingFontHandoff(@NonNull ClosingTransition transition) {
+        applyGridToSession(transition.terminalGrid, transition.session);
+        if (transition.frame != null) {
+            transition.frame.setTextSizePx(terminalTextSize());
+        }
+    }
+
+    private void applyGridToSession(@Nullable ViewportGrid grid,
+                                    @Nullable TerminalSession session) {
+        if (grid == null || session == null) return;
+        final TerminalEmulator emulator = session.getEmulator();
+        if (emulator == null || grid.matches(emulator)) return;
+        session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+    }
+
+    private void clearOpeningGridHandoff(@Nullable TerminalSession session) {
+        if (session != null && session == mOpeningGridHandoffSession) {
+            mOpeningGridHandoffSession = null;
+        }
     }
 
     @NonNull
@@ -8250,6 +8360,7 @@ public final class SessionOverviewController {
         if (grid == null && emulator != null) {
             grid = TerminalPreviewRenderer.emulatorGrid(emulator, textSize, typeface);
         }
+        mOverviewGrid = grid;
         if (grid != null) {
             refreshSessionSizesToCurrentWindow(grid);
             final int[] slot = mGrid.getMaxCardSlotSize();
@@ -8301,6 +8412,9 @@ public final class SessionOverviewController {
             if (termuxSession == null) continue;
             final TerminalSession session = termuxSession.getTerminalSession();
             if (session == null) continue;
+            // The opening flight keeps the live grid for its first half. Applying the overview
+            // grid here would reflow the source before the frame has even started shrinking.
+            if (session == mOpeningGridHandoffSession) continue;
             final TerminalEmulator emulator = session.getEmulator();
             if (emulator == null || grid.matches(emulator)) continue;
             session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
@@ -8731,6 +8845,10 @@ public final class SessionOverviewController {
         final Card card;
         final TerminalSession session;
         @Nullable TerminalFrameSource frame;
+        /** Live-terminal grid applied when the expansion reaches the font hand-off. */
+        @Nullable ViewportGrid terminalGrid;
+        /** True after the frame has switched from the overview to the live terminal pitch. */
+        boolean fontHandoffApplied;
         final Rect cardStartLocal;
         final Rect terminalTargetLocal;
         ImageView terminalGhost;
@@ -8802,6 +8920,8 @@ public final class SessionOverviewController {
         boolean started;
         /** True once the final overview viewport has selected the tab sources for the flight. */
         boolean tabFlightsInstalled;
+        /** True after the terminal frame has switched to the overview glyph pitch. */
+        boolean fontHandoffApplied;
         int startAttempts;
         /** Flying copy of the live scrollbar thumb; slides right and fades out with the opening. */
         @Nullable View scrollbarThumbGhost;

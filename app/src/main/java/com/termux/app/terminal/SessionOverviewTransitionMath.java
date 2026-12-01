@@ -40,6 +40,19 @@ public final class SessionOverviewTransitionMath {
     public static final float TAB_MOTION_SPLIT = 0.5f;
 
     /**
+     * Progress at which the flying terminal changes from the source glyph pitch to the
+     * destination pitch: live terminal to overview on opening, overview to live terminal on
+     * closing. The switch is deliberately made in one step at the middle of the flight, when the
+     * frame is half-way between the two geometries.
+     */
+    public static final float FONT_SIZE_SWITCH_PROGRESS = 0.5f;
+
+    /** True once a flight has reached the font-size hand-off point. */
+    public static boolean fontSizeSwitched(float progress) {
+        return clamp01(progress) >= FONT_SIZE_SWITCH_PROGRESS;
+    }
+
+    /**
      * Whether a flying tab carries its card thumbnail along the same path.
      *
      * <p>Every tab flies, including tabs whose cards are scrolled outside the overview viewport.

@@ -30,11 +30,12 @@ public class TermuxActivityBroadcastManager {
      */
     /** Input-panel auto-complete settings changed; re-read them without recreating the activity. */
     /**
-     * The terminal font size was changed outside the activity (the Display settings slider).
+     * A terminal font size was changed outside the activity (any Display font-size slider).
      *
      * <p>A dedicated action rather than a styling reload: {@code ACTION_RELOAD_STYLE} would run a
      * full property reload, an extra-keys rebuild and a colour-scheme re-apply just to carry one
      * number across, and the terminal only has to re-apply the size to the pages it keeps bound.
+     * The overview is refreshed too because its OFF position follows the effective terminal size.
      */
 
     private final Activity mActivity;
@@ -54,10 +55,10 @@ public class TermuxActivityBroadcastManager {
     }
 
     /**
-     * Ask a live {@link TermuxActivity} to re-apply the configured terminal font size to every page
-     * its pager keeps bound.
+     * Ask a live {@link TermuxActivity} to re-apply the terminal font size in force for its current
+     * orientation to every page its pager keeps bound, and to refresh an open session overview.
      *
-     * <p>Sent by the Display settings slider. Loss-free by design: if no activity is alive the
+     * <p>Sent by every Display font-size slider. Loss-free by design: if no activity is alive the
      * broadcast is simply not received, and the pages pick the size up from the preferences the
      * next time they are bound — which is also what happens after an activity recreate.
      */
@@ -171,6 +172,7 @@ public class TermuxActivityBroadcastManager {
 
             if (TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED.equals(action)) {
                 termuxActivity.applyTerminalFontSize();
+                termuxActivity.applySessionOverviewFontSize();
                 return;
             }
 

@@ -819,10 +819,13 @@
     <string name="extra_keys_editor_profile_import_failed">Import failed</string>
     <string name="extra_keys_editor_profile_import_default_name">Imported</string>
 
-    <!-- Terminal font size (Display > Appearance). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Appearance). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Font size</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Landscape font size</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Terminal font size in overview mode</string>
+    <string name="terminal_font_size_off_value">OFF</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

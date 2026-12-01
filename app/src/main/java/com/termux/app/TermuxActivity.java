@@ -221,7 +221,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * The overview has closed after an attempt that never produced a closing tab-panel copy.
-     * Use the strip's normal reveal path so the fade and 1.2-second idle timer still apply.
+     * Use the strip's normal reveal path so the fade and 1.5-second idle timer still apply.
      */
     public void onSessionOverviewClosed() {
         onSessionOverviewClosed(false);
@@ -249,7 +249,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * The keyguard was dismissed while this window is already in front. Reveal the transient
-     * over-terminal strip for its normal 1.2-second interval. A window that was stopped gets the
+     * over-terminal strip for its normal 1.5-second interval. A window that was stopped gets the
      * same reveal from {@link #onResume()}; this path covers devices that keep the activity
      * resumed behind the keyguard.
      */
@@ -489,7 +489,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * Set when the keyguard is dismissed while this instance is paused but still visible. The
-     * resume that follows consumes it, because the strip must not start its 1.2-second timer
+     * resume that follows consumes it, because the strip must not start its 1.5-second timer
      * behind the lock screen.
      */
     private boolean mRevealTabPanelOnResume;
@@ -1333,6 +1333,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // old state before replacing the remembered orientation, then repaint the strip below if
         // it has to move between the ordinary and floating appearances.
         final boolean wasTabPanelOverTerminal = isTabPanelOverTerminal();
+        final int previousOrientation = mLastConfigurationOrientation;
         final long previousScreenAreaDp = mLastConfigurationScreenAreaDp;
         final long screenAreaDp = (long) newConfig.screenWidthDp * newConfig.screenHeightDp;
         // An unfold or a split-screen/freeform expansion grows the window while the activity
@@ -1369,6 +1370,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // The new configuration is passed so the landscape-aware visibility mode does not read a
         // decor view that has not been laid out in the new orientation yet.
         applyExtraKeysToKeyboardVisibility(isTextInputVisible(), newConfig);
+        // The landscape font-size override, when set, changes with this rotation. The activity
+        // handles orientation itself, so nothing else re-applies the size.
+        if (previousOrientation != newConfig.orientation) {
+            applyTerminalFontSize();
+        }
         // A font-scale or density change can leave the card size unchanged while the preview
         // font changes; the grid listener only sees geometry, so ask for a fresh snapshot too.
         if (mSessionOverviewController != null)
@@ -1521,6 +1527,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // this same class, one call covers both directions.
         if (mSessionPagerManager != null) mSessionPagerManager.setWindowInFront(true);
         reassertTerminalViewSize();
+
+        // The landscape font-size override can have changed while this window was stopped, and
+        // onConfigurationChanged() does not run for a stopped window. Re-apply the effective size
+        // here, like the fullscreen and tab-height state below.
+        applyTerminalFontSize();
 
         // Same idea for the extra-keys panel: the fold state is derived from the window's shape and
         // the preference, and a transition that could not apply it (or a preference that changed
@@ -3575,18 +3586,54 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
-     * Re-apply the configured terminal font size to every page the pager keeps bound.
+     * Re-apply the terminal font size in force for the current orientation to every page the pager
+     * keeps bound.
      *
-     * <p>Called from {@link com.termux.app.terminal.TermuxActivityBroadcastManager} when the Display
-     * settings slider moves — the second entry point for the size, next to the pinch gesture, and
-     * the only one that happens while this activity is not the one in front. Both end up in
-     * {@code TermuxTerminalSessionActivityClient.applyTerminalFontSizeToAllViews()}, so the slider
-     * and the pinch cannot drift apart.
+     * <p>Called from {@link com.termux.app.terminal.TermuxActivityBroadcastManager} when a Display
+     * font-size slider moves — the second entry point for the live size, next to the pinch gesture,
+     * and the only one that happens while this activity is not the one in front. The overview
+     * slider uses the same action; this method is a no-op for it because the terminal size itself
+     * did not change. Everything ends up in
+     * {@code TermuxTerminalSessionActivityClient.applyTerminalFontSizeToAllViews()}, so the
+     * sliders and the pinch cannot drift apart.
      */
     public void applyTerminalFontSize() {
         if (mTermuxTerminalSessionActivityClient != null) {
             mTermuxTerminalSessionActivityClient.applyTerminalFontSizeToAllViews();
         }
+    }
+
+    /** The terminal font size in pixels for the current window orientation. */
+    public int getTerminalFontSizePx() {
+        return mPreferences.getFontSizePx(isLandscape(null));
+    }
+
+    /**
+     * The font size the session-overview previews should use, in pixels. An explicit overview
+     * override wins; otherwise this is the same effective size the live terminal uses.
+     */
+    public int getSessionOverviewFontSizePx() {
+        return mPreferences.getOverviewFontSizePx(isLandscape(null));
+    }
+
+    /**
+     * Rebuild the overview preview grid after the overview font size may have changed. The
+     * controller ignores this when the overview is not open; the next open reads the preference
+     * directly.
+     */
+    public void applySessionOverviewFontSize() {
+        if (mSessionOverviewController != null)
+            mSessionOverviewController.onPreviewFontSizeChanged();
+    }
+
+    /**
+     * Change the size the pinch gesture and the font-size keyboard shortcuts act on: the landscape
+     * override in landscape when one is configured, otherwise the base size.
+     */
+    public void changeTerminalFontSize(boolean increase) {
+        if (mPreferences == null) return;
+        mPreferences.changeFontSize(increase, isLandscape(null));
+        applyTerminalFontSize();
     }
 
     private void setToggleTextInputButtonView() {

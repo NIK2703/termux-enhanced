@@ -1,7 +1,7 @@
 package com.termux.shared.termux.settings.preferences;
 
 /*
- * Version: v0.17.0
+ * Version: v0.18.0
  *
  * Changelog
  *
@@ -75,6 +75,13 @@ package com.termux.shared.termux.settings.preferences;
  *          `KEY_SESSION_OVERVIEW_PREVIEW_FPS`, `DEFAULT_VALUE_SESSION_OVERVIEW_PREVIEW_FPS`,
  *          `MIN_SESSION_OVERVIEW_PREVIEW_FPS` and `MAX_SESSION_OVERVIEW_PREVIEW_FPS`.
  *          A value of `0` disables the throttle; `1..20` caps preview passes per second.
+ *
+ * - 0.18.0 (2026-12-01)
+ *      - Added following to `TERMUX_APP`:
+ *          `KEY_FONTSIZE_LANDSCAPE`, `DEFAULT_VALUE_KEY_FONTSIZE_LANDSCAPE`,
+ *          `KEY_FONTSIZE_OVERVIEW` and `DEFAULT_VALUE_KEY_FONTSIZE_OVERVIEW`.
+ *          A value of `0` disables the override: landscape follows the base font size, while
+ *          session-overview previews follow the effective terminal size.
  */
 
 import com.termux.shared.shell.command.ExecutionCommand;
@@ -233,6 +240,22 @@ public final class TermuxPreferenceConstants {
          */
         public static final String KEY_FONTSIZE_IN_DP = "fontsize_in_dp";
         public static final boolean DEFAULT_VALUE_KEY_FONTSIZE_IN_DP = false;
+
+        /**
+         * Defines the key for the optional terminal font size used in landscape orientation, in
+         * density-independent pixels. {@code 0} means "off": the landscape size follows
+         * {@link #KEY_FONTSIZE}.
+         */
+        public static final String KEY_FONTSIZE_LANDSCAPE = "fontsize_landscape";
+        public static final int DEFAULT_VALUE_KEY_FONTSIZE_LANDSCAPE = 0;
+
+        /**
+         * Defines the key for the optional terminal font size used inside the session overview,
+         * in density-independent pixels. {@code 0} means "off": the overview previews follow the
+         * effective terminal font size for the current orientation.
+         */
+        public static final String KEY_FONTSIZE_OVERVIEW = "fontsize_overview";
+        public static final int DEFAULT_VALUE_KEY_FONTSIZE_OVERVIEW = 0;
 
         /**
          * Defines the key for current termux terminal session.

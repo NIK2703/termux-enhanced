@@ -1519,22 +1519,23 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
-     * Re-apply the configured terminal font size to every page the pager keeps bound.
+     * Re-apply the terminal font size in force for the current orientation to every page the pager
+     * keeps bound.
      *
      * <p><b>Not just the active page.</b> The pager keeps the current page's neighbours bound
      * ({@code setOffscreenPageLimit(1)}, {@code SessionPagerManager:331}) and a neighbour that comes
      * back on screen is <em>not</em> rebound — {@code onBindViewHolder} only runs for a page that
      * enters the offscreen window — so a size applied to the active page alone stays stale on its
      * neighbours until they are recycled out and back in. Both entry points for the size (the pinch
-     * gesture and the Display settings slider) therefore go through here.
+     * gesture and the Display settings sliders) therefore go through here.
      *
      * <p>Cheap by construction: {@code TerminalView.setTextSize()} early-returns on an unchanged
      * size, so pages that are already correct cost one int comparison each. That is what lets this
      * be the single funnel for every path that can set the size — the pinch, the Ctrl+Alt
-     * shortcut, a styling reload and the Display settings slider alike.
+     * shortcut, a styling reload, a rotation and the Display settings sliders alike.
      */
     public void applyTerminalFontSizeToAllViews() {
-        final int fontSizePx = mActivity.getPreferences().getFontSizePx();
+        final int fontSizePx = mActivity.getTerminalFontSizePx();
         forEachBoundTerminalView(terminalView -> terminalView.setTextSize(fontSizePx));
     }
 
