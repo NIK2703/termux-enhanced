@@ -5739,6 +5739,12 @@ public final class SessionOverviewController {
         final SessionOverviewTabStripGhostView ghost =
                 createStripGhostContainer(panelWindow, origin);
         if (ghost == null) return;
+        // The strip is chrome above the expanding terminal, exactly like its flying tabs. A
+        // gesture-selected card keeps the card's lift elevation on the terminal ghost; without
+        // this Z the lifted frame covers the static panel copy (including the trailing +),
+        // while a plain tap has no elevation and appears to work by insertion order alone.
+        ghost.setTranslationZ(SessionOverviewTransitionMath.tabGhostZ(
+                closingTerminalZ(transition)));
 
         final ViewGroup tabs = mTabPanel.findViewById(R.id.session_tabs);
         final TermuxSessionTabsController tabsController =
@@ -5780,6 +5786,16 @@ public final class SessionOverviewController {
     }
 
     /**
+     * Height of the terminal ghost's top edge during the closing expansion. A card selected by
+     * the opening gesture keeps its hover lift, so the terminal frame carries that elevation;
+     * a plain tap leaves the frame at Z zero. Every strip surface above the terminal derives its
+     * Z from this one value, so the tap and gesture paths cannot drift apart.
+     */
+    private static float closingTerminalZ(@NonNull ClosingTransition transition) {
+        return transition.liftedStart ? transition.startLiftZ + 1f : 0f;
+    }
+
+    /**
      * Reverse the opening tab flight for every card in the grid.
      *
      * <p>A tab whose card is scrolled outside the overview viewport still returns to its strip
@@ -5798,7 +5814,7 @@ public final class SessionOverviewController {
         final TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (tabs == null) return;
         // One pixel above the terminal ghost so returning tabs stay over the expanding frame.
-        final float terminalZ = transition.liftedStart ? transition.startLiftZ + 1f : 0f;
+        final float terminalZ = closingTerminalZ(transition);
         final float fallbackTextSize = mActivity.getResources()
                 .getDimensionPixelSize(R.dimen.terminal_tab_text_size);
 
@@ -6007,9 +6023,8 @@ public final class SessionOverviewController {
             if (closeBounds == null || closeBounds.isEmpty()) return;
         }
 
-        final float terminalZ = transition.liftedStart
-                ? SessionOverviewTransitionMath.tabGhostZ(transition.startLiftZ + 1f)
-                : SessionOverviewTransitionMath.tabGhostZ(0f);
+        final float terminalZ = SessionOverviewTransitionMath.tabGhostZ(
+                closingTerminalZ(transition));
 
         // Reuse the direct strip-tab copy. Scaling one container keeps the title, pill and cross
         // rigid around the same centre, and makes the p=1 frame exactly the strip copy.
@@ -6236,7 +6251,7 @@ public final class SessionOverviewController {
                 ghost.card.close.setVisibility(View.INVISIBLE);
             }
             // One pixel above the terminal ghost so returning tabs stay over the expanding frame.
-            final float terminalZ = transition.liftedStart ? transition.startLiftZ + 1f : 0f;
+            final float terminalZ = closingTerminalZ(transition);
             applyClosingTabProgress(transition, ghost, origin, p, terminalZ);
             if (ghost.card == transition.card) selectedTabHasGhost = true;
         }
