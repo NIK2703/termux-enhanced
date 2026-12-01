@@ -156,6 +156,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
     @Override
     public void onTerminalExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {
+        // Every extra-key press, including panel actions that do not send a key, is a terminal
+        // interaction and dismisses the transient tab strip.
+        mActivity.onTerminalInteraction();
         if ("KEYBOARD".equals(key)) {
             if(mTermuxTerminalViewClient != null)
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();

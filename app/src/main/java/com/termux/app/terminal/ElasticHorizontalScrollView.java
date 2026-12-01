@@ -68,7 +68,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private float mLeftRawPx;
     private float mRightRawPx;
 
-    /** The damped displacement currently applied as the content's {@code translationX}, in px. */
+    /**
+     * The damped displacement currently applied on top of the centering offset, in px. The
+     * content's actual {@code translationX} is {@link #mCenterTranslationPx} plus this value.
+     */
     private float mTranslationPx;
 
     @Nullable
@@ -127,6 +130,22 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     @Nullable
     private Runnable mOnUserInteraction;
 
+    /**
+     * Center the content child when the whole strip is narrower than this viewport. Used by the
+     * over-terminal mode, where the strip floats above the terminal and should not look glued to
+     * the left edge when there are only one or two tabs. Once the tabs overflow, normal scrolling
+     * takes over and the content starts at the leading edge again.
+     */
+    private boolean mCenterContentWhenFits;
+
+    /**
+     * Persistent centering offset, kept separate from the elastic displacement. It is applied as
+     * translationX rather than by moving the child's layout left: a LayoutTransition or a normal
+     * layout pass can re-run layout for the tab row without the old {@code getLeft()} offset, and
+     * the strip then visibly snapped back to the leading edge. Translation is not reset by layout.
+     */
+    private float mCenterTranslationPx;
+
     /** {@link #mFlingArmed}'s expiry — see {@link #armFlingLifetime()}. */
     private final Runnable mFlingDisarm = () -> mFlingArmed = false;
 
@@ -155,6 +174,48 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     public void setOnUserInteractionListener(@Nullable Runnable listener) {
         mOnUserInteraction = listener;
+    }
+
+    /**
+     * Center the tab row inside the viewport while it fits. A requestLayout is enough: the
+     * position is decided from the measured widths in {@link #onLayout}.
+     */
+    public void setCenterContentWhenFits(boolean center) {
+        if (mCenterContentWhenFits == center) return;
+        mCenterContentWhenFits = center;
+        if (!center) {
+            // Leaving overlay mode must not wait for the next layout to drop the offset.
+            mCenterTranslationPx = 0f;
+            applyContentTranslation();
+        }
+        requestLayout();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final float centerTranslation;
+        if (!mCenterContentWhenFits || content == null) {
+            centerTranslation = 0f;
+        } else {
+            final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+            final int contentWidth = content.getMeasuredWidth();
+            if (contentWidth >= viewportWidth) {
+                centerTranslation = 0f;
+            } else {
+                final int centeredLeft =
+                    getPaddingLeft() + (viewportWidth - contentWidth) / 2;
+                centerTranslation = centeredLeft - content.getLeft();
+            }
+        }
+        if (centerTranslation != mCenterTranslationPx) {
+            mCenterTranslationPx = centerTranslation;
+            applyContentTranslation();
+        }
+        // A centered strip has no scroll range. A stale scroll position (from a wider set of tabs
+        // before they were closed) would shift the centered row to the left, so pin it back.
+        if (mCenterTranslationPx != 0f && getScrollX() != 0) scrollTo(0, getScrollY());
     }
 
     // ── gesture input ──────────────────────────────────────────────────────────────────────
@@ -353,6 +414,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      */
     @Override
     public void scrollTo(int x, int y) {
+        // A strip that fits is centered by translation and has no scroll range. Any queued
+        // programmatic scroll (the tabs controller centres the active tab after a page switch)
+        // must not shift that centered row to the left.
+        if (mCenterContentWhenFits && mCenterTranslationPx != 0f) x = 0;
         final int before = getScrollX();
         super.scrollTo(x, y);
         if (getScrollX() != before && mTranslationPx != 0f) {
@@ -514,8 +579,20 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // and most of them are writing a 0 that is already there.
         if (px == mTranslationPx) return;
         mTranslationPx = px;
+        applyContentTranslation();
+    }
+
+    /**
+     * Write the persistent centering offset plus the elastic displacement. The two are separate
+     * because layout may re-run at any time while the strip is settling, and only the centering
+     * part is a property of the measured widths.
+     */
+    private void applyContentTranslation() {
         View content = getChildAt(0);
-        if (content != null) content.setTranslationX(px);
+        if (content == null) return;
+        final float target = mCenterTranslationPx + mTranslationPx;
+        if (content.getTranslationX() == target) return;
+        content.setTranslationX(target);
     }
 
     /**

@@ -36,6 +36,16 @@ public class TabPanelLayout extends LinearLayout {
                             ? HapticFeedbackConstants.TEXT_HANDLE_MOVE
                             : HapticFeedbackConstants.VIRTUAL_KEY;
 
+    /**
+     * Touch callback for the transient over-terminal strip. The panel stays visible while a
+     * gesture is in progress and restarts its idle timer from the release.
+     */
+    public interface InteractionListener {
+        void onInteractionStart();
+
+        void onInteractionEnd();
+    }
+
     public interface Listener {
         /** Whether there is anything to show. */
         boolean canOpenOverview();
@@ -75,6 +85,13 @@ public class TabPanelLayout extends LinearLayout {
     private boolean mOverviewOpened;
     @Nullable
     private Listener mListener;
+    @Nullable
+    private InteractionListener mInteractionListener;
+    /** True from the panel's ACTION_DOWN until its UP/CANCEL or an unhandled DOWN. */
+    private boolean mInteractionActive;
+
+    /** True while the strip is invisible and must let touches reach the terminal behind it. */
+    private boolean mTouchPassthrough;
 
     public TabPanelLayout(Context context) {
         this(context, null);
@@ -87,6 +104,62 @@ public class TabPanelLayout extends LinearLayout {
 
     public void setListener(@Nullable Listener listener) {
         mListener = listener;
+    }
+
+    public void setInteractionListener(@Nullable InteractionListener listener) {
+        mInteractionListener = listener;
+    }
+
+    /**
+     * Keep the strip in the hierarchy (it must stay measured for lift calculations) while making
+     * new touches pass through to the view behind it, as they must while the over-terminal panel
+     * is faded out.
+     *
+     * <p>An overview-opening gesture is the exception: the overview hides the strip as soon as
+     * the swipe is recognized, but that same finger still has to reach this view for hover and
+     * release selection. Only a gesture that has not opened the overview is discarded here.</p>
+     */
+    public void setTouchPassthrough(boolean passthrough) {
+        if (mTouchPassthrough == passthrough) return;
+        mTouchPassthrough = passthrough;
+        if (passthrough) {
+            if (!mOverviewOpened) resetOverviewGesture();
+            endInteraction();
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        final int action = event.getActionMasked();
+        if (mTouchPassthrough) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                // A new touch belongs to whatever is behind the faded strip. Drop any stale
+                // gesture state before declining it.
+                resetOverviewGesture();
+                endInteraction();
+                return false;
+            }
+            if (!mOverviewOpened) return false;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            mInteractionActive = true;
+            if (mInteractionListener != null) mInteractionListener.onInteractionStart();
+        }
+        final boolean handled = super.dispatchTouchEvent(event);
+        if (action == MotionEvent.ACTION_DOWN && !handled) {
+            // Nothing in the panel took the gesture, so no UP will arrive here. Do not leave the
+            // strip pinned awake for a touch that never became an interaction.
+            endInteraction();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            endInteraction();
+        }
+        return handled;
+    }
+
+    private void endInteraction() {
+        if (!mInteractionActive) return;
+        mInteractionActive = false;
+        if (mInteractionListener != null) mInteractionListener.onInteractionEnd();
     }
 
     @Override
@@ -201,6 +274,7 @@ public class TabPanelLayout extends LinearLayout {
     @Override
     protected void onDetachedFromWindow() {
         resetOverviewGesture();
+        endInteraction();
         super.onDetachedFromWindow();
     }
 }

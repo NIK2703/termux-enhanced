@@ -191,6 +191,8 @@
                 <string name="termux_tab_panel_position_top">Top</string>
                 <string name="termux_tab_panel_position_bottom">Bottom</string>
                 <string name="termux_tab_panel_position_bottom_landscape_top">Bottom; top in landscape orientation</string>
+                <string name="tab_panel_over_terminal_title">Tab panel over terminal</string>
+                <string name="tab_panel_over_terminal_summary">The tab strip floats over the terminal and slides in while you swipe between sessions.</string>
 
                 <!-- Tab height mode -->
                 <string name="termux_tab_height_mode_title">Tab height</string>

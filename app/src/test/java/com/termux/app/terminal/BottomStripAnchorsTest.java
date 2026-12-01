@@ -55,4 +55,26 @@ public class BottomStripAnchorsTest {
         Assert.assertEquals(INPUT_PANEL_STRIP, anchors[1]);
         Assert.assertNotEquals(anchors[0], anchors[1]);
     }
+
+    @Test
+    public void overTerminalTabsAtBottomLetTheTerminalReachTheBottomStrip() {
+        final int[] anchors = BottomStripAnchors.pagerAndTabs(
+            true, true, TAB_STRIP, EXTRA_KEYS_STRIP);
+
+        Assert.assertEquals("the terminal must run underneath the tabs",
+            EXTRA_KEYS_STRIP, anchors[0]);
+        Assert.assertEquals("the tabs themselves sit on the bottom strip",
+            EXTRA_KEYS_STRIP, anchors[1]);
+        Assert.assertEquals("over-terminal tabs deliberately share the strip edge",
+            anchors[0], anchors[1]);
+    }
+
+    @Test
+    public void overTerminalTabsAtTopStillLeaveTheTerminalOnTheBottomStrip() {
+        final int[] anchors = BottomStripAnchors.pagerAndTabs(
+            false, true, TAB_STRIP, EXTRA_KEYS_STRIP);
+
+        Assert.assertEquals(EXTRA_KEYS_STRIP, anchors[0]);
+        Assert.assertEquals(BottomStripAnchors.NO_BOTTOM_EDGE, anchors[1]);
+    }
 }

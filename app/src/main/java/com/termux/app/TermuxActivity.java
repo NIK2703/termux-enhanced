@@ -61,6 +61,7 @@ import com.termux.app.terminal.SessionPagerManager;
 import com.termux.app.terminal.TerminalContentViewport;
 import com.termux.app.terminal.SessionOverviewController;
 import com.termux.app.terminal.SessionOverviewTransitionMath;
+import com.termux.app.terminal.TabPanelOverlayController;
 import com.termux.app.terminal.OverviewAppearanceAnimation;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
@@ -85,6 +86,7 @@ import com.termux.app.terminal.TermuxDialogs;
 import com.termux.app.terminal.TermuxActivityPopupController;
 import com.termux.app.terminal.ExtraKeysVisibilityPolicy;
 import com.termux.app.terminal.InputPanelToggleGesturePolicy;
+import com.termux.app.terminal.InputPanelTogglePressPolicy;
 import com.termux.app.terminal.io.TextInputPanelController;
 import com.termux.app.terminal.io.autocomplete.AutoCompleteController;
 import com.termux.app.terminal.io.autocomplete.DirectoryHistoryController;
@@ -164,6 +166,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     @Nullable
     SessionOverviewController mSessionOverviewController;
 
+    /** Owns the optional over-terminal tab strip: reveal on pager scroll, alpha fade, lift. */
+    @Nullable
+    private TabPanelOverlayController mTabPanelOverlayController;
+
     /** Last terminal size reported by layout, used to refresh overview geometry on change. */
     private int mLastTerminalViewWidth;
     private int mLastTerminalViewHeight;
@@ -196,9 +202,53 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         return mSessionOverviewController != null && mSessionOverviewController.isShowing();
     }
 
+    /** Hide the transient tab strip before the overview takes over the window. */
+    public void onSessionOverviewOpening() {
+        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+    }
+
+    /**
+     * The overview has closed after an attempt that never produced a closing tab-panel copy.
+     * Use the strip's normal reveal path so the fade and two-second idle timer still apply.
+     */
+    public void onSessionOverviewClosed() {
+        onSessionOverviewClosed(false);
+    }
+
+    /**
+     * The overview has closed and the terminal is visible again.
+     *
+     * @param tabPanelGhostHandedOff true when the closing overview already faded a copy of the
+     *                               strip in and removed it in this same frame. The live strip
+     *                               must take over at full opacity; running the normal reveal
+     *                               would replay a second fade out of transparency after the
+     *                               return animation. A close that belongs to the activity going
+     *                               to the background must not flash the strip either way.
+     */
+    public void onSessionOverviewClosed(boolean tabPanelGhostHandedOff) {
+        if (mIsPaused) return;
+        if (mTabPanelOverlayController == null) return;
+        if (tabPanelGhostHandedOff) {
+            mTabPanelOverlayController.showImmediately();
+        } else {
+            mTabPanelOverlayController.show();
+        }
+    }
+
     /** Refresh card titles without rebuilding views (OSC titles can update at 10-30 Hz). */
     public void onSessionOverviewTitlesChanged() {
         if (mSessionOverviewController != null) mSessionOverviewController.refreshTitles();
+    }
+
+    /**
+     * A user action in the terminal — a touch release, typing, an extra key or a scroll — starts
+     * dismissing the transient tab strip instead of leaving it up until the idle timer expires.
+     * A touch is reported on release, after it is known not to be a pager swipe, because that
+     * gesture reveals the strip rather than dismissing it. The normal hide path owns the fade-out,
+     * so repeated fling or key-repeat callbacks cannot restart it.
+     */
+    public void onTerminalInteraction() {
+        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hide();
     }
 
     /** Refresh the selected-card highlight after the active pager page changed. */
@@ -477,6 +527,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private boolean mPressKeepsPanel;
     /** Whether the press being tracked went down on the terminal, where a gesture keeps the panel. */
     private boolean mPressOnTerminal;
+    /** Whether the current press started on the bottom extra-keys row. */
+    private boolean mExtraKeysPressInProgress;
+    /** Input-panel visibility captured before that press could auto-dismiss the panel. */
+    private boolean mExtraKeysPressPanelWasVisible;
     /** Where the press being tracked went down, in screen coordinates (for {@link #pressIsTap}). */
     private float mPressRawX;
     private float mPressRawY;
@@ -1057,6 +1111,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // the service binds, so the gesture is live as soon as the first session appears.
         mSessionOverviewController = new SessionOverviewController(this);
 
+        // The tab strip can now also live over the terminal. Created after the pager so it can
+        // observe scroll callbacks and after the overview so its opening can hide the strip.
+        mTabPanelOverlayController = new TabPanelOverlayController(this);
+
         setTerminalToolbarView(savedInstanceState);
 
         mAutoCompleteCtrl = new AutoCompleteController(this,
@@ -1195,6 +1253,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         setFullScreenFlags(newConfig);
         // The landscape-aware tab-panel position flips here too, before the strip is measured.
         applyTabPanelPosition(newConfig);
+        // A rotation or resize invalidates the old measured lift; start hidden in the new shape.
+        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
         // The landscape-aware tab-height mode follows the window's shape, not the display
         // orientation. Pass the dispatched configuration: the activity's resources can still
         // describe the previous orientation at this point.
@@ -1532,6 +1592,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     protected void onStop() {
         super.onStop();
 
+        // The strip is transient terminal chrome; a backgrounded window must not keep it or a
+        // half-finished lift animation around.
+        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+
         if (mRotationLockObserver != null) mRotationLockObserver.stop();
 
         // Keep an open overview across a trip to the background: it is part of the activity's
@@ -1635,6 +1699,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Safety net: onStop() returns early when the activity is in an invalid state, so a
             // registered blur listener would otherwise outlive it.
             unregisterCrossWindowBlurListener();
+        }
+
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.destroy();
+            mTabPanelOverlayController = null;
         }
 
         if (mSessionPagerManager != null) mSessionPagerManager.destroy();
@@ -2659,6 +2728,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final EditText editText = getTerminalToolbarTextInput();
         if (editText == null) return;
 
+        // Sending text runs a terminal action, so dismiss the transient strip as typing would.
+        onTerminalInteraction();
+
         if (session.isRunning()) {
             String textToSend = editText.getText().toString();
             boolean hasText = textToSend.length() > 0;
@@ -3015,9 +3087,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applyTabPanelPosition(@Nullable Configuration changedConfig) {
         final boolean atBottom = isTabPanelAtBottom(changedConfig);
+        final boolean overTerminal = isTabPanelOverTerminal();
         LinearLayout tabsContainer = findViewById(R.id.session_tabs_container);
         androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
         if (tabsContainer == null || pager == null) return;
+
+        // The controller decides the strip's alpha and the floating controls' lift; switch it
+        // first so the anchor pass below sees the arrangement that is actually being applied.
+        if (mTabPanelOverlayController != null)
+            mTabPanelOverlayController.setEnabled(overTerminal);
 
         RelativeLayout.LayoutParams tabsLp = (RelativeLayout.LayoutParams) tabsContainer.getLayoutParams();
         RelativeLayout.LayoutParams pagerLp = (RelativeLayout.LayoutParams) pager.getLayoutParams();
@@ -3033,7 +3111,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Tabs right above the bottom strip; ViewPager fills above the tabs.
             // Keep the gap below the strip (screen edge), drop the one above it
             // so the terminal touches the tabs.
-            pagerLp.addRule(RelativeLayout.ABOVE, R.id.session_tabs_container);
+            // An over-terminal strip takes no vertical space, so the pager keeps running to
+            // the bottom strip and the tabs are simply painted over it.
+            if (!overTerminal)
+                pagerLp.addRule(RelativeLayout.ABOVE, R.id.session_tabs_container);
             tabsContainer.setPadding(tabsContainer.getPaddingLeft(), 0,
                     tabsContainer.getPaddingRight(), dpToPx(2));
         } else {
@@ -3041,7 +3122,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Keep the gap above the strip (status bar), drop the one below it
             // so the terminal touches the tabs.
             tabsLp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-            pagerLp.addRule(RelativeLayout.BELOW, R.id.session_tabs_container);
+            if (!overTerminal)
+                pagerLp.addRule(RelativeLayout.BELOW, R.id.session_tabs_container);
             tabsContainer.setPadding(tabsContainer.getPaddingLeft(), dpToPx(2),
                     tabsContainer.getPaddingRight(), 0);
         }
@@ -3067,6 +3149,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (extraKeysView != null) {
             extraKeysView.setTopMarginEnabled(atBottom);
         }
+    }
+
+    /**
+     * Re-apply the tab strip layout after the over-terminal preference changed. The layout pass
+     * is followed by a colour pass because overlay mode gives the tabs the floating controls'
+     * fill, stroke and shadow.
+     */
+    public void applyTabPanelOverTerminalSetting() {
+        applyTabPanelPosition();
+        if (mTermuxTerminalSessionActivityClient != null)
+            mTermuxTerminalSessionActivityClient.applyPanelColorsForCurrentScheme();
     }
 
     /**
@@ -3109,13 +3202,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (tabsContainer == null || pager == null || panel == null || strip == null) return;
         final int stripId = strip.getId();
         final boolean tabsAtBottom = isTabPanelAtBottom();
+        final boolean overTerminal = isTabPanelOverTerminal();
         final boolean panelVisible = panel.getVisibility() == View.VISIBLE;
 
         // The terminal fills what is left above the bottom strip — EXCEPT when the tab strip is at
         // the bottom, where the tabs are the lowest full-width strip and the terminal has to stop
-        // at them. Two different edges, decided together.
+        // at them. An over-terminal strip takes no space: the terminal reaches the strip underneath
+        // and the tabs are painted over it.
         final int[] bottomAnchors = BottomStripAnchors.pagerAndTabs(
-            tabsAtBottom, R.id.session_tabs_container, stripId);
+            tabsAtBottom, overTerminal, R.id.session_tabs_container, stripId);
 
         RelativeLayout.LayoutParams pagerLp = (RelativeLayout.LayoutParams) pager.getLayoutParams();
         pagerLp.removeRule(RelativeLayout.ABOVE);
@@ -3130,16 +3225,22 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         // The panel floats above the tabs when they are at the bottom; otherwise it sits above the
-        // toolbar, which it replaces when it takes the extra keys' place.
-        final int panelAnchorId = (!isTextInputPanelOverTerminal() || !tabsAtBottom)
+        // toolbar, which it replaces when it takes the extra keys' place. An over-terminal strip is
+        // not a layout anchor: the panel keeps its normal place and is lifted by translation while
+        // the strip is visible.
+        final int panelAnchorId = (overTerminal || !isTextInputPanelOverTerminal() || !tabsAtBottom)
                 ? R.id.terminal_toolbar_container : R.id.session_tabs_container;
         final ViewGroup root = (ViewGroup) tabsContainer.getParent();
         anchorAboveStrip(root, R.id.terminal_toolbar_text_input_container, panelAnchorId);
 
         // Float above the topmost bottom strip: the tabs, unless the panel floats above them;
-        // otherwise the panel when open or the toolbar when closed.
+        // otherwise the panel when open or the toolbar when closed. In over-terminal mode the
+        // tabs are never an anchor — the controls rise over them instead.
         final int floatingAnchorId;
-        if (!panelVisible) {
+        if (overTerminal) {
+            floatingAnchorId = panelVisible
+                    ? panel.getId() : R.id.terminal_toolbar_container;
+        } else if (!panelVisible) {
             floatingAnchorId = tabsAtBottom
                     ? R.id.session_tabs_container : R.id.terminal_toolbar_container;
         } else if (tabsAtBottom && !isTextInputPanelOverTerminal()) {
@@ -3149,6 +3250,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         anchorAboveStrip(root, R.id.toggle_text_input_button, floatingAnchorId);
         anchorAboveStrip(root, R.id.input_panel_actions, floatingAnchorId);
+
+        if (mTabPanelOverlayController != null) mTabPanelOverlayController.refreshLift();
     }
 
     /**
@@ -3176,6 +3279,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Whether the session tabs panel is configured to sit at the bottom of the screen. */
     public boolean isTabPanelAtBottom() {
         return isTabPanelAtBottom(null);
+    }
+
+    /** Whether the session tabs panel floats over the terminal instead of taking layout space. */
+    public boolean isTabPanelOverTerminal() {
+        return termuxPrefs().getBoolean(
+            TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL, false);
     }
 
     /**
@@ -5992,7 +6101,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Guard inside updateFloatingButtonMargin() keys off the pager's own scroll state (not
             // mTerminalPageSwitchInProgress, which drops one frame after onPageSelected): mid-settle
             // terminal output must not overwrite the interpolated margin (button used to tremble).
-            view.setOnScreenUpdateListener(() -> updateFloatingButtonMargin());
+            view.setOnScreenUpdateListener(() -> {
+                updateFloatingButtonMargin();
+                if (mTabPanelOverlayController != null) {
+                    mTabPanelOverlayController.onTerminalScreenUpdated();
+                }
+            });
             // No-op while the pager still scrolls — IDLE-time refresh from SessionPagerManager wins.
             updateFloatingButtonMargin();
         }
@@ -6373,7 +6487,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mPressKeepsPanel = true;
                 break;
         }
-        return super.dispatchTouchEvent(event);
+        // Dispatch first: on ACTION_UP the extra-key button's click handler must still see that a
+        // press is in progress, so a TOGGLE_INPUT_PANEL signal can use the state captured on
+        // ACTION_DOWN instead of the state the auto-dismiss above just left behind.
+        final boolean handled = super.dispatchTouchEvent(event);
+        if (event.getActionMasked() == MotionEvent.ACTION_UP
+                || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            mExtraKeysPressInProgress = false;
+        }
+        return handled;
     }
 
     /** Remember where the press went down and what it landed on; judged by that, not by the release. */
@@ -6389,6 +6511,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             || isTouchInside(mSessionOverviewController != null
                 ? mSessionOverviewController.getView() : null, x, y);
         mPressOnTerminal = isTouchInside(getTerminalPager(), x, y);
+
+        // The text input panel is dismissed on touch-up for any press outside its own controls,
+        // including the extra-keys row. Capture its state before that happens: a toggle signal
+        // bound to a bottom-row button must close the panel the user saw when the press began,
+        // not reopen the one the auto-dismiss just closed.
+        mExtraKeysPressInProgress = isTouchInside(getTerminalToolbarContainer(), x, y);
+        if (mExtraKeysPressInProgress) {
+            mExtraKeysPressPanelWasVisible = isTextInputVisible() || isTextInputPanelOnScreen();
+        }
     }
 
     /** Whether the press being released dismisses the input panel. */
@@ -6809,9 +6940,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *
      * <p>The floating toggle button can be hidden in settings without disabling the panel: this
      * path is the supported way to open it when no pencil is on screen.</p>
+     *
+     * <p>When the signal comes from a bottom-row button, the touch-up auto-dismiss may already
+     * have closed the panel before the click runs. The visibility captured at touch-down is then
+     * authoritative, so pressing the signal on an open panel closes it instead of reopening it.</p>
      */
     public void toggleTextInputPanel() {
-        setTextInputVisible(!isTextInputVisible());
+        final boolean visibleNow = isTextInputVisible() || isTextInputPanelOnScreen();
+        setTextInputVisible(InputPanelTogglePressPolicy.targetVisibility(
+                mExtraKeysPressInProgress, mExtraKeysPressPanelWasVisible, visibleNow));
     }
 
     /**

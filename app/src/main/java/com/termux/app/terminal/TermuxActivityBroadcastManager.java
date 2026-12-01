@@ -85,6 +85,7 @@ public class TermuxActivityBroadcastManager {
         intentFilter.addAction(TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.AUTOCOMPLETE_SETTINGS_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED);
+        intentFilter.addAction(TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TAB_HEIGHT_MODE_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED);
         return intentFilter;
@@ -147,6 +148,11 @@ public class TermuxActivityBroadcastManager {
 
             if (TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED.equals(action)) {
                 termuxActivity.applyTabPanelPosition();
+                return;
+            }
+
+            if (TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED.equals(action)) {
+                termuxActivity.applyTabPanelOverTerminalSetting();
                 return;
             }
 

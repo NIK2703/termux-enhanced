@@ -95,6 +95,13 @@
             app:defaultValue="top"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            app:key="tab_panel_over_terminal"
+            app:title="@string/tab_panel_over_terminal_title"
+            app:summary="@string/tab_panel_over_terminal_summary"
+            app:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
         <ListPreference
             app:key="tab_height_mode"
             app:title="@string/termux_tab_height_mode_title"

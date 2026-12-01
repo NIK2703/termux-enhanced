@@ -172,7 +172,7 @@ public final class TermuxPreferenceConstants {
          * opening it without a keyboard.
          */
         public static final String KEY_KEYBOARD_STATE_FOLLOW_TAB_SWITCH = "keyboard_state_follow_tab_switch";
-        public static final boolean DEFAULT_VALUE_KEYBOARD_STATE_FOLLOW_TAB_SWITCH = true;
+        public static final boolean DEFAULT_VALUE_KEYBOARD_STATE_FOLLOW_TAB_SWITCH = false;
 
         /**
          * Defines the key for whether a double tap opens the soft keyboard, for applications that

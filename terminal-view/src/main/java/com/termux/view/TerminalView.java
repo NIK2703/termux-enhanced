@@ -182,6 +182,17 @@ public final class TerminalView extends View {
     private boolean mPixelsValid = false;
 
     /**
+     * Whether a full-width row damage rectangle is waiting for a frame.
+     *
+     * <p>Kept separately from the clip because an ancestor can clip the requested rectangle
+     * before {@link #onDraw} sees it: the pager translates a page while a swipe settles and its
+     * overscroll spring can hold it a few pixels off-screen. If that happens, only part of every
+     * dirty row is painted. The frame must then be treated as an unknown surface, so the dirty
+     * bits survive and the clipped bands are re-requested instead of being left stale.</p>
+     */
+    private boolean mPendingFullWidthDamage = false;
+
+    /**
      * Clip bounds of the last frame that arrived while {@link #mPixelsValid} was still
      * {@code false}, i.e. the last one that did not cover the whole view. Empty means no recovery
      * request is outstanding.
@@ -201,6 +212,7 @@ public final class TerminalView extends View {
         // previous-frame content is no longer trustworthy. (Partial invalidates leave the rest
         // of the surface intact and do not affect this flag.)
         mPixelsValid = false;
+        mPendingFullWidthDamage = false;
         // A full invalidate supersedes any outstanding request for the uncovered part: it already
         // covers it, so the recovery bookkeeping starts over (and the next partial frame must ask
         // again rather than assume the request is still pending).
@@ -685,6 +697,11 @@ public final class TerminalView extends View {
     /** @param client the client for communication between {@link TerminalView} and its owner. */
     public void setTerminalViewClient(TerminalViewClient client) {
         this.mClient = client;
+    }
+
+    /** Report that the user touched, typed into or scrolled the terminal. */
+    private void notifyUserInteraction() {
+        if (mClient != null) mClient.onUserInteraction();
     }
 
     /**
@@ -1182,6 +1199,7 @@ public final class TerminalView extends View {
         if (top < 0) top = 0;
         if (bottom > getHeight()) bottom = getHeight();
         if (top >= bottom) return;
+        mPendingFullWidthDamage = true;
         invalidate(0, top, getWidth(), bottom);
     }
 
@@ -1610,6 +1628,7 @@ public final class TerminalView extends View {
         boolean up = rowsDown < 0;
         int amount = Math.abs(rowsDown);
         if (amount == 0 || mEmulator == null) return;
+        notifyUserInteraction();
         boolean scrolled = false;
         boolean scrolledRows = false;
         // These flags describe the emulator mode for the whole gesture. Scrolling only writes to
@@ -2048,6 +2067,11 @@ public final class TerminalView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @TargetApi(23)
     public boolean onTouchEvent(MotionEvent event) {
+        // A touch is not yet known to be a terminal gesture on ACTION_DOWN: the same gesture may
+        // become a ViewPager2 session swipe, which reveals (or keeps) the overlay strip. Wait for
+        // the release, which a pager swipe never delivers to this view (it gets ACTION_CANCEL), so
+        // only a tap or a terminal scroll dismisses the strip here.
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) notifyUserInteraction();
         if (mEmulator == null) {
             // The placeholder ("new session") page hosts an intentionally unbound TerminalView
             // (no session yet). A bound view clears the parent ViewPager2's
@@ -2083,6 +2107,7 @@ public final class TerminalView extends View {
                             // recomputes mTopRow the same way for held, stationary drags.
                             mScrollbarDragStartRawY = event.getY();
                             mTopRow = fingerYtoTopRowCentered(mScrollbarDragStartRawY);
+                            notifyUserInteraction();
                             // Same rule as scrollUp(): scrolled away from the bottom
                             // disables follow-to-bottom; reaching the bottom again
                             // re-enables it. Without this the emulator still thinks
@@ -2274,6 +2299,7 @@ public final class TerminalView extends View {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (mEmulator == null) return true;
+        notifyUserInteraction();
         if (isSelectingText()) {
             stopTextSelectionMode();
         }
@@ -2364,6 +2390,7 @@ public final class TerminalView extends View {
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent,
                                boolean shiftDownFromEvent, boolean fnDownFromEvent) {
         if (mTermSession == null) return;
+        notifyUserInteraction();
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
         if (mEmulator != null)
@@ -2645,6 +2672,16 @@ public final class TerminalView extends View {
             // full-clip draw that validates the rest.
             boolean hasClip = canvas.getClipBounds(mClipBounds);
             boolean isFullClip = !hasClip || isFullRepaint(mClipBounds);
+            // A requested full-width row band that arrives horizontally clipped means an ancestor
+            // cut part of every dirty row out of this frame. Treat the surface as unknown: draw
+            // all visible rows inside the clip (the renderer then leaves the dirty set alone) and
+            // request the missing side bands, so the partial frame cannot validate stale pixels.
+            if (TerminalRenderer.fullWidthDamageWasClipped(
+                    isFullClip, mPendingFullWidthDamage,
+                    mClipBounds.left, mClipBounds.right, getWidth())) {
+                mPixelsValid = false;
+            }
+            mPendingFullWidthDamage = false;
             Rect dirtyRect = (isFullClip || !mPixelsValid) ? null : mClipBounds;
             // With the surface still "unknown" this frame painted every visible row, but only
             // inside the clip. Whatever the clip left out still holds the pixels of an older

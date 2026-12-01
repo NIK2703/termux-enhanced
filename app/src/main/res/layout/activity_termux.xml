@@ -15,8 +15,20 @@
         android:clipChildren="false"
         android:orientation="vertical">
 
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/terminal_view_pager"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_below="@id/session_tabs_container"
+            android:layout_above="@id/terminal_toolbar_container"
+            android:orientation="horizontal" />
+
         <!-- Session tabs container (default: top). The applyTabPanelPosition()
-             method moves this between ALIGN_PARENT_TOP and ABOVE the toolbar. -->
+             method moves this between ALIGN_PARENT_TOP and ABOVE the toolbar.
+
+             Declared after the pager so the strip can paint over the terminal when the
+             over-terminal setting is enabled. In the normal arrangement the two do not overlap,
+             so the z-order change is invisible there. -->
         <com.termux.app.terminal.TabPanelLayout
             android:id="@+id/session_tabs_container"
             android:layout_width="match_parent"
@@ -67,14 +79,6 @@
             </com.termux.app.terminal.ElasticHorizontalScrollView>
 
         </com.termux.app.terminal.TabPanelLayout>
-
-        <androidx.viewpager2.widget.ViewPager2
-            android:id="@+id/terminal_view_pager"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_below="@id/session_tabs_container"
-            android:layout_above="@id/terminal_toolbar_container"
-            android:orientation="horizontal" />
 
         <!-- Terminal toolbar: the extra-keys panel. Always at the bottom. -->
         <LinearLayout

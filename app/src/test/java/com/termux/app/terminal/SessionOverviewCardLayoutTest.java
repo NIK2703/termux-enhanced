@@ -360,10 +360,10 @@ public class SessionOverviewCardLayoutTest {
     }
 
     @Test
-    public void overviewTabBackgroundIsHalfOpaque() {
+    public void overviewTabBackgroundIsEightyPercentOpaque() {
         final int background = SessionOverviewController.overviewTabBackground(
                 0xFF000000, 0x14FFFFFF);
-        Assert.assertEquals(0x80, Color.alpha(background));
+        Assert.assertEquals(0xCC, Color.alpha(background));
         Assert.assertEquals(0x14, Color.red(background));
         Assert.assertEquals(0x14, Color.green(background));
         Assert.assertEquals(0x14, Color.blue(background));

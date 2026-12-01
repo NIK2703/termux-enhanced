@@ -930,8 +930,20 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // TermuxActivity.isKbStateCreateInProgress). The window closes with the churn runnable.
         mActivity.beginKbStateCreate();
 
-        TermuxSession newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
+        // The session list is notified inside createTermuxSession(), before this method selects
+        // the new session. Tell the strip that this appended tab is the one about to become
+        // current, so it lays the tab out at its final width from the first frame.
+        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        if (tabs != null) tabs.expectSelectedNewTab();
+        TermuxSession newTermuxSession;
+        try {
+            newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
+        } catch (RuntimeException e) {
+            if (tabs != null) tabs.clearExpectedSelectedNewTab();
+            throw e;
+        }
         if (newTermuxSession == null) {
+            if (tabs != null) tabs.clearExpectedSelectedNewTab();
             mActivity.endKbStateCreate();
             return null;
         }
@@ -972,6 +984,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 && service.getTermuxSessionsSize() == 1
                 && newTerminalSession.getEmulator() == null;
         if (isColdStart) {
+            // The pager attaches this session later; there is no open animation to target.
+            if (tabs != null) tabs.clearExpectedSelectedNewTab();
             initSessionEmulatorOnBackgroundThread(mActivity, newTerminalSession);
             return newTermuxSession;
         }
@@ -1167,11 +1181,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *
      * <p>Call <b>before</b> removal (neighbours must still be in place); returns a session, never
      * an index — the pager resolves its position in the new list. Only answers the ACTIVE-tab
-     * case: a background close keeps the current session.
+     * case: a background close keeps the current session.</p>
+     *
+     * <p>Package-private so the tab strip can hand the active state to the same session at the
+     * start of the close gap, instead of keeping a second copy of the heir policy.</p>
      */
     @androidx.annotation.Nullable
-    private static TerminalSession pickHeir(@androidx.annotation.NonNull TermuxService service,
-                                            @androidx.annotation.NonNull TerminalSession closingSession) {
+    static TerminalSession pickHeir(@androidx.annotation.NonNull TermuxService service,
+                                    @androidx.annotation.NonNull TerminalSession closingSession) {
         final int removedIndex = service.getIndexOfSession(closingSession);
         if (removedIndex < 0) return null;
         if (removedIndex + 1 < service.getTermuxSessionsSize()) {
@@ -1674,6 +1691,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         final int textColor = mActivity.getButtonText();
 
+        // Over-terminal tabs use the input panel's 80%-opaque fill, stroke and shadow, so the
+        // strip reads as part of the floating panel family.
+        final int panelShadowColor = FloatingShadow.color(mActivity.getResources(), isSchemeLight,
+            R.fraction.floating_panel_shadow_alpha);
+        TermuxSessionTabsController tabsController = mActivity.getTermuxSessionTabsController();
+        if (tabsController != null) {
+            tabsController.applyOverlayAppearance(mActivity.isTabPanelOverTerminal(),
+                mActivity.getFloatingPanelFill(), mActivity.getFloatingPanelStroke(),
+                mActivity.getFloatingPanelStroke(), strokePx, shadowElevationPx, panelShadowColor);
+        }
+
         ImageButton toggleBtn = mActivity.findViewById(R.id.toggle_text_input_button);
         if (toggleBtn != null) {
             applyFloatingButtonStyle(toggleBtn, fill, stroke, strokePx, textColor,
@@ -1699,11 +1727,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 shadowElevationPx, controlShadowColor);
         }
 
-        // The floating panel follows the live terminal background too, with its own opacity pair;
+        // The floating panel follows the live terminal background too, with its own fill opacity;
         // otherwise it is an ordinary panel painted by applyPanelColors().
         final View panel = mActivity.findViewById(R.id.terminal_toolbar_text_input_container);
         if (mActivity.isTextInputPanelOverTerminal()) {
-            // The panel's own pair, not the toggle's — see FLOATING_PANEL_CONTRAST_OPACITY.
             applyTextInputPanelContainerColors(mActivity.getFloatingPanelFill(),
                 mActivity.getFloatingPanelStroke());
             FloatingShadow.apply(panel, shadowElevationPx,

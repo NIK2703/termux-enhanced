@@ -23,6 +23,13 @@ public interface TerminalViewClient {
      */
     float onScale(float scale);
 
+    /**
+     * Called when the user interacts with the terminal: releases a touch that did not become a
+     * pager swipe, sends a key or a code point through the input connection or extra keys, or
+     * scrolls the scrollback. Output, saved-position restores and layout changes do not count.
+     */
+    default void onUserInteraction() {}
+
 
 
     /**

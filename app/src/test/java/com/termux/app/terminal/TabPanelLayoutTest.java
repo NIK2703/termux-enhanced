@@ -66,6 +66,34 @@ public class TabPanelLayoutTest {
         Assert.assertEquals(panelOrigin[1] + 100f, recorder.releaseY, 0.001f);
     }
 
+    @Test
+    public void hiddenStripDoesNotDispatchTouches() {
+        final Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        final TabPanelLayout panel = new TabPanelLayout(activity);
+        panel.setClickable(true);
+
+        final long now = SystemClock.uptimeMillis();
+        Assert.assertTrue("a visible clickable strip consumes its touch",
+            sendToPanel(panel, MotionEvent.ACTION_DOWN, now));
+
+        panel.setTouchPassthrough(true);
+        Assert.assertFalse("a faded-out strip must let the terminal receive the touch",
+            sendToPanel(panel, MotionEvent.ACTION_DOWN, now));
+
+        panel.setTouchPassthrough(false);
+        Assert.assertTrue("re-showing the strip restores touch dispatch",
+            sendToPanel(panel, MotionEvent.ACTION_DOWN, now));
+    }
+
+    private static boolean sendToPanel(TabPanelLayout panel, int action, long now) {
+        final MotionEvent event = MotionEvent.obtain(now, now, action, 20f, 20f, 0);
+        try {
+            return panel.dispatchTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
     private static void intercept(TabPanelLayout panel, int action, float x, float y, long now) {
         final MotionEvent event = MotionEvent.obtain(now, now, action, x, y, 0);
         try {

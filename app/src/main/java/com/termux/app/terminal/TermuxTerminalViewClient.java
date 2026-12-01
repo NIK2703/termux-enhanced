@@ -299,6 +299,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         return scale;
     }
 
+    @Override
+    public void onUserInteraction() {
+        mActivity.onTerminalInteraction();
+    }
+
     /**
      * Resolve the view a tap must act on. The cached active view can be null right after a jump
      * of two or more tabs, and showSoftKeyboard(context, null) is a silent no-op. TerminalView

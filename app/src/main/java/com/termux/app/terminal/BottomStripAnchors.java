@@ -30,8 +30,31 @@ public final class BottomStripAnchors {
      * @return {@code [pager, tabs]}, with {@link #NO_BOTTOM_EDGE} for a view that has no bottom edge.
      */
     public static int[] pagerAndTabs(boolean tabsAtBottom, int tabStripId, int bottomStripId) {
-        return tabsAtBottom
-            ? new int[]{tabStripId, bottomStripId}
-            : new int[]{bottomStripId, NO_BOTTOM_EDGE};
+        return pagerAndTabs(tabsAtBottom, false, tabStripId, bottomStripId);
+    }
+
+    /**
+     * The same decision with the tab panel's over-terminal mode taken into account.
+     *
+     * <p>An over-terminal panel is not part of the vertical stack: the terminal runs all the way
+     * down to the bottom strip and the strip is painted on top of it. When the tabs are at the
+     * bottom, they therefore share the bottom strip's edge with the terminal instead of pushing
+     * it up. This is the one arrangement where the two views deliberately coincide on that edge;
+     * they no longer overlap as siblings with the terminal declared above, because the strip is
+     * drawn after the pager.</p>
+     *
+     * @param tabsAtBottom whether the tab panel is configured to sit at the bottom.
+     * @param overTerminal whether the tab panel floats over the terminal.
+     * @param tabStripId id of the tab panel view.
+     * @param bottomStripId id of the view currently forming the bottom strip.
+     * @return {@code [pager, tabs]}, with {@link #NO_BOTTOM_EDGE} for a view that has no bottom edge.
+     */
+    public static int[] pagerAndTabs(boolean tabsAtBottom, boolean overTerminal, int tabStripId,
+                                     int bottomStripId) {
+        if (!tabsAtBottom)
+            return new int[]{bottomStripId, NO_BOTTOM_EDGE};
+        if (overTerminal)
+            return new int[]{bottomStripId, bottomStripId};
+        return new int[]{tabStripId, bottomStripId};
     }
 }

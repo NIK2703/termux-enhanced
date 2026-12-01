@@ -6,6 +6,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.LayoutTransition;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -57,6 +58,41 @@ public class TermuxSessionTabsController {
     /** Open-width animators in flight. CHANGING stays off while this is non-zero. */
     private int mOpenAnimationsRunning = 0;
 
+    /**
+     * A UI add creates the session before the pager selects it, so the strip sees the new tab as
+     * inactive for one turn. That used to open it to the inactive width and then animate a second
+     * time when the close button appeared. The add entry points announce the coming selection
+     * here; the new tab is laid out as selected from its first frame and stale pager landings are
+     * ignored until it really becomes current.
+     */
+    private boolean mAwaitingSelectedNewTab = false;
+    private int mExpectedSelectedTabIndex = -1;
+    private boolean mExpectedSelectionApplied = false;
+
+    /** The next appended session will become the current tab. */
+    public void expectSelectedNewTab() {
+        mAwaitingSelectedNewTab = true;
+        mExpectedSelectedTabIndex = -1;
+        mExpectedSelectionApplied = false;
+    }
+
+    /** The add was aborted before a session was appended. */
+    public void clearExpectedSelectedNewTab() {
+        mAwaitingSelectedNewTab = false;
+        mExpectedSelectedTabIndex = -1;
+        mExpectedSelectionApplied = false;
+    }
+
+    /**
+     * True while a fitted, centred strip is closing the gap after a tab's alpha fade. The row's
+     * centring offset must not change during that pass, and the final removal layout must land
+     * without CHANGING, because the survivors are already translated to their final positions.
+     */
+    private boolean mSymmetricCloseRunning = false;
+
+    private static final long TAB_CLOSE_FADE_MS = 100L;
+    private static final long TAB_CLOSE_GAP_MS = 220L;
+
     /** Time for the pager to settle before deciding whether the added tab became active. */
     private static final long PIN_RELEASE_CHECK_DELAY_MS = 300;
 
@@ -78,6 +114,18 @@ public class TermuxSessionTabsController {
     private int mSchemeBg = 0x4D000000;
     private int mSchemeBgActive = 0x80000000;
     private boolean mSchemeApplied = false;
+
+    /**
+     * Over-terminal appearance. When enabled, tabs and the (+) button borrow the floating
+     * controls' fill, stroke, elevation and shadow instead of the plain translucent scheme tint.
+     */
+    private boolean mOverlayAppearance = false;
+    private int mOverlayFill = 0;
+    private int mOverlayActiveFill = 0;
+    private int mOverlayStroke = 0;
+    private int mOverlayStrokePx = 0;
+    private int mOverlayElevationPx = 0;
+    private int mOverlayShadowColor = 0;
 
     /** Whether the trailing placeholder page is currently present (for tab-strip blending). */
     private boolean mPlaceholderActive = false;
@@ -144,6 +192,7 @@ public class TermuxSessionTabsController {
      * allocate a fresh {@link GradientDrawable} per frame.
      */
     private static final class TabRenderState {
+        final View root;                    // the tab view this state belongs to
         final TextView titleView;           // resolved once — never findViewById again
         final ImageButton closeButton;      // resolved once — never findViewById again
         TerminalSession session;   // session the click listeners are currently bound to
@@ -155,6 +204,11 @@ public class TermuxSessionTabsController {
         int closeMarginApplied = -1; // last close-button marginStart applied
         int bgColor;               // last background colour applied
         boolean bgValid = false;
+        int bgStrokeWidth = -1;    // stroke width of the installed background
+        int bgStrokeColor = 0;     // stroke colour of the installed background
+        boolean surfaceOverlay;    // whether the background/elevation were painted for overlay mode
+        int surfaceElevation = -1; // elevation currently applied to the tab
+        int surfaceShadowColor;    // shadow colour currently applied to the tab
         boolean selected;
         boolean running = true;
         int exitStatus;
@@ -163,6 +217,7 @@ public class TermuxSessionTabsController {
         GradientDrawable bgDrawable; // reused background — mutated, never reallocated
 
         TabRenderState(View tabView) {
+            root = tabView;
             titleView = tabView.findViewById(R.id.session_tab_title);
             closeButton = tabView.findViewById(R.id.session_tab_close);
             if (titleView != null) TextFade.applyFadeContract(titleView);
@@ -305,8 +360,11 @@ public class TermuxSessionTabsController {
 
         // A strip touch takes over before the pager reports DRAGGING.
         if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-            ((ElasticHorizontalScrollView) mTabsScroll).setOnUserInteractionListener(
-                    () -> setEndScrollReserved(false));
+            ElasticHorizontalScrollView scroll = (ElasticHorizontalScrollView) mTabsScroll;
+            scroll.setOnUserInteractionListener(() -> setEndScrollReserved(false));
+            // Centre a short strip immediately; applyOverlayAppearance() keeps this in sync
+            // when the preference changes.
+            scroll.setCenterContentWhenFits(activity.isTabPanelOverTerminal());
         }
 
         mDragController = new TabStripDragController(mTabsContainer, mTabsScroll,
@@ -526,6 +584,20 @@ public class TermuxSessionTabsController {
         int sessionCount = mTabsContainer.getChildCount() - 1;
         int newCount = sessions.size();
 
+        if (mAwaitingSelectedNewTab && newCount > sessionCount) {
+            mExpectedSelectedTabIndex = newCount - 1;
+            mAwaitingSelectedNewTab = false;
+        }
+        if (mExpectedSelectedTabIndex >= newCount) {
+            mExpectedSelectedTabIndex = -1;
+            mExpectedSelectionApplied = false;
+        }
+        // The UI add path appends the session before the pager selects it. Lay the new tab out
+        // as the current one right away so it opens once, to the width that includes the close
+        // button, instead of expanding to the inactive width and then animating again.
+        final int selectedIndexForLayout = mExpectedSelectedTabIndex >= 0
+                ? mExpectedSelectedTabIndex : currentSessionIndex;
+
         // Restored tabs appear at full width; later adds expand from 0.
         final boolean animateOpen = newCount > sessionCount && mBuilt;
         List<View> openingTabs = animateOpen ? new java.util.ArrayList<>(newCount - sessionCount) : null;
@@ -540,7 +612,7 @@ public class TermuxSessionTabsController {
             }
             for (int i = sessionCount; i < newCount; i++) {
                 TermuxSession termuxSession = sessions.get(i);
-                View tabView = createTabView(termuxSession, i, i == currentSessionIndex);
+                View tabView = createTabView(termuxSession, i, i == selectedIndexForLayout);
                 if (animateOpen) {
                     ViewGroup.LayoutParams lp = tabView.getLayoutParams();
                     lp.width = 0;
@@ -558,25 +630,27 @@ public class TermuxSessionTabsController {
             mEndScrollActive = false;
             mPinRightEdge = false;
             mPinnedTabIndex = -1;
+            mExpectedSelectedTabIndex = -1;
+            mExpectedSelectionApplied = false;
         }
 
         // Update titles, colors and selection state on ALL tabs in-place.
         // This covers the equal-count case (no structural change) and also syncs the
         // newly-added tabs above. No removeAllViews(), so the HorizontalScrollView keeps
         // its current scrollX. Skips the add button (last child).
-        populateAllTabs(sessions, currentSessionIndex);
+        populateAllTabs(sessions, selectedIndexForLayout);
 
         // Cold start centres the restored tab. A user add pins the right edge instead, so the
         // open animation below keeps the (+) button on-screen.
-        mCurrentSessionIndex = currentSessionIndex;
+        mCurrentSessionIndex = selectedIndexForLayout;
         if (!mBuilt) {
             // Geometry is only valid after layout; requestCentreScroll measures after a delay.
-            requestCentreScroll(currentSessionIndex);
+            requestCentreScroll(selectedIndexForLayout);
             mBuilt = true;
         } else if (newCount > sessionCount) {
             // Both add paths (button and right-swipe) land here.
             scrollStripToEnd();
-        } else if (currentSessionIndex >= 0) {
+        } else if (selectedIndexForLayout >= 0) {
             // Title-only updates must not recentre; while pinned, even the minimal clamp would
             // pull the strip off the right edge.
             if (!mEndScrollActive && !mPinRightEdge) clampActiveTabVisible();
@@ -615,6 +689,9 @@ public class TermuxSessionTabsController {
         mTitleRefreshDeferred = false;
         TerminalSession currentSession = mActivity.getCurrentSession();
         int currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
+        if (mExpectedSelectedTabIndex >= 0 && mExpectedSelectedTabIndex < sessions.size()) {
+            currentSessionIndex = mExpectedSelectedTabIndex;
+        }
         if (currentSessionIndex >= 0) mCurrentSessionIndex = currentSessionIndex;
         populateAllTabs(sessions, currentSessionIndex);
         clampActiveTabVisible();
@@ -702,7 +779,7 @@ public class TermuxSessionTabsController {
         return tabView;
     }
 
-    private static final int TAB_OPEN_DURATION_MS = 150;
+    private static final int TAB_OPEN_DURATION_MS = 300;
 
     /**
      * Expands a new tab from width 0 to its natural width. The pin makes the other tabs slide
@@ -729,6 +806,21 @@ public class TermuxSessionTabsController {
             return;
         }
 
+        // The title is measured once at the width it will have after the expansion. During the
+        // animation its layout width stays fixed, so the growing tab only clips it; the text is
+        // never re-wrapped or re-truncated frame by frame. The title also fades in from fully
+        // transparent in step with the width.
+        final TabRenderState state = getRenderState(tabView);
+        final TextView titleView = state.titleView;
+        if (titleView != null) {
+            final ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
+            if (titleLp != null) {
+                titleLp.width = titleView.getMeasuredWidth();
+                titleView.setLayoutParams(titleLp);
+            }
+            titleView.setAlpha(0f);
+        }
+
         if (mOpenAnimationsRunning == 0) {
             // Our per-frame width writes drive the reflow. CHANGING would animate the same
             // bounds and make the tab lag behind the pin.
@@ -744,6 +836,9 @@ public class TermuxSessionTabsController {
             if (tabView.getParent() != mTabsContainer) return;
             lp.width = (Integer) animation.getAnimatedValue();
             tabView.setLayoutParams(lp);
+            if (titleView != null) {
+                titleView.setAlpha(animation.getAnimatedFraction());
+            }
         });
         anim.addListener(new AnimatorListenerAdapter() {
             private boolean mFinished;
@@ -754,6 +849,7 @@ public class TermuxSessionTabsController {
                 mFinished = true;
                 if (tabView.getTag(R.id.session_tab_open_anim_tag) == animation) {
                     tabView.setTag(R.id.session_tab_open_anim_tag, null);
+                    restoreOpenTitle(tabView);
                     if (tabView.getParent() == mTabsContainer) {
                         lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
                         tabView.setLayoutParams(lp);
@@ -768,7 +864,34 @@ public class TermuxSessionTabsController {
             }
         });
         tabView.setTag(R.id.session_tab_open_anim_tag, anim);
-        anim.start();
+        // The session-list notification that creates this tab runs a large synchronous block:
+        // adapter rebuild, pager landing, IME reconciliation. Starting the animation clock here
+        // lets it elapse before the first frame is drawn, so at normal speed the tab can jump
+        // straight to its final width (the 10x-animator-scale test hides this because the clock
+        // is ten times longer). Start on the next frame, after that block has returned and the
+        // tab has been laid out at width 0.
+        tabView.postOnAnimation(() -> {
+            if (tabView.getTag(R.id.session_tab_open_anim_tag) == anim
+                    && tabView.getParent() == mTabsContainer) {
+                anim.start();
+            }
+        });
+    }
+
+    /** Restore the title's final layout and opacity after its tab has finished expanding. */
+    private void restoreOpenTitle(View tabView) {
+        TabRenderState state = getRenderState(tabView);
+        if (state.titleView != null) state.titleView.setAlpha(1f);
+        if (state.title == null) return;
+        boolean closeVisible = state.closeButton != null
+                && state.closeButton.getVisibility() == View.VISIBLE;
+        applyTitleLayout(state, closeVisible);
+    }
+
+    /** True while this tab's width is being driven by its open animation. */
+    private static boolean isTabOpenAnimating(@Nullable View tabView) {
+        return tabView != null
+                && tabView.getTag(R.id.session_tab_open_anim_tag) instanceof Animator;
     }
 
     /**
@@ -786,12 +909,21 @@ public class TermuxSessionTabsController {
         }
         anim.removeAllListeners();
         anim.cancel();
+        restoreOpenTitle(tabView);
         onTabOpenAnimationEnded();
     }
 
     private void onTabOpenAnimationEnded() {
         if (mOpenAnimationsRunning > 0) mOpenAnimationsRunning--;
-        if (mOpenAnimationsRunning == 0) setChangingTransitionEnabled(true);
+        if (mOpenAnimationsRunning == 0) {
+            // The opening tab has reached its final width. A selection that already landed stays
+            // guarded only until this point, so a late stale pager callback cannot undo it.
+            if (mExpectedSelectionApplied) {
+                mExpectedSelectedTabIndex = -1;
+                mExpectedSelectionApplied = false;
+            }
+            setChangingTransitionEnabled(true);
+        }
     }
 
     /**
@@ -811,6 +943,7 @@ public class TermuxSessionTabsController {
 
     private void setChangingTransitionEnabled(boolean enabled) {
         if (mTabsContainer == null) return;
+        if (enabled && mSymmetricCloseRunning) return;
         LayoutTransition transition = mTabsContainer.getLayoutTransition();
         if (transition == null) return;
         if (enabled) {
@@ -964,11 +1097,7 @@ public class TermuxSessionTabsController {
         // to a solid colour during the swipe (resetPageSelection re-asserts the clean state).
         if (mSchemeApplied && !mActivity.isTerminalPageSwitchInProgress()) {
             int desiredBg = isSelected ? mSchemeBgActive : mSchemeBg;
-            if (!state.bgValid || state.bgColor != desiredBg) {
-                setTabBackground(tabView, desiredBg);
-                state.bgColor = desiredBg;
-                state.bgValid = true;
-            }
+            setTabBackground(tabView, desiredBg, isSelected ? 1f : 0f);
         }
     }
 
@@ -1348,6 +1477,9 @@ public class TermuxSessionTabsController {
     private void applyTitleLayout(TabRenderState state, boolean closeVisible) {
         final TextView titleView = state.titleView;
         if (titleView == null || state.title == null) return;
+        // While the tab is expanding, its title is frozen at the final width and must not be
+        // re-measured. The open animation restores it after clearing its animator tag.
+        if (isTabOpenAnimating(state.root)) return;
         ensureDimens();
         // setMaxLines() may have run since the view was inflated; re-assert the fade contract
         // after every line-count change so a platform or theme ellipsis cannot come back.
@@ -1447,9 +1579,10 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * Animate the closing tab as the exact inverse of the open animation: collapse its width
-     * to 0 (re-measuring the LinearLayout each frame so neighbours glide inward) with a short
-     * alpha fade so the tab dissolves rather than clipping.
+     * Close a tab. A fitted, centred over-terminal strip first fades the closing tab in place and
+     * only then closes the gap from both sides, so its motion never depends on the row's moving
+     * left edge. Other layouts keep the original width-collapse animation, which mirrors the open
+     * animation and lets the container's LayoutTransition move the neighbours.
      *
      * <p>The view is removed manually at the end (before {@link TerminalSession#finishIfRunning()}),
      * so the collapsed view never flashes back to full size: by the time updateTabs() runs the
@@ -1470,6 +1603,11 @@ public class TermuxSessionTabsController {
         if (startWidth <= 0) {
             // Not laid out yet — nothing to animate; remove immediately.
             removeClosingTab(tabView, session);
+            return;
+        }
+
+        if (canCloseSymmetrically()) {
+            animateSymmetricTabClose(tabView, session, startWidth);
             return;
         }
 
@@ -1500,6 +1638,194 @@ public class TermuxSessionTabsController {
             }
         });
         set.start();
+    }
+
+    /**
+     * A fitted strip is centred by translating the whole row. The ordinary width collapse makes
+     * that translation change every frame, so the tabs on the right move relative to the row's
+     * moving left edge while the tabs on the left follow the centring alone. In that case the
+     * closing tab first fades out in place; only after the fade do both sides close the gap.
+     */
+    private boolean canCloseSymmetrically() {
+        if (!mActivity.isTabPanelOverTerminal()) return false;
+        if (mTabsContainer == null || mTabsScroll == null) return false;
+        // In RTL the child order is mirrored; keep the established collapse path there.
+        if (mTabsContainer.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR) return false;
+        final int viewport = mTabsScroll.getWidth() - mTabsScroll.getPaddingLeft()
+                - mTabsScroll.getPaddingRight();
+        return viewport > 0 && mTabsContainer.getMeasuredWidth() < viewport;
+    }
+
+    private void animateSymmetricTabClose(final View tabView, final TerminalSession session,
+                                          int startWidth) {
+        // The fade must not reflow the row: the closing tab keeps its slot until it is
+        // completely invisible, and the gap is closed only afterwards.
+        mSymmetricCloseRunning = true;
+        setChangingTransitionEnabled(false);
+
+        ObjectAnimator fade = ObjectAnimator.ofFloat(tabView, View.ALPHA, 1f, 0f);
+        fade.setDuration(TAB_CLOSE_FADE_MS);
+        fade.setInterpolator(new AccelerateDecelerateInterpolator());
+        fade.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                startSymmetricGapClose(tabView, session, startWidth);
+            }
+        });
+        fade.start();
+    }
+
+    /**
+     * The closing tab is already invisible and still occupies its slot. Move every survivor by
+     * exactly half of that slot: left tabs to the right, right tabs to the left, on one animator
+     * with one interpolator. When the active tab is closing, its heir is activated at the same
+     * instant, so the heir's normal selection width animation and the gap adjustment form one
+     * motion; the removal below then clears the translations without a jump.
+     */
+    private void startSymmetricGapClose(final View tabView, final TerminalSession session,
+                                        int startWidth) {
+        if (mTabsContainer == null) {
+            mSymmetricCloseRunning = false;
+            removeClosingTab(tabView, session);
+            return;
+        }
+
+        final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+        int endMargin = 0;
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            endMargin = ((ViewGroup.MarginLayoutParams) lp).getMarginEnd();
+        }
+        final float shift = (startWidth + endMargin) / 2f;
+
+        final int childCount = mTabsContainer.getChildCount();
+        final View[] neighbours = new View[Math.max(0, childCount - 1)];
+        final float[] shifts = new float[neighbours.length];
+        int count = 0;
+        for (int i = 0; i < childCount; i++) {
+            View child = mTabsContainer.getChildAt(i);
+            if (child == tabView) continue;
+            neighbours[count] = child;
+            shifts[count] = child.getLeft() < tabView.getLeft() ? shift : -shift;
+            child.setTranslationX(0f);
+            count++;
+        }
+        final int neighbourCount = count;
+
+        // The closing tab is fully transparent. Activate its heir at the same moment the
+        // survivors start closing the gap, so the selection width and the strip adjustment play
+        // as one motion. The shifts above were measured at the pre-activation widths; the removal
+        // below clears them once the selection has settled.
+        activateHeirAtGapStart(session);
+
+        ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
+        gap.setDuration(TAB_CLOSE_GAP_MS);
+        gap.setInterpolator(new AccelerateDecelerateInterpolator());
+        gap.addUpdateListener(animation -> {
+            final float progress = (float) animation.getAnimatedValue();
+            for (int i = 0; i < neighbourCount; i++) {
+                View child = neighbours[i];
+                if (child.getParent() == mTabsContainer) {
+                    child.setTranslationX(shifts[i] * progress);
+                }
+            }
+        });
+        gap.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                removeSymmetricClosingTab(tabView, session, neighbours);
+            }
+        });
+        gap.start();
+    }
+
+    /**
+     * Hand the active state to the closing tab's heir when the symmetric close reaches its gap
+     * phase. At that point the closing tab is fully transparent, so the heir can fade in its
+     * close cross and widen while the survivors close the gap. The heir is the same session the
+     * session list will pick after removal: the right neighbour, or the left one for the last tab.
+     *
+     * @return true when the heir was selected.
+     */
+    private boolean activateHeirAtGapStart(@androidx.annotation.NonNull TerminalSession closingSession) {
+        if (mTabsContainer == null || mOverviewClosingFrozen) return false;
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return false;
+        final int closingIndex = service.getIndexOfSession(closingSession);
+        if (closingIndex < 0) return false;
+        if (mActivity.getCurrentSession() != closingSession) return false;
+        TerminalSession heirSession =
+                TermuxTerminalSessionActivityClient.pickHeir(service, closingSession);
+        if (heirSession == null) return false;
+        final int heirIndex = service.getIndexOfSession(heirSession);
+        if (heirIndex < 0) return false;
+
+        if (mExpectedSelectedTabIndex == closingIndex) {
+            mExpectedSelectedTabIndex = -1;
+            mExpectedSelectionApplied = false;
+        }
+
+        // CHANGING is held off for the close itself, but this selection must animate exactly like
+        // a tap. The closing tab keeps its frozen geometry and only follows the tint change.
+        enableChangingTransitionForCloseActivation();
+        setCurrentSession(heirIndex);
+
+        TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
+        if (client != null) {
+            // The strip fits, so a delayed centre scroll would only start after the gap and move
+            // it a second time. Apply its final position now.
+            client.setCurrentSession(heirSession, false, false, true);
+        }
+        return true;
+    }
+
+    /** Enable CHANGING while the symmetric close is still running so the heir can widen. */
+    private void enableChangingTransitionForCloseActivation() {
+        if (mTabsContainer == null) return;
+        LayoutTransition transition = mTabsContainer.getLayoutTransition();
+        if (transition != null) transition.enableTransitionType(LayoutTransition.CHANGING);
+    }
+
+    /**
+     * The survivors are already at their final visual positions. Removing the invisible closing
+     * tab shrinks the row by its slot and makes the centring offset jump by half that slot, so the
+     * per-tab translations are cleared at the same time: the two changes cancel and nothing moves.
+     * CHANGING is held off for that one layout; otherwise it would animate the same bounds again.
+     */
+    private void removeSymmetricClosingTab(final View tabView, final TerminalSession session,
+                                           final View[] neighbours) {
+        // The selection transition ran during the gap close. Turn CHANGING off before the
+        // removal layout so it cannot animate the same bounds a second time.
+        setChangingTransitionEnabled(false);
+        if (mTabsContainer != null) mTabsContainer.removeView(tabView);
+        for (View child : neighbours) {
+            if (child.getParent() == mTabsContainer) child.setTranslationX(0f);
+        }
+        tabView.setAlpha(1f);
+        ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+        if (lp != null) {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            tabView.setLayoutParams(lp);
+        }
+        tabView.setTag(R.id.session_tab_closing_tag, null);
+
+        if (mTabsContainer == null) {
+            mSymmetricCloseRunning = false;
+            session.finishIfRunning();
+            return;
+        }
+
+        mTabsContainer.requestLayout();
+        runAfterNextLayout(() -> {
+            mSymmetricCloseRunning = false;
+            if (mTabsContainer != null && !mOverviewClosingFrozen
+                    && mOpenAnimationsRunning == 0) {
+                setChangingTransitionEnabled(true);
+            }
+            // The closing view is gone and its removal layout has landed. Finish the session
+            // now; if this close was not active, the session list selects the heir only here,
+            // with CHANGING already re-enabled so that selection still animates.
+            session.finishIfRunning();
+        });
     }
 
     /**
@@ -1998,6 +2324,56 @@ public class TermuxSessionTabsController {
     }
 
     /**
+     * Switch the strip between the ordinary scheme tint and the floating-control appearance used
+     * while it overlays the terminal.
+     *
+     * <p>The colours come from the live terminal background ({@code TermuxActivity}'s floating
+     * fill/stroke pair), not from the scheme cache this controller already holds, so this is a
+     * separate entry point from {@link #applySchemeColorsToTabs}. Every existing tab is repainted
+     * once here; later tab creations read the stored palette.</p>
+     */
+    public void applyOverlayAppearance(boolean overlay, int fill, int activeFill, int stroke,
+                                       int strokePx, int elevationPx, int shadowColor) {
+        final boolean changed = mOverlayAppearance != overlay
+            || (overlay && (mOverlayFill != fill || mOverlayActiveFill != activeFill
+                || mOverlayStroke != stroke || mOverlayStrokePx != strokePx
+                || mOverlayElevationPx != elevationPx || mOverlayShadowColor != shadowColor));
+        mOverlayAppearance = overlay;
+        mOverlayFill = fill;
+        mOverlayActiveFill = activeFill;
+        mOverlayStroke = stroke;
+        mOverlayStrokePx = strokePx;
+        mOverlayElevationPx = elevationPx;
+        mOverlayShadowColor = shadowColor;
+        // A short strip floats centered in overlay mode; with enough tabs to scroll, the normal
+        // leading-edge layout comes back on its own.
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) mTabsScroll).setCenterContentWhenFits(overlay);
+        }
+        if (!changed) return;
+
+        // Rebuild next time even if the palette object itself is unchanged, because the shape
+        // (stroke/no stroke, elevation/no elevation) may have changed.
+        mAddButtonBgValid = false;
+
+        if (!mSchemeApplied || mTabsContainer == null) return;
+        if (mOverviewClosingFrozen) {
+            mFrozenSchemeDirty = true;
+            return;
+        }
+        for (int i = 0, n = getTabCount(); i < n; i++) {
+            View tabView = getTabAt(i);
+            if (tabView == null) continue;
+            TabRenderState state = getRenderState(tabView);
+            state.bgValid = false;
+            final boolean selected = tabView.isSelected();
+            setTabBackground(tabView, selected ? mSchemeBgActive : mSchemeBg,
+                selected ? 1f : 0f);
+        }
+        applyAddButtonSchemeBackground();
+    }
+
+    /**
      * Re-apply the terminal color scheme to every existing tab view: text/close-icon color and a
      * translucent background matching the signal panel. Called from
      * {@code TermuxTerminalSessionActivityClient.applyPanelColors()} whenever the scheme changes.
@@ -2032,14 +2408,12 @@ public class TermuxSessionTabsController {
             }
             final boolean selected = tabView.isSelected();
             final int desiredBg = selected ? bgActive : bg;
-            setTabBackground(tabView, desiredBg);
+            setTabBackground(tabView, desiredBg, selected ? 1f : 0f);
             // Keep the diff cache in sync with what we just painted INSTEAD of dropping it.
             // This method runs on every session switch (via applyPanelColors); invalidating the
             // cache here used to throw away the whole TabRenderState diff, so the very next
             // refresh re-applied every attribute (setMaxLines/setPadding/setText/setMaxWidth/
             // setLayoutParams/setTextColor/... → full relayout of every tab).
-            state.bgColor = desiredBg;
-            state.bgValid = true;
             state.textColorApplied = textColor;
             state.selected = selected;
         }
@@ -2085,9 +2459,14 @@ public class TermuxSessionTabsController {
             child.setSelected(isSelected);
             if (mSchemeApplied) {
                 int desiredBg = isSelected ? mSchemeBgActive : mSchemeBg;
-                setTabBackground(child, desiredBg);
-                state.bgColor = desiredBg;
-                state.bgValid = true;
+                setTabBackground(child, desiredBg, isSelected ? 1f : 0f);
+            }
+            if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
+                // The close animation owns this tab's width and content. Only its tint follows
+                // the new active tab; touching the close button/padding/title here would resize
+                // the fading tab mid-animation.
+                state.selected = isSelected;
+                continue;
             }
             boolean closeVisibilityChanged = false;
             if (state.closeButton != null) {
@@ -2188,6 +2567,20 @@ public class TermuxSessionTabsController {
             return;
         }
 
+        if (mExpectedSelectedTabIndex >= 0) {
+            if (index != mExpectedSelectedTabIndex) {
+                // The pager can still report the old page while the freshly added tab is
+                // opening. Honouring that landing would hide the close button mid-expansion and
+                // force a second width animation when the new tab is selected for real.
+                return;
+            }
+            mExpectedSelectionApplied = true;
+            if (mOpenAnimationsRunning == 0) {
+                mExpectedSelectedTabIndex = -1;
+                mExpectedSelectionApplied = false;
+            }
+        }
+
         applyTabSelectionState(index);
 
         mCurrentSessionIndex = index;
@@ -2256,8 +2649,8 @@ public class TermuxSessionTabsController {
         //    right tab fades from normal → active.
         int blendedLeft = blendColors(mSchemeBgActive, mSchemeBg, positionOffset);
         int blendedRight = blendColors(mSchemeBg, mSchemeBgActive, positionOffset);
-        setTabBackground(leftTab, blendedLeft);
-        setTabBackground(rightTab, blendedRight);
+        setTabBackground(leftTab, blendedLeft, 1f - positionOffset);
+        setTabBackground(rightTab, blendedRight, positionOffset);
 
         // 3. Show the close button on the tab closer to the finger.
         boolean closerToLeft = positionOffset < 0.5f;
@@ -2303,8 +2696,8 @@ public class TermuxSessionTabsController {
      * Set the background of the trailing (+) add button as an oval {@link StateListDrawable}
      * that shows an active (pressed / swipe-selected) fill. Unlike {@link #setTabBackground},
      * this preserves the press/swipe visual activation required by the add button, instead of
-     * replacing it with a flat state-less rectangle. No stroke — the idle and active states
-     * differ by fill only.
+     * replacing it with a flat state-less rectangle. The ordinary mode has no stroke; overlay
+     * mode gives it the floating controls' fill, stroke and shadow.
      */
     private void setAddButtonBackground(View view) {
         if (!mAddButtonBgValid || mAddButtonDrawable == null
@@ -2315,18 +2708,37 @@ public class TermuxSessionTabsController {
             mAddButtonBgValid = true;
         }
         if (view.getBackground() != mAddButtonDrawable) view.setBackground(mAddButtonDrawable);
+        FloatingShadow.apply(view,
+            mOverlayAppearance ? mOverlayElevationPx : 0,
+            mOverlayAppearance ? mOverlayShadowColor : Color.TRANSPARENT);
     }
 
     private StateListDrawable buildOvalStateListDrawable() {
-        return TermuxTerminalSessionActivityClient.createOvalStateListDrawable(mSchemeBg,
-                mSchemeBgActive);
+        if (!mOverlayAppearance) {
+            return TermuxTerminalSessionActivityClient.createOvalStateListDrawable(mSchemeBg,
+                    mSchemeBgActive);
+        }
+        final android.graphics.drawable.GradientDrawable active =
+            TermuxTerminalSessionActivityClient.createOvalDrawable(
+                mOverlayActiveFill, mOverlayStrokePx, mOverlayStroke);
+        final StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, active);
+        states.addState(new int[]{android.R.attr.state_focused}, active);
+        states.addState(new int[]{android.R.attr.state_selected}, active);
+        states.addState(new int[]{},
+            TermuxTerminalSessionActivityClient.createOvalDrawable(
+                mOverlayFill, mOverlayStrokePx, mOverlayStroke));
+        return states;
     }
 
     /**
-     * Set a rounded-rectangle background on a tab/view using the given scheme color,
-     * preserving the rounded shape (the previous {@code setBackgroundTintList} flattened it).
+     * Set a rounded-rectangle background on a tab/view, preserving the rounded shape (the
+     * previous {@code setBackgroundTintList} flattened it).
+     *
+     * @param color       ordinary scheme fill; ignored while the overlay appearance is active
+     * @param activeRatio blend between idle and selected overlay fills, 0…1
      */
-    private void setTabBackground(View view, int color) {
+    private void setTabBackground(View view, int color, float activeRatio) {
         TabRenderState state = (TabRenderState) view.getTag(R.id.session_tab_render_state_tag);
         GradientDrawable d = (state != null) ? state.bgDrawable : null;
         if (d == null) {
@@ -2335,27 +2747,50 @@ public class TermuxSessionTabsController {
             ensureDimens();
             d.setCornerRadius(mTabCornerRadiusPx);
             if (state != null) state.bgDrawable = d;
-        } else if (state.bgValid && state.bgColor == color && view.getBackground() == d) {
-            // Nothing to do — the drawable already carries this exact colour and is still installed.
-            // onPageScrolled() calls this twice per swipe frame, and GradientDrawable.setColor()
-            // invalidates the drawable unconditionally, so without this early-out every frame
-            // re-recorded the tab's display list even while the blend ratio had not moved (which is
-            // most frames: MOVE events arrive 2-4x per displayed frame). Guarded on the background
-            // identity as well, because a scheme change can swap the background without the state
-            // noticing. Compared against the cached int rather than GradientDrawable.getColor(),
-            // which is API 24+.
+        }
+
+        final int fill = mOverlayAppearance
+            ? blendColors(mOverlayFill, mOverlayActiveFill, activeRatio) : color;
+        final int strokeWidth = mOverlayAppearance ? mOverlayStrokePx : 0;
+        final int strokeColor = mOverlayAppearance ? mOverlayStroke : Color.TRANSPARENT;
+        final int elevation = mOverlayAppearance ? mOverlayElevationPx : 0;
+        final int shadowColor = mOverlayAppearance ? mOverlayShadowColor : Color.TRANSPARENT;
+
+        if (state != null && state.bgValid && state.bgColor == fill
+                && state.bgStrokeWidth == strokeWidth && state.bgStrokeColor == strokeColor
+                && state.surfaceOverlay == mOverlayAppearance
+                && state.surfaceElevation == elevation
+                && state.surfaceShadowColor == shadowColor
+                && view.getBackground() == d) {
+            // Nothing to do — the drawable already carries this exact appearance and is still
+            // installed. onPageScrolled() calls this twice per swipe frame, and
+            // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
+            // every frame re-recorded the tab's display list even while the blend ratio had not
+            // moved.
             return;
         }
-        // Mutate the SAME drawable instead of allocating a fresh one per call: setColor()
-        // invalidates it in place. onPageScrolled() calls this twice per swipe frame, so the
-        // old version allocated two drawables and re-bound two backgrounds 60-120 times a second.
-        d.setColor(color);
+        // Mutate the SAME drawable instead of allocating a fresh one per call.
+        if (state == null || !state.bgValid || state.bgColor != fill) d.setColor(fill);
+        if (state == null || !state.bgValid || state.bgStrokeWidth != strokeWidth
+                || state.bgStrokeColor != strokeColor) {
+            d.setStroke(strokeWidth, strokeColor);
+        }
         if (view.getBackground() != d) view.setBackground(d);
-        // Keep the diff cache in sync with what was just painted, so the early-out above stays
-        // honest for callers that do not write state.bgColor themselves.
         if (state != null) {
-            state.bgColor = color;
+            if (state.surfaceOverlay != mOverlayAppearance
+                    || state.surfaceElevation != elevation
+                    || state.surfaceShadowColor != shadowColor) {
+                FloatingShadow.apply(view, elevation, shadowColor);
+            }
+            // Keep the diff cache in sync with what was just painted, so the early-out above stays
+            // honest for callers that do not write state.bgColor themselves.
+            state.bgColor = fill;
             state.bgValid = true;
+            state.bgStrokeWidth = strokeWidth;
+            state.bgStrokeColor = strokeColor;
+            state.surfaceOverlay = mOverlayAppearance;
+            state.surfaceElevation = elevation;
+            state.surfaceShadowColor = shadowColor;
         }
     }
 

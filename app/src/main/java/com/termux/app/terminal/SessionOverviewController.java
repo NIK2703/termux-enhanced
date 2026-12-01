@@ -308,8 +308,8 @@ public final class SessionOverviewController {
     private static final float CARD_CLOSE_SCALE =
             SessionOverviewTransitionMath.ADD_APPEAR_START_SCALE;
 
-    /** 50% alpha for the compact pill so the terminal stays visible underneath it. */
-    private static final int OVERVIEW_TAB_BACKGROUND_ALPHA = 0x80;
+    /** 80% alpha for the compact pill so the terminal stays visible underneath it. */
+    private static final int OVERVIEW_TAB_BACKGROUND_ALPHA = 0xCC;
 
     /**
      * The overview backdrop is 20 percentage points more transparent than the live terminal.
@@ -2305,6 +2305,10 @@ public final class SessionOverviewController {
         TermuxService service = mActivity.getTermuxService();
         if (service == null || service.getTermuxSessionsSize() == 0) return false;
 
+        // The transient tab strip belongs to the terminal, not the grid. Hide it before the
+        // overview captures sibling alphas so its closing restore cannot bring a stale strip back.
+        mActivity.onSessionOverviewOpening();
+
         mPreviousFocus = mActivity.getCurrentFocus();
         mHadIme = mActivity.computeImeVisibility();
 
@@ -2446,6 +2450,9 @@ public final class SessionOverviewController {
             mPreviousFocus = null;
             mHadIme = false;
         }
+        // An aborted opening never showed the grid, but the strip was hidden as part of the
+        // attempt; restore it through the normal reveal path.
+        mActivity.onSessionOverviewClosed();
     }
 
     private boolean showNow(@NonNull TermuxService service) {
@@ -2651,6 +2658,17 @@ public final class SessionOverviewController {
      */
     private void hide(boolean restoreFocus, boolean animateAddButton,
                       @Nullable TerminalSession returnTargetSession) {
+        hide(restoreFocus, animateAddButton, returnTargetSession, false);
+    }
+
+    /**
+     * @param tabPanelGhostHandedOff true when the closing transition drew a full-opacity copy of
+     *                               the tab strip and is being removed in this close. The live
+     *                               strip then takes over without another reveal fade.
+     */
+    private void hide(boolean restoreFocus, boolean animateAddButton,
+                      @Nullable TerminalSession returnTargetSession,
+                      boolean tabPanelGhostHandedOff) {
         if (mOpeningPreparationPending) {
             // The overview never became visible. Undo the focus/IME hand-off and leave the live
             // content untouched; none of the normal close path has any state to unwind.
@@ -2793,6 +2811,11 @@ public final class SessionOverviewController {
             mHadIme = false;
             clearRestoringFocusWhenPosted();
         }
+
+        // The terminal is visible again. When this close already handed a full-opacity strip
+        // copy off, the live strip must replace it without replaying the reveal fade; otherwise
+        // use the ordinary reveal path, including its two-second idle timer.
+        mActivity.onSessionOverviewClosed(tabPanelGhostHandedOff);
     }
 
     /**
@@ -6358,6 +6381,9 @@ public final class SessionOverviewController {
         applyClosingProgress(transition, 1f);
         final TerminalSession session = transition.session;
         final boolean consumedAddButton = transition.addButtonSource != null;
+        // The strip copy is at full opacity on this last frame. Capture that before cleanup
+        // removes it so the live strip can take over without a second fade.
+        final boolean tabPanelGhostHandedOff = transition.tabPanelGhost != null;
         cleanupClosingTransition(transition);
 
         // The tab strip was already selected and scrolled behind the overview before the
@@ -6365,7 +6391,7 @@ public final class SessionOverviewController {
         // return flight that has to start here still uses its scrollbar state, not the leaving
         // session's.
         if (consumedAddButton) mTerminalAddConsumedClose = true;
-        hide(false, true, session);
+        hide(false, true, session, tabPanelGhostHandedOff);
         // Move the pager first. The strip is still frozen, so the landing cannot move or repaint
         // it; the pre-applied target selection and scroll stay exactly as the copy captured
         // them. Once the target is current, reconcile deferred updates so updateTabs() resolves
@@ -7639,7 +7665,7 @@ public final class SessionOverviewController {
 
         // The strip's tab backgrounds are translucent because they sit on a panel. A card
         // preview is terminal content, so composite the same tint onto the scheme background
-        // first to keep the pill's colour stable, then apply 50% alpha so glyphs underneath stay
+        // first to keep the pill's colour stable, then apply 80% alpha so glyphs underneath stay
         // visible through it.
         final int background = overviewTabBackground(colors.getSchemeBackground(),
                 selected ? colors.getButtonActiveBg() : colors.getButtonBg());
@@ -7683,7 +7709,7 @@ public final class SessionOverviewController {
 
     /**
      * Compose a translucent tint onto an opaque background. The result is then given the compact
-     * pill's own 50% alpha, so the pill keeps the tab's colour without hiding the terminal.
+     * pill's own 80% alpha, so the pill keeps the tab's colour without hiding the terminal.
      */
     private static int opaqueOver(int background, int foreground) {
         final int alpha = Color.alpha(foreground);
@@ -7702,7 +7728,7 @@ public final class SessionOverviewController {
 
     /**
      * The compact pill's background: the strip tint composited over the scheme background, then
-     * made 50% transparent so the terminal stays visible underneath.
+     * made 80% opaque so the terminal stays visible underneath.
      */
     static int overviewTabBackground(int schemeBackground, int tint) {
         return withAlpha(opaqueOver(schemeBackground, tint), OVERVIEW_TAB_BACKGROUND_ALPHA);
