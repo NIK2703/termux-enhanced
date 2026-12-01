@@ -4427,24 +4427,24 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Put a flying tab and its attached close cross at the same height in the ghost layer.
+     * Put a flying tab at the right height in the ghost layer.
      *
      * <p>While the tab and its card thumbnail are both visible they belong to the grid and pass
      * under the shrinking or expanding terminal window. A tab moving alone — before its
      * thumbnail has started to fade in or after it has faded out — stays above the terminal, as
      * it did before. The terminal frame has zero Z and the ghosts are appended after it, so
      * the paired tab needs a negative Z to actually be drawn below it.</p>
+     *
+     * <p>The close cross is a child of the tab root now, so it inherits this translation and
+     * cannot be sorted behind the tab's own elevated background.</p>
      */
-    private static void applyTabGhostZ(@NonNull View tabGhost, @Nullable View closeGhost,
+    private static void applyTabGhostZ(@NonNull View tabGhost,
                                        boolean thumbnailVisible, float terminalElevation) {
         final float z = SessionOverviewTransitionMath.tabGhostZ(
                 thumbnailVisible, terminalElevation);
         // Z only changes at the thumbnail/endpoint hand-offs; avoid touching the render node
         // on every frame when it is unchanged.
         if (tabGhost.getTranslationZ() != z) tabGhost.setTranslationZ(z);
-        if (closeGhost != null && closeGhost.getTranslationZ() != z) {
-            closeGhost.setTranslationZ(z);
-        }
     }
 
     /**
@@ -4790,6 +4790,15 @@ public final class SessionOverviewController {
         ghost.setPadding(left, fallbackTop, right, fallbackBottom);
     }
 
+    /** Rebase a close rect from window/content coordinates into a tab's local coordinates. */
+    @Nullable
+    private static Rect closeLocalRect(@NonNull Rect tabBounds, @Nullable Rect closeBounds) {
+        if (closeBounds == null) return null;
+        final Rect local = new Rect(closeBounds);
+        local.offset(-tabBounds.left, -tabBounds.top);
+        return local;
+    }
+
     /** Borrow the already-rendered title so line breaks cannot drift at the same pill width. */
     private static void copyRenderedTitle(@NonNull SessionOverviewTabTitleView ghost,
                                           @Nullable TextView source) {
@@ -4803,36 +4812,34 @@ public final class SessionOverviewController {
     private void addOpeningTabGhost(@NonNull Transition transition, @NonNull SourceTab source,
                                     @NonNull Card card, @NonNull int[] origin) {
         final TextView sourceTitle = source.tabView.findViewById(R.id.session_tab_title);
-        final SessionOverviewTabTitleView ghost =
-                new SessionOverviewTabTitleView(mActivity);
-        ghost.setMaxLines(card.tab.getMaxLines());
-        ghost.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        final SessionOverviewTabGhostView ghost = new SessionOverviewTabGhostView(mActivity);
+        final SessionOverviewTabTitleView title = ghost.title();
+        title.setMaxLines(card.tab.getMaxLines());
+        title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         // Match the strip title and the card title exactly. A different includeFontPadding
         // shifts the baseline on the first and last frame, which reads as the tab jumping
         // even though its bounds are continuous.
-        ghost.setIncludeFontPadding(true);
-        ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        ghost.setFullTitle(card.fullTitle);
-        ghost.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, source.textSize);
-        ghost.setTextColor(source.textColor);
-        ghost.setPaintFlags(card.tab.getPaintFlags());
-        if (source.typeface != null) ghost.setTypeface(source.typeface);
-        ghost.setPaddingRelative(source.padStart, source.padTop,
+        title.setIncludeFontPadding(true);
+        title.setFullTitle(card.fullTitle);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, source.textSize);
+        title.setTextColor(source.textColor);
+        title.setPaintFlags(card.tab.getPaintFlags());
+        if (source.typeface != null) title.setTypeface(source.typeface);
+        title.setPaddingRelative(source.padStart, source.padTop,
                 source.padEnd, source.padBottom);
-        applyTitleInsets(ghost, source.tabView, sourceTitle,
-                ghost.getPaddingLeft(), ghost.getPaddingTop(),
-                ghost.getPaddingRight(), ghost.getPaddingBottom());
+        applyTitleInsets(title, source.tabView, sourceTitle,
+                title.getPaddingLeft(), title.getPaddingTop(),
+                title.getPaddingRight(), title.getPaddingBottom());
         // The source half of the flight must show exactly the strip's wraps. Borrowing the
         // rendered text avoids a second soft-break decision for the same outer width.
-        copyRenderedTitle(ghost, sourceTitle != null ? sourceTitle : card.tab);
+        copyRenderedTitle(title, sourceTitle != null ? sourceTitle : card.tab);
 
-        final GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.RECTANGLE);
+        final GradientDrawable background = ghost.background();
         background.setColor(source.backgroundColor);
         background.setCornerRadius(source.cornerRadius);
-        ghost.setBackground(background);
-        // The source half of the flight is still the strip tab, so it carries the strip's
-        // stroke and shadow until the target style replaces it at the midpoint.
+        // The source half of the flight is still the strip tab, so the root carries the strip's
+        // stroke and shadow until the target style replaces it at the midpoint. Keeping the
+        // surface on the root mirrors the live tab and leaves the close cross above it.
         applyPanelTabSurface(ghost, background);
 
         final boolean cardVisible = isCardThumbnailVisible(card, origin);
@@ -4848,25 +4855,16 @@ public final class SessionOverviewController {
         // its cross follows the pill from the first frame. An inactive strip tab has no
         // cross; its ghost stays invisible until the card style lands, then fades in at the
         // end of the target pill instead of popping in when the real card is revealed.
-        final ImageView closeGhost = new ImageView(mActivity);
-        closeGhost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        closeGhost.setImageResource(R.drawable.ic_close);
+        final ImageView closeGhost = ghost.close();
         final View sourceClose = source.tabView.findViewById(R.id.session_tab_close);
         applyCloseAppearance(closeGhost, sourceClose,
                 source.closeBounds != null ? source.closeTint : card.textColor);
-        closeGhost.setAlpha(source.closeBounds != null ? source.closeAlpha : 0f);
-        closeGhost.setImportantForAccessibility(
-                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        final Rect closeSourceLocal = source.closeBounds != null
-                ? offsetRect(source.closeBounds, origin) : null;
-        closeGhost.setLayoutParams(frameParams(
-                closeSourceLocal != null ? closeSourceLocal : sourceRect));
-        closeGhost.setTranslationZ(SessionOverviewTransitionMath.tabGhostZ(0f));
-        mGhostLayer.addView(closeGhost);
+        final float closeSourceAlpha = source.closeBounds != null ? source.closeAlpha : 0f;
+        ghost.setCloseBounds(closeLocalRect(source.bounds, source.closeBounds));
+        closeGhost.setAlpha(closeSourceAlpha);
 
         transition.tabGhosts.add(new TabGhost(card, ghost, background, sourceRect,
-                closeGhost, closeSourceLocal, cardVisible,
-                source.closeBounds != null ? source.closeAlpha : 0f));
+                cardVisible, closeSourceAlpha));
     }
 
     /**
@@ -4958,21 +4956,17 @@ public final class SessionOverviewController {
      * with the strip copy.
      */
     @NonNull
-    private FrameLayout createStripTabGhostView(@NonNull View sourceTab,
-                                                @NonNull Rect tabBounds,
-                                                @Nullable Rect closeBounds,
-                                                int backgroundColor, int cornerRadius) {
-        final FrameLayout tab = new FrameLayout(mActivity);
-        tab.setClipChildren(false);
-        tab.setClickable(false);
-        tab.setFocusable(false);
-        tab.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    private SessionOverviewTabGhostView createStripTabGhostView(@NonNull View sourceTab,
+                                                                @NonNull Rect tabBounds,
+                                                                @Nullable Rect closeBounds,
+                                                                int backgroundColor,
+                                                                int cornerRadius) {
+        final SessionOverviewTabGhostView tab = new SessionOverviewTabGhostView(mActivity);
         tab.setLayoutParams(frameParams(tabBounds));
 
         final TextView sourceTitle = sourceTab.findViewById(R.id.session_tab_title);
         if (sourceTitle != null) {
-            final SessionOverviewTabTitleView title =
-                    new SessionOverviewTabTitleView(mActivity);
+            final SessionOverviewTabTitleView title = tab.title();
             title.setMaxLines(sourceTitle.getMaxLines());
             title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             title.setIncludeFontPadding(sourceTitle.getIncludeFontPadding());
@@ -4985,34 +4979,20 @@ public final class SessionOverviewController {
                     title.getPaddingLeft(), title.getPaddingTop(),
                     title.getPaddingRight(), title.getPaddingBottom());
             copyRenderedTitle(title, sourceTitle);
-            final GradientDrawable background = tabBackground(backgroundColor, cornerRadius);
-            title.setBackground(background);
-            applyPanelTabSurface(title, background);
-            title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            tab.addView(title, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT));
-        } else {
-            final GradientDrawable background = tabBackground(backgroundColor, cornerRadius);
-            tab.setBackground(background);
-            applyPanelTabSurface(tab, background);
         }
+
+        final GradientDrawable background = tab.background();
+        background.setColor(backgroundColor);
+        background.setCornerRadius(cornerRadius);
+        applyPanelTabSurface(tab, background);
 
         if (closeBounds != null) {
             final View sourceClose = sourceTab.findViewById(R.id.session_tab_close);
-            final ImageView close = new ImageView(mActivity);
-            close.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            close.setImageResource(R.drawable.ic_close);
+            final ImageView close = tab.close();
             applyCloseAppearance(close, sourceClose,
                     sourceTitle != null ? sourceTitle.getCurrentTextColor() : Color.WHITE);
             close.setAlpha(sourceClose != null ? sourceClose.getAlpha() : 0.7f);
-            close.setClickable(false);
-            close.setFocusable(false);
-            close.setEnabled(false);
-            close.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            final Rect localClose = new Rect(closeBounds);
-            localClose.offset(-tabBounds.left, -tabBounds.top);
-            tab.addView(close, frameParams(localClose));
+            tab.setCloseBounds(closeLocalRect(tabBounds, closeBounds));
         }
         return tab;
     }
@@ -5031,15 +5011,6 @@ public final class SessionOverviewController {
         if (ghost == null) return;
         ghost.setLayoutParams(frameParams(bounds));
         strip.addView(ghost);
-    }
-
-    @NonNull
-    private GradientDrawable tabBackground(int color, int cornerRadius) {
-        final GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.RECTANGLE);
-        background.setColor(color);
-        background.setCornerRadius(cornerRadius);
-        return background;
     }
 
     /**
@@ -5068,9 +5039,9 @@ public final class SessionOverviewController {
                                         int strokeWidth, int strokeColor,
                                         int elevationPx, int shadowColor) {
         if (background != null) background.setStroke(strokeWidth, strokeColor);
-        // SessionOverviewTabTitleView disables its background outline so card titles never cast
-        // a shadow. A strip-style ghost needs the normal background outline back for elevation
-        // to paint the tab shadow.
+        // The ghost root owns the tab surface. Card titles suppress their own background
+        // outline, so a strip-style root needs the normal background outline for elevation to
+        // paint the tab shadow.
         view.setOutlineProvider(elevationPx > 0 ? ViewOutlineProvider.BACKGROUND : null);
         FloatingShadow.apply(view, elevationPx, shadowColor);
     }
@@ -5286,7 +5257,7 @@ public final class SessionOverviewController {
             // thumbnail stays above the terminal. The active card's tab is never reparented.
             final boolean thumbnailVisible = companion
                     && SessionOverviewTransitionMath.openingCardAlpha(p) > 0f;
-            applyTabGhostZ(ghost.view, ghost.closeGhost, thumbnailVisible, 0f);
+            applyTabGhostZ(ghost.view, thumbnailVisible, 0f);
             if (ghost.targetApplied) {
                 ghost.view.setAlpha(targetAlpha);
                 if (ghost.targetBounds != null) {
@@ -5305,17 +5276,10 @@ public final class SessionOverviewController {
                                 ghost.sourceBounds, liveTarget, targetPath);
                     }
                 }
-                if (ghost.closeGhost != null) {
-                    if (ghost.closeTargetApplied) {
-                        // Keep the cross rigidly attached to the target pill's end: same
-                        // translation as the title, so it cannot drift on its own.
-                        ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
-                        ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                        ghost.closeGhost.setAlpha(ghost.card.close.getAlpha() * targetAlpha);
-                    } else {
-                        ghost.closeGhost.setAlpha(0f);
-                    }
-                }
+                // The cross is a child of the tab root, so the root's alpha and translation
+                // already carry it. Only its own opacity changes here.
+                ghost.closeGhost.setAlpha(ghost.closeTargetApplied
+                        ? ghost.card.close.getAlpha() : 0f);
             } else {
                 ghost.view.setAlpha(sourceAlpha);
                 final boolean liveTargetReady = cardTabTarget(
@@ -5328,13 +5292,9 @@ public final class SessionOverviewController {
                                 ghost.sourceBounds, mScratchTargetRect, sourcePath);
                     }
                 }
-                if (ghost.closeGhost != null) {
-                    // The source cross, if any, is part of the same rigid tab body. An inactive
-                    // strip tab has none, so its target cross stays invisible until the hand-off.
-                    ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
-                    ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                    ghost.closeGhost.setAlpha(ghost.closeSourceAlpha * sourceAlpha);
-                }
+                // The source cross, if any, is part of the same rigid tab body. An inactive
+                // strip tab has none, so its target cross stays invisible until the hand-off.
+                ghost.closeGhost.setAlpha(ghost.closeSourceAlpha);
             }
         }
     }
@@ -5355,25 +5315,25 @@ public final class SessionOverviewController {
         ghost.targetBounds = new Rect(mScratchTargetRect);
         final TextView finalPill = ghost.card.tab;
         ghost.view.setLayoutParams(frameParams(mScratchTargetRect));
-        ghost.view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        ghost.title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
                 finalPill.getTextSize());
-        ghost.view.setTextColor(finalPill.getCurrentTextColor());
-        ghost.view.setPaintFlags(finalPill.getPaintFlags());
+        ghost.title.setTextColor(finalPill.getCurrentTextColor());
+        ghost.title.setPaintFlags(finalPill.getPaintFlags());
         ghost.background.setColor(ghost.card.tabBackgroundColor);
         ghost.background.setCornerRadius(mTabCornerRadius);
         // The target half is the card pill, which deliberately has no strip stroke or shadow.
         applyCardTabSurface(ghost.view, ghost.background);
-        ghost.view.setPadding(finalPill.getPaddingLeft(), finalPill.getPaddingTop(),
+        ghost.title.setPadding(finalPill.getPaddingLeft(), finalPill.getPaddingTop(),
                 finalPill.getPaddingRight(), finalPill.getPaddingBottom());
         // Borrow the card's rendered title verbatim. Re-rendering the full string at the ghost's
         // padding can choose different soft breaks even when the target pill is identical.
-        copyRenderedTitle(ghost.view, finalPill);
+        copyRenderedTitle(ghost.title, finalPill);
 
-        if (ghost.closeGhost != null
-                && cardChildTarget(ghost.card, ghost.card.close, origin, mScratchCloseRect)
+        if (cardChildTarget(ghost.card, ghost.card.close, origin, mScratchCloseRect)
                 && !mScratchCloseRect.isEmpty()) {
-            ghost.closeGhost.setLayoutParams(frameParams(mScratchCloseRect));
+            ghost.view.setCloseBounds(closeLocalRect(ghost.targetBounds, mScratchCloseRect));
             applyCloseAppearance(ghost.closeGhost, ghost.card.close, ghost.card.textColor);
+            ghost.closeGhost.setAlpha(ghost.card.close.getAlpha());
             ghost.closeTargetApplied = true;
         }
         return true;
@@ -5599,9 +5559,6 @@ public final class SessionOverviewController {
         installClosingTabStripGhost(transition, origin);
         for (ClosingTabGhost ghost : transition.tabGhosts) {
             ghost.view.bringToFront();
-        }
-        for (ClosingTabGhost ghost : transition.tabGhosts) {
-            if (ghost.closeGhost != null) ghost.closeGhost.bringToFront();
         }
         if (transition.newTabGhost != null) {
             transition.newTabGhost.view.bringToFront();
@@ -5840,43 +5797,42 @@ public final class SessionOverviewController {
                 }
             }
 
-            final SessionOverviewTabTitleView ghost =
-                    new SessionOverviewTabTitleView(mActivity);
-            ghost.setMaxLines(card.tab.getMaxLines());
-            ghost.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            final SessionOverviewTabGhostView ghost =
+                    new SessionOverviewTabGhostView(mActivity);
+            final SessionOverviewTabTitleView title = ghost.title();
+            title.setMaxLines(card.tab.getMaxLines());
+            title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             // The card title and the strip title both include font padding; keeping it here
             // avoids a baseline jump when the ghost lands.
-            ghost.setIncludeFontPadding(true);
-            ghost.setLineSpacing(card.tab.getLineSpacingExtra() * scale,
+            title.setIncludeFontPadding(true);
+            title.setLineSpacing(card.tab.getLineSpacingExtra() * scale,
                     card.tab.getLineSpacingMultiplier());
-            ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            ghost.setFullTitle(card.fullTitle);
-            ghost.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+            title.setFullTitle(card.fullTitle);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                     card.tab.getTextSize() * scale);
-            ghost.setTextColor(card.tab.getCurrentTextColor());
-            ghost.setPaintFlags(targetTitle != null
+            title.setTextColor(card.tab.getCurrentTextColor());
+            title.setPaintFlags(targetTitle != null
                     ? targetTitle.getPaintFlags() : card.tab.getPaintFlags());
             final Typeface targetTypeface = targetTitle != null
                     ? targetTitle.getTypeface() : card.tab.getTypeface();
-            if (targetTypeface != null) ghost.setTypeface(targetTypeface);
+            if (targetTypeface != null) title.setTypeface(targetTypeface);
             // Physical insets mirror the card title's own content rect in both LTR and RTL.
-            ghost.setPadding(
+            title.setPadding(
                     Math.round(card.tab.getPaddingLeft() * scale),
                     Math.round(card.tab.getPaddingTop() * scale),
                     Math.round(card.tab.getPaddingRight() * scale),
                     Math.round(card.tab.getPaddingBottom() * scale));
             // The source half of the closing flight is the card itself: keep its exact wraps.
-            copyRenderedTitle(ghost, card.tab);
+            copyRenderedTitle(title, card.tab);
             // The copied breaks stay fixed, but the lifted start scales the text and its leading.
-            ghost.setLineSpacing(card.tab.getLineSpacingExtra() * scale,
+            title.setLineSpacing(card.tab.getLineSpacingExtra() * scale,
                     card.tab.getLineSpacingMultiplier());
 
-            final GradientDrawable background = new GradientDrawable();
-            background.setShape(GradientDrawable.RECTANGLE);
+            final GradientDrawable background = ghost.background();
             background.setColor(card.tabBackgroundColor);
             background.setCornerRadius(mTabCornerRadius * scale);
-            ghost.setBackground(background);
-            // The source half is the overview card pill: no strip stroke or shadow yet.
+            // The source half is the overview card pill: no strip stroke or shadow yet. The
+            // root owns the surface so the close cross remains a child above it.
             applyCardTabSurface(ghost, background);
             ghost.setLayoutParams(frameParams(startBounds));
             // Keep the returning tab above the expanding terminal for the whole flight.
@@ -5912,18 +5868,12 @@ public final class SessionOverviewController {
             // expansion; hide it with the card pill instead.
             if (startCloseBounds != null && !startCloseBounds.isEmpty()
                     && targetCloseBounds != null) {
-                closeGhost = new ImageView(mActivity);
-                closeGhost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                closeGhost.setImageResource(R.drawable.ic_close);
+                closeGhost = ghost.close();
                 applyCloseAppearance(closeGhost, card.close, startCloseTint);
                 // startCloseBounds is already the scaled visual rect; CENTER_INSIDE fits the
                 // drawable to it, so scaling the view again would enlarge the icon a second time.
+                ghost.setCloseBounds(closeLocalRect(startBounds, startCloseBounds));
                 closeGhost.setAlpha(card.close.getAlpha());
-                closeGhost.setImportantForAccessibility(
-                        View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                closeGhost.setLayoutParams(frameParams(startCloseBounds));
-                closeGhost.setTranslationZ(SessionOverviewTransitionMath.tabGhostZ(terminalZ));
-                mGhostLayer.addView(closeGhost);
             }
 
             final ClosingTabGhost tabGhost = new ClosingTabGhost(card, ghost, background,
@@ -6321,7 +6271,7 @@ public final class SessionOverviewController {
                 ghost.cardVisible, ghost.card == transition.card);
         final boolean thumbnailVisible = companion
                 && SessionOverviewTransitionMath.closingCardAlpha(p) > 0f;
-        applyTabGhostZ(ghost.view, ghost.closeGhost, thumbnailVisible, terminalZ);
+        applyTabGhostZ(ghost.view, thumbnailVisible, terminalZ);
 
         if (ghost.targetApplied) {
             ghost.view.setAlpha(targetAlpha);
@@ -6331,26 +6281,18 @@ public final class SessionOverviewController {
             moveGhostAlongPath(ghost.view, ghost.targetBounds, ghost.startBounds,
                     ghost.targetBounds, targetPath);
             if (ghost.closeGhost != null) {
-                if (ghost.closeTargetApplied) {
-                    // The target cross is part of the target pill. Copying the title's
-                    // translation keeps it attached instead of letting it fly independently.
-                    ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
-                    ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                    ghost.closeGhost.setAlpha(ghost.targetCloseAlpha * targetAlpha);
-                } else {
-                    ghost.closeGhost.setAlpha(0f);
-                }
+                // The cross is a child of the target pill, so it inherits the root's alpha and
+                // translation. Only its own opacity is left to update.
+                ghost.closeGhost.setAlpha(ghost.closeTargetApplied
+                        ? ghost.targetCloseAlpha : 0f);
             }
         } else {
             ghost.view.setAlpha(sourceAlpha);
             moveGhostAlongPath(ghost.view, ghost.startBounds, ghost.startBounds,
                     ghost.targetBounds, sourcePath);
             if (ghost.closeGhost != null) {
-                // The card's cross belongs to the source pill; keep it rigid with the title
-                // while the pair fades out.
-                ghost.closeGhost.setTranslationX(ghost.view.getTranslationX());
-                ghost.closeGhost.setTranslationY(ghost.view.getTranslationY());
-                ghost.closeGhost.setAlpha(ghost.closeBaseAlpha * sourceAlpha);
+                // The card's cross belongs to the source pill and fades with the root.
+                ghost.closeGhost.setAlpha(ghost.closeBaseAlpha);
             }
         }
 
@@ -6392,24 +6334,24 @@ public final class SessionOverviewController {
         ghost.targetBounds = new Rect(target);
 
         ghost.view.setLayoutParams(frameParams(target));
-        ghost.view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+        ghost.title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
                 ghost.targetTextSize);
-        ghost.view.setTextColor(ghost.targetTextColor);
+        ghost.title.setTextColor(ghost.targetTextColor);
         // Paint flags cannot be interpolated; use the target's flags so the hand-off to the
         // strip's finished/running styling has no snap.
-        ghost.view.setPaintFlags(ghost.targetPaintFlags);
+        ghost.title.setPaintFlags(ghost.targetPaintFlags);
         ghost.background.setColor(ghost.targetBackgroundColor);
         ghost.background.setCornerRadius(ghost.targetCornerRadius);
         // The target half is the strip tab again, so restore its stroke and shadow while the
         // ghost is invisible at the midpoint.
         applyPanelTabSurface(ghost.view, ghost.background);
         final TextView liveTitle = ghost.targetTabView.findViewById(R.id.session_tab_title);
-        applyTitleInsets(ghost.view, ghost.targetTabView, liveTitle,
+        applyTitleInsets(ghost.title, ghost.targetTabView, liveTitle,
                 ghost.targetPadStart, ghost.targetPadTop,
                 ghost.targetPadEnd, ghost.targetPadBottom);
         // Borrow the strip's rendered text so the ghost lands with exactly the same line breaks
         // the real tab will show when the overlay is removed.
-        copyRenderedTitle(ghost.view, liveTitle);
+        copyRenderedTitle(ghost.title, liveTitle);
 
         if (ghost.closeGhost != null) {
             final Rect liveClose = ghost.targetCloseView != null
@@ -6417,9 +6359,10 @@ public final class SessionOverviewController {
                     ? localRect(ghost.targetCloseView, origin) : null;
             final Rect targetClose = liveClose != null ? liveClose : ghost.targetCloseBounds;
             if (targetClose != null && !targetClose.isEmpty()) {
-                ghost.closeGhost.setLayoutParams(frameParams(targetClose));
+                ghost.view.setCloseBounds(closeLocalRect(target, targetClose));
                 applyCloseAppearance(ghost.closeGhost, ghost.targetCloseView,
                         ghost.targetCloseTint);
+                ghost.closeGhost.setAlpha(ghost.targetCloseAlpha);
                 ghost.closeTargetApplied = true;
             }
         }
@@ -8460,9 +8403,9 @@ public final class SessionOverviewController {
      * its final card size and style while invisible, then moves the rest of the way and fades
      * in. Size and title are laid out at most twice, never once per animation frame.
      *
-     * <p>The close-cross ghost shares the title ghost's translation in both phases. It therefore
-     * stays attached to the pill's end instead of interpolating toward the target cross on its
-     * own; the target cross simply fades in with the target pill.</p>
+     * <p>The close cross is a child of the tab root, exactly as it is on the live tab. It moves
+     * and fades with the pill instead of being a separate elevated sibling, so the pill's
+     * translucent surface can never paint over it.</p>
      *
      * <p>{@link #cardVisible} is captured from the overview viewport before the flight. A tab
      * whose card is off screen still flies to that card's real grid slot, but its thumbnail stays
@@ -8470,13 +8413,12 @@ public final class SessionOverviewController {
      */
     private static final class TabGhost {
         final Card card;
-        final SessionOverviewTabTitleView view;
+        final SessionOverviewTabGhostView view;
+        final SessionOverviewTabTitleView title;
         final GradientDrawable background;
         final Rect sourceBounds;
-        @Nullable
+        @NonNull
         final ImageView closeGhost;
-        @Nullable
-        final Rect closeSourceBounds;
         final float closeSourceAlpha;
         final boolean cardVisible;
         @Nullable
@@ -8484,17 +8426,14 @@ public final class SessionOverviewController {
         boolean targetApplied;
         boolean closeTargetApplied;
 
-        TabGhost(Card card, SessionOverviewTabTitleView view, GradientDrawable background,
-                 Rect sourceBounds, @Nullable ImageView closeGhost,
-                 @Nullable Rect closeSourceBounds, boolean cardVisible,
-                 float closeSourceAlpha) {
+        TabGhost(Card card, SessionOverviewTabGhostView view, GradientDrawable background,
+                 Rect sourceBounds, boolean cardVisible, float closeSourceAlpha) {
             this.card = card;
             this.view = view;
+            this.title = view.title();
             this.background = background;
             this.sourceBounds = new Rect(sourceBounds);
-            this.closeGhost = closeGhost;
-            this.closeSourceBounds = closeSourceBounds != null
-                    ? new Rect(closeSourceBounds) : null;
+            this.closeGhost = view.close();
             this.cardVisible = cardVisible;
             this.closeSourceAlpha = closeSourceAlpha;
         }
@@ -8510,12 +8449,13 @@ public final class SessionOverviewController {
      * ghost travelling alone from the card's real grid slot; only a visible thumbnail is carried
      * with the tab.</p>
      *
-     * <p>When the target strip tab has a visible cross, the cross ghost copies the title
-     * ghost's translation and stays attached to the pill end in both phases.</p>
+     * <p>When the target strip tab has a visible cross, the cross is a child of the tab root and
+     * stays attached to the pill end in both phases, above the root's translucent surface.</p>
      */
     private static final class ClosingTabGhost {
         final Card card;
-        final SessionOverviewTabTitleView view;
+        final SessionOverviewTabGhostView view;
+        final SessionOverviewTabTitleView title;
         final GradientDrawable background;
         final Rect startBounds;
         /** Resting tab rect in content coordinates, excluding the card's temporary translation. */
@@ -8551,7 +8491,7 @@ public final class SessionOverviewController {
         float tabBaseAlpha = 1f;
         float closeBaseAlpha = 1f;
 
-        ClosingTabGhost(Card card, SessionOverviewTabTitleView view,
+        ClosingTabGhost(Card card, SessionOverviewTabGhostView view,
                         GradientDrawable background, Rect startBounds, Rect anchorBounds,
                         float targetTextSize, int targetTextColor, int targetBackgroundColor,
                         int targetCornerRadius, int targetPadStart, int targetPadTop,
@@ -8563,6 +8503,7 @@ public final class SessionOverviewController {
                         float targetCloseAlpha) {
             this.card = card;
             this.view = view;
+            this.title = view.title();
             this.background = background;
             this.startBounds = new Rect(startBounds);
             this.anchorBounds = new Rect(anchorBounds);
