@@ -95,11 +95,13 @@
             app:defaultValue="top"
             app:iconSpaceReserved="false" />
 
-        <SwitchPreferenceCompat
+        <ListPreference
             app:key="tab_panel_over_terminal"
             app:title="@string/tab_panel_over_terminal_title"
-            app:summary="@string/tab_panel_over_terminal_summary"
-            app:defaultValue="false"
+            app:useSimpleSummaryProvider="true"
+            app:entries="@array/tab_panel_over_terminal_entries"
+            app:entryValues="@array/tab_panel_over_terminal_values"
+            app:defaultValue="off"
             app:iconSpaceReserved="false" />
 
         <ListPreference

@@ -62,6 +62,7 @@ import com.termux.app.terminal.TerminalContentViewport;
 import com.termux.app.terminal.SessionOverviewController;
 import com.termux.app.terminal.SessionOverviewTransitionMath;
 import com.termux.app.terminal.TabPanelOverlayController;
+import com.termux.app.terminal.TabPanelOverTerminalMode;
 import com.termux.app.terminal.OverviewAppearanceAnimation;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
@@ -1262,6 +1263,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        // The landscape-only overlay mode can flip with this configuration change. Capture the
+        // old state before replacing the remembered orientation, then repaint the strip below if
+        // it has to move between the ordinary and floating appearances.
+        final boolean wasTabPanelOverTerminal = isTabPanelOverTerminal();
         // Remember it before super or any callback below can re-enter the activity: later calls
         // without a Configuration must not fall back to decor bounds from the old orientation.
         mLastConfigurationOrientation = newConfig.orientation;
@@ -1277,6 +1282,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         applyTabPanelPosition(newConfig);
         // A rotation or resize invalidates the old measured lift; start hidden in the new shape.
         if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+        // The landscape-only overlay mode also changes which tab palette applies: the floating
+        // fill/stroke/shadow over the terminal, or the ordinary translucent strip.
+        if (wasTabPanelOverTerminal != isTabPanelOverTerminal(newConfig)
+                && mTermuxTerminalSessionActivityClient != null) {
+            mTermuxTerminalSessionActivityClient.applyPanelColorsForCurrentScheme();
+        }
         // The landscape-aware tab-height mode follows the window's shape, not the display
         // orientation. Pass the dispatched configuration: the activity's resources can still
         // describe the previous orientation at this point.
@@ -3109,7 +3120,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applyTabPanelPosition(@Nullable Configuration changedConfig) {
         final boolean atBottom = isTabPanelAtBottom(changedConfig);
-        final boolean overTerminal = isTabPanelOverTerminal();
+        final boolean overTerminal = isTabPanelOverTerminal(changedConfig);
         LinearLayout tabsContainer = findViewById(R.id.session_tabs_container);
         androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
         if (tabsContainer == null || pager == null) return;
@@ -3162,7 +3173,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // The pager's bottom edge, the tabs' bottom edge and both the input panel and the button
         // that opens it all hang off this.
-        applyBottomStripAnchors();
+        applyBottomStripAnchors(changedConfig);
 
         // When the tab panel sits at the bottom it rests directly above the toolbar,
         // so the extra keys panel must keep its top margin to not touch the tabs.
@@ -3217,14 +3228,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * left behind that contradicts the panel actually on screen.
      */
     private void applyBottomStripAnchors() {
+        applyBottomStripAnchors(null);
+    }
+
+    private void applyBottomStripAnchors(@Nullable Configuration changedConfig) {
         final ViewGroup tabsContainer = findViewById(R.id.session_tabs_container);
         final androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
         final View strip = bottomStripView();
         if (tabsContainer == null || pager == null || panel == null || strip == null) return;
         final int stripId = strip.getId();
-        final boolean tabsAtBottom = isTabPanelAtBottom();
-        final boolean overTerminal = isTabPanelOverTerminal();
+        final boolean tabsAtBottom = isTabPanelAtBottom(changedConfig);
+        final boolean overTerminal = isTabPanelOverTerminal(changedConfig);
         final boolean panelVisible = panel.getVisibility() == View.VISIBLE;
 
         // The terminal fills what is left above the bottom strip — EXCEPT when the tab strip is at
@@ -3303,10 +3318,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return isTabPanelAtBottom(null);
     }
 
-    /** Whether the session tabs panel floats over the terminal instead of taking layout space. */
+    /** Whether the session tabs panel floats over the terminal in the current window shape. */
     public boolean isTabPanelOverTerminal() {
-        return termuxPrefs().getBoolean(
-            TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL, false);
+        return isTabPanelOverTerminal(null);
+    }
+
+    /**
+     * @param changedConfig the configuration being applied on a rotation, or {@code null} to use
+     *                      the last dispatched orientation (see {@link #isLandscape(Configuration)}).
+     */
+    public boolean isTabPanelOverTerminal(@Nullable Configuration changedConfig) {
+        final String mode = TabPanelOverTerminalMode.read(termuxPrefs());
+        return TabPanelOverTerminalMode.isEnabled(mode, isLandscape(changedConfig));
     }
 
     /**
@@ -6641,7 +6664,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
         }
 
-        if (containerChanged) applyBottomStripAnchors();
+        if (containerChanged) applyBottomStripAnchors(changedConfig);
     }
 
     /**

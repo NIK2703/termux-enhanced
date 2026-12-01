@@ -82,7 +82,7 @@ public final class TermuxAppConstants {
         public static final String TAB_PANEL_POSITION = "tab_panel_position";
         /** Bottom in portrait, top in landscape. */
         public static final String TAB_PANEL_POSITION_BOTTOM_LANDSCAPE_TOP = "bottom_landscape_top";
-        /** Whether the tab strip floats over the terminal and appears only while it scrolls. */
+        /** When the tab strip floats over the terminal: off, landscape, or on. */
         public static final String TAB_PANEL_OVER_TERMINAL = "tab_panel_over_terminal";
         public static final String SCREEN_ORIENTATION = "screen_orientation";
         public static final String SWIPE_RIGHTMOST_NEW_TAB = "swipe_rightmost_new_tab";

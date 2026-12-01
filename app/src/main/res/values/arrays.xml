@@ -86,6 +86,17 @@
         <item>bottom_landscape_top</item>
     </string-array>
 
+    <string-array name="tab_panel_over_terminal_entries">
+        <item>@string/fullscreen_mode_entry_off</item>
+        <item>@string/fullscreen_mode_entry_landscape</item>
+        <item>@string/fullscreen_mode_entry_on</item>
+    </string-array>
+    <string-array name="tab_panel_over_terminal_values">
+        <item>off</item>
+        <item>landscape</item>
+        <item>on</item>
+    </string-array>
+
     <string-array name="tab_height_mode_entries">
         <item>@string/termux_tab_height_mode_single</item>
         <item>@string/termux_tab_height_mode_double</item>

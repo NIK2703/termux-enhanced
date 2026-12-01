@@ -21,6 +21,7 @@ import com.termux.app.TermuxActivity;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.terminal.SessionOverviewPreviewThrottle;
+import com.termux.app.terminal.TabPanelOverTerminalMode;
 import com.termux.app.terminal.TermuxActivityBroadcastManager;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -157,8 +158,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         // --- Tabs ---
         configureTabListPrefWithBroadcast(TermuxAppConstants.Preferences.TAB_PANEL_POSITION, "top", TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED);
-        configureTermuxPrefsSwitchWithBroadcast(TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL, false,
-            TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED);
+        configureTabPanelOverTerminalPreference();
         configureTabListPrefWithBroadcast(TermuxAppConstants.Preferences.TAB_HEIGHT_MODE,
             TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_SINGLE,
             TermuxAppConstants.Broadcasts.TAB_HEIGHT_MODE_CHANGED);
@@ -607,6 +607,31 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                 intent.setPackage(context.getPackageName());
                 context.sendBroadcast(intent);
             }
+            return true;
+        });
+    }
+
+    /**
+     * The over-terminal switch became a three-state list (off / landscape / on). The value used
+     * to be stored as a boolean under the same key, so {@link TabPanelOverTerminalMode#read}
+     * migrates it before the list is populated.
+     */
+    private void configureTabPanelOverTerminalPreference() {
+        final ListPreference pref = findPreference(
+            TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL);
+        if (pref == null) return;
+
+        final SharedPreferences termuxPrefs = termuxPrefs();
+        pref.setPersistent(false);
+        pref.setValue(TabPanelOverTerminalMode.read(termuxPrefs));
+
+        pref.setOnPreferenceChangeListener((preference, newValue) -> {
+            TabPanelOverTerminalMode.write(termuxPrefs, (String) newValue);
+            final Context context = requireContext();
+            final Intent intent = new Intent(
+                TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED);
+            intent.setPackage(context.getPackageName());
+            context.sendBroadcast(intent);
             return true;
         });
     }
