@@ -98,6 +98,7 @@
         <ListPreference
             app:key="tab_panel_over_terminal"
             app:title="@string/tab_panel_over_terminal_title"
+            android:persistent="false"
             app:useSimpleSummaryProvider="true"
             app:entries="@array/tab_panel_over_terminal_entries"
             app:entryValues="@array/tab_panel_over_terminal_values"
