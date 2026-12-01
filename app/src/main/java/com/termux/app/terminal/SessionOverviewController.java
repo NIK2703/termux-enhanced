@@ -2583,6 +2583,7 @@ public final class SessionOverviewController {
             mActivity.cancelExtraKeysPanelOverview();
             mAnimatedExtraKeysPanel = null;
             mActivity.cancelOverviewAddButtonMorph();
+            mActivity.releaseOverviewOpeningLift();
             cancelTabAddButtonFlight();
             mActivity.restoreTextInputPanelAfterOverview();
             mActivity.updateToggleTextInputButtonIcon();
@@ -2615,6 +2616,7 @@ public final class SessionOverviewController {
         if (isAtSessionLimit()) {
             // Nothing can be added, so there is no pencil to take over and no plus to reveal.
             mActivity.cancelOverviewAddButtonMorph();
+            mActivity.releaseOverviewOpeningLift();
             cancelTabAddButtonFlight();
             setAddButtonVisible(false);
         } else {

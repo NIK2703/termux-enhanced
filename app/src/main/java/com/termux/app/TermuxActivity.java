@@ -202,9 +202,20 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         return mSessionOverviewController != null && mSessionOverviewController.isShowing();
     }
 
-    /** Hide the transient tab strip before the overview takes over the window. */
+    /**
+     * Hide the transient tab strip before the overview takes over the window. Keep the floating
+     * controls at their painted lift until the pencil-to-plus flight has captured its source;
+     * otherwise the flight starts below an over-terminal strip that was visible a frame ago.
+     */
     public void onSessionOverviewOpening() {
-        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+        if (mTabPanelOverlayController == null) return;
+        mTabPanelOverlayController.holdLiftForOverviewOpening();
+    }
+
+    /** The opening flight has captured the pencil, or no flight will run. */
+    public void releaseOverviewOpeningLift() {
+        if (mTabPanelOverlayController == null) return;
+        mTabPanelOverlayController.releaseOverviewOpeningLift();
     }
 
     /**
@@ -4129,9 +4140,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * the resting add button with its ordinary appearance animation.
      */
     public boolean startOverviewAddButtonMorph(@Nullable ImageButton addButton) {
-        if (!mOverviewAddButtonMorphPending) return false;
+        if (!mOverviewAddButtonMorphPending) {
+            releaseOverviewOpeningLift();
+            return false;
+        }
         if (addButton == null) {
             cancelOverviewAddButtonMorph();
+            releaseOverviewOpeningLift();
             return false;
         }
         addButton.setVisibility(View.VISIBLE);
@@ -4334,6 +4349,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     () -> startOverviewAddButtonMorphWhenLaidOut(addButton, attemptsLeft - 1));
         } else {
             cancelOverviewAddButtonMorph();
+            releaseOverviewOpeningLift();
         }
     }
 
@@ -4353,6 +4369,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final ViewParent rawParent = addButton.getParent();
         if (!(rawParent instanceof ViewGroup) || mOverviewAddButtonMorphIcon == null) {
             cancelOverviewAddButtonMorph();
+            releaseOverviewOpeningLift();
             return;
         }
         final ViewGroup parent = (ViewGroup) rawParent;
@@ -4443,6 +4460,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             toggle.setAlpha(returning ? 0f : 1f);
             toggle.setVisibility(returning ? View.INVISIBLE : View.GONE);
         }
+        // The opening flight now owns the pencil's pixels; the hidden controls can return to
+        // their resting layout position behind the overview.
+        if (!returning) releaseOverviewOpeningLift();
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mOverviewAddButtonMorphAnimator = animator;

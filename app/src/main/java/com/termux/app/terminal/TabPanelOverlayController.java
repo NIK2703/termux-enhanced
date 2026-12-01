@@ -43,14 +43,19 @@ public final class TabPanelOverlayController {
     @Nullable private final View mActionRow;
     @Nullable private final View mInputPanel;
 
+    private static final int LIFT_HOLD_NONE = 0;
+    private static final int LIFT_HOLD_OVERVIEW_OPENING = 1;
+    private static final int LIFT_HOLD_OVERVIEW_CLOSING = 2;
+
     /** Target visibility: true from the start of a fade-in until the start of a fade-out. */
     private boolean mVisible;
     /**
-     * True from the start of an overview close until its strip reveal. The live strip is still
-     * hidden, but its closing copy already occupies the final position, so the controls must be
-     * lifted to where they will be when the strip takes over.
+     * Non-none while the overview owns a hidden strip but the floating controls still have to
+     * sit at a lift. Opening freezes the lift the pencil was painted at until its flight captures
+     * it; closing uses the strip's final position so the return flight lands there.
      */
-    private boolean mPreparingOverviewCloseLift;
+    private int mLiftHoldMode = LIFT_HOLD_NONE;
+    private int mHeldLiftPx;
     /** True while a finger is down on the panel; the idle timer must not hide it mid-gesture. */
     private boolean mPanelInteracting;
 
@@ -147,7 +152,7 @@ public final class TabPanelOverlayController {
             hideImmediately();
         } else {
             mVisible = false;
-            mPreparingOverviewCloseLift = false;
+            clearLiftHold();
             mPanelInteracting = false;
             restoreFadedScrollbarThumb();
             if (mTabPanel != null) {
@@ -204,7 +209,7 @@ public final class TabPanelOverlayController {
         final boolean wasVisible = mVisible;
         mVisible = true;
         // The strip is taking over now, so its normal visible lift applies from here on.
-        mPreparingOverviewCloseLift = false;
+        clearLiftHold();
         // A pager scroll emits a state callback and then a scroll callback on every frame.
         // Once the fade/rise is running, only the idle timer may move; restarting the
         // animations here would make them chase a moving start value on every frame.
@@ -261,9 +266,27 @@ public final class TabPanelOverlayController {
     /** Hide without animating, e.g. when the overview opens or the activity leaves the front. */
     public void hideImmediately() {
         if (!mEnabled) return;
+        clearLiftHold();
+        hidePanelImmediately();
+        animateLift(0, 0);
+    }
+
+    /**
+     * Hide the strip for the overview while leaving the floating controls where they are
+     * painted. The opening flight captures the pencil's source after this call, so resetting the
+     * lift here would make the pencil-to-plus animation start below the over-terminal strip.
+     */
+    public void holdLiftForOverviewOpening() {
+        if (!mEnabled) return;
+        mLiftHoldMode = LIFT_HOLD_OVERVIEW_OPENING;
+        mHeldLiftPx = Math.max(0, mCurrentLift);
+        hidePanelImmediately();
+        animateLift(mHeldLiftPx, 0);
+    }
+
+    private void hidePanelImmediately() {
         mHandler.removeCallbacks(mAutoHide);
         mVisible = false;
-        mPreparingOverviewCloseLift = false;
         // Set this before disabling touch: setTouchPassthrough() ends an in-flight gesture and
         // must not let that end callback reveal the strip again.
         mPanelInteracting = false;
@@ -273,7 +296,6 @@ public final class TabPanelOverlayController {
             mTabPanel.setTouchPassthrough(true);
         }
         updateScrollbarOcclusion();
-        animateLift(0, 0);
     }
 
     /**
@@ -315,7 +337,15 @@ public final class TabPanelOverlayController {
      * floating controls to their final position.</p>
      */
     public void refreshLift() {
+        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_OPENING) {
+            animateLift(mHeldLiftPx, 0);
+            return;
+        }
         final int lift = liftTarget();
+        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING) {
+            animateLift(lift, 0);
+            return;
+        }
         if (mLiftAnimator != null && mLiftAnimatorTarget == lift) return;
         animateLift(lift, 0);
     }
@@ -332,8 +362,18 @@ public final class TabPanelOverlayController {
      */
     public void prepareLiftForOverviewClose() {
         if (!mEnabled || mDestroyed) return;
-        mPreparingOverviewCloseLift = true;
+        mLiftHoldMode = LIFT_HOLD_OVERVIEW_CLOSING;
         refreshLift(false);
+    }
+
+    /**
+     * Drop the opening hold once the pencil flight has captured its source. The controls are
+     * hidden behind the overview now, so they can return to their unlifted layout position.
+     */
+    public void releaseOverviewOpeningLift() {
+        if (mLiftHoldMode != LIFT_HOLD_OVERVIEW_OPENING) return;
+        clearLiftHold();
+        animateLift(0, 0);
     }
 
     /** Stop the pager callback, timer and animations before the activity goes away. */
@@ -353,6 +393,7 @@ public final class TabPanelOverlayController {
             mLiftAnimator = null;
             running.cancel();
         }
+        clearLiftHold();
         applyLift(0);
     }
 
@@ -412,7 +453,11 @@ public final class TabPanelOverlayController {
     }
 
     private void refreshLift(boolean animate) {
-        final long duration = mPreparingOverviewCloseLift ? 0L
+        if (mLiftHoldMode == LIFT_HOLD_OVERVIEW_OPENING) {
+            animateLift(mHeldLiftPx, 0);
+            return;
+        }
+        final long duration = mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING ? 0L
             : (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
                 : TabPanelOverlayPolicy.FADE_OUT_MS);
         animateLift(liftTarget(), animate ? duration : 0);
@@ -422,11 +467,17 @@ public final class TabPanelOverlayController {
         // An overview close already has its strip copy at the final position. Use the visible
         // lift while the real strip is still hidden, and apply it at once: the flight must not
         // follow a rise that the user cannot see behind the overview.
-        final boolean liftAsVisible = mVisible || mPreparingOverviewCloseLift;
+        final boolean liftAsVisible = mVisible
+            || mLiftHoldMode == LIFT_HOLD_OVERVIEW_CLOSING;
         return TabPanelOverlayPolicy.liftPx(
             mEnabled, mActivity.isTabPanelAtBottom(), liftAsVisible,
             mTabPanel != null ? mTabPanel.getHeight() : 0,
             tabPanelBottomMarginPx());
+    }
+
+    private void clearLiftHold() {
+        mLiftHoldMode = LIFT_HOLD_NONE;
+        mHeldLiftPx = 0;
     }
 
     private int tabPanelBottomMarginPx() {
