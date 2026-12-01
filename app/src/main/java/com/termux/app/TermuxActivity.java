@@ -235,6 +235,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         }
     }
 
+    /**
+     * The overview is starting to close. The closing strip copy already sits at its final
+     * position, so lift the still-hidden floating controls there before the add-button return
+     * flight reads the pencil's destination. Without this the flight lands on the unlifted layout
+     * position and the pencil jumps above the strip only when the live panel takes over.
+     */
+    public void onSessionOverviewClosing() {
+        if (mTabPanelOverlayController == null) return;
+        mTabPanelOverlayController.prepareLiftForOverviewClose();
+    }
+
     /** Refresh card titles without rebuilding views (OSC titles can update at 10-30 Hz). */
     public void onSessionOverviewTitlesChanged() {
         if (mSessionOverviewController != null) mSessionOverviewController.refreshTitles();

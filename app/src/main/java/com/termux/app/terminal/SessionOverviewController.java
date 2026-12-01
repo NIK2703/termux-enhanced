@@ -2798,6 +2798,13 @@ public final class SessionOverviewController {
         // is open can legitimately change which session owns the panel. A session switch that
         // follows (if any) then applies the target session's own panel state.
         mShowing = false;
+        if (animateAddButton) {
+            // The strip copy is already in its final place. Lift the hidden floating controls to
+            // that same height before restoring the input panel or starting the return flight:
+            // every later anchor/layout pass must keep the pencil lifted, not snap it back to its
+            // layout position underneath the strip.
+            mActivity.onSessionOverviewClosing();
+        }
         // An early return flight is already running with the closing expansion. Do not cancel
         // it here, and do not start a second one after the expansion: the add button must stay
         // in the air until it reaches the pencil. A normal close starts the flight below.
@@ -6047,6 +6054,10 @@ public final class SessionOverviewController {
     private void startClosingTransition(@NonNull ClosingTransition transition) {
         if (mClosingTransition != transition || transition.started) return;
         transition.started = true;
+        // This flight starts before the normal close and runs alongside the expansion. Put the
+        // hidden pencil at the strip's final lift first so its destination includes the panel
+        // that the closing strip copy is already drawing at the bottom.
+        mActivity.onSessionOverviewClosing();
         // Bring the always-on extra-keys panel back with the expanding terminal instead of
         // leaving an empty bottom strip until the overlay is removed.
         mActivity.showExtraKeysPanelAfterOverview();

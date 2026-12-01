@@ -45,6 +45,12 @@ public final class TabPanelOverlayController {
 
     /** Target visibility: true from the start of a fade-in until the start of a fade-out. */
     private boolean mVisible;
+    /**
+     * True from the start of an overview close until its strip reveal. The live strip is still
+     * hidden, but its closing copy already occupies the final position, so the controls must be
+     * lifted to where they will be when the strip takes over.
+     */
+    private boolean mPreparingOverviewCloseLift;
     /** True while a finger is down on the panel; the idle timer must not hide it mid-gesture. */
     private boolean mPanelInteracting;
 
@@ -139,6 +145,7 @@ public final class TabPanelOverlayController {
             hideImmediately();
         } else {
             mVisible = false;
+            mPreparingOverviewCloseLift = false;
             mPanelInteracting = false;
             restoreFadedScrollbarThumb();
             if (mTabPanel != null) {
@@ -194,6 +201,8 @@ public final class TabPanelOverlayController {
         mHandler.removeCallbacks(mAutoHide);
         final boolean wasVisible = mVisible;
         mVisible = true;
+        // The strip is taking over now, so its normal visible lift applies from here on.
+        mPreparingOverviewCloseLift = false;
         // A pager scroll emits a state callback and then a scroll callback on every frame.
         // Once the fade/rise is running, only the idle timer may move; restarting the
         // animations here would make them chase a moving start value on every frame.
@@ -252,6 +261,7 @@ public final class TabPanelOverlayController {
         if (!mEnabled) return;
         mHandler.removeCallbacks(mAutoHide);
         mVisible = false;
+        mPreparingOverviewCloseLift = false;
         // Set this before disabling touch: setTouchPassthrough() ends an in-flight gesture and
         // must not let that end callback reveal the strip again.
         mPanelInteracting = false;
@@ -297,6 +307,22 @@ public final class TabPanelOverlayController {
      * bottom strip or the tab-panel position is re-decided.
      */
     public void refreshLift() {
+        refreshLift(false);
+    }
+
+    /**
+     * Lift the hidden controls to the position the strip will occupy when the overview closes.
+     *
+     * <p>The closing transition draws its own copy of the strip at the final position, but the
+     * live strip stays hidden until the copy is removed. The add-button return flight starts
+     * before that hand-off and follows the pencil's live Y, so the pencil has to be lifted
+     * first. Keeping this state through the close also stops a layout pass from putting the
+     * hidden controls back on their unlifted layout position while the flight is still running.
+     * The normal reveal clears it and leaves the lift where it already is.</p>
+     */
+    public void prepareLiftForOverviewClose() {
+        if (!mEnabled || mDestroyed) return;
+        mPreparingOverviewCloseLift = true;
         refreshLift(false);
     }
 
@@ -376,12 +402,17 @@ public final class TabPanelOverlayController {
     }
 
     private void refreshLift(boolean animate) {
+        // An overview close already has its strip copy at the final position. Use the visible
+        // lift while the real strip is still hidden, and apply it at once: the flight must not
+        // follow a rise that the user cannot see behind the overview.
+        final boolean liftAsVisible = mVisible || mPreparingOverviewCloseLift;
         final int lift = TabPanelOverlayPolicy.liftPx(
-            mEnabled, mActivity.isTabPanelAtBottom(), mVisible,
+            mEnabled, mActivity.isTabPanelAtBottom(), liftAsVisible,
             mTabPanel != null ? mTabPanel.getHeight() : 0,
             tabPanelBottomMarginPx());
-        final long duration = mVisible
-            ? TabPanelOverlayPolicy.FADE_IN_MS : TabPanelOverlayPolicy.FADE_OUT_MS;
+        final long duration = mPreparingOverviewCloseLift ? 0L
+            : (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
+                : TabPanelOverlayPolicy.FADE_OUT_MS);
         animateLift(lift, animate ? duration : 0);
     }
 
