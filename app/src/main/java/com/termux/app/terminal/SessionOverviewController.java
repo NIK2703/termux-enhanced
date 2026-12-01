@@ -226,6 +226,11 @@ public final class SessionOverviewController {
     private float mTabAddButtonFlightTargetStrokeWidthPx;
     private int mTabAddButtonFlightTargetIconTint = Color.TRANSPARENT;
     private float mTabAddButtonFlightTargetIconSizePx;
+    /** Shadow endpoints cross-faded with the paint, so the moving plus never loses its lift. */
+    private int mTabAddButtonFlightSourceShadowElevation;
+    private int mTabAddButtonFlightSourceShadowColor = Color.TRANSPARENT;
+    private int mTabAddButtonFlightTargetShadowElevation;
+    private int mTabAddButtonFlightTargetShadowColor = Color.TRANSPARENT;
     @Nullable private Drawable mTabAddButtonFlightPlus;
 
     // ── Add-session flight from the overview "+" button ──────────────────────
@@ -1588,7 +1593,9 @@ public final class SessionOverviewController {
 
     /**
      * Direct replacement for a captured tab-strip + bitmap: copy the button's drawable,
-     * background, tint, padding and alpha into a plain {@link ImageView}.
+     * background, tint, padding, alpha and floating shadow into a plain {@link ImageView}. The
+     * shadow is part of the plus in the live over-terminal strip, so the panel copy and the
+     * plain flight must carry it too instead of drawing a flat disc.
      */
     @Nullable
     private ImageView createDirectTabPlusGhost(@NonNull ImageView source) {
@@ -1609,10 +1616,29 @@ public final class SessionOverviewController {
         ghost.setPadding(source.getPaddingLeft(), source.getPaddingTop(),
                 source.getPaddingRight(), source.getPaddingBottom());
         ghost.setAlpha(source.getAlpha());
+        // The cloned oval background supplies the outline; the elevation and explicit shadow
+        // colours supply the same soft lift as the real floating control.
+        ghost.setOutlineProvider(source.getOutlineProvider());
+        ghost.setElevation(source.getElevation());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ghost.setOutlineAmbientShadowColor(source.getOutlineAmbientShadowColor());
+            ghost.setOutlineSpotShadowColor(source.getOutlineSpotShadowColor());
+        }
         ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ghost.setClickable(false);
         ghost.setFocusable(false);
         return ghost;
+    }
+
+    /** Read the shadow colour a view is actually using, falling back on older platforms. */
+    private static int viewShadowColor(@NonNull View view, int fallback) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            final int ambient = view.getOutlineAmbientShadowColor();
+            if (Color.alpha(ambient) > 0) return ambient;
+            final int spot = view.getOutlineSpotShadowColor();
+            if (Color.alpha(spot) > 0) return spot;
+        }
+        return fallback;
     }
 
     /**
@@ -1739,9 +1765,10 @@ public final class SessionOverviewController {
      * and icon colour cross-fade, the icon grows or shrinks independently of the background, and
      * the hairline appears gradually. The returning direction keeps the same endpoints but runs
      * them backwards, so the resting overview plus gives the strip plus back its own colour,
-     * transparency and hairline over the same 300 ms. The ghost never casts its own shadow here:
-     * the real overview button owns that shadow at both endpoints, so drawing it on the moving
-     * copy would show a second shadow under the button during the flight.</p>
+     * transparency and hairline over the same 300 ms. The real strip and overview buttons are
+     * both hidden during the flight, so the ghost also carries the source shadow and cross-fades
+     * it to the destination shadow. Otherwise the plus would visibly lose its lift while it
+     * travels and regain it only on landing.</p>
      */
     private boolean prepareTabAddButtonMorphFlight(boolean returning,
                                                    @NonNull ImageView stripButton,
@@ -1783,12 +1810,30 @@ public final class SessionOverviewController {
         final int overviewStroke = mActivity.getFloatingButtonStroke();
         final int overviewIconTint = mActivity.getButtonText();
 
+        // The strip plus uses the panel shadow; the overview plus is the floating-control
+        // shadow. Both endpoints are hidden while the ghost travels, so the ghost owns the
+        // continuous shadow and hands it back to the real view exactly on landing.
+        final int stripShadowElevation = Math.max(0, Math.round(stripButton.getElevation()));
+        final int stripShadowColor = viewShadowColor(stripButton,
+                FloatingShadow.color(res, mActivity.isCachedSchemeLight(),
+                        R.fraction.floating_panel_shadow_alpha));
+        final int overviewShadowElevation = Math.max(0, Math.round(addButton.getZ()));
+        final int overviewShadowColor = viewShadowColor(addButton,
+                FloatingShadow.color(res, mActivity.isCachedSchemeLight(),
+                        R.fraction.floating_shadow_alpha));
+
         final int startFill = returning ? overviewFill : stripFill;
         final int startIconTint = returning ? overviewIconTint : stripIconTint;
         final float startIconSize = returning ? overviewIconSize : stripIconSize;
         final int endFill = returning ? stripFill : overviewFill;
         final int endIconTint = returning ? stripIconTint : overviewIconTint;
         final float endIconSize = returning ? stripIconSize : overviewIconSize;
+        final int startShadowElevation =
+                returning ? overviewShadowElevation : stripShadowElevation;
+        final int startShadowColor = returning ? overviewShadowColor : stripShadowColor;
+        final int endShadowElevation =
+                returning ? stripShadowElevation : overviewShadowElevation;
+        final int endShadowColor = returning ? stripShadowColor : overviewShadowColor;
 
         plus.setTintList(ColorStateList.valueOf(startIconTint));
         final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mActivity);
@@ -1799,6 +1844,7 @@ public final class SessionOverviewController {
                 source.right - parentLocation[0], source.bottom - parentLocation[1],
                 Math.min(source.width(), source.height()) / 2f,
                 startFill, 1f, 0f);
+        ghost.setFlightShadow(startShadowElevation, startShadowColor);
         final RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         final int addIndex = parent.indexOfChild(addButton);
@@ -1824,6 +1870,10 @@ public final class SessionOverviewController {
         mTabAddButtonFlightTargetStrokeWidthPx = overviewStrokeWidth;
         mTabAddButtonFlightTargetIconTint = endIconTint;
         mTabAddButtonFlightTargetIconSizePx = endIconSize;
+        mTabAddButtonFlightSourceShadowElevation = startShadowElevation;
+        mTabAddButtonFlightSourceShadowColor = startShadowColor;
+        mTabAddButtonFlightTargetShadowElevation = endShadowElevation;
+        mTabAddButtonFlightTargetShadowColor = endShadowColor;
         mTabAddButtonFlightPlus = plus;
         // The strip copies are built after this point, so their add slot must stay empty
         // until the ghost lands.
@@ -2023,8 +2073,9 @@ public final class SessionOverviewController {
      * icon colour cross-fade, the icon keeps its own endpoint size instead of scaling with the
      * background, and the overview hairline is present only in proportion to how much of the
      * flight still belongs to the overview button. The returning direction is the exact mirror:
-     * at progress zero it matches the resting overview plus, and at one the strip plus. The ghost
-     * casts no shadow so the real button's shadow cannot be doubled while the copy is in flight.
+     * at progress zero it matches the resting overview plus, and at one the strip plus. The
+     * shadow endpoints are blended on the same progress, so the plus keeps a continuous lift
+     * while both real buttons stay hidden.
      */
     private void applyTabAddButtonMorphProgress(@NonNull View ghost, @NonNull View target,
                                                 float left, float top, float width, float height,
@@ -2069,6 +2120,13 @@ public final class SessionOverviewController {
             morphGhost.setPlusIcon(plus, iconSize);
         }
         morphGhost.setStroke(strokeWidth, mTabAddButtonFlightTargetStroke);
+        final int shadowElevation = Math.round(SessionOverviewTransitionMath.lerp(
+                mTabAddButtonFlightSourceShadowElevation,
+                mTabAddButtonFlightTargetShadowElevation, p));
+        final int shadowColor = SessionOverviewTransitionMath.blendColor(
+                mTabAddButtonFlightSourceShadowColor,
+                mTabAddButtonFlightTargetShadowColor, p);
+        morphGhost.setFlightShadow(shadowElevation, shadowColor);
         morphGhost.setFlightFrame(
                 left, top, left + width, top + height, radius, fill, 1f, 0f);
     }
@@ -2099,6 +2157,10 @@ public final class SessionOverviewController {
         mTabAddButtonFlightTargetStrokeWidthPx = 0f;
         mTabAddButtonFlightTargetIconTint = Color.TRANSPARENT;
         mTabAddButtonFlightTargetIconSizePx = 0f;
+        mTabAddButtonFlightSourceShadowElevation = 0;
+        mTabAddButtonFlightSourceShadowColor = Color.TRANSPARENT;
+        mTabAddButtonFlightTargetShadowElevation = 0;
+        mTabAddButtonFlightTargetShadowColor = Color.TRANSPARENT;
 
         if (ghost instanceof ImageView) {
             ((ImageView) ghost).setImageDrawable(null);
