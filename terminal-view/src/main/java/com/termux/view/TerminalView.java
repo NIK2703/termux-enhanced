@@ -104,7 +104,7 @@ public final class TerminalView extends View {
      * shown behind the terminal), 50 = maximum transparency.
      *
      * The value lives here rather than only in {@link TerminalRenderer} because both
-     * {@link #setTextSize(int)} and {@link #setTypeface(Typeface)} construct a brand new
+     * {@link #setTextSizeDp(int)} and {@link #setTypeface(Typeface)} construct a brand new
      * renderer — a pinch-zoom or a font change would otherwise silently drop the setting.
      */
     private int mBackgroundTransparencyPercent = 0;
@@ -1235,24 +1235,40 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Sets the text size, which in turn sets the number of rows and columns.
+     * Sets the text size from a density-independent value.
      *
-     * <p>Identity early-out: a {@link TerminalRenderer} is a pure function of (typeface, text size),
-     * and the pager re-applies the configured size on <em>every</em> page bind. Rebuilding the
-     * renderer for a size that is already in force therefore bought nothing and cost a lot: the
-     * constructor allocates its paints, a per-code-point measure table and the ASCII tables, and
-     * calls the native font metrics three times. Skipping it is exactly equivalent, because the
-     * pair {@code setTextSize(s)} + {@code setTypeface(t)} still rebuilds whenever either half
-     * actually changes — the first call keeps the current typeface and the second keeps the size,
-     * so neither can be skipped into a stale combination.
+     * <p>This is the entry point used by the app. The renderer converts the dp value to pixels
+     * exactly once; the pager, settings and overview never carry a pixel font size.</p>
      *
-     * @param textSize the new font size, in pixels — the unit {@code Paint.setTextSize()} works
-     *                 in. A caller whose source value is in dp (the Display settings preference
-     *                 is) must convert it with the current display density first; see
-     *                 {@code TermuxAppSharedPreferences#getFontSizePx()}.
+     * <p>Identity early-out: a {@link TerminalRenderer} is a pure function of (typeface, dp size,
+     * density), and the pager re-applies the configured size on <em>every</em> page bind. The
+     * density is part of the comparison because the activity handles density changes without
+     * recreating, so the same dp must rebuild when the display density changes.</p>
+     *
+     * @param textSizeDp the new font size in dp
      */
+    public void setTextSizeDp(int textSizeDp) {
+        if (textSizeDp <= 0) return;
+        final float density = getResources().getDisplayMetrics().density;
+        if (mRenderer != null && mRenderer.hasTextSizeDp(textSizeDp, density)) return;
+        mRenderer = new TerminalRenderer(textSizeDp, density,
+                mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
+        mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        updateSize();
+    }
+
+    /**
+     * Sets the text size in pixels.
+     *
+     * <p>Legacy API kept for Termux:Float and external consumers. Termux itself calls
+     * {@link #setTextSizeDp(int)}.</p>
+     *
+     * @param textSize the new font size, in pixels
+     * @deprecated use {@link #setTextSizeDp(int)} so the size follows the display density
+     */
+    @Deprecated
     public void setTextSize(int textSize) {
-        if (mRenderer != null && mRenderer.mTextSize == textSize) return;
+        if (mRenderer != null && mRenderer.hasTextSizePx(textSize)) return;
         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
         mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
         updateSize();
@@ -1270,15 +1286,18 @@ public final class TerminalView extends View {
      */
     public void setTypeface(Typeface newTypeface) {
         // A view bound to no session — the pager's trailing placeholder page — has no renderer yet:
-        // the renderer is built here and in setTextSize(), and that page is never given a text size
+        // the renderer is built here and in setTextSizeDp(), and that page is never given a text size
         // (it paints one scheme-coloured rectangle, see onDraw's mEmulator == null branch). There is
-        // therefore no size to build one from, and dereferencing mRenderer.mTextSize below would be a
+        // therefore no size to build one from, and dereferencing mRenderer.mTextSizePx below would be a
         // NullPointerException. When its slot is rebound to a real session, onBindViewHolder()
-        // calls setTextSize() first (which builds the renderer) and checkForFontAndColorsForView()
+        // calls setTextSizeDp() first (which builds the renderer) and checkForFontAndColorsForView()
         // after it, so the typeface is applied for real on that bind.
         if (mRenderer == null) return;
         if (mRenderer.mTypeface == newTypeface) return;
-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface);
+        final TerminalRenderer previous = mRenderer;
+        mRenderer = previous.isDpTextSize()
+                ? new TerminalRenderer(previous.mTextSizeDp, previous.mDensity, newTypeface)
+                : new TerminalRenderer(previous.mTextSizePx, newTypeface);
         mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
         updateSize();
         invalidate();
@@ -2550,9 +2569,21 @@ public final class TerminalView extends View {
         int viewHeight = getHeight();
         if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
 
+        // The renderer keeps the raster metrics in pixels, but exposes both units in one value.
+        // Read them once so the column/row arithmetic, the pty size and the grid offsets below
+        // cannot drift into different units.
+        final TerminalMetrics metrics = mRenderer.getMetrics();
+        final float fontWidth = metrics != null ? metrics.fontWidthPx : mRenderer.getFontWidth();
+        final int fontLineSpacing = metrics != null
+                ? metrics.lineSpacingPx : mRenderer.getFontLineSpacing();
+        final int fontLineSpacingAndAscent = metrics != null
+                ? metrics.lineSpacingAndAscentPx : mRenderer.mFontLineSpacingAndAscent;
+        if (!(fontWidth > 0f) || fontLineSpacing <= 0) return;
+
         // Set to 80 and 24 if you want to enable vttest.
-        int newColumns = Math.max(TerminalGridGeometry.MIN_COLUMNS, (int) (viewWidth / mRenderer.mFontWidth));
-        int newRows = Math.max(TerminalGridGeometry.MIN_ROWS, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        int newColumns = Math.max(TerminalGridGeometry.MIN_COLUMNS, (int) (viewWidth / fontWidth));
+        int newRows = Math.max(TerminalGridGeometry.MIN_ROWS,
+                (viewHeight - fontLineSpacingAndAscent) / fontLineSpacing);
 
         final boolean sizeChanged = (mEmulator == null
             || newColumns != mEmulator.mColumns || newRows != mEmulator.mRows);
@@ -2570,18 +2601,18 @@ public final class TerminalView extends View {
             // i.e. inside the settle of the swipe that opened the tab. TerminalEmulator.resize()
             // already early-outs on an unchanged size, so skipping the call is behaviour-preserving.
             final TerminalEmulator sessionEmulator = mTermSession.getEmulator();
-            final int fontWidth = (int) mRenderer.getFontWidth();
-            final int fontLineSpacing = mRenderer.getFontLineSpacing();
+            final int ptyFontWidth = metrics != null
+                    ? metrics.cellWidthPx() : (int) mRenderer.getFontWidth();
             if (sessionEmulator == null) {
                 // initializeEmulator(): the fork of the shell process. It creates the pty rather than
                 // claiming one, so it is never gated — refusing it leaves the session with no pty.
-                mTermSession.updateSize(newColumns, newRows, fontWidth, fontLineSpacing);
+                mTermSession.updateSize(newColumns, newRows, ptyFontWidth, fontLineSpacing);
             } else if (mSizeAuthority
-                    && !sessionEmulator.hasSize(newColumns, newRows, fontWidth, fontLineSpacing)) {
+                    && !sessionEmulator.hasSize(newColumns, newRows, ptyFontWidth, fontLineSpacing)) {
                 // A claim on a session this view does not own. Skipped while another page or window is
                 // the one presenting it, so the view renders the session as it is until it is
                 // handed the session, which republishes.
-                mTermSession.updateSize(newColumns, newRows, fontWidth, fontLineSpacing);
+                mTermSession.updateSize(newColumns, newRows, ptyFontWidth, fontLineSpacing);
             }
             mEmulator = mTermSession.getEmulator();
             // The source view is handed over: this client is shared by every pager page, so a
@@ -2617,9 +2648,9 @@ public final class TerminalView extends View {
         // edge fell outside every fill and outside every damage rect, and whatever had once been
         // painted there stayed for good.
         final int layoutColumns = (mEmulator != null) ? mEmulator.mColumns : newColumns;
-        float gridWidth = layoutColumns * mRenderer.mFontWidth;
+        float gridWidth = layoutColumns * fontWidth;
         float newGridOffsetX = Math.max(0f, (viewWidth - gridWidth) / 2f);
-        float newGridOffsetY = -mRenderer.mFontLineSpacingAndAscent;
+        float newGridOffsetY = -fontLineSpacingAndAscent;
         // Snap to whole pixels: with a fractional offset, adjacent rows' background rects share
         // fractional edges; anti-aliased SRC_OVER compositing then leaves 25% of the drawColor
         // background showing through each row seam (visible hairlines on non-default backgrounds).
@@ -2627,7 +2658,7 @@ public final class TerminalView extends View {
         newGridOffsetY = Math.round(newGridOffsetY);
         // Assert the top-pinning invariant above so any future re-pin (vertical centering etc.)
         // fails loudly instead of producing 1px-seam artifacts.
-        assert newGridOffsetY == -mRenderer.mFontLineSpacingAndAscent : "grid must stay top-pinned";
+        assert newGridOffsetY == -fontLineSpacingAndAscent : "grid must stay top-pinned";
         final boolean gridOffsetChanged = (newGridOffsetX != mGridOffsetX) || (newGridOffsetY != mGridOffsetY);
         mGridOffsetX = newGridOffsetX;
         mGridOffsetY = newGridOffsetY;

@@ -572,6 +572,13 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private int mLastConfigurationOrientation = Configuration.ORIENTATION_UNDEFINED;
 
     /**
+     * Display density from the most recent configuration dispatch. The activity handles density
+     * changes without recreating, so the terminal must be told to rebuild its dp-to-px metrics
+     * when this value changes.
+     */
+    private int mLastConfigurationDensityDpi = Configuration.DENSITY_DPI_UNDEFINED;
+
+    /**
      * Screen area in dp from the most recent configuration dispatch. A fold/unfold or a
      * split-screen window being expanded increases this area without stopping the activity; a
      * rotation swaps the two sides and leaves the area roughly unchanged. Used to reveal the
@@ -1100,6 +1107,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
         final Configuration startupConfiguration = getResources().getConfiguration();
         mLastConfigurationOrientation = startupConfiguration.orientation;
+        mLastConfigurationDensityDpi = startupConfiguration.densityDpi;
         mLastConfigurationScreenAreaDp = (long) startupConfiguration.screenWidthDp
                 * startupConfiguration.screenHeightDp;
         mLastWindowLandscape = TermuxSessionTabsController.isWindowLandscape(
@@ -1334,6 +1342,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // it has to move between the ordinary and floating appearances.
         final boolean wasTabPanelOverTerminal = isTabPanelOverTerminal();
         final int previousOrientation = mLastConfigurationOrientation;
+        final int previousDensityDpi = mLastConfigurationDensityDpi;
         final long previousScreenAreaDp = mLastConfigurationScreenAreaDp;
         final long screenAreaDp = (long) newConfig.screenWidthDp * newConfig.screenHeightDp;
         // An unfold or a split-screen/freeform expansion grows the window while the activity
@@ -1344,6 +1353,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Remember it before super or any callback below can re-enter the activity: later calls
         // without a Configuration must not fall back to decor bounds from the old orientation.
         mLastConfigurationOrientation = newConfig.orientation;
+        mLastConfigurationDensityDpi = newConfig.densityDpi;
         mLastWindowLandscape = TermuxSessionTabsController.isWindowLandscape(newConfig);
         super.onConfigurationChanged(newConfig);
         // The overview reads each emulator's actual grid and the current viewport, so there is
@@ -1370,9 +1380,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // The new configuration is passed so the landscape-aware visibility mode does not read a
         // decor view that has not been laid out in the new orientation yet.
         applyExtraKeysToKeyboardVisibility(isTextInputVisible(), newConfig);
-        // The landscape font-size override, when set, changes with this rotation. The activity
-        // handles orientation itself, so nothing else re-applies the size.
-        if (previousOrientation != newConfig.orientation) {
+        // The landscape font-size override, when set, changes with this rotation. A density
+        // change also needs a rebuild: the preference stays in dp, but the renderer's pixel
+        // metrics no longer describe the same physical glyph size. The activity handles both
+        // configuration changes itself, so nothing else re-applies the size.
+        if (previousOrientation != newConfig.orientation
+                || previousDensityDpi != newConfig.densityDpi) {
             applyTerminalFontSize();
         }
         // A font-scale or density change can leave the card size unchanged while the preview
@@ -3603,17 +3616,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
     }
 
-    /** The terminal font size in pixels for the current window orientation. */
-    public int getTerminalFontSizePx() {
-        return mPreferences.getFontSizePx(isLandscape(null));
+    /** The terminal font size in dp for the current window orientation. */
+    public int getTerminalFontSizeDp() {
+        return mPreferences.getEffectiveFontSize(isLandscape(null));
     }
 
     /**
-     * The font size the session-overview previews should use, in pixels. An explicit overview
+     * The font size the session-overview previews should use, in dp. An explicit overview
      * override wins; otherwise this is the same effective size the live terminal uses.
      */
-    public int getSessionOverviewFontSizePx() {
-        return mPreferences.getOverviewFontSizePx(isLandscape(null));
+    public int getSessionOverviewFontSizeDp() {
+        return mPreferences.getEffectiveOverviewFontSize(isLandscape(null));
     }
 
     /**

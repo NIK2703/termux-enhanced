@@ -452,7 +452,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         if (session == null) return;
 
         TerminalView terminalView = holder.mTerminalView;
-        // Settle this page's pty claim BEFORE anything below can reach updateSize() — setTextSize()
+        // Settle this page's pty claim BEFORE anything below can reach updateSize() — setTextSizeDp()
         // and attachSession() both call it. Deciding afterwards would let the first updateSize() of
         // every bind run on the flag left over from the holder's previous life.
         terminalView.setSizeAuthority(mWindowInFront);
@@ -477,7 +477,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         mActivity.registerForContextMenu(terminalView);
 
         // Mirror the global terminal view configuration onto this page.
-        terminalView.setTextSize(mActivity.getTerminalFontSizePx());
+        terminalView.setTextSizeDp(mActivity.getTerminalFontSizeDp());
         terminalView.setKeepScreenOn(mActivity.getPreferences().shouldKeepScreenOn());
 
         // Attach the session. attachSession() reuses the session's existing TerminalEmulator

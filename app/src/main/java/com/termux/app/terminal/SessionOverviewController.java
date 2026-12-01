@@ -1045,7 +1045,7 @@ public final class SessionOverviewController {
     @Nullable
     private View createCardGhostContent(@NonNull Card card) {
         if (card.bitmap == null && card.session.getEmulator() != null) {
-            renderCardNow(card, previewTextSize(), previewTypeface());
+            renderCardNow(card, previewTextSizeDp(), previewTypeface());
         }
         final SessionOverviewCardView root =
                 (SessionOverviewCardView) mInflater.inflate(
@@ -2463,8 +2463,9 @@ public final class SessionOverviewController {
         // synchronous; the renderer reads the same emulator the view uses.
         final TerminalSession session = mActivity.getCurrentSession();
         final TerminalEmulator emulator = session != null ? session.getEmulator() : null;
-        final ViewportGrid grid = TerminalPreviewRenderer.viewportGrid(
-                terminal.getWidth(), terminal.getHeight(), terminalTextSize(), previewTypeface());
+        final ViewportGrid grid = TerminalPreviewRenderer.viewportGridDp(
+                terminal.getWidth(), terminal.getHeight(), terminalTextSizeDp(),
+                previewDensity(), previewTypeface());
         if (grid != null && emulator != null && !grid.matches(emulator)) {
             session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
         }
@@ -3863,9 +3864,9 @@ public final class SessionOverviewController {
 
             // Paint the new thumbnail before its first visible frame; the throttled preview
             // pass may still be a few frames away.
-            final int textSize = previewTextSize();
+            final int textSizeDp = previewTextSizeDp();
             final Typeface typeface = previewTypeface();
-            for (Card card : cards) renderCardNow(card, textSize, typeface);
+            for (Card card : cards) renderCardNow(card, textSizeDp, typeface);
 
             int scrollTarget = mScrollView != null ? mScrollView.getScrollY() : 0;
             if (!hold && revealNewest && mLayoutTransition != null) {
@@ -4278,7 +4279,7 @@ public final class SessionOverviewController {
                     // pitch at its midpoint, when the destination card's geometry takes over.
                     transition.frame = new TerminalFrameSource(activeSession, mRasterizer,
                             terminalContent.width(), terminalContent.height(),
-                            terminalTextSize(), previewTypeface(),
+                            terminalTextSizeDp(), previewDensity(), previewTypeface(),
                             previewBackgroundTransparency(),
                             () -> scrollTopRow(activeSession));
                     transition.session = activeSession;
@@ -5595,9 +5596,9 @@ public final class SessionOverviewController {
         // then expands at the terminal pitch and lands on the live view without a late reflow.
         final ViewportGrid terminalGrid = hasTerminalContent && terminal != null
                 && card.session.isRunning()
-                ? TerminalPreviewRenderer.viewportGrid(
+                ? TerminalPreviewRenderer.viewportGridDp(
                         terminal.getWidth(), terminal.getHeight(),
-                        terminalTextSize(), previewTypeface())
+                        terminalTextSizeDp(), previewDensity(), previewTypeface())
                 : null;
 
         // The target terminal is live even when its page is not current. Output arriving during
@@ -5608,7 +5609,7 @@ public final class SessionOverviewController {
         try {
             frame = new TerminalFrameSource(card.session, mRasterizer,
                     terminalTarget.width(), terminalTarget.height(),
-                    previewTextSize(), previewTypeface(),
+                    previewTextSizeDp(), previewDensity(), previewTypeface(),
                     previewBackgroundTransparency(),
                     () -> scrollTopRow(card.session));
         } catch (RuntimeException ignored) {
@@ -7976,7 +7977,8 @@ public final class SessionOverviewController {
             return;
         }
 
-        final int textSize = previewTextSize();
+        final int textSizeDp = previewTextSizeDp();
+        final float density = previewDensity();
         final Typeface typeface = previewTypeface();
         final GridRaster raster = mGridRaster;
         final int viewWidth = card.preview.getWidth();
@@ -8009,7 +8011,7 @@ public final class SessionOverviewController {
         card.previewInFlight = true;
         card.previewLastSubmitMs = now;
         final int generation = ++card.previewGeneration;
-        mRasterizer.submitPreview(snapshot, target, textSize, typeface,
+        mRasterizer.submitPreview(snapshot, target, textSizeDp, density, typeface,
                 backgroundTransparency, generation,
                 completedGeneration -> onCardPreviewRendered(card, target, completedGeneration));
     }
@@ -8171,16 +8173,19 @@ public final class SessionOverviewController {
         return SessionOverviewTransitionMath.clamp01(t);
     }
 
-    private int previewTextSize() {
+    private int previewTextSizeDp() {
         final TermuxAppSharedPreferences prefs = mActivity.getPreferences();
-        return prefs != null
-                ? mActivity.getSessionOverviewFontSizePx()
-                : Math.round(14f * mActivity.getResources().getDisplayMetrics().scaledDensity);
+        return prefs != null ? mActivity.getSessionOverviewFontSizeDp() : 14;
+    }
+
+    /** Density used to turn the dp preview size into the bitmap and pty pixel geometry. */
+    private float previewDensity() {
+        return mActivity.getResources().getDisplayMetrics().density;
     }
 
     /** Glyph pitch of the live terminal, including the landscape override when active. */
-    private int terminalTextSize() {
-        return mActivity.getTerminalFontSizePx();
+    private int terminalTextSizeDp() {
+        return mActivity.getTerminalFontSizeDp();
     }
 
     /**
@@ -8200,7 +8205,7 @@ public final class SessionOverviewController {
             }
         }
         if (transition.frame != null) {
-            transition.frame.setTextSizePx(previewTextSize());
+            transition.frame.setTextSizeDp(previewTextSizeDp(), previewDensity());
         }
     }
 
@@ -8208,7 +8213,7 @@ public final class SessionOverviewController {
     private void finishClosingFontHandoff(@NonNull ClosingTransition transition) {
         applyGridToSession(transition.terminalGrid, transition.session);
         if (transition.frame != null) {
-            transition.frame.setTextSizePx(terminalTextSize());
+            transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
         }
     }
 
@@ -8341,7 +8346,8 @@ public final class SessionOverviewController {
      */
     private void updateGridAspect() {
         if (mGrid == null) return;
-        final int textSize = previewTextSize();
+        final int textSizeDp = previewTextSizeDp();
+        final float density = previewDensity();
         final Typeface typeface = previewTypeface();
         final int[] viewport = currentGridViewport();
         final int viewportWidth = viewport[0];
@@ -8354,18 +8360,18 @@ public final class SessionOverviewController {
         // been laid out. The active emulator remains a fallback for the first frames of a cold
         // start, when neither view has a size yet.
         ViewportGrid grid = viewportWidth > 0 && viewportHeight > 0
-                ? TerminalPreviewRenderer.viewportGrid(
-                        viewportWidth, viewportHeight, textSize, typeface)
+                ? TerminalPreviewRenderer.viewportGridDp(
+                        viewportWidth, viewportHeight, textSizeDp, density, typeface)
                 : null;
         if (grid == null && emulator != null) {
-            grid = TerminalPreviewRenderer.emulatorGrid(emulator, textSize, typeface);
+            grid = TerminalPreviewRenderer.emulatorGridDp(emulator, textSizeDp, density, typeface);
         }
         mOverviewGrid = grid;
         if (grid != null) {
             refreshSessionSizesToCurrentWindow(grid);
             final int[] slot = mGrid.getMaxCardSlotSize();
-            mGridRaster = TerminalPreviewRenderer.fitGridRaster(grid.columns, grid.rows,
-                    slot[0], slot[1], textSize, typeface);
+            mGridRaster = TerminalPreviewRenderer.fitGridRasterDp(grid.columns, grid.rows,
+                    slot[0], slot[1], textSizeDp, density, typeface);
             if (mGridRaster != null) {
                 mGrid.setCardSize(mGridRaster.widthFor(grid.columns),
                         mGridRaster.heightFor(grid.rows));
@@ -8421,7 +8427,7 @@ public final class SessionOverviewController {
         }
     }
 
-    private boolean renderCardNow(@NonNull Card card, int textSize, @NonNull Typeface typeface) {
+    private boolean renderCardNow(@NonNull Card card, int textSizeDp, @NonNull Typeface typeface) {
         final TerminalEmulator emulator = card.session.getEmulator();
         if (emulator == null) {
             card.preview.setImageDrawable(null);
@@ -8463,8 +8469,8 @@ public final class SessionOverviewController {
         final int topRow = scrollTopRow(card.session);
         // One uniform scale for every card, the same path the flight frames use. The bitmap
         // already has the raster's exact grid size, so the ImageView never scales it again.
-        TerminalPreviewRenderer.render(emulator, card.bitmap, textSize, typeface, topRow,
-                backgroundTransparency);
+        TerminalPreviewRenderer.renderDp(emulator, card.bitmap, textSizeDp, previewDensity(),
+                typeface, topRow, backgroundTransparency);
         // Keep the old preview visible until the replacement has been fully rendered. Clearing
         // the ImageView first would expose a blank card for a frame whenever the grid aspect
         // changes, for example after closing the active session.

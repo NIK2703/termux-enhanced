@@ -39,7 +39,8 @@ final class TerminalFrameSource {
     private final TopRowProvider mTopRowProvider;
     private final int mWidth;
     private final int mHeight;
-    private int mTextSizePx;
+    private int mTextSizeDp;
+    private float mDensity;
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
@@ -73,7 +74,7 @@ final class TerminalFrameSource {
     TerminalFrameSource(@NonNull TerminalSession session,
                         @NonNull SessionOverviewRasterizer rasterizer,
                         int width, int height,
-                        int textSizePx, @NonNull Typeface typeface,
+                        int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent,
                         @NonNull TopRowProvider topRowProvider) {
         if (width <= 0 || height <= 0) {
@@ -83,7 +84,8 @@ final class TerminalFrameSource {
         mRasterizer = rasterizer;
         mWidth = width;
         mHeight = height;
-        mTextSizePx = textSizePx;
+        mTextSizeDp = textSizeDp;
+        mDensity = density;
         mTypeface = typeface;
         mBackgroundTransparencyPercent = backgroundTransparencyPercent;
         mTopRowProvider = topRowProvider;
@@ -110,9 +112,10 @@ final class TerminalFrameSource {
      * flight was submitted with the old pitch and may land for one frame; the dirty flag left
      * here makes the following frame use the new pitch.</p>
      */
-    void setTextSizePx(int textSizePx) {
-        if (mReleased || textSizePx == mTextSizePx) return;
-        mTextSizePx = textSizePx;
+    void setTextSizeDp(int textSizeDp, float density) {
+        if (mReleased || (textSizeDp == mTextSizeDp && Float.compare(density, mDensity) == 0)) return;
+        mTextSizeDp = textSizeDp;
+        mDensity = density;
         markDirty();
     }
 
@@ -182,7 +185,7 @@ final class TerminalFrameSource {
         if (emulator == null || mFront == null) return;
         final int topRow = mTopRowProvider.getTopRow();
         try {
-            TerminalPreviewRenderer.render(emulator, mFront, mTextSizePx, mTypeface,
+            TerminalPreviewRenderer.renderDp(emulator, mFront, mTextSizeDp, mDensity, mTypeface,
                     topRow, mBackgroundTransparencyPercent);
         } catch (RuntimeException ignored) {
             // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
@@ -212,7 +215,7 @@ final class TerminalFrameSource {
         mDirty = false;
         mInFlight = true;
         final int generation = ++mGeneration;
-        mRasterizer.submitFrame(snapshot, target, mTextSizePx, mTypeface,
+        mRasterizer.submitFrame(snapshot, target, mTextSizeDp, mDensity, mTypeface,
                 mBackgroundTransparencyPercent, generation,
                 completedGeneration -> onFrameRendered(target, completedGeneration));
     }

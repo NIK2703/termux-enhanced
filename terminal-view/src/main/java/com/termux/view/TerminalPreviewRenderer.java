@@ -27,6 +27,10 @@ import java.util.Map;
  *
  * <p>The scale is the same on both axes, so no glyph is stretched and no background band is
  * introduced. The bitmap is drawn 1:1 by the card's {@code ImageView}.</p>
+ *
+ * <p>The {@code *Dp} entry points keep the user's font size in density-independent units above
+ * this class. They convert to the integer ppem used by the bitmap and pty geometry exactly once,
+ * so the activity, controller and frame source never carry a pixel font size.</p>
  */
 public final class TerminalPreviewRenderer {
 
@@ -200,20 +204,49 @@ public final class TerminalPreviewRenderer {
     public static ViewportGrid viewportGrid(int viewWidth, int viewHeight,
                                             int textSizePx, @NonNull Typeface typeface) {
         if (viewWidth <= 0 || viewHeight <= 0) return null;
-        final TerminalRenderer.Metrics metrics = TerminalRenderer.metrics(textSizePx, typeface);
+        final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
         if (metrics == null) return null;
-        return fromViewport(viewWidth, viewHeight, metrics.fontWidth,
-                metrics.lineSpacing, metrics.lineSpacingAndAscent);
+        return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
+                metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
+    }
+
+    /**
+     * Density-independent variant of {@link #viewportGrid(int, int, int, Typeface)}.
+     *
+     * <p>The preview pipeline passes dp from the preference to this method; the renderer converts
+     * it once when it needs the integer ppem used by the bitmap and pty geometry.</p>
+     */
+    @Nullable
+    public static ViewportGrid viewportGridDp(int viewWidth, int viewHeight,
+                                              int textSizeDp, float density,
+                                              @NonNull Typeface typeface) {
+        if (viewWidth <= 0 || viewHeight <= 0) return null;
+        final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
+        if (metrics == null) return null;
+        return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
+                metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
     }
 
     @Nullable
     public static ViewportGrid emulatorGrid(@NonNull TerminalRenderSource source,
                                             int textSizePx, @NonNull Typeface typeface) {
         if (source.getColumns() <= 0 || source.getRows() <= 0) return null;
-        final TerminalRenderer.Metrics metrics = TerminalRenderer.metrics(textSizePx, typeface);
+        final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
         if (metrics == null) return null;
         return fromGrid(source.getColumns(), source.getRows(),
-                metrics.fontWidth, metrics.lineSpacing);
+                metrics.fontWidthPx, metrics.lineSpacingPx);
+    }
+
+    /** Density-independent variant of {@link #emulatorGrid(TerminalRenderSource, int, Typeface)}. */
+    @Nullable
+    public static ViewportGrid emulatorGridDp(@NonNull TerminalRenderSource source,
+                                              int textSizeDp, float density,
+                                              @NonNull Typeface typeface) {
+        if (source.getColumns() <= 0 || source.getRows() <= 0) return null;
+        final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
+        if (metrics == null) return null;
+        return fromGrid(source.getColumns(), source.getRows(),
+                metrics.fontWidthPx, metrics.lineSpacingPx);
     }
 
     @Nullable
@@ -434,6 +467,23 @@ public final class TerminalPreviewRenderer {
                 preferredTextSizePx, typeface);
     }
 
+    /**
+     * Density-independent variant of
+     * {@link #fitGridRaster(int, int, int, int, int, Typeface)}.
+     *
+     * <p>{@code preferredTextSizeDp} is the user's overview size. The returned raster still
+     * exposes pixel dimensions because it allocates a {@link Bitmap}; the font size above this
+     * boundary stays in dp.</p>
+     */
+    @Nullable
+    public static GridRaster fitGridRasterDp(int columns, int rows,
+                                             int maxCardWidth, int maxCardHeight,
+                                             int preferredTextSizeDp, float density,
+                                             @NonNull Typeface typeface) {
+        return fitGridRasterLocked(columns, rows, maxCardWidth, maxCardHeight,
+                TerminalRenderer.pxFromDp(preferredTextSizeDp, density), typeface);
+    }
+
     @Nullable
     private static GridRaster fitGridRasterLocked(int columns, int rows,
                                                   int maxCardWidth, int maxCardHeight,
@@ -451,11 +501,11 @@ public final class TerminalPreviewRenderer {
         }
         // Same metrics as the live TerminalView: the card's cell aspect must be the terminal's
         // ceil-sized row pitch over its float advance, not the raw font spacing.
-        final TerminalRenderer.Metrics reference =
-                TerminalRenderer.metrics(preferredTextSizePx, typeface);
+        final TerminalMetrics reference = TerminalMetrics.fromPx(preferredTextSizePx, typeface);
+        if (reference == null) return null;
         final GridRaster raster = fitGridRaster(columns, rows, preferredTextSizePx,
                 typeface, maxCardWidth, maxCardHeight, new PaintMetricsSource(typeface),
-                reference.fontWidth, reference.lineSpacing);
+                reference.fontWidthPx, reference.lineSpacingPx);
         if (raster != null) {
             synchronized (sRasterCache) {
                 sRasterCache.put(key, raster);
@@ -478,6 +528,20 @@ public final class TerminalPreviewRenderer {
                               int backgroundTransparencyPercent) {
         renderLocked(source, target, textSizePx, typeface, topRow,
                 backgroundTransparencyPercent);
+    }
+
+    /**
+     * Density-independent variant of
+     * {@link #render(TerminalRenderSource, Bitmap, int, Typeface, int, int)}.
+     *
+     * <p>The bitmap is a pixel surface by definition; the font size passed here is dp and is
+     * converted exactly once before the renderer measures and paints glyphs.</p>
+     */
+    public static void renderDp(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+                                int textSizeDp, float density, @NonNull Typeface typeface,
+                                int topRow, int backgroundTransparencyPercent) {
+        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
+                typeface, topRow, backgroundTransparencyPercent);
     }
 
     private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,

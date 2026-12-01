@@ -28,7 +28,22 @@ import com.termux.terminal.WcWidth;
  */
 public final class TerminalRenderer {
 
-    final int mTextSize;
+    /**
+     * Final raster size in whole pixels. The app hands the dp preference to the dp constructor,
+     * which converts it with {@link #pxFromDp} exactly once; every layer above the renderer
+     * passes dp.
+     */
+    final int mTextSizePx;
+    /** The dp size this renderer was built from, or {@code 0} for the legacy px constructors. */
+    final int mTextSizeDp;
+    /** Display density paired with {@link #mTextSizeDp}, or {@code 0} for legacy px renderers. */
+    final float mDensity;
+    /**
+     * Dual-unit copy of the full-screen metrics. A legacy pixel renderer has no dp provenance,
+     * so its {@code textSizeDp} and {@code density} are {@code 0}; an explicit-grid renderer has
+     * no font-preference metrics at all and keeps this {@code null}.
+     */
+    private final TerminalMetrics mMetrics;
     final Typeface mTypeface;
     private final Paint mTextPaint;
 
@@ -410,8 +425,53 @@ public final class TerminalRenderer {
     private boolean mLastPaintItalic = false;
     private boolean mLastPaintStrike = false;
 
+    /**
+     * Create a renderer from a pixel size.
+     *
+     * <p>This is the legacy API kept for Termux:Float and external consumers. Termux itself uses
+     * {@link #TerminalRenderer(int, float, Typeface)}, which keeps the size in dp until this
+     * renderer converts it once for {@link Paint}.</p>
+     */
     public TerminalRenderer(int textSize, Typeface typeface) {
-        this((float) textSize, typeface, 0f, 0f, 0f, false, null);
+        this((float) textSize, 0, 0f, typeface, 0f, 0f, 0f, false, null);
+    }
+
+    /**
+     * Create a renderer from a density-independent size.
+     *
+     * @param textSizeDp the font size in dp
+     * @param density    the current display density; the only dp-to-px conversion happens here
+     */
+    public TerminalRenderer(int textSizeDp, float density, Typeface typeface) {
+        this(pxFromDp(textSizeDp, density), textSizeDp, density,
+                typeface, 0f, 0f, 0f, false, null);
+    }
+
+    /**
+     * Convert a dp size to the integer pixel size used for glyph rasterisation.
+     *
+     * <p>The app deliberately rasterises at whole pixels. The previous pipeline rounded in the
+     * preference getter and then carried the result through several layers; this method is the
+     * single conversion point for the dp path.</p>
+     */
+    static int pxFromDp(int textSizeDp, float density) {
+        if (!(density > 0f) || !Float.isFinite(density)) return Math.max(1, textSizeDp);
+        return Math.max(1, Math.round(textSizeDp * density));
+    }
+
+    /** True when this renderer was built from a dp size rather than the legacy px API. */
+    boolean isDpTextSize() {
+        return mTextSizeDp > 0;
+    }
+
+    /** True when this renderer already carries the same dp size at the same density. */
+    boolean hasTextSizeDp(int textSizeDp, float density) {
+        return mTextSizeDp == textSizeDp && Float.compare(mDensity, density) == 0;
+    }
+
+    /** True when this renderer already carries the same legacy pixel size. */
+    boolean hasTextSizePx(int textSizePx) {
+        return mTextSizeDp == 0 && mTextSizePx == textSizePx;
     }
 
     /**
@@ -431,7 +491,7 @@ public final class TerminalRenderer {
      */
     public TerminalRenderer(float textSize, Typeface typeface,
                             float cellWidth, float lineSpacing, float ascent) {
-        this(textSize, typeface, cellWidth, lineSpacing, ascent, true, null);
+        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, null);
     }
 
     /**
@@ -444,7 +504,7 @@ public final class TerminalRenderer {
      */
     TerminalRenderer(float textSize, Typeface typeface,
                      float cellWidth, float lineSpacing, float ascent, Paint textPaint) {
-        this(textSize, typeface, cellWidth, lineSpacing, ascent, true, textPaint);
+        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, textPaint);
     }
 
     /**
@@ -461,12 +521,14 @@ public final class TerminalRenderer {
         return (scale > 0f && !Float.isInfinite(scale) && !Float.isNaN(scale)) ? scale : 1f;
     }
 
-    private TerminalRenderer(float textSize, Typeface typeface,
-                             float cellWidth, float lineSpacing, float ascent,
+    private TerminalRenderer(float textSizePx, int textSizeDp, float density,
+                             Typeface typeface, float cellWidth, float lineSpacing, float ascent,
                              boolean explicitGrid, Paint textPaint) {
         mTextPaint = textPaint != null ? textPaint : new Paint();
         mCellFitted = explicitGrid;
-        mTextSize = explicitGrid ? Math.round(textSize) : (int) textSize;
+        mTextSizePx = explicitGrid ? Math.round(textSizePx) : (int) textSizePx;
+        mTextSizeDp = textSizeDp;
+        mDensity = density;
         mTypeface = typeface;
 
         mTextPaint.setTypeface(typeface);
@@ -482,7 +544,7 @@ public final class TerminalRenderer {
             // canvas draws, so layout and raster size may differ without drifting off the grid.
             mTextPaint.setSubpixelText(true);
         }
-        mTextPaint.setTextSize(textSize);
+        mTextPaint.setTextSize(textSizePx);
 
         mBgPaint.setStyle(Paint.Style.FILL);
         mBgSrcPaint.setStyle(Paint.Style.FILL);
@@ -499,6 +561,8 @@ public final class TerminalRenderer {
             mRenderLineSpacing = metrics.lineSpacing;
             mRenderAscent = metrics.ascent();
             mRenderLineSpacingAndAscent = metrics.lineSpacingAndAscent;
+            mMetrics = TerminalMetrics.fromRaw(textSizeDp, density, mTextSizePx,
+                    metrics.fontWidth, metrics.lineSpacing, metrics.lineSpacingAndAscent);
         } else {
             mTextPaint.setTextScaleX(textScaleXForCell(cellWidth,
                     mTextPaint.measureText("X")));
@@ -509,6 +573,7 @@ public final class TerminalRenderer {
             mRenderLineSpacing = lineSpacing;
             mRenderAscent = ascent;
             mRenderLineSpacingAndAscent = lineSpacing + ascent;
+            mMetrics = null;
         }
         mFontWidthTolerance = 0.01f * mFontWidth;
         mFontWidth2 = 2.f * mFontWidth;
@@ -517,7 +582,7 @@ public final class TerminalRenderer {
         if (!explicitGrid) {
             // B3: reuse a cached BMP measure table for this (typeface, textSize) if one exists,
             // otherwise create and pre-measure it, then store it for later renderers to share.
-            final RenderKey key = new RenderKey(typeface, (int) textSize);
+            final RenderKey key = new RenderKey(typeface, mTextSizePx);
             float[] shared;
             synchronized (sBmpMeasuresCache) {
                 shared = sBmpMeasuresCache.get(key);
@@ -1887,5 +1952,36 @@ public final class TerminalRenderer {
 
     public int getFontLineSpacing() {
         return mFontLineSpacing;
+    }
+
+    /** The font size in dp, or {@code 0} when this renderer was built through the legacy px API. */
+    public int getTextSizeDp() {
+        return mTextSizeDp;
+    }
+
+    /**
+     * One cell's width in dp, derived from the pixel advance and the current density.
+     * For a legacy pixel renderer there is no density, so the pixel value is returned.
+     */
+    public float getFontWidthDp() {
+        return mMetrics != null ? mMetrics.fontWidthDp() : mFontWidth;
+    }
+
+    /**
+     * One row's pitch in dp, derived from the whole-pixel row pitch and the current density.
+     * For a legacy pixel renderer there is no density, so the pixel value is returned.
+     */
+    public float getFontLineSpacingDp() {
+        return mMetrics != null ? mMetrics.lineSpacingDp() : mFontLineSpacing;
+    }
+
+    /**
+     * The dual-unit metrics for a full-screen renderer.
+     *
+     * <p>Returns {@code null} for an explicit-grid renderer: its cell pitch is a caller-supplied
+     * target-space value, not a font preference, so it has no dp provenance.</p>
+     */
+    TerminalMetrics getMetrics() {
+        return mMetrics;
     }
 }

@@ -1529,14 +1529,16 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * neighbours until they are recycled out and back in. Both entry points for the size (the pinch
      * gesture and the Display settings sliders) therefore go through here.
      *
-     * <p>Cheap by construction: {@code TerminalView.setTextSize()} early-returns on an unchanged
-     * size, so pages that are already correct cost one int comparison each. That is what lets this
-     * be the single funnel for every path that can set the size — the pinch, the Ctrl+Alt
-     * shortcut, a styling reload, a rotation and the Display settings sliders alike.
+     * <p>Cheap by construction: {@code TerminalView.setTextSizeDp()} early-returns on an
+     * unchanged size and density, so pages that are already correct cost one size-and-density
+     * check each.
+     * That is what lets this be the single funnel for every path that can set the size — the
+     * pinch, the Ctrl+Alt shortcut, a styling reload, a rotation, a density change and the
+     * Display settings sliders alike.
      */
     public void applyTerminalFontSizeToAllViews() {
-        final int fontSizePx = mActivity.getTerminalFontSizePx();
-        forEachBoundTerminalView(terminalView -> terminalView.setTextSize(fontSizePx));
+        final int fontSizeDp = mActivity.getTerminalFontSizeDp();
+        forEachBoundTerminalView(terminalView -> terminalView.setTextSizeDp(fontSizeDp));
     }
 
     /**

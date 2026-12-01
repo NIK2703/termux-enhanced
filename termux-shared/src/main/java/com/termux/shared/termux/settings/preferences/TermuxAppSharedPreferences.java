@@ -243,9 +243,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     /**
      * Default font sizes for consumers that still render in physical pixels (Termux:Float).
      *
-     * <p>Termux itself persists its size in dp and converts on read, so it does not use this
-     * method. Kept for the float app, whose terminal still feeds the returned sizes straight into
-     * {@code Paint.setTextSize()}.
+     * <p>Termux itself persists its size in dp and converts at the renderer boundary, so it does
+     * not use this method. Kept for the float app, whose terminal still feeds the returned sizes
+     * straight into {@code Paint.setTextSize()}.
      */
     public static int[] getDefaultFontSizes(Context context) {
         float dipInPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, context.getResources().getDisplayMetrics());
@@ -314,7 +314,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      *
      * <p>This is the persisted value and the unit every user-facing control works in. It is the
      * size used in portrait orientation and the fallback when no separate landscape size is set.
-     * Convert it with {@link #getFontSizePx(boolean)} before handing it to a view that draws text.
+     * Pass it to {@code TerminalView#setTextSizeDp(int)}; the terminal renderer converts it to
+     * pixels once at the drawing boundary.
      */
     public int getFontSize() {
         int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences, TERMUX_APP.KEY_FONTSIZE, DEFAULT_FONTSIZE_DP);
@@ -346,12 +347,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
-     * The base terminal font size in physical pixels, for views that paint text.
+     * The base terminal font size in physical pixels, for legacy views that paint text directly.
      *
-     * <p>{@code Paint.setTextSize()} and therefore {@code TerminalView.setTextSize()} work in
-     * pixels. The conversion happens on every read rather than being cached, so a display-density
-     * change is reflected by the next bind.
+     * @deprecated Termux keeps the size in dp through the view layer and lets
+     * {@code TerminalRenderer} perform the single dp-to-px conversion. Use
+     * {@link #getEffectiveFontSize(boolean)} with {@code TerminalView#setTextSizeDp(int)}.
      */
+    @Deprecated
     public int getFontSizePx() {
         return getFontSizePx(false);
     }
@@ -359,8 +361,10 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     /**
      * The effective terminal font size in physical pixels for the given orientation.
      *
+     * @deprecated use {@link #getEffectiveFontSize(boolean)}.
      * @see #getEffectiveFontSize(boolean)
      */
+    @Deprecated
     public int getFontSizePx(boolean landscape) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
             getEffectiveFontSize(landscape), mContext.getResources().getDisplayMetrics()));
@@ -434,8 +438,11 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     /**
      * The session-overview font size in physical pixels.
      *
+     * @deprecated use {@link #getEffectiveOverviewFontSize(boolean)} and pass the dp value to the
+     * preview renderer.
      * @see #getEffectiveOverviewFontSize(boolean)
      */
+    @Deprecated
     public int getOverviewFontSizePx(boolean landscape) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
             getEffectiveOverviewFontSize(landscape), mContext.getResources().getDisplayMetrics()));

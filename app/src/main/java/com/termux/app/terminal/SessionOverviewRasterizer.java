@@ -48,32 +48,32 @@ final class SessionOverviewRasterizer {
     }
 
     void submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
-                       int textSizePx, @NonNull Typeface typeface,
+                       int textSizeDp, float density, @NonNull Typeface typeface,
                        int backgroundTransparencyPercent, int generation,
                        @NonNull Completion completion) {
-        submit(mPreviewExecutor, snapshot, target, textSizePx, typeface,
+        submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
                 backgroundTransparencyPercent, generation, completion);
     }
 
     void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
-                     int textSizePx, @NonNull Typeface typeface,
+                     int textSizeDp, float density, @NonNull Typeface typeface,
                      int backgroundTransparencyPercent, int generation,
                      @NonNull Completion completion) {
-        submit(mFrameExecutor, snapshot, target, textSizePx, typeface,
+        submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
                 backgroundTransparencyPercent, generation, completion);
     }
 
     private void submit(@NonNull ExecutorService executor,
                         @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
-                        int textSizePx, @NonNull Typeface typeface,
+                        int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, int generation,
                         @NonNull Completion completion) {
         if (mReleased) return;
         try {
             executor.execute(() -> {
                 try {
-                    TerminalPreviewRenderer.render(snapshot, target, textSizePx, typeface,
-                            snapshot.getTopRow(), backgroundTransparencyPercent);
+                    TerminalPreviewRenderer.renderDp(snapshot, target, textSizeDp, density,
+                            typeface, snapshot.getTopRow(), backgroundTransparencyPercent);
                 } catch (Throwable ignored) {
                     // Keep the previous surface; the completion still releases the in-flight flag.
                 } finally {
