@@ -202,8 +202,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     /**
      * Set by a close animation that clears per-tab translations in the same layout that removes
-     * a tab slot. That layout must land the centring offset immediately; see
-     * {@link #snapCenterOnNextLayout()}.
+     * a tab slot. That layout must land the centring offset immediately and must not bridge a
+     * fitted/overflow change; see {@link #snapCenterOnNextLayout()}.
      */
     private boolean mSnapCenterOnNextLayout;
 
@@ -269,8 +269,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      *
      * <p>The symmetric tab close removes a tab slot and clears the survivors' per-tab
      * translations in the same layout. Those two changes normally cancel exactly; animating the
-     * centring offset there would move the survivors twice. The flag is consumed by the next
-     * {@link #onLayout}, even when no target change occurs.</p>
+     * centring offset there would move the survivors twice. The same layout also skips a
+     * fitted/overflow handoff, because the close has already resolved the final geometry. The
+     * flag is consumed by the next {@link #onLayout}, even when no target change occurs.</p>
      */
     void snapCenterOnNextLayout() {
         mSnapCenterOnNextLayout = true;
@@ -290,8 +291,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         final float oldVisualLeft = oldContent == null ? 0f
                 : oldContent.getLeft() + oldContent.getTranslationX()
                     - mTranslationPx - oldScrollX;
-        final boolean oldAtStart = oldViewportWidth > 0
-                && oldContentWidth >= oldViewportWidth && oldScrollX <= 1;
         final boolean oldAtEnd = oldViewportWidth > 0
                 && oldContentWidth >= oldViewportWidth
                 && oldScrollX >= oldContentWidth - oldViewportWidth - 1;
@@ -315,7 +314,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // A width change inside a fitted strip (selecting a tab reveals its close button) must
         // glide: the tab row itself is already moving through LayoutTransition.CHANGING. A
         // viewport change (rotation, split-screen) is a new frame, not a selection animation,
-        // so it snaps. A transition to/from an overflowing strip is bridged below.
+        // so it snaps. A transition to/from an overflowing strip is bridged below unless this
+        // layout is a close's snap layout, which already owns the final geometry.
         final boolean snap = mSnapCenterOnNextLayout;
         mSnapCenterOnNextLayout = false;
         if (snap) {
@@ -338,9 +338,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // before they were closed) would shift the centered row to the left, so pin it back.
         if (mCenterTranslationPx != 0f && getScrollX() != 0) scrollTo(0, getScrollY());
 
-        if (changed) {
-            // A viewport change is a new frame, not a width animation. Drop any carried visual
-            // offset rather than finishing it against unrelated geometry.
+        if (changed || snap) {
+            // A viewport change is a new frame, not a width animation. A symmetric close's
+            // removal layout is already the final answer too: its survivors' translations and
+            // the removed slot cancel against the new centring offset, so that offset must land
+            // immediately. In both cases drop any carried visual offset rather than finishing it
+            // against unrelated geometry. Without the snap check a close that briefly overflowed
+            // (an heir's close button can widen a nearly full row) would re-pin the old left edge
+            // here and then glide the whole strip to the centre after the gap had closed.
             clearHandoff();
         } else if (hadLayout && geometryValid && oldViewportWidth > 0
                 && fits != wasFits) {
@@ -348,7 +353,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             // while the row still overflows is not: at the end it is exactly what keeps the
             // (+) button on the viewport edge while a tab collapses. Bridging that clamp would
             // move the trailing edge left by the removed width and then animate it back.
-            final int anchor = handoffAnchor(wasFits, oldAtStart, oldAtEnd);
+            final int anchor = handoffAnchor(wasFits, oldAtEnd);
             final float newVisualLeft =
                     content.getLeft() + mCenterTranslationPx - getScrollX();
             final int newContentWidth = laidOutContentWidth > 0
@@ -372,17 +377,19 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * <p>Right-edge pinning is the important case. It is used while a tab opens and is also the
      * natural position when a full strip is scrolled to its end; carrying the leading edge there
      * moves the (+) button left by the width delta, which is the regression this bridge must
-     * avoid. In a fitted row the centre is the stable visual reference. Away from both ends of
-     * an overflow row, preserve the leading edge unless the strip is centred by preference.</p>
+     * avoid. In a fitted row the centre is the stable visual reference, and that stays true for a
+     * centered strip whose overflowing row is parked at its leading end: anchoring that row's
+     * left edge makes it wait at the left and then glide to the centre after the switch. Outside
+     * the trailing-end case, only a strip that is not centered falls back to its leading edge.</p>
      */
-    private int handoffAnchor(boolean wasFits, boolean oldAtStart, boolean oldAtEnd) {
+    private int handoffAnchor(boolean wasFits, boolean oldAtEnd) {
         if (mEndPinned) return HANDOFF_ANCHOR_END;
         if (wasFits) {
             return mCenterContentWhenFits ? HANDOFF_ANCHOR_CENTER : HANDOFF_ANCHOR_START;
         }
         if (oldAtEnd) return HANDOFF_ANCHOR_END;
-        if (oldAtStart) return HANDOFF_ANCHOR_START;
-        return mCenterContentWhenFits ? HANDOFF_ANCHOR_CENTER : HANDOFF_ANCHOR_START;
+        if (mCenterContentWhenFits) return HANDOFF_ANCHOR_CENTER;
+        return HANDOFF_ANCHOR_START;
     }
 
     private static float handoffAnchorPosition(int anchor, float visualLeft, int width) {
