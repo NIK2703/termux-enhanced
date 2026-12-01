@@ -94,6 +94,8 @@ public final class TabPanelOverlayController {
 
     private int mCurrentLift;
     @Nullable private ValueAnimator mLiftAnimator;
+    /** Target of {@link #mLiftAnimator}; valid only while that animator is running. */
+    private int mLiftAnimatorTarget;
 
     /** Thumb View whose alpha this controller currently owns, if any. */
     @Nullable private View mFadedScrollbarThumb;
@@ -305,9 +307,17 @@ public final class TabPanelOverlayController {
     /**
      * Recompute the lift after a layout or preference change. Called by the activity whenever the
      * bottom strip or the tab-panel position is re-decided.
+     *
+     * <p>A tab switch reapplies the target session's input-panel state, which runs
+     * {@code applyBottomStripAnchors()} and therefore reaches this method while the reveal's
+     * rise is still running. If the target has not changed, the running animator already owns
+     * the motion: snapping to the same value here would cut the rise short and teleport the
+     * floating controls to their final position.</p>
      */
     public void refreshLift() {
-        refreshLift(false);
+        final int lift = liftTarget();
+        if (mLiftAnimator != null && mLiftAnimatorTarget == lift) return;
+        animateLift(lift, 0);
     }
 
     /**
@@ -402,18 +412,21 @@ public final class TabPanelOverlayController {
     }
 
     private void refreshLift(boolean animate) {
+        final long duration = mPreparingOverviewCloseLift ? 0L
+            : (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
+                : TabPanelOverlayPolicy.FADE_OUT_MS);
+        animateLift(liftTarget(), animate ? duration : 0);
+    }
+
+    private int liftTarget() {
         // An overview close already has its strip copy at the final position. Use the visible
         // lift while the real strip is still hidden, and apply it at once: the flight must not
         // follow a rise that the user cannot see behind the overview.
         final boolean liftAsVisible = mVisible || mPreparingOverviewCloseLift;
-        final int lift = TabPanelOverlayPolicy.liftPx(
+        return TabPanelOverlayPolicy.liftPx(
             mEnabled, mActivity.isTabPanelAtBottom(), liftAsVisible,
             mTabPanel != null ? mTabPanel.getHeight() : 0,
             tabPanelBottomMarginPx());
-        final long duration = mPreparingOverviewCloseLift ? 0L
-            : (mVisible ? TabPanelOverlayPolicy.FADE_IN_MS
-                : TabPanelOverlayPolicy.FADE_OUT_MS);
-        animateLift(lift, animate ? duration : 0);
     }
 
     private int tabPanelBottomMarginPx() {
@@ -436,6 +449,7 @@ public final class TabPanelOverlayController {
             mLiftAnimator = null;
             running.cancel();
         }
+        mLiftAnimatorTarget = targetLift;
         if (duration <= 0 || mCurrentLift == targetLift) {
             mCurrentLift = targetLift;
             applyLift(mCurrentLift);
