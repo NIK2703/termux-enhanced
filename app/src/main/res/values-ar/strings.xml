@@ -198,6 +198,7 @@
     <string name="termux_tab_height_mode_double">سطران</string>
     <string name="termux_tab_height_mode_double_landscape_single">سطران، سطر واحد في الوضع الأفقي</string>
     <string name="termux_tab_panel_position_title">موضع لوحة علامات التبويب</string>
+    <string name="tab_panel_over_terminal_title">لوحة علامات التبويب فوق الطرفية</string>
     <string name="termux_tab_panel_position_top">أعلى</string>
     <string name="termux_tab_panel_position_bottom">أسفل</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">أسفل، أعلى في الوضع الأفقي</string>

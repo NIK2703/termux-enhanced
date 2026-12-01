@@ -175,6 +175,7 @@
     <string name="termux_tab_height_mode_double">Duas linhas</string>
     <string name="termux_tab_height_mode_double_landscape_single">Duas linhas, uma linha no modo paisagem</string>
     <string name="termux_tab_panel_position_title">Posição do painel de abas</string>
+    <string name="tab_panel_over_terminal_title">Painel de abas sobre o terminal</string>
     <string name="termux_tab_panel_position_top">Superior</string>
     <string name="termux_tab_panel_position_bottom">Inferior</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">Inferior, superior no modo paisagem</string>

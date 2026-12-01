@@ -3172,8 +3172,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         // The pager's bottom edge, the tabs' bottom edge and both the input panel and the button
-        // that opens it all hang off this.
-        applyBottomStripAnchors(changedConfig);
+        // that opens it all hang off this. Reuse the modes computed above instead of reading the
+        // preferences and orientation a second time in the same layout pass.
+        applyBottomStripAnchors(atBottom, overTerminal);
 
         // When the tab panel sits at the bottom it rests directly above the toolbar,
         // so the extra keys panel must keep its top margin to not touch the tabs.
@@ -3232,14 +3233,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     private void applyBottomStripAnchors(@Nullable Configuration changedConfig) {
+        applyBottomStripAnchors(
+            isTabPanelAtBottom(changedConfig), isTabPanelOverTerminal(changedConfig));
+    }
+
+    private void applyBottomStripAnchors(boolean tabsAtBottom, boolean overTerminal) {
         final ViewGroup tabsContainer = findViewById(R.id.session_tabs_container);
         final androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
         final View strip = bottomStripView();
         if (tabsContainer == null || pager == null || panel == null || strip == null) return;
         final int stripId = strip.getId();
-        final boolean tabsAtBottom = isTabPanelAtBottom(changedConfig);
-        final boolean overTerminal = isTabPanelOverTerminal(changedConfig);
         final boolean panelVisible = panel.getVisibility() == View.VISIBLE;
 
         // The terminal fills what is left above the bottom strip — EXCEPT when the tab strip is at

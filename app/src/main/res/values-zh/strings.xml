@@ -259,6 +259,7 @@
     <string name="termux_tab_height_mode_double">两行</string>
     <string name="termux_tab_height_mode_double_landscape_single">两行，横屏时一行</string>
     <string name="termux_tab_panel_position_title">标签页面板位置</string>
+    <string name="tab_panel_over_terminal_title">终端上方的标签面板</string>
     <string name="termux_tab_panel_position_top">顶部</string>
     <string name="termux_tab_panel_position_bottom">底部</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">底部，横屏时顶部</string>

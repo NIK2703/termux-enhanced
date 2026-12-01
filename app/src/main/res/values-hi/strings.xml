@@ -198,6 +198,7 @@
     <string name="termux_tab_height_mode_double">दो लाइनें</string>
     <string name="termux_tab_height_mode_double_landscape_single">दो लाइनें, लैंडस्केप में एक लाइन</string>
     <string name="termux_tab_panel_position_title">टैब पैनल स्थिति</string>
+    <string name="tab_panel_over_terminal_title">टर्मिनल के ऊपर टैब पैनल</string>
     <string name="termux_tab_panel_position_top">शीर्ष</string>
     <string name="termux_tab_panel_position_bottom">नीचे</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">नीचे, लैंडस्केप में शीर्ष</string>

@@ -135,11 +135,6 @@ public final class TabPanelOverlayController {
         setEnabled(activity.isTabPanelOverTerminal());
     }
 
-    /** Whether the strip is currently faded in (or fading in). */
-    public boolean isVisible() {
-        return mVisible;
-    }
-
     /**
      * Apply the preference. Disabling restores the ordinary, always-visible strip immediately;
      * enabling starts hidden and waits for the next pager scroll.
@@ -151,6 +146,7 @@ public final class TabPanelOverlayController {
         if (enabled) {
             hideImmediately();
         } else {
+            mHandler.removeCallbacks(mAutoHide);
             mVisible = false;
             clearLiftHold();
             mPanelInteracting = false;
@@ -165,7 +161,7 @@ public final class TabPanelOverlayController {
     }
 
     /** A pager callback; only real page movement counts, not layout-time repeats. */
-    public void onPagerScrolled(int position, float offset) {
+    private void onPagerScrolled(int position, float offset) {
         if (!mEnabled || mDestroyed) return;
 
         final boolean meaningful = mHasScrollSample

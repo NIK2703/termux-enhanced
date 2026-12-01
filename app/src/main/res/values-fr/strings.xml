@@ -237,6 +237,7 @@
     <string name="termux_tab_height_mode_double">Deux lignes</string>
     <string name="termux_tab_height_mode_double_landscape_single">Deux lignes, une ligne en mode paysage</string>
     <string name="termux_tab_panel_position_title">Position du panneau d\'onglets</string>
+    <string name="tab_panel_over_terminal_title">Panneau d\'onglets au-dessus du terminal</string>
     <string name="termux_tab_panel_position_top">Haut</string>
     <string name="termux_tab_panel_position_bottom">Bas</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">Bas, en haut en mode paysage</string>

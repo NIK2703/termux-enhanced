@@ -1866,7 +1866,14 @@ public final class TerminalRenderer {
             final boolean blockTranslucent = blockFill && mBackgroundAlpha > 0
                     && mBackgroundAlpha < 255;
             if (blockTranslucent) mTextPaint.setXfermode(SRC_ATOP_XFERMODE);
-            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, textX, textY, false, mTextPaint);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex,
+                    runWidthChars, textX, textY, false, mTextPaint);
+            } else {
+                // drawTextRun() arrived in API 23. The app still declares API 21 support, so
+                // fall back to the plain run draw instead of crashing on older devices.
+                canvas.drawText(text, startCharIndex, runWidthChars, textX, textY, mTextPaint);
+            }
             if (blockTranslucent) mTextPaint.setXfermode(null);
             if (cellFitMatrix) canvas.restore();
         }

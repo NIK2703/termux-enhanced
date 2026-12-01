@@ -549,7 +549,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         pref.setOnPreferenceClickListener(preference -> {
             Context ctx = getContext();
             if (ctx == null) return true;
-                ColorSchemeUtils.showColorSchemeDialog(ctx, isNight, pref.getTitle(),
+            ColorSchemeUtils.showColorSchemeDialog(ctx, isNight, pref.getTitle(),
                 getString(R.string.error_styling_not_installed), () -> {
                     updateColorSchemeSummary(pref, isNight);
                     TermuxActivity.updateTermuxActivityStyling(ctx, false);
@@ -577,21 +577,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     // Tabs
 
     private void configureTermuxPrefsSwitch(String key, boolean defaultValue) {
-        configureTermuxPrefsSwitch(key, defaultValue, null);
-    }
-
-    /**
-     * Wire a switch stored in the shared Termux preferences, optionally telling a live activity
-     * about the change. The preference is written directly (persistent=false) because the
-     * settings screen and the activity read the same shared store.
-     */
-    private void configureTermuxPrefsSwitchWithBroadcast(String key, boolean defaultValue,
-                                                         String action) {
-        configureTermuxPrefsSwitch(key, defaultValue, action);
-    }
-
-    private void configureTermuxPrefsSwitch(String key, boolean defaultValue,
-                                            @Nullable String broadcastAction) {
         final SwitchPreferenceCompat pref = findPreference(key);
         if (pref == null) return;
 
@@ -601,12 +586,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             termuxPrefs.edit().putBoolean(key, (Boolean) newValue).apply();
-            if (broadcastAction != null) {
-                final Context context = requireContext();
-                final Intent intent = new Intent(broadcastAction);
-                intent.setPackage(context.getPackageName());
-                context.sendBroadcast(intent);
-            }
             return true;
         });
     }

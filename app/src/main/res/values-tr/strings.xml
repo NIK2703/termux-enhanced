@@ -183,6 +183,7 @@
     <string name="termux_tab_height_mode_double">İki satır</string>
     <string name="termux_tab_height_mode_double_landscape_single">İki satır, yatay yönde tek satır</string>
     <string name="termux_tab_panel_position_title">Sekme paneli konumu</string>
+    <string name="tab_panel_over_terminal_title">Terminalin üzerinde sekme paneli</string>
     <string name="termux_tab_panel_position_top">Üst</string>
     <string name="termux_tab_panel_position_bottom">Alt</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">Alt, yatay yönde üst</string>

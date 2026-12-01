@@ -164,6 +164,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_tab_height_mode_double">Zwei Zeilen</string>
     <string name="termux_tab_height_mode_double_landscape_single">Zwei Zeilen, eine Zeile im Querformat</string>
     <string name="termux_tab_panel_position_title">Position der Tableiste</string>
+    <string name="tab_panel_over_terminal_title">Tab-Leiste über dem Terminal</string>
     <string name="termux_tab_panel_position_top">Oben</string>
     <string name="termux_tab_panel_position_bottom">Unten</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">Unten, im Querformat oben</string>
