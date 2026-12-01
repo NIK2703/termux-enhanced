@@ -367,16 +367,9 @@ public class TermuxSessionTabsController {
                 new AccelerateDecelerateInterpolator());
         mTabsContainer.setLayoutTransition(transition);
 
-        // Re-apply the pin after every width change. A scroll animation would be re-clamped by
-        // HorizontalScrollView while the content is still growing.
-        mTabsContainer.addOnLayoutChangeListener((v, left, top, right, bottom,
-                                                  oldLeft, oldTop, oldRight, oldBottom) -> {
-            if ((right - left) != (oldRight - oldLeft)) pinStripToEnd();
-        });
-        mTabsScroll.addOnLayoutChangeListener((v, left, top, right, bottom,
-                                               oldLeft, oldTop, oldRight, oldBottom) -> {
-            if ((right - left) != (oldRight - oldLeft)) pinStripToEnd();
-        });
+        // The right-edge pin is applied by ElasticHorizontalScrollView.onLayout, in the same pass
+        // that measures a width change. A second layout listener here would pin after the
+        // fitted/overflow handoff had already been captured and would move the row again.
 
         // A strip touch takes over before the pager reports DRAGGING.
         if (mTabsScroll instanceof ElasticHorizontalScrollView) {
@@ -1646,9 +1639,9 @@ public class TermuxSessionTabsController {
 
         final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
 
-        // Suppress the container's DISAPPEARING/CHANGE reflow while we drive the
-        // width ourselves, otherwise the two effects fight. Our per-frame requestLayout
-        // performs the neighbour reflow.
+        // Keep CHANGING on: the container's transition carries the surviving tabs into the freed
+        // space while the width animator collapses the closing slot. Suppressing it here made
+        // the strip lose that closing motion entirely.
         android.animation.ValueAnimator collapse =
                 android.animation.ValueAnimator.ofInt(startWidth, 0);
         collapse.setDuration(TAB_CLOSE_COLLAPSE_MS);
@@ -1917,8 +1910,9 @@ public class TermuxSessionTabsController {
     };
 
     /**
-     * Pins the strip's right edge for a newly added tab. Layout listeners keep scrollX at
-     * maxScroll while the tab grows, so the (+) button never leaves the viewport.
+     * Pins the strip's right edge for a newly added tab. ElasticHorizontalScrollView keeps
+     * scrollX at maxScroll in the same layout pass that measures the growing tab, so the (+)
+     * button never leaves the viewport.
      */
     public void scrollStripToEnd() {
         if (mOverviewClosingFrozen) return;
