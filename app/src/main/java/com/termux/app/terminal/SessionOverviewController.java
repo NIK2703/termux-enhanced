@@ -4828,6 +4828,9 @@ public final class SessionOverviewController {
         background.setColor(source.backgroundColor);
         background.setCornerRadius(source.cornerRadius);
         ghost.setBackground(background);
+        // The source half of the flight is still the strip tab, so it carries the strip's
+        // stroke and shadow until the target style replaces it at the midpoint.
+        applyPanelTabSurface(ghost, background);
 
         final boolean cardVisible = isCardThumbnailVisible(card, origin);
         final Rect sourceRect = offsetRect(source.bounds, origin);
@@ -4977,13 +4980,17 @@ public final class SessionOverviewController {
                     title.getPaddingLeft(), title.getPaddingTop(),
                     title.getPaddingRight(), title.getPaddingBottom());
             copyRenderedTitle(title, sourceTitle);
-            title.setBackground(tabBackground(backgroundColor, cornerRadius));
+            final GradientDrawable background = tabBackground(backgroundColor, cornerRadius);
+            title.setBackground(background);
+            applyPanelTabSurface(title, background);
             title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(title, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
         } else {
-            tab.setBackground(tabBackground(backgroundColor, cornerRadius));
+            final GradientDrawable background = tabBackground(backgroundColor, cornerRadius);
+            tab.setBackground(background);
+            applyPanelTabSurface(tab, background);
         }
 
         if (closeBounds != null) {
@@ -5039,6 +5046,39 @@ public final class SessionOverviewController {
         background.setColor(color);
         background.setCornerRadius(cornerRadius);
         return background;
+    }
+
+    /**
+     * Give a flight ghost the live over-terminal strip tab's surface: the same hairline stroke,
+     * elevation and shadow. Ordinary strip tabs have no stroke or shadow, so this is a no-op
+     * outside overlay mode.
+     */
+    private void applyPanelTabSurface(@NonNull View view,
+                                      @Nullable GradientDrawable background) {
+        final TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        final int strokeWidth = tabs != null ? tabs.getTabStrokeWidthPx() : 0;
+        final int strokeColor = tabs != null ? tabs.getTabStrokeColor() : Color.TRANSPARENT;
+        final int elevation = tabs != null ? tabs.getTabElevationPx() : 0;
+        final int shadowColor = tabs != null ? tabs.getTabShadowColor() : Color.TRANSPARENT;
+        applyTabSurface(view, background, strokeWidth, strokeColor, elevation, shadowColor);
+    }
+
+    /** Strip a flight ghost back to the overview card pill's chrome-free surface. */
+    private static void applyCardTabSurface(@NonNull View view,
+                                            @Nullable GradientDrawable background) {
+        applyTabSurface(view, background, 0, Color.TRANSPARENT, 0, Color.TRANSPARENT);
+    }
+
+    private static void applyTabSurface(@NonNull View view,
+                                        @Nullable GradientDrawable background,
+                                        int strokeWidth, int strokeColor,
+                                        int elevationPx, int shadowColor) {
+        if (background != null) background.setStroke(strokeWidth, strokeColor);
+        // SessionOverviewTabTitleView disables its background outline so card titles never cast
+        // a shadow. A strip-style ghost needs the normal background outline back for elevation
+        // to paint the tab shadow.
+        view.setOutlineProvider(elevationPx > 0 ? ViewOutlineProvider.BACKGROUND : null);
+        FloatingShadow.apply(view, elevationPx, shadowColor);
     }
 
     private boolean transitionTargetsReady(@NonNull Transition transition) {
@@ -5300,6 +5340,8 @@ public final class SessionOverviewController {
         ghost.view.setPaintFlags(finalPill.getPaintFlags());
         ghost.background.setColor(ghost.card.tabBackgroundColor);
         ghost.background.setCornerRadius(mTabCornerRadius);
+        // The target half is the card pill, which deliberately has no strip stroke or shadow.
+        applyCardTabSurface(ghost.view, ghost.background);
         ghost.view.setPadding(finalPill.getPaddingLeft(), finalPill.getPaddingTop(),
                 finalPill.getPaddingRight(), finalPill.getPaddingBottom());
         // Borrow the card's rendered title verbatim. Re-rendering the full string at the ghost's
@@ -5811,6 +5853,8 @@ public final class SessionOverviewController {
             background.setColor(card.tabBackgroundColor);
             background.setCornerRadius(mTabCornerRadius * scale);
             ghost.setBackground(background);
+            // The source half is the overview card pill: no strip stroke or shadow yet.
+            applyCardTabSurface(ghost, background);
             ghost.setLayoutParams(frameParams(startBounds));
             // Keep the returning tab above the expanding terminal for the whole flight.
             ghost.setTranslationZ(SessionOverviewTransitionMath.tabGhostZ(terminalZ));
@@ -6333,6 +6377,9 @@ public final class SessionOverviewController {
         ghost.view.setPaintFlags(ghost.targetPaintFlags);
         ghost.background.setColor(ghost.targetBackgroundColor);
         ghost.background.setCornerRadius(ghost.targetCornerRadius);
+        // The target half is the strip tab again, so restore its stroke and shadow while the
+        // ghost is invisible at the midpoint.
+        applyPanelTabSurface(ghost.view, ghost.background);
         final TextView liveTitle = ghost.targetTabView.findViewById(R.id.session_tab_title);
         applyTitleInsets(ghost.view, ghost.targetTabView, liveTitle,
                 ghost.targetPadStart, ghost.targetPadTop,

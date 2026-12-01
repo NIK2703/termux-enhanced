@@ -2532,6 +2532,26 @@ public class TermuxSessionTabsController {
         return Math.round(mTabCornerRadiusPx);
     }
 
+    /** Stroke width painted on a tab in the over-terminal strip, or 0 in ordinary mode. */
+    public int getTabStrokeWidthPx() {
+        return mOverlayAppearance ? mOverlayStrokePx : 0;
+    }
+
+    /** Stroke colour painted on a tab in the over-terminal strip. */
+    public int getTabStrokeColor() {
+        return mOverlayAppearance ? mOverlayStroke : Color.TRANSPARENT;
+    }
+
+    /** Elevation of a tab in the over-terminal strip, or 0 in ordinary mode. */
+    public int getTabElevationPx() {
+        return mOverlayAppearance ? mOverlayElevationPx : 0;
+    }
+
+    /** Shadow colour of a tab in the over-terminal strip. */
+    public int getTabShadowColor() {
+        return mOverlayAppearance ? mOverlayShadowColor : Color.TRANSPARENT;
+    }
+
     /** Maximum title lines for the current tab-height mode (1 or 2). */
     public int getTabMaxLines() {
         ensureDimens();
