@@ -209,7 +209,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * The overview has closed after an attempt that never produced a closing tab-panel copy.
-     * Use the strip's normal reveal path so the fade and two-second idle timer still apply.
+     * Use the strip's normal reveal path so the fade and one-second idle timer still apply.
      */
     public void onSessionOverviewClosed() {
         onSessionOverviewClosed(false);

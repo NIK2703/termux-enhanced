@@ -10,7 +10,7 @@ package com.termux.app.terminal;
 public final class TabPanelOverlayPolicy {
 
     /** How long the strip stays visible after the last interaction or pager scroll. */
-    public static final long AUTO_HIDE_DELAY_MS = 2_000L;
+    public static final long AUTO_HIDE_DELAY_MS = 1_000L;
 
     /** Fade-in and rise duration. */
     public static final long FADE_IN_MS = 180L;

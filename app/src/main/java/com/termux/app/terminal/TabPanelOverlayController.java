@@ -24,7 +24,7 @@ import com.termux.view.TerminalView;
  * floating controls know how far to rise, and the overview's anchor logic expects a laid-out
  * tab panel. Visibility is therefore expressed as alpha, with touch dispatch disabled while the
  * alpha is zero. Pager scrolling reveals the strip, each further scroll or panel interaction
- * resets a two-second timer, and the strip then fades back out.</p>
+ * resets a one-second timer, and the strip then fades back out.</p>
  *
  * <p>In the bottom arrangement the three over-terminal controls (the pencil, the quick actions
  * and the floating input panel) rise by the panel's height while it is visible. In the top
@@ -266,7 +266,7 @@ public final class TabPanelOverlayController {
 
     /**
      * A finger landed on the strip. Restart the idle timer and keep the panel awake for the whole
-     * gesture, so a tap, drag, long press or tab close does not race the two-second hide.
+     * gesture, so a tap, drag, long press or tab close does not race the one-second hide.
      */
     private void onPanelInteractionStart() {
         if (!mEnabled || mDestroyed) return;
