@@ -221,7 +221,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * The overview has closed after an attempt that never produced a closing tab-panel copy.
-     * Use the strip's normal reveal path so the fade and 1.5-second idle timer still apply.
+     * Use the strip's normal reveal path so the fade and 1.2-second idle timer still apply.
      */
     public void onSessionOverviewClosed() {
         onSessionOverviewClosed(false);
@@ -249,7 +249,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * The keyguard was dismissed while this window is already in front. Reveal the transient
-     * over-terminal strip for its normal 1.5-second interval. A window that was stopped gets the
+     * over-terminal strip for its normal 1.2-second interval. A window that was stopped gets the
      * same reveal from {@link #onResume()}; this path covers devices that keep the activity
      * resumed behind the keyguard.
      */
@@ -489,7 +489,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /**
      * Set when the keyguard is dismissed while this instance is paused but still visible. The
-     * resume that follows consumes it, because the strip must not start its 1.5-second timer
+     * resume that follows consumes it, because the strip must not start its 1.2-second timer
      * behind the lock screen.
      */
     private boolean mRevealTabPanelOnResume;

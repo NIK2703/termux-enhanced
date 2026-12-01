@@ -2885,7 +2885,7 @@ public final class SessionOverviewController {
 
         // The terminal is visible again. When this close already handed a full-opacity strip
         // copy off, the live strip must replace it without replaying the reveal fade; otherwise
-        // use the ordinary reveal path, including its 1.5-second idle timer.
+        // use the ordinary reveal path, including its 1.2-second idle timer.
         mActivity.onSessionOverviewClosed(tabPanelGhostHandedOff);
     }
 
