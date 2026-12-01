@@ -248,6 +248,47 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     }
 
     /**
+     * The keyguard was dismissed while this window is already in front. Reveal the transient
+     * over-terminal strip for its normal 1.5-second interval. A window that was stopped gets the
+     * same reveal from {@link #onResume()}; this path covers devices that keep the activity
+     * resumed behind the keyguard.
+     */
+    public void onScreenUnlocked() {
+        if (isBubbleWindow() || !mIsVisible || mIsInvalidState || isFinishing()) return;
+        if (mIsPaused) {
+            // The unlock broadcast can arrive before the resume transaction. Defer so the
+            // auto-hide interval starts when the window is actually in front, not behind the
+            // dismissing keyguard.
+            mRevealTabPanelOnResume = true;
+            return;
+        }
+        revealTabPanelAfterReturn();
+    }
+
+    /**
+     * Show the strip without stealing the reveal from the overview. Wait one frame so the
+     * resumed layout and any pending lift are settled before the fade starts; the auto-hide
+     * interval then begins from the first visible frame rather than from a resume that may still
+     * be behind the keyguard.
+     */
+    private void revealTabPanelAfterReturn() {
+        // The bubble is a second TermuxActivity window; its resume is not the app coming back
+        // to the front, and its strip is not the full-screen tab bar.
+        if (isBubbleWindow()) return;
+        final TabPanelOverlayController controller = mTabPanelOverlayController;
+        if (controller == null || mIsInvalidState || isFinishing()) return;
+        final View panel = findViewById(R.id.session_tabs_container);
+        if (panel == null) return;
+        panel.postOnAnimation(() -> {
+            if (mTabPanelOverlayController != controller) return;
+            if (!mIsVisible || mIsPaused || mIsInvalidState || isFinishing()) return;
+            if (isSessionOverviewShowing()) return;
+            // The controller no-ops when the strip is not in over-terminal mode.
+            controller.show();
+        });
+    }
+
+    /**
      * The overview is starting to close. The closing strip copy already sits at its final
      * position, so lift the still-hidden floating controls there before the add-button return
      * flight reads the pencil's destination. Without this the flight lands on the unlifted layout
@@ -440,6 +481,20 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private boolean mIsPaused = false;
 
     /**
+     * True while this instance is stopped. A later resume uses it to reveal the transient
+     * over-terminal strip once; a pause without a stop (a dialog, the notification shade) does
+     * not count as leaving the app.
+     */
+    private boolean mStopped = false;
+
+    /**
+     * Set when the keyguard is dismissed while this instance is paused but still visible. The
+     * resume that follows consumes it, because the strip must not start its 1.5-second timer
+     * behind the lock screen.
+     */
+    private boolean mRevealTabPanelOnResume;
+
+    /**
      * Set by {@link #onUserLeaveHint()} and consumed by {@link #onStop()}: the user chose to leave
      * this window (Home, Recents, switching apps) rather than the app putting another of its own
      * screens in front of it.
@@ -515,6 +570,14 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * dispatched value is stable for the whole transition.</p>
      */
     private int mLastConfigurationOrientation = Configuration.ORIENTATION_UNDEFINED;
+
+    /**
+     * Screen area in dp from the most recent configuration dispatch. A fold/unfold or a
+     * split-screen window being expanded increases this area without stopping the activity; a
+     * rotation swaps the two sides and leaves the area roughly unchanged. Used to reveal the
+     * transient strip after the window becomes bigger, without showing it on every rotation.
+     */
+    private long mLastConfigurationScreenAreaDp;
 
     /**
      * Last known window shape, seeded from resources and updated by
@@ -1035,9 +1098,12 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
         super.onCreate(savedInstanceState);
 
-        mLastConfigurationOrientation = getResources().getConfiguration().orientation;
+        final Configuration startupConfiguration = getResources().getConfiguration();
+        mLastConfigurationOrientation = startupConfiguration.orientation;
+        mLastConfigurationScreenAreaDp = (long) startupConfiguration.screenWidthDp
+                * startupConfiguration.screenHeightDp;
         mLastWindowLandscape = TermuxSessionTabsController.isWindowLandscape(
-                getResources().getConfiguration());
+                startupConfiguration);
 
         setContentView(R.layout.activity_termux);
 
@@ -1267,6 +1333,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // old state before replacing the remembered orientation, then repaint the strip below if
         // it has to move between the ordinary and floating appearances.
         final boolean wasTabPanelOverTerminal = isTabPanelOverTerminal();
+        final long previousScreenAreaDp = mLastConfigurationScreenAreaDp;
+        final long screenAreaDp = (long) newConfig.screenWidthDp * newConfig.screenHeightDp;
+        // An unfold or a split-screen/freeform expansion grows the window while the activity
+        // stays resumed. A rotation keeps the area roughly unchanged, so it must not count.
+        final boolean windowExpanded = previousScreenAreaDp > 0
+                && screenAreaDp >= previousScreenAreaDp + previousScreenAreaDp / 10;
+        mLastConfigurationScreenAreaDp = screenAreaDp;
         // Remember it before super or any callback below can re-enter the activity: later calls
         // without a Configuration must not fall back to decor bounds from the old orientation.
         mLastConfigurationOrientation = newConfig.orientation;
@@ -1306,6 +1379,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // once layout has settled; this is the first rotation after start where that stale value
         // used to pin the strip to the wrong mode until the next rotation.
         scheduleTabHeightWindowShapeCheck();
+
+        // An unfold or split-screen expansion is a foreground transition without onResume().
+        // Rotations are filtered out by the area check, so this keeps the strip hidden for a
+        // plain orientation change while still showing it after the window really grew.
+        if (windowExpanded) revealTabPanelAfterReturn();
     }
 
     @Override
@@ -1423,6 +1501,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         Logger.logVerbose(LOG_TAG, "onResume");
 
         if (mIsInvalidState) return;
+
+        final boolean returningFromBackground = mStopped;
+        mStopped = false;
+        final boolean revealAfterUnlock = mRevealTabPanelOnResume;
+        mRevealTabPanelOnResume = false;
 
         registerClipboardListener();
 
@@ -1571,6 +1654,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mSessionOverviewController != null) {
             mSessionOverviewController.restoreAfterActivityRecreate();
         }
+
+        // Returning from the background or a screen-off/on cycle should not leave the transient
+        // strip hidden until the user happens to scroll the pager.
+        if (returningFromBackground || revealAfterUnlock) revealTabPanelAfterReturn();
     }
 
     @Override
@@ -1625,6 +1712,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     protected void onStop() {
         super.onStop();
 
+        mStopped = true;
         // The strip is transient terminal chrome; a backgrounded window must not keep it or a
         // half-finished lift animation around.
         if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();

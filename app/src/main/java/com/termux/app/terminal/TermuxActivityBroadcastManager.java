@@ -75,6 +75,9 @@ public class TermuxActivityBroadcastManager {
 
     public IntentFilter createIntentFilter() {
         IntentFilter intentFilter = new IntentFilter();
+        // A window that stayed visible behind the keyguard does not stop, so its resume alone
+        // would miss the unlock and leave the transient strip hidden.
+        intentFilter.addAction(Intent.ACTION_USER_PRESENT);
         intentFilter.addAction(TERMUX_ACTIVITY.ACTION_NOTIFY_APP_CRASH);
         intentFilter.addAction(TERMUX_ACTIVITY.ACTION_RELOAD_STYLE);
         intentFilter.addAction(TERMUX_ACTIVITY.ACTION_REQUEST_PERMISSIONS);
@@ -118,6 +121,11 @@ public class TermuxActivityBroadcastManager {
             TermuxActivity termuxActivity = (TermuxActivity) activity;
 
             String action = intent.getAction();
+
+            if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                termuxActivity.onScreenUnlocked();
+                return;
+            }
 
             if (TermuxAppConstants.Broadcasts.TEXT_INPUT_VISIBILITY_CHANGED.equals(action)) {
                 boolean visible = intent.getBooleanExtra("visible", true);
