@@ -5451,6 +5451,13 @@ public final class SessionOverviewController {
         applyTransitionProgress(transition, 1f);
         final Card active = transition.activeCard;
         cleanupTransition(transition);
+        // Geometry callbacks can arrive while the flight is in the air, but the flight freezes
+        // every session except the one that hands off at its midpoint. Apply the final overview
+        // grid once now, after the animation has landed, so late viewport changes still reach
+        // the other sessions without rebuilding them frame by frame.
+        if (mShowing && mOverviewGrid != null) {
+            refreshSessionSizesToCurrentWindow(mOverviewGrid);
+        }
         // The live ghost may have shown output that the card bitmap did not have yet. Repaint
         // the slot from the same emulator now that the card is visible again.
         if (active != null && mCards.contains(active)) {
@@ -8426,10 +8433,23 @@ public final class SessionOverviewController {
      * resizing it would fork a shell just to draw a thumbnail. Every caller of
      * {@link #updateGridAspect()} schedules a full preview render, so no per-card dirty marking
      * is needed here.</p>
+     *
+     * <p>A running overview flight owns the terminal sizes. The selected session is switched
+     * to the overview pitch exactly once, at the flight's midpoint, by
+     * {@link #finishOpeningFontHandoff} or {@link #finishClosingFontHandoff}. Resizing every
+     * other session from a viewport/geometry callback that happens to land inside the 300 ms
+     * animation would rebuild all terminals on screen. Those sessions already received the
+     * overview grid before the opening flight started and keep it through the close, and
+     * {@link #finishTransition} publishes the final geometry once the opening flight has
+     * landed.</p>
      */
     private void refreshSessionSizesToCurrentWindow(@NonNull ViewportGrid grid) {
         final TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
+        // The flights resize only their selected session, and only at the midpoint. Everything
+        // else stays on the size it had when the flight began, so a geometry pass cannot turn
+        // the animation into a mass terminal rebuild.
+        if (mTransition != null || mClosingTransition != null) return;
         // updateSize() fires session callbacks; iterate a snapshot in case one of them binds a
         // page and changes the live list while we are publishing.
         for (TermuxSession termuxSession : new ArrayList<>(service.getTermuxSessions())) {

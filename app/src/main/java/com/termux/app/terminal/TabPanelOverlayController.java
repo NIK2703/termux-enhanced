@@ -24,7 +24,9 @@ import com.termux.view.TerminalView;
  * floating controls know how far to rise, and the overview's anchor logic expects a laid-out
  * tab panel. Visibility is therefore expressed as alpha, with touch dispatch disabled while the
  * alpha is zero. Pager scrolling reveals the strip, each further scroll or panel interaction
- * resets a 1.5-second timer, and the strip then fades back out.</p>
+ * resets a 1.5-second timer, and the strip then fades back out. A terminal touch, an extra-key
+ * press, or a press on the input panel or one of its floating buttons starts hiding it at once:
+ * those surfaces own the user's attention from then on.</p>
  *
  * <p>In the bottom arrangement the three over-terminal controls (the pencil, the quick actions
  * and the floating input panel) rise by the panel's height while it is visible. In the top

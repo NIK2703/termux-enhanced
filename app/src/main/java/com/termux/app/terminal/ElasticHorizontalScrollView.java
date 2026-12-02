@@ -162,6 +162,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      */
     private float mCenterTargetPx;
 
+    /**
+     * True while the controller is driving the content width frame by frame (a tab opening or a
+     * width-collapsing close). In that mode the width change is already the animation, so the
+     * centring offset must follow the live width directly instead of starting a second glide that
+     * would lag every frame.
+     */
+    private boolean mCenterTracksContentWidth;
+
     /** Animates a centring change between two fitted-strip offsets; null once settled. */
     @Nullable
     private ValueAnimator mCenterAnimator;
@@ -191,6 +199,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /** Whether the previous layout had usable width information and whether it fit. */
     private boolean mHasLayout;
     private boolean mFits;
+
+    /**
+     * Viewport width of the last live layout. A LayoutTransition.CHANGING can suppress the
+     * container's layout while the ScrollView itself is still laid out, so the {@code changed}
+     * flag of the pass that finally lands may be false. Comparing this value detects a resize
+     * that arrived during the suppressed window.
+     */
+    private int mLastLiveViewportWidth;
 
     /**
      * Keeps the trailing edge of an overflowing row at the viewport's end. The tabs controller
@@ -253,6 +269,60 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     }
 
     /**
+     * Declare whether the caller is currently driving the content width frame by frame.
+     *
+     * <p>An open or a width-collapsing close writes the tab's width on every frame. The container
+     * is laid out live for each of those writes, so the fitted strip's centring offset can simply
+     * follow the new width in the same frame. Leaving the normal 220 ms centring glide in place
+     * would make the offset chase every intermediate width and settle long after the width
+     * animation has ended. A discrete reflow (selection, title) does not call this: there the
+     * width is not animated by the caller, and the centring glide is the only motion.</p>
+     */
+    public void setCenterTracksContentWidth(boolean tracks) {
+        mCenterTracksContentWidth = tracks;
+    }
+
+    /**
+     * The committed visible mode: true when the last live layout had the row narrower than the
+     * viewport. It deliberately does not use the measured width, which runs ahead while a
+     * LayoutTransition.CHANGING suppresses the container's real layout.
+     */
+    public boolean isContentFitted() {
+        return mHasLayout && mFits;
+    }
+
+    /**
+     * The committed mode used by the close animation: the strip fits AND is drawn centred.
+     * Resolving from the same laid-out state as {@link #onLayout} keeps the close mode and the
+     * centring mode from using different width sources.
+     */
+    public boolean isCenteredFitted() {
+        return mCenterContentWhenFits && mHasLayout && mFits;
+    }
+
+    /**
+     * True when the content's measured and laid-out widths agree. A running CHANGING transition
+     * suppresses the container's layout, leaving {@code getMeasuredWidth()} new and
+     * {@code getWidth()} old until the transition's deferred layout lands.
+     */
+    public boolean isLayoutLive() {
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        return mHasLayout && content != null && viewportWidth > 0
+                && content.getMeasuredWidth() == content.getWidth();
+    }
+
+    /** Current centring offset, before the elastic and handoff displacements. */
+    public float getCenterTranslationPx() {
+        return mCenterTranslationPx;
+    }
+
+    /** Current temporary fitted/overflow handoff offset. */
+    public float getHandoffTranslationPx() {
+        return mHandoffTranslationPx;
+    }
+
+    /**
      * Keep the trailing edge of an overflowing row against the viewport's end.
      *
      * <p>The tabs controller turns this on while a new tab opens. The scroll position is then
@@ -299,26 +369,44 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
         final View content = getChildCount() > 0 ? getChildAt(0) : null;
         final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
-        final int contentWidth = content != null ? content.getMeasuredWidth() : 0;
+        final int measuredContentWidth = content != null ? content.getMeasuredWidth() : 0;
         final int laidOutContentWidth = content != null ? content.getWidth() : 0;
         final boolean geometryValid = content != null && viewportWidth > 0;
-        final boolean fits = geometryValid && contentWidth < viewportWidth;
+
+        // LayoutTransition.CHANGING makes ViewGroup.layout() a no-op until its animator ends.
+        // Measuring has already produced the eventual width, so measured != laid-out means the
+        // row on screen is still the old one. Committing a mode change or a centring target from
+        // the measured width here would move the strip before the reflow it is supposed to
+        // accompany; the real landing frame would then see no mode change to bridge.
+        final boolean layoutLive = geometryValid
+                && measuredContentWidth == laidOutContentWidth;
+        if (!layoutLive) return;
+
+        // A CHANGING transition can resize the viewport while the container's layout is
+        // suppressed. The ScrollView's own {@code changed} flag belongs to that suppressed pass,
+        // so compare against the last live viewport instead of trusting it here.
+        final boolean viewportChanged = hadLayout && viewportWidth != mLastLiveViewportWidth;
+        final boolean fits = laidOutContentWidth < viewportWidth;
         final float centerTranslation;
-        if (!mCenterContentWhenFits || !geometryValid || !fits) {
+        if (!mCenterContentWhenFits || !fits) {
             centerTranslation = 0f;
         } else {
             final int centeredLeft =
-                getPaddingLeft() + (viewportWidth - contentWidth) / 2;
+                getPaddingLeft() + (viewportWidth - laidOutContentWidth) / 2;
             centerTranslation = centeredLeft - content.getLeft();
         }
         // A width change inside a fitted strip (selecting a tab reveals its close button) must
         // glide: the tab row itself is already moving through LayoutTransition.CHANGING. A
         // viewport change (rotation, split-screen) is a new frame, not a selection animation,
-        // so it snaps. A transition to/from an overflowing strip is bridged below unless this
-        // layout is a close's snap layout, which already owns the final geometry.
+        // so it snaps. A per-frame width animation has no separate row transition left to
+        // follow, so its centring tracks the width directly. A transition to/from an
+        // overflowing strip is bridged below unless this layout is a close's snap layout,
+        // which already owns the final geometry.
         final boolean snap = mSnapCenterOnNextLayout;
         mSnapCenterOnNextLayout = false;
-        if (snap) {
+        if (snap || viewportChanged) {
+            settleCenterTranslation(centerTranslation);
+        } else if (mCenterTracksContentWidth) {
             settleCenterTranslation(centerTranslation);
         } else {
             moveCenterTranslation(centerTranslation,
@@ -329,8 +417,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // before the bridged position is computed, makes the width layout, the centring change
         // and the pin part of one visual frame. Controller layout listeners must not duplicate
         // this: a second scroll write after this pass would invalidate the captured handoff.
-        if (mEndPinned && geometryValid) {
-            final int maxScroll = Math.max(0, contentWidth - viewportWidth);
+        if (mEndPinned) {
+            final int maxScroll = Math.max(0, laidOutContentWidth - viewportWidth);
             if (getScrollX() != maxScroll) scrollTo(maxScroll, 0);
         }
 
@@ -338,7 +426,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // before they were closed) would shift the centered row to the left, so pin it back.
         if (mCenterTranslationPx != 0f && getScrollX() != 0) scrollTo(0, getScrollY());
 
-        if (changed || snap) {
+        if (viewportChanged || snap) {
             // A viewport change is a new frame, not a width animation. A symmetric close's
             // removal layout is already the final answer too: its survivors' translations and
             // the removed slot cancel against the new centring offset, so that offset must land
@@ -347,28 +435,29 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             // (an heir's close button can widen a nearly full row) would re-pin the old left edge
             // here and then glide the whole strip to the centre after the gap had closed.
             clearHandoff();
-        } else if (hadLayout && geometryValid && oldViewportWidth > 0
-                && fits != wasFits) {
-            // Only a fitted/overflow switch is a representation change. A plain scroll clamp
-            // while the row still overflows is not: at the end it is exactly what keeps the
-            // (+) button on the viewport edge while a tab collapses. Bridging that clamp would
-            // move the trailing edge left by the removed width and then animate it back.
-            final int anchor = handoffAnchor(wasFits, oldAtEnd);
-            final float newVisualLeft =
-                    content.getLeft() + mCenterTranslationPx - getScrollX();
-            final int newContentWidth = laidOutContentWidth > 0
-                    ? laidOutContentWidth : contentWidth;
-            final float oldAnchor = handoffAnchorPosition(anchor, oldVisualLeft, oldContentWidth);
-            final float newAnchor = handoffAnchorPosition(anchor, newVisualLeft, newContentWidth);
-            bridgeVisualGap(oldAnchor - newAnchor);
+        } else if (hadLayout) {
+            final boolean modeChanged = fits != wasFits;
+            // A shrinking row lowers the scroll range, and HorizontalScrollView clamps scrollX
+            // in one frame. At the trailing end that clamp is exactly what keeps the (+) button
+            // in place; anywhere else it is a visible jump. Only the latter is bridged.
+            final boolean scrollClamped = !mEndPinned && getScrollX() < oldScrollX;
+            if (modeChanged || (scrollClamped && !oldAtEnd)) {
+                final int anchor = modeChanged
+                        ? handoffAnchor(wasFits, oldAtEnd)
+                        : HANDOFF_ANCHOR_START;
+                final float newVisualLeft =
+                        content.getLeft() + mCenterTranslationPx - getScrollX();
+                final float oldAnchor =
+                        handoffAnchorPosition(anchor, oldVisualLeft, oldContentWidth);
+                final float newAnchor =
+                        handoffAnchorPosition(anchor, newVisualLeft, laidOutContentWidth);
+                bridgeVisualGap(oldAnchor - newAnchor);
+            }
         }
 
-        if (geometryValid) {
-            mFits = fits;
-            mHasLayout = true;
-        } else {
-            mHasLayout = false;
-        }
+        mFits = fits;
+        mHasLayout = true;
+        mLastLiveViewportWidth = viewportWidth;
     }
 
     /**
@@ -625,7 +714,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         clearHandoff();
         cancelCenterAnimation();
         mCenterTargetPx = mCenterTranslationPx;
+        mCenterTracksContentWidth = false;
         mHasLayout = false;
+        mLastLiveViewportWidth = 0;
         super.onDetachedFromWindow();
     }
 

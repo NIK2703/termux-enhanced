@@ -305,8 +305,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     }
 
     /**
-     * A user action in the terminal — a touch release, typing, an extra key or a scroll — starts
-     * dismissing the transient tab strip instead of leaving it up until the idle timer expires.
+     * A user action that takes over from the transient tab strip — a touch release in the
+     * terminal, typing, an extra key, a scroll, or a press on the input panel and its buttons —
+     * starts dismissing the strip instead of leaving it up until the idle timer expires.
      * A touch is reported on release, after it is known not to be a pager swipe, because that
      * gesture reveals the strip rather than dismissing it. The normal hide path owns the fade-out,
      * so repeated fling or key-repeat callbacks cannot restart it.
@@ -620,6 +621,8 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private boolean mPressKeepsPanel;
     /** Whether the press being tracked went down on the terminal, where a gesture keeps the panel. */
     private boolean mPressOnTerminal;
+    /** Whether the press being tracked went down on the input panel or one of its buttons. */
+    private boolean mPressOnInputPanel;
     /** Whether the current press started on the bottom extra-keys row. */
     private boolean mExtraKeysPressInProgress;
     /** Input-panel visibility captured before that press could auto-dismiss the panel. */
@@ -6677,13 +6680,22 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *
      * <p>Dismisses the input panel: a tap on the terminal, any press on the extra keys, anything
      * else on screen that is not the panel. A gesture on the terminal — a scroll, a selection, a
-     * session swipe, a scrollbar-thumb drag — leaves it alone.
+     * session swipe, a scrollbar-thumb drag — leaves it alone.</p>
+     *
+     * <p>A press on the input panel or one of its floating buttons also starts hiding the
+     * transient over-terminal tab strip on touch-down, so using the panel does not leave the
+     * strip up until its idle timer expires.</p>
      */
     @Override
     public boolean dispatchTouchEvent(@NonNull MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 beginPressTracking(event.getRawX(), event.getRawY());
+                // Touching the input panel or one of its buttons means the user has moved on
+                // from the transient over-terminal tab strip. Dismiss it now instead of leaving
+                // it up until the idle timer expires; terminal and extra-key presses already
+                // take the same path.
+                if (mPressOnInputPanel) onTerminalInteraction();
                 break;
             case MotionEvent.ACTION_UP:
                 if (pressMayDismissInputPanel(event.getRawX(), event.getRawY())) setTextInputVisible(false);
@@ -6708,9 +6720,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private void beginPressTracking(float x, float y) {
         mPressRawX = x;
         mPressRawY = y;
-        mPressKeepsPanel = isTouchInside(getTextInputPanelContainer(), x, y)
+        // The input panel and its floating controls are one surface: a press there keeps the
+        // panel open and dismisses the over-terminal tab strip.
+        mPressOnInputPanel = isTouchInside(getTextInputPanelContainer(), x, y)
             || isTouchInside(getFloatingButton(), x, y)
-            || isTouchInside(mInputPanelActions, x, y)
+            || isTouchInside(mInputPanelActions, x, y);
+        mPressKeepsPanel = mPressOnInputPanel
             || isTouchInside(getSessionTabsContainer(), x, y)
             // The overview covers the whole content area while open; a tap on it must not be
             // mistaken for a tap outside the input panel.

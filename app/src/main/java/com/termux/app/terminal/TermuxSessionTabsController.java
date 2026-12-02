@@ -34,9 +34,11 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
+import com.termux.app.terminal.TabClosePolicy.CloseMode;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class TermuxSessionTabsController {
@@ -99,19 +101,32 @@ public class TermuxSessionTabsController {
         mExpectedSelectionApplied = false;
     }
 
-    /**
-     * True from the start of a fitted, centred strip's symmetric close until its tab slot has
-     * been removed. The alpha fade keeps the slot, then the gap phase hands the active state to
-     * the heir while the survivors close around the widened tab. The final removal layout must
-     * land without CHANGING, because the survivors are already translated to their final
-     * positions.
-     */
-    private boolean mSymmetricCloseRunning = false;
+    /** One pending "clamp the active tab once the strip geometry is live" waiter. */
+    private boolean mClampScheduled;
 
-    private static final long TAB_CLOSE_FADE_MS = 100L;
-    private static final long TAB_CLOSE_COLLAPSE_MS = TAB_CLOSE_FADE_MS;
-    private static final long TAB_CLOSE_GAP_MS =
-            TermuxAppConstants.TabStrip.REFLOW_DURATION_MS;
+    /** Close transactions currently in flight, one per closing tab. */
+    private final List<CloseRun> mCloseRuns = new ArrayList<>();
+
+    /** One close transaction: its view, its geometry and whether the heir transition is live. */
+    private static final class CloseRun {
+        final View tabView;
+        final TerminalSession session;
+        final int startWidth;
+        final CloseMode mode;
+
+        @Nullable View[] neighbours;
+        @Nullable float[] shifts;
+        int neighbourCount;
+        boolean heirTransitionActive;
+        boolean finished;
+
+        CloseRun(View tabView, TerminalSession session, int startWidth, CloseMode mode) {
+            this.tabView = tabView;
+            this.session = session;
+            this.startWidth = startWidth;
+            this.mode = mode;
+        }
+    }
 
     /** Time for the pager to settle before deciding whether the added tab became active. */
     private static final long PIN_RELEASE_CHECK_DELAY_MS = 300;
@@ -356,16 +371,7 @@ public class TermuxSessionTabsController {
         // new tab's width is driven manually, otherwise both animations write the same bounds.
         // APPEARING/CHANGE_APPEARING stay off because they animate the new tab's width from 0 and
         // make the scrollable width unstable; startTabOpenAnimation owns that motion.
-        LayoutTransition transition = new LayoutTransition();
-        transition.enableTransitionType(LayoutTransition.CHANGING);
-        transition.disableTransitionType(LayoutTransition.APPEARING);
-        transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING);
-        transition.disableTransitionType(LayoutTransition.DISAPPEARING);
-        transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING);
-        transition.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
-        transition.setInterpolator(LayoutTransition.CHANGING,
-                new AccelerateDecelerateInterpolator());
-        mTabsContainer.setLayoutTransition(transition);
+        mTabsContainer.setLayoutTransition(createTabLayoutTransition(true));
 
         // The right-edge pin is applied by ElasticHorizontalScrollView.onLayout, in the same pass
         // that measures a width change. A second layout listener here would pin after the
@@ -396,8 +402,9 @@ public class TermuxSessionTabsController {
                     @Override
                     public boolean canStartDrag(@Nullable View tab) {
                         if (tab == null || tab.getParent() != mTabsContainer) return false;
-                        // One tab cannot be reordered, but long-press rename still must work.
-                        if (mOpenAnimationsRunning > 0) return false;
+                        // An open or close owns the row's width and child translations. One tab
+                        // cannot be reordered, but long-press rename still must work.
+                        if (isGeometryAnimationRunning()) return false;
                         if (mActivity.isTerminalPageSwitchInProgress()) return false;
                         if (Boolean.TRUE.equals(tab.getTag(R.id.session_tab_closing_tag))) return false;
                         Object sessionTag = tab.getTag(R.id.session_tab_session_tag);
@@ -581,6 +588,11 @@ public class TermuxSessionTabsController {
             return;
         }
 
+        // The add-tab button is the LAST child of mTabsContainer, so the real
+        // session count is always childCount - 1.
+        final int sessionCount = mTabsContainer.getChildCount() - 1;
+        final int newCount = sessions.size();
+
         // Defer cosmetic updates for the same session order. A structural change aborts the drag;
         // the pager sync that follows owns re-enabling it.
         if (mDragController.isActive()) {
@@ -591,11 +603,6 @@ public class TermuxSessionTabsController {
 
         TerminalSession currentSession = mActivity.getCurrentSession();
         int currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
-
-        // The add-tab button is the LAST child of mTabsContainer, so the real
-        // session count is always childCount - 1.
-        int sessionCount = mTabsContainer.getChildCount() - 1;
-        int newCount = sessions.size();
 
         if (mAwaitingSelectedNewTab && newCount > sessionCount) {
             mExpectedSelectedTabIndex = newCount - 1;
@@ -664,7 +671,7 @@ public class TermuxSessionTabsController {
         } else if (selectedIndexForLayout >= 0) {
             // Title-only updates must not recentre; while pinned, even the minimal clamp would
             // pull the strip off the right edge.
-            if (!mEndScrollActive && !mPinRightEdge) clampActiveTabVisible();
+            if (!mEndScrollActive && !mPinRightEdge) clampActiveTabVisibleWhenLive();
         }
 
         // Start after populateAllTabs() so the target width uses the final title.
@@ -705,7 +712,7 @@ public class TermuxSessionTabsController {
         }
         if (currentSessionIndex >= 0) mCurrentSessionIndex = currentSessionIndex;
         populateAllTabs(sessions, currentSessionIndex);
-        clampActiveTabVisible();
+        clampActiveTabVisibleWhenLive();
     }
 
     /** Replay a title refresh that arrived while a drag owned the strip. */
@@ -737,6 +744,12 @@ public class TermuxSessionTabsController {
         if (!isStripReady()) return;
         if (mEndScrollActive || mPinRightEdge) return;
         if (mActivity.isTerminalPageSwitchInProgress()) return;
+        // A CHANGING transition has measured widths ahead of laid-out child bounds. Scrolling
+        // from that mix moves the strip to a position that is about to change again.
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ElasticHorizontalScrollView scroll = (ElasticHorizontalScrollView) mTabsScroll;
+            if (!scroll.isLayoutLive() || scroll.isContentFitted()) return;
+        }
         final int idx = mCurrentSessionIndex;
         if (idx < 0 || idx >= mTabsContainer.getChildCount() - 1) return;
         final View tabView = mTabsContainer.getChildAt(idx);
@@ -744,7 +757,7 @@ public class TermuxSessionTabsController {
         final int viewport = mTabsScroll.getWidth();
         if (viewport <= 0) return;
         final int scrollX = mTabsScroll.getScrollX();
-        final int maxScroll = Math.max(0, mTabsContainer.getMeasuredWidth() - viewport);
+        final int maxScroll = Math.max(0, mTabsContainer.getWidth() - viewport);
         int target = scrollX;
         if (tabView.getLeft() < scrollX) {
             target = tabView.getLeft();                          // clipped on the left
@@ -753,6 +766,80 @@ public class TermuxSessionTabsController {
         }
         target = Math.max(0, Math.min(target, maxScroll));
         if (target != scrollX) mTabsScroll.scrollTo(target, 0);
+    }
+
+    /**
+     * Run the active-tab clamp on the first frame whose tab geometry is live.
+     *
+     * <p>A title update can land while CHANGING is still animating the row; clamping then would
+     * scroll against child bounds that are still in motion, and simply skipping the clamp would
+     * leave the active tab clipped until some unrelated update.</p>
+     */
+    private void clampActiveTabVisibleWhenLive() {
+        if (!isStripReady()) return;
+        if (isTabLayoutLive()) {
+            clampActiveTabVisible();
+            return;
+        }
+        if (mClampScheduled) return;
+        mClampScheduled = true;
+        runWhenTabLayoutLive(() -> {
+            mClampScheduled = false;
+            clampActiveTabVisible();
+        }, () -> mClampScheduled = false);
+    }
+
+    /** True when the strip's measured and laid-out geometry agree and no row transition is live. */
+    private boolean isTabLayoutLive() {
+        if (mTabsContainer != null) {
+            LayoutTransition transition = mTabsContainer.getLayoutTransition();
+            if (transition != null && transition.isRunning()) return false;
+        }
+        if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) return true;
+        return ((ElasticHorizontalScrollView) mTabsScroll).isLayoutLive();
+    }
+
+    /**
+     * Run {@code action} on the first frame whose tab geometry is live.
+     *
+     * <p>A CHANGING transition suppresses the tab container's real layout while it animates its
+     * children's bounds. The ScrollView's measured width is already the new one, so any scroll or
+     * clamp computed in that window uses a mix of new and old geometry. Waiting for the pre-draw
+     * of a live layout avoids both the stale write and the "skip it forever" problem. The waiter
+     * is one-shot and expires after the reflow window; {@code onTimeout} lets a caller clear its
+     * own pending marker when no live frame arrives.</p>
+     */
+    private void runWhenTabLayoutLive(@androidx.annotation.NonNull Runnable action,
+                                      @Nullable Runnable onTimeout) {
+        if (mTabsContainer == null || isTabLayoutLive()) {
+            action.run();
+            return;
+        }
+        final ViewTreeObserver observer = mTabsContainer.getViewTreeObserver();
+        if (!observer.isAlive()) {
+            action.run();
+            return;
+        }
+        final boolean[] ran = {false};
+        final ViewTreeObserver.OnPreDrawListener listener =
+                new ViewTreeObserver.OnPreDrawListener() {
+                    @Override
+                    public boolean onPreDraw() {
+                        if (ran[0]) return true;
+                        if (!isTabLayoutLive()) return true;
+                        ran[0] = true;
+                        if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+                        action.run();
+                        return true;
+                    }
+                };
+        observer.addOnPreDrawListener(listener);
+        mTabsContainer.postDelayed(() -> {
+            if (ran[0]) return;
+            ran[0] = true;
+            if (observer.isAlive()) observer.removeOnPreDrawListener(listener);
+            if (onTimeout != null) onTimeout.run();
+        }, TermuxAppConstants.TabStrip.REFLOW_DURATION_MS + 100L);
     }
 
     /**
@@ -832,12 +919,11 @@ public class TermuxSessionTabsController {
             titleView.setAlpha(0f);
         }
 
-        if (mOpenAnimationsRunning == 0) {
-            // Our per-frame width writes drive the reflow. CHANGING would animate the same
-            // bounds and make the tab lag behind the pin.
-            setChangingTransitionEnabled(false);
-        }
+        // Our per-frame width writes drive the reflow. CHANGING would animate the same bounds
+        // and make the tab lag behind the pin. The coordinator gives a running open priority
+        // over any fitted close's heir transition.
         mOpenAnimationsRunning++;
+        syncCloseGeometry();
 
         android.animation.ValueAnimator anim =
                 android.animation.ValueAnimator.ofInt(0, targetWidth);
@@ -932,8 +1018,8 @@ public class TermuxSessionTabsController {
             if (mExpectedSelectionApplied) {
                 resetExpectedSelectedNewTab();
             }
-            setChangingTransitionEnabled(true);
         }
+        syncCloseGeometry();
     }
 
     /**
@@ -948,19 +1034,175 @@ public class TermuxSessionTabsController {
         setPinRightEdge(false);
         mPinnedTabIndex = -1;
         mEndScrollActive = false;
-        clampActiveTabVisible();
+        clampActiveTabVisibleWhenLive();
     }
 
-    private void setChangingTransitionEnabled(boolean enabled) {
-        if (mTabsContainer == null) return;
-        if (enabled && mSymmetricCloseRunning) return;
-        LayoutTransition transition = mTabsContainer.getLayoutTransition();
-        if (transition == null) return;
-        if (enabled) {
+    /**
+     * Build the tab row's only layout transition.
+     *
+     * <p>APPEARING/CHANGE_APPEARING stay off because they animate a new tab's width from 0 and
+     * make the scrollable width unstable; {@link #startTabOpenAnimation} owns that motion.
+     * DISAPPEARING/CHANGE_DISAPPEARING stay off because the close paths remove a tab only after
+     * its width has already been driven to zero.</p>
+     */
+    private static LayoutTransition createTabLayoutTransition(boolean changingEnabled) {
+        LayoutTransition transition = new LayoutTransition();
+        if (changingEnabled) {
             transition.enableTransitionType(LayoutTransition.CHANGING);
         } else {
             transition.disableTransitionType(LayoutTransition.CHANGING);
         }
+        transition.disableTransitionType(LayoutTransition.APPEARING);
+        transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING);
+        transition.disableTransitionType(LayoutTransition.DISAPPEARING);
+        transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING);
+        transition.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
+        transition.setInterpolator(LayoutTransition.CHANGING,
+                new AccelerateDecelerateInterpolator());
+        return transition;
+    }
+
+    /**
+     * Turn the row's CHANGING reflow on or off.
+     *
+     * <p>Disabling must take effect now, not at the end of the current animation.
+     * {@code disableTransitionType(CHANGING)} only clears a type bit; an already-started
+     * CHANGING animator keeps {@code isChangingLayout()} true and keeps suppressing the
+     * container's {@code ViewGroup.layout()}. The only public way to cancel it is to replace the
+     * transition: {@code setLayoutTransition()} cancels the previous one. A fresh transition with
+     * CHANGING disabled is installed immediately so the next width frame is laid out live.</p>
+     */
+    private void setChangingTransitionEnabled(boolean enabled) {
+        if (mTabsContainer == null) return;
+        if (enabled && (mOverviewClosingFrozen || isGeometryAnimationRunning())) return;
+        LayoutTransition transition = mTabsContainer.getLayoutTransition();
+        if (transition == null) {
+            mTabsContainer.setLayoutTransition(createTabLayoutTransition(enabled));
+            return;
+        }
+        if (enabled) {
+            transition.enableTransitionType(LayoutTransition.CHANGING);
+            return;
+        }
+        transition.disableTransitionType(LayoutTransition.CHANGING);
+        if (!transition.isChangingLayout()) return;
+        mTabsContainer.setLayoutTransition(null);
+        mTabsContainer.setLayoutTransition(createTabLayoutTransition(false));
+        // cancel() leaves the children at their mid-transition bounds. The fresh transition has
+        // CHANGING off, so this layout lands them at the real final bounds instead of freezing
+        // the snapshot (or the next width frame) on an intermediate frame.
+        mTabsContainer.requestLayout();
+    }
+
+    /** Enable CHANGING without replacing the transition, so an in-flight heir animation lives. */
+    private void enableChangingTypeOnly() {
+        if (mTabsContainer == null) return;
+        LayoutTransition transition = mTabsContainer.getLayoutTransition();
+        if (transition == null) {
+            mTabsContainer.setLayoutTransition(createTabLayoutTransition(true));
+            return;
+        }
+        transition.enableTransitionType(LayoutTransition.CHANGING);
+    }
+
+    /** Disable CHANGING without cancelling an in-flight heir animation. */
+    private void disableChangingTypeOnly() {
+        if (mTabsContainer == null) return;
+        LayoutTransition transition = mTabsContainer.getLayoutTransition();
+        if (transition == null) {
+            mTabsContainer.setLayoutTransition(createTabLayoutTransition(false));
+            return;
+        }
+        transition.disableTransitionType(LayoutTransition.CHANGING);
+    }
+
+    /** True while any close transaction is in flight. */
+    private boolean isClosing() {
+        return !mCloseRuns.isEmpty();
+    }
+
+    /** True while at least one close drives a tab width frame by frame. */
+    private boolean hasWidthClose() {
+        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
+            if (mCloseRuns.get(i).mode == CloseMode.WIDTH_COLLAPSE) return true;
+        }
+        return false;
+    }
+
+    /** True while at least one fitted, centred close is in flight. */
+    private boolean hasFittedClose() {
+        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
+            if (mCloseRuns.get(i).mode == CloseMode.FITTED_CENTERED) return true;
+        }
+        return false;
+    }
+
+    /** True while a fitted close is animating its heir's selection width. */
+    private boolean hasHeirTransitionActive() {
+        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
+            if (mCloseRuns.get(i).heirTransitionActive) return true;
+        }
+        return false;
+    }
+
+    /** A replaced transition cancels every heir animation; drop their flags with it. */
+    private void clearHeirTransitions() {
+        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
+            mCloseRuns.get(i).heirTransitionActive = false;
+        }
+    }
+
+    /** True while any open or close owns the row's width/geometry. */
+    private boolean isGeometryAnimationRunning() {
+        return mOpenAnimationsRunning > 0 || isClosing();
+    }
+
+    /**
+     * True while a caller is writing a tab width every frame. The centring offset belongs to that
+     * same motion and must not run a second glide behind it.
+     */
+    private boolean isManualWidthAnimationRunning() {
+        return mOpenAnimationsRunning > 0 || hasWidthClose();
+    }
+
+    private void updateCenterTracking() {
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) mTabsScroll)
+                    .setCenterTracksContentWidth(isManualWidthAnimationRunning());
+        }
+    }
+
+    /**
+     * The single owner of CHANGING and centring policy for all close transactions.
+     *
+     * <p>Width-driven owners (an open tab or a width-collapsing close) always win and need a
+     * live, CHANGING-free row. A fitted close otherwise owns only the type bit, so an already
+     * running heir selection can finish. When no close remains, normal CHANGING comes back.</p>
+     */
+    private void syncCloseGeometry() {
+        if (mTabsContainer == null) {
+            updateCenterTracking();
+            return;
+        }
+        final boolean widthOwner = mOpenAnimationsRunning > 0 || hasWidthClose();
+        final TabClosePolicy.ChangingAction action = TabClosePolicy.changingAction(
+                mOverviewClosingFrozen, widthOwner, hasHeirTransitionActive(), hasFittedClose());
+        switch (action) {
+            case DISABLE_REPLACE:
+                clearHeirTransitions();
+                setChangingTransitionEnabled(false);
+                break;
+            case DISABLE_TYPE_ONLY:
+                disableChangingTypeOnly();
+                break;
+            case ENABLE_TYPE_ONLY:
+                enableChangingTypeOnly();
+                break;
+            case ENABLE:
+                setChangingTransitionEnabled(true);
+                break;
+        }
+        updateCenterTracking();
     }
 
     /**
@@ -1623,152 +1865,187 @@ public class TermuxSessionTabsController {
         ImageButton closeBtn = tabView.findViewById(R.id.session_tab_close);
         if (closeBtn != null) closeBtn.setClickable(false);
 
-        // Freeze the current pixel width and drive it to 0 (a fixed width instead of
-        // WRAP_CONTENT lets the LinearLayout re-measure smoothly).
+        // Read the drawn width before changing the transition. The cancellation changes the next
+        // layout, not the pixels already on screen; the chosen mode and the first frame use the
+        // width the user currently sees.
         final int startWidth = tabView.getWidth();
-        if (startWidth <= 0) {
-            // Not laid out yet — nothing to animate; remove immediately.
-            removeClosingTab(tabView, session);
-            return;
+        final CloseMode mode = resolveCloseMode(startWidth);
+        final CloseRun run = new CloseRun(tabView, session, startWidth, mode);
+        mCloseRuns.add(run);
+        syncCloseGeometry();
+
+        switch (mode) {
+            case IMMEDIATE:
+                finishClose(run, false, false);
+                break;
+            case FITTED_CENTERED:
+                runFittedClose(run);
+                break;
+            case WIDTH_COLLAPSE:
+                runWidthClose(run);
+                break;
         }
-
-        if (canCloseSymmetrically()) {
-            animateSymmetricTabClose(tabView, session, startWidth);
-            return;
-        }
-
-        final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
-
-        // Keep CHANGING on: the container's transition carries the surviving tabs into the freed
-        // space while the width animator collapses the closing slot. Suppressing it here made
-        // the strip lose that closing motion entirely.
-        android.animation.ValueAnimator collapse =
-                android.animation.ValueAnimator.ofInt(startWidth, 0);
-        collapse.setDuration(TAB_CLOSE_COLLAPSE_MS);
-        collapse.setInterpolator(new AccelerateDecelerateInterpolator());
-        collapse.addUpdateListener(animation -> {
-            lp.width = (int) animation.getAnimatedValue();
-            tabView.setLayoutParams(lp);
-        });
-
-        ObjectAnimator alpha = ObjectAnimator.ofFloat(tabView, View.ALPHA, 1f, 0f);
-
-        android.animation.AnimatorSet set = new android.animation.AnimatorSet();
-        set.playTogether(collapse, alpha);
-        set.setDuration(TAB_CLOSE_COLLAPSE_MS);
-        set.setInterpolator(new AccelerateDecelerateInterpolator());
-        set.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                removeClosingTab(tabView, session);
-            }
-        });
-        set.start();
     }
 
     /**
-     * A fitted strip is centred by translating the whole row. The ordinary width collapse makes
-     * that translation change every frame, so the tabs on the right move relative to the row's
-     * moving left edge while the tabs on the left follow the centring alone. In that case the
-     * closing tab first fades out in place; only after the fade do both sides close the gap.
+     * Resolve the close geometry from the committed visible layout, once, before the animation
+     * starts. `isCenteredFitted()` is the same laid-out state the scroll view uses for centring,
+     * so the controller no longer re-derives it from measured width or the overlay palette.
      */
-    private boolean canCloseSymmetrically() {
-        // The controller's own overlay palette is authoritative here: centring and the floating
-        // surface are switched together in applyOverlayAppearance(), so this cannot disagree with
-        // the geometry of the strip the user actually sees.
-        if (!mOverlayAppearance) return false;
-        if (mTabsContainer == null || mTabsScroll == null) return false;
+    private CloseMode resolveCloseMode(int startWidth) {
+        if (mTabsContainer == null || mTabsScroll == null) {
+            return TabClosePolicy.resolveCloseMode(startWidth, false, false);
+        }
+        final boolean centeredFitted = mTabsScroll instanceof ElasticHorizontalScrollView
+                && ((ElasticHorizontalScrollView) mTabsScroll).isCenteredFitted();
         // In RTL the child order is mirrored; keep the established collapse path there.
-        if (mTabsContainer.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR) return false;
-        final int viewport = mTabsScroll.getWidth() - mTabsScroll.getPaddingLeft()
-                - mTabsScroll.getPaddingRight();
-        return viewport > 0 && mTabsContainer.getMeasuredWidth() < viewport;
+        final boolean ltr =
+                mTabsContainer.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
+        return TabClosePolicy.resolveCloseMode(startWidth, centeredFitted, ltr);
     }
 
-    private void animateSymmetricTabClose(final View tabView, final TerminalSession session,
-                                          int startWidth) {
-        // The fade must not reflow the row: the closing tab keeps its slot until it is
-        // completely invisible, and the gap is closed only afterwards.
-        mSymmetricCloseRunning = true;
-        setChangingTransitionEnabled(false);
-
-        ObjectAnimator fade = ObjectAnimator.ofFloat(tabView, View.ALPHA, 1f, 0f);
-        fade.setDuration(TAB_CLOSE_FADE_MS);
+    /**
+     * Fitted, centred close: keep the slot while the tab fades, then move both sides inward by
+     * half a slot while the heir widens into its selected state. The final removal clears the
+     * translations and the removed slot in the same layout.
+     */
+    private void runFittedClose(final CloseRun run) {
+        ObjectAnimator fade = ObjectAnimator.ofFloat(run.tabView, View.ALPHA, 1f, 0f);
+        fade.setDuration(TabClosePolicy.FADE_MS);
         fade.setInterpolator(new AccelerateDecelerateInterpolator());
         fade.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                startSymmetricGapClose(tabView, session, startWidth);
+                if (run.finished) return;
+                if (mTabsContainer == null) {
+                    finishClose(run, false, false);
+                    return;
+                }
+
+                final ViewGroup.LayoutParams lp = run.tabView.getLayoutParams();
+                int endMargin = 0;
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    endMargin = ((ViewGroup.MarginLayoutParams) lp).getMarginEnd();
+                }
+                final float shift = (run.startWidth + endMargin) / 2f;
+
+                final int childCount = mTabsContainer.getChildCount();
+                final View[] neighbours = new View[childCount];
+                final float[] shifts = new float[childCount];
+                int count = 0;
+                for (int i = 0; i < childCount; i++) {
+                    View child = mTabsContainer.getChildAt(i);
+                    if (child == run.tabView) continue;
+                    neighbours[count] = child;
+                    shifts[count] = child.getLeft() < run.tabView.getLeft() ? shift : -shift;
+                    child.setTranslationX(0f);
+                    count++;
+                }
+                run.neighbours = neighbours;
+                run.shifts = shifts;
+                run.neighbourCount = count;
+                final int neighbourCount = count;
+
+                // The closing tab is fully transparent. Its heir may widen at the same moment
+                // the survivors start closing the gap, so selection width and the gap form one
+                // motion. If another width-driven owner exists, CHANGING stays off and the
+                // selection lands without that animation.
+                beginHeirTransition(run);
+                if (!activateHeirAtGapStart(run.session)) {
+                    run.heirTransitionActive = false;
+                    syncCloseGeometry();
+                }
+
+                ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
+                gap.setDuration(TabClosePolicy.SETTLE_MS);
+                gap.setInterpolator(new AccelerateDecelerateInterpolator());
+                gap.addUpdateListener(animation1 -> {
+                    final float progress = (float) animation1.getAnimatedValue();
+                    for (int i = 0; i < neighbourCount; i++) {
+                        View child = run.neighbours[i];
+                        if (child.getParent() == mTabsContainer) {
+                            child.setTranslationX(run.shifts[i] * progress);
+                        }
+                    }
+                });
+                gap.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation1) {
+                        finishClose(run, true, true);
+                    }
+                });
+                gap.start();
             }
         });
         fade.start();
     }
 
     /**
-     * The closing tab is already invisible and still occupies its slot. Move every survivor by
-     * exactly half of that slot: left tabs to the right, right tabs to the left, on one animator
-     * with one interpolator. When the active tab is closing, its heir is activated at the same
-     * instant, so the heir's normal selection width animation and the gap adjustment form one
-     * motion; the removal below then clears the translations without a jump.
+     * Overflow close: fade in place, then drive the slot width to zero frame by frame with
+     * CHANGING off. Survivors move with the live layout, so the close uses the same 100 + 220 ms
+     * phase contract as the fitted path instead of a faster one-off collapse.
      */
-    private void startSymmetricGapClose(final View tabView, final TerminalSession session,
-                                        int startWidth) {
-        if (mTabsContainer == null) {
-            mSymmetricCloseRunning = false;
-            removeClosingTab(tabView, session);
+    private void runWidthClose(final CloseRun run) {
+        final View tabView = run.tabView;
+        final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+        if (lp == null) {
+            finishClose(run, false, false);
             return;
         }
 
-        final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
-        int endMargin = 0;
-        if (lp instanceof ViewGroup.MarginLayoutParams) {
-            endMargin = ((ViewGroup.MarginLayoutParams) lp).getMarginEnd();
-        }
-        final float shift = (startWidth + endMargin) / 2f;
+        // Freeze the slot at the drawn width during the fade; the collapse below owns it next.
+        lp.width = run.startWidth;
+        tabView.setLayoutParams(lp);
 
-        final int childCount = mTabsContainer.getChildCount();
-        final View[] neighbours = new View[Math.max(0, childCount - 1)];
-        final float[] shifts = new float[neighbours.length];
-        int count = 0;
-        for (int i = 0; i < childCount; i++) {
-            View child = mTabsContainer.getChildAt(i);
-            if (child == tabView) continue;
-            neighbours[count] = child;
-            shifts[count] = child.getLeft() < tabView.getLeft() ? shift : -shift;
-            child.setTranslationX(0f);
-            count++;
-        }
-        final int neighbourCount = count;
-
-        // The closing tab is fully transparent. Activate its heir at the same moment the
-        // survivors start closing the gap, so the selection width and the strip adjustment play
-        // as one motion. The shifts above were measured at the pre-activation widths; the removal
-        // below clears them once the selection has settled.
-        activateHeirAtGapStart(session);
-
-        ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
-        gap.setDuration(TAB_CLOSE_GAP_MS);
-        gap.setInterpolator(new AccelerateDecelerateInterpolator());
-        gap.addUpdateListener(animation -> {
-            final float progress = (float) animation.getAnimatedValue();
-            for (int i = 0; i < neighbourCount; i++) {
-                View child = neighbours[i];
-                if (child.getParent() == mTabsContainer) {
-                    child.setTranslationX(shifts[i] * progress);
-                }
-            }
-        });
-        gap.addListener(new AnimatorListenerAdapter() {
+        ObjectAnimator fade = ObjectAnimator.ofFloat(tabView, View.ALPHA, 1f, 0f);
+        fade.setDuration(TabClosePolicy.FADE_MS);
+        fade.setInterpolator(new AccelerateDecelerateInterpolator());
+        fade.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                removeSymmetricClosingTab(tabView, session, neighbours);
+                if (run.finished) return;
+                if (mTabsContainer == null || tabView.getParent() != mTabsContainer) {
+                    finishClose(run, false, false);
+                    return;
+                }
+
+                ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
+                collapse.setDuration(TabClosePolicy.SETTLE_MS);
+                collapse.setInterpolator(new AccelerateDecelerateInterpolator());
+                collapse.addUpdateListener(animation1 -> {
+                    if (tabView.getParent() != mTabsContainer) return;
+                    lp.width = (int) animation1.getAnimatedValue();
+                    tabView.setLayoutParams(lp);
+                });
+                collapse.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation1) {
+                        finishClose(run, false, false);
+                    }
+                });
+                collapse.start();
             }
         });
-        gap.start();
+        fade.start();
     }
 
     /**
-     * Hand the active state to the closing tab's heir when the symmetric close reaches its gap
+     * Enable the heir's selection width animation for a fitted close, unless a width-driven
+     * owner needs the row live. The policy itself lives in {@link #syncCloseGeometry()}.
+     */
+    private void beginHeirTransition(CloseRun run) {
+        if (!TabClosePolicy.heirTransitionAllowed(
+                mOverviewClosingFrozen, mOpenAnimationsRunning > 0 || hasWidthClose())) {
+            run.heirTransitionActive = false;
+            syncCloseGeometry();
+            return;
+        }
+        run.heirTransitionActive = true;
+        syncCloseGeometry();
+    }
+
+    /**
+     * Hand the active state to the closing tab's heir when the fitted close reaches its gap
      * phase. At that point the closing tab is fully transparent, so the heir can fade in its
      * close cross and widen while the survivors close the gap. The heir is the same session the
      * session list will pick after removal: the right neighbour, or the left one for the last tab.
@@ -1792,9 +2069,9 @@ public class TermuxSessionTabsController {
             resetExpectedSelectedNewTab();
         }
 
-        // CHANGING is held off for the close itself, but this selection must animate exactly like
-        // a tap. The closing tab keeps its frozen geometry and only follows the tint change.
-        enableChangingTransitionForCloseActivation();
+        // beginHeirTransition() already enabled CHANGING when this fitted close is allowed to
+        // animate its selection. The closing tab keeps its frozen geometry and only follows the
+        // tint change.
         setCurrentSession(heirIndex);
 
         TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
@@ -1806,72 +2083,54 @@ public class TermuxSessionTabsController {
         return true;
     }
 
-    /** Enable CHANGING while the symmetric close is still running so the heir can widen. */
-    private void enableChangingTransitionForCloseActivation() {
-        if (mTabsContainer == null) return;
-        LayoutTransition transition = mTabsContainer.getLayoutTransition();
-        if (transition != null) transition.enableTransitionType(LayoutTransition.CHANGING);
-    }
-
     /**
-     * The survivors are already at their final visual positions. Removing the invisible closing
-     * tab shrinks the row by its slot and makes the centring offset jump by half that slot, so the
-     * per-tab translations are cleared at the same time: the two changes cancel and nothing moves.
-     * CHANGING is held off for that one layout; otherwise it would animate the same bounds again.
+     * The single completion path for every close mode.
+     *
+     * <p>Unregister first, then let the coordinator reconcile CHANGING and centring. Fitted
+     * closes clear their survivor translations and snap the centring offset in the removal
+     * layout; width closes simply remove the already-collapsed view. The session finishes after
+     * the removal layout (fitted) or immediately after the collapsed view is gone (width).</p>
+     *
+     * @param deferUntilLayout true for fitted closes, whose removal layout is the final geometry
+     * @param clearTranslations true for fitted closes that moved survivors by translationX
      */
-    private void removeSymmetricClosingTab(final View tabView, final TerminalSession session,
-                                           final View[] neighbours) {
-        // The selection transition ran during the gap close. Turn CHANGING off before the
-        // removal layout so it cannot animate the same bounds a second time.
-        setChangingTransitionEnabled(false);
-        if (mTabsContainer != null) mTabsContainer.removeView(tabView);
-        for (View child : neighbours) {
-            if (child.getParent() == mTabsContainer) child.setTranslationX(0f);
-        }
-        resetClosedTabView(tabView);
+    private void finishClose(final CloseRun run, boolean deferUntilLayout,
+                             boolean clearTranslations) {
+        if (run.finished) return;
+        run.finished = true;
+        run.heirTransitionActive = false;
+        // Keep the current run registered for this pass: a fitted close still needs type-only
+        // off, while a width close still needs the live-layout policy. Other active runs are
+        // included in the policy too.
+        syncCloseGeometry();
 
-        if (mTabsContainer == null) {
-            mSymmetricCloseRunning = false;
-            session.finishIfRunning();
-            return;
+        if (mTabsContainer != null) mTabsContainer.removeView(run.tabView);
+        if (clearTranslations && run.neighbours != null) {
+            for (int i = 0; i < run.neighbourCount; i++) {
+                View child = run.neighbours[i];
+                if (child.getParent() == mTabsContainer) child.setTranslationX(0f);
+            }
         }
+        resetClosedTabView(run.tabView);
+        mCloseRuns.remove(run);
 
-        // The removal shrinks the row by the closing slot while the survivors' translations are
-        // cleared. Both changes cancel, so the centring offset has to land in this same layout
-        // rather than glide to its new target over the next 220 ms.
-        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+        if (run.mode == CloseMode.FITTED_CENTERED
+                && mTabsScroll instanceof ElasticHorizontalScrollView) {
             ((ElasticHorizontalScrollView) mTabsScroll).snapCenterOnNextLayout();
         }
-        mTabsContainer.requestLayout();
-        runAfterNextLayout(() -> {
-            mSymmetricCloseRunning = false;
-            if (mTabsContainer != null && !mOverviewClosingFrozen
-                    && mOpenAnimationsRunning == 0) {
-                setChangingTransitionEnabled(true);
-            }
-            // The closing view is gone and its removal layout has landed. Finish the session
-            // now; if this close was not active, the session list selects the heir only here,
-            // with CHANGING already re-enabled so that selection still animates.
-            session.finishIfRunning();
-        });
-    }
 
-    /**
-     * Remove a fully-collapsed closing tab view from the container and finish its
-     * session. Removing the view first keeps the container child count in sync with
-     * the session count before updateTabs() runs, so no view is re-shown or
-     * double-removed.
-     */
-    private void removeClosingTab(final View tabView, final TerminalSession session) {
-        // Safety net for a close that raced the open animation.
-        cancelTabOpenAnimation(tabView);
-        if (mTabsContainer != null) {
-            mTabsContainer.removeView(tabView);
+        if (mTabsContainer != null && deferUntilLayout) {
+            mTabsContainer.requestLayout();
+            runAfterNextLayout(() -> {
+                syncCloseGeometry();
+                run.session.finishIfRunning();
+                flushDeferredTitleRefresh();
+            });
+        } else {
+            syncCloseGeometry();
+            run.session.finishIfRunning();
+            flushDeferredTitleRefresh();
         }
-        // Restore transient state on the (now detached) view in case it is ever
-        // recycled by the layout system.
-        resetClosedTabView(tabView);
-        session.finishIfRunning();
     }
 
     /** Put a detached closing tab back into its reusable, fully opaque state. */
@@ -2128,6 +2387,7 @@ public class TermuxSessionTabsController {
         // cancelTabOpenAnimation() normally reaches zero by itself. Keep the counter exact even
         // if a view was detached between the animator start and this pass.
         mOpenAnimationsRunning = 0;
+        updateCenterTracking();
     }
 
     /**
@@ -2141,7 +2401,7 @@ public class TermuxSessionTabsController {
         // No pending width change may animate under the snapshot or after the overlay leaves.
         // endOverviewClosingFreeze() re-enables this after the first layout that consumes the
         // deferred updates (or the new tab's open animation does when it owns the switch).
-        setChangingTransitionEnabled(false);
+        syncCloseGeometry();
         resetFrozenState();
     }
 
@@ -2212,17 +2472,17 @@ public class TermuxSessionTabsController {
 
         if (mOpenAnimationsRunning == 0) {
             if (!layoutChangePending) {
-                // Nothing pending can change a tab's width; re-enable immediately instead of
-                // leaving the strip without its normal close/reorder animation for a frame.
-                setChangingTransitionEnabled(true);
+                // Nothing pending can change a tab's width; let the close coordinator restore
+                // the normal transition immediately instead of waiting for a frame.
+                syncCloseGeometry();
             } else {
-                // Re-enable CHANGING only after the first layout that consumes every deferred
-                // width change. A new tab's open animation owns the flag itself and re-enables
-                // it when it ends.
+                // Reconcile only after the first layout that consumes every deferred width
+                // change. A new tab's open animation owns the flag itself and reconciles when
+                // it ends.
                 runAfterNextLayout(() -> {
                     if (mTabsContainer != null && !mOverviewClosingFrozen
                             && mOpenAnimationsRunning == 0) {
-                        setChangingTransitionEnabled(true);
+                        syncCloseGeometry();
                     }
                 });
             }
@@ -2286,7 +2546,7 @@ public class TermuxSessionTabsController {
             // A closing snapshot owns the strip. A stale layout callback from an earlier
             // selection must not scroll it after the snapshot was taken.
             if (mOverviewClosingFrozen) return;
-            if (mOpenAnimationsRunning == 0) setChangingTransitionEnabled(true);
+            syncCloseGeometry();
             applyImmediateCentreScroll(index, true);
             if (done != null) done.run();
         });
@@ -2338,23 +2598,6 @@ public class TermuxSessionTabsController {
         mPinnedTabIndex = -1;
         cancelCentreScroll();
         cancelScrollAnim();
-        final LayoutTransition transition = mTabsContainer.getLayoutTransition();
-        if (transition != null && transition.isRunning()) {
-            transition.addTransitionListener(new LayoutTransition.TransitionListener() {
-                @Override
-                public void startTransition(LayoutTransition t, ViewGroup container,
-                                            View view, int transitionType) { }
-
-                @Override
-                public void endTransition(LayoutTransition t, ViewGroup container,
-                                          View view, int transitionType) {
-                    if (t.isRunning()) return;
-                    t.removeTransitionListener(this);
-                    requestCentreScroll(index);
-                }
-            });
-            return;
-        }
         requestCentreScroll(index);
     }
 
@@ -2697,7 +2940,14 @@ public class TermuxSessionTabsController {
         int rightCenter = rightTab.getLeft() + rightTab.getWidth() / 2;
         int interpolatedCenter = (int) (leftCenter + (rightCenter - leftCenter) * positionOffset);
         int targetScrollX = interpolatedCenter - mTabsScroll.getWidth() / 2;
-        mTabsScroll.scrollTo(targetScrollX, 0);
+        // A fitted strip is positioned by the whole-row centring translation and has no scroll
+        // range. Writing scrollX from tab centres there would push the row off-centre until the
+        // next layout pins it back; only an overflowing strip follows the swipe by scrolling.
+        // The tint blend below still runs for both modes.
+        if (!(mTabsScroll instanceof ElasticHorizontalScrollView)
+                || !((ElasticHorizontalScrollView) mTabsScroll).isContentFitted()) {
+            mTabsScroll.scrollTo(targetScrollX, 0);
+        }
 
         // 2. Interpolate background tints: left tab fades from active → normal,
         //    right tab fades from normal → active.

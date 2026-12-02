@@ -13,6 +13,7 @@ import android.widget.EditText;
 import com.termux.R;
 import com.termux.app.TermuxService;
 import com.termux.app.bubble.TermuxBubbleManager;
+import com.termux.app.terminal.ElasticHorizontalScrollView;
 import com.termux.app.terminal.SessionPagerManager;
 import com.termux.app.terminal.io.SessionUiStateStore;
 import com.termux.shared.termux.TermuxConstants;
@@ -56,11 +57,14 @@ import com.termux.terminal.TerminalSession;
  *                  built row count, fold flag and mode, landscape or not, column count and panel
  *                  height. The on-device oracle for the "compact panel in landscape" option, which
  *                  tells "the panel really was rebuilt folded" from "it only looks narrower".
- *   tabs         - snapshot of the tab strip: geometry, scroll position, range, and the visible
- *                  over-drag displacement, plus whatever the last `tabs watch` observed
+ *   tabs         - snapshot of the tab strip: measured vs laid-out geometry, fitted/overflow
+ *                  mode, live-layout state, centring/handoff offsets, scroll position, range,
+ *                  every child's visual left, and whatever the last `tabs watch` observed
  *   tabs watch <ms> - sample the tab strip once per animation frame for <ms> (default 3000) and
- *                  log the totals: frames, moved frames, frames pinned at an end, frames pinned
- *                  at an end WHILE stretched (the bounce), and the peak displacement
+ *                  log the totals: frames, live/stale layout frames, fitted/overflow flips,
+ *                  largest per-frame child-left step, moved frames, frames pinned at an end,
+ *                  frames pinned at an end WHILE stretched (the bounce), and the peak elastic
+ *                  displacement
  *   bubble       - post the bubble notification from wherever the app currently is. Run it after
  *                  KEYCODE_HOME to exercise the background-posting path, which is the one the
  *                  notification button and the automatic option both rely on.
@@ -315,15 +319,9 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
                         if (strip == null) { log("TABS no-strip"); return; }
                         final View v = strip[0];
                         final View content = strip[1];
-                        final int range = stripRange(v, content);
                         log("TABS cls=" + v.getClass().getSimpleName()
-                                + " w=" + v.getWidth()
-                                + " scrollX=" + v.getScrollX()
-                                + " contentW=" + content.getWidth()
-                                + " range=" + range
-                                // The displacement the user actually sees: the content child's
-                                // translationX is the elastic over-drag, by definition.
-                                + " tx=" + content.getTranslationX()
+                                + " " + stripGeometry(v, content)
+                                + " | " + tabPositions(v, content)
                                 + " | lastWatch[" + watchSummary() + "]");
                     });
                     break;
@@ -844,9 +842,10 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
     // incremented, because `x++` READS it and the shrinker's reachability analysis counts that
     // as a use. Deleting the increment is an optimization, and optimizations are off.
     //
-    // So the strip is observed entirely through public View API. Not a compromise:
-    // getChildAt(0).getTranslationX() IS the elastic displacement — the view writes exactly
-    // that value — so what is measured here is what the user sees, frame by frame.
+    // So the strip is observed through public View API and the two read-only geometry accessors
+    // on ElasticHorizontalScrollView. The content's translationX is the total visual offset; the
+    // tick subtracts the centring and handoff components to isolate the elastic displacement.
+    // The per-child visual left is computed the same way the user sees it, frame by frame.
     private static View sWatchStrip;
     private static View sWatchContent;
     private static int sWatchRange;
@@ -856,7 +855,15 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
     private static int sWatchMovedTicks;
     private static int sWatchEndTicks;
     private static int sWatchBounceTicks;
+    private static int sWatchLiveTicks;
+    private static int sWatchStaleTicks;
+    private static int sWatchFittedFlips;
+    private static boolean sWatchHadMode;
+    private static boolean sWatchLastFitted;
     private static float sWatchPeakTx;
+    private static float sWatchMaxStepPx;
+    private static View[] sWatchLastChildren = new View[0];
+    private static float[] sWatchLastLefts = new float[0];
 
     private static final Runnable sWatchTick = new Runnable() {
         @Override
@@ -865,24 +872,46 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
             final View content = sWatchContent;
             if (strip == null || content == null) return;
             final int scrollX = strip.getScrollX();
+            final boolean elastic = strip instanceof ElasticHorizontalScrollView;
+            final boolean live = !elastic
+                    || ((ElasticHorizontalScrollView) strip).isLayoutLive();
+            final boolean fitted = elastic
+                    && ((ElasticHorizontalScrollView) strip).isContentFitted();
+            final float center = elastic
+                    ? ((ElasticHorizontalScrollView) strip).getCenterTranslationPx() : 0f;
+            final float handoff = elastic
+                    ? ((ElasticHorizontalScrollView) strip).getHandoffTranslationPx() : 0f;
             final float tx = content.getTranslationX();
+            // translationX also carries the fitted strip's centring and the temporary mode
+            // handoff. Subtract both to watch the elastic component alone.
+            final float elasticTx = tx - center - handoff;
+
             sWatchTicks++;
+            if (sWatchHadMode && fitted != sWatchLastFitted) sWatchFittedFlips++;
+            sWatchHadMode = true;
+            sWatchLastFitted = fitted;
+            if (live) sWatchLiveTicks++;
+            else sWatchStaleTicks++;
             if (scrollX != sWatchLastScrollX) {
                 sWatchMovedTicks++;
                 sWatchLastScrollX = scrollX;
             }
-            if (Math.abs(tx) > sWatchPeakTx) sWatchPeakTx = Math.abs(tx);
+            if (Math.abs(elasticTx) > sWatchPeakTx) sWatchPeakTx = Math.abs(elasticTx);
+            sampleVisualSteps(strip, content);
             // Pinned at one of the two ends of the range (with range==0 both ends are the same
             // position, which is correct: a strip that cannot scroll is always at an end).
             if (scrollX == 0 || scrollX == sWatchRange) {
                 sWatchEndTicks++;
                 // ...and displaced while pinned: this is the bounce actually visible on screen.
-                if (tx != 0f) sWatchBounceTicks++;
+                if (elasticTx != 0f) sWatchBounceTicks++;
             }
             if (SystemClock.uptimeMillis() < sWatchUntilMs) {
                 strip.postOnAnimation(this);
             } else {
-                log("WATCH " + watchSummary() + " scrollX=" + scrollX + " tx=" + tx);
+                log("WATCH " + watchSummary() + " scrollX=" + scrollX
+                        + " tx=" + tx + " elastic=" + elasticTx
+                        + " | " + stripGeometry(strip, content)
+                        + " | " + tabPositions(strip, content));
                 sWatchStrip = null;
                 sWatchContent = null;
             }
@@ -899,17 +928,109 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
         sWatchMovedTicks = 0;
         sWatchEndTicks = 0;
         sWatchBounceTicks = 0;
+        sWatchLiveTicks = 0;
+        sWatchStaleTicks = 0;
+        sWatchFittedFlips = 0;
+        sWatchHadMode = false;
+        sWatchLastFitted = false;
         sWatchPeakTx = 0f;
+        sWatchMaxStepPx = 0f;
+        sWatchLastChildren = new View[0];
+        sWatchLastLefts = new float[0];
         strip.removeCallbacks(sWatchTick);
         strip.postOnAnimation(sWatchTick);
     }
 
     private static String watchSummary() {
         return "ticks=" + sWatchTicks
+                + " live=" + sWatchLiveTicks
+                + " stale=" + sWatchStaleTicks
+                + " fittedFlips=" + sWatchFittedFlips
+                + " maxStep=" + sWatchMaxStepPx
                 + " moved=" + sWatchMovedTicks
                 + " atEnd=" + sWatchEndTicks
                 + " bounced=" + sWatchBounceTicks
                 + " peakTx=" + sWatchPeakTx;
+    }
+
+    /** Largest single-frame movement of any child that survived from the previous tick. */
+    private static void sampleVisualSteps(View strip, View content) {
+        if (!(content instanceof ViewGroup)) {
+            sWatchLastChildren = new View[0];
+            sWatchLastLefts = new float[0];
+            return;
+        }
+        final ViewGroup group = (ViewGroup) content;
+        final int count = group.getChildCount();
+        final View[] children = new View[count];
+        final float[] lefts = new float[count];
+        for (int i = 0; i < count; i++) {
+            final View child = group.getChildAt(i);
+            children[i] = child;
+            lefts[i] = visualLeft(strip, content, child);
+            for (int j = 0; j < sWatchLastChildren.length; j++) {
+                if (sWatchLastChildren[j] != child) continue;
+                final float step = Math.abs(lefts[i] - sWatchLastLefts[j]);
+                if (step > sWatchMaxStepPx) sWatchMaxStepPx = step;
+                break;
+            }
+        }
+        sWatchLastChildren = children;
+        sWatchLastLefts = lefts;
+    }
+
+    /**
+     * Measured vs laid-out strip geometry. The two widths differ while LayoutTransition.CHANGING
+     * suppresses the row's layout, which is exactly the window in which a mode commit would jump.
+     */
+    private static String stripGeometry(View strip, View content) {
+        final int viewport = strip.getWidth() - strip.getPaddingLeft() - strip.getPaddingRight();
+        final int contentWidth = content.getWidth();
+        final int measuredWidth = content.getMeasuredWidth();
+        final int range = Math.max(0, contentWidth - viewport);
+        final String mode;
+        if (strip instanceof ElasticHorizontalScrollView) {
+            final ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) strip;
+            mode = " live=" + (elastic.isLayoutLive() ? 1 : 0)
+                    + " fitted=" + (elastic.isContentFitted() ? 1 : 0)
+                    + " center=" + elastic.getCenterTranslationPx()
+                    + " handoff=" + elastic.getHandoffTranslationPx();
+        } else {
+            mode = " live=n/a fitted=n/a center=0.0 handoff=0.0";
+        }
+        return "w=" + strip.getWidth()
+                + " vp=" + viewport
+                + " scrollX=" + strip.getScrollX()
+                + " contentW=" + contentWidth
+                + " measuredW=" + measuredWidth
+                + " range=" + range
+                + " stale=" + (measuredWidth != contentWidth ? 1 : 0)
+                + mode
+                + " tx=" + content.getTranslationX();
+    }
+
+    /** Every child's visual left edge in strip coordinates, including the (+) button. */
+    private static String tabPositions(View strip, View content) {
+        if (!(content instanceof ViewGroup)) return "children=0";
+        final ViewGroup group = (ViewGroup) content;
+        final StringBuilder sb = new StringBuilder("children=").append(group.getChildCount());
+        for (int i = 0; i < group.getChildCount(); i++) {
+            final View child = group.getChildAt(i);
+            sb.append(" c").append(i)
+                    .append("=l").append(Math.round(visualLeft(strip, content, child)))
+                    .append("/w").append(child.getWidth())
+                    .append("/tx").append(child.getTranslationX());
+            if (child.isSelected()) sb.append("/sel");
+            if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
+                sb.append("/closing");
+            }
+        }
+        return sb.toString();
+    }
+
+    private static float visualLeft(View strip, View content, View child) {
+        return content.getLeft() + content.getTranslationX()
+                + child.getLeft() + child.getTranslationX() - strip.getScrollX();
     }
 
     /** HorizontalScrollView's own range: content width minus the viewport. */
