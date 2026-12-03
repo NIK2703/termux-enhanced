@@ -800,7 +800,7 @@
         <item>MB</item>
         <item>GB</item>
     </string-array>
-    <!-- Terminal font size (Display > Appearance). Base size for portrait and the landscape
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
          fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Размер шрифта</string>

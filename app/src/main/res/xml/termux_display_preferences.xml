@@ -27,50 +27,6 @@
             app:summary="@string/color_scheme_dark_summary"
             app:iconSpaceReserved="false" />
 
-        <!-- Base terminal font size, in density-independent pixels — the size used in portrait and
-             the fallback in landscape when no landscape size is set. The pinch-to-zoom gesture
-             writes this preference only when that landscape override is off, so both entry points
-             stay in sync by construction. The bounds and the step are (re)applied from code in
-             DisplayPreferencesFragment, because they live in TermuxAppSharedPreferences;
-             app:min / android:max only need to form a valid range so the preference inflates. -->
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-font-size"
-            app:title="@string/terminal_font_size_title"
-            app:min="1"
-            android:max="256"
-            app:showSeekBarValue="true"
-            app:valueUnit="dp"
-            app:iconSpaceReserved="false" />
-
-        <!-- Landscape-only font size. Slider position 0 means OFF (follow the base size);
-             positions 1..9 map to 8..16 dp in DisplayPreferencesFragment, which also configures
-             UnitSeekBarPreference's display offset so the label shows dp rather than the position. -->
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-font-size-landscape"
-            app:title="@string/terminal_font_size_landscape_title"
-            app:min="0"
-            android:max="9"
-            app:defaultValue="0"
-            app:showSeekBarValue="true"
-            app:valueUnit="dp"
-            app:valueZeroText="@string/terminal_font_size_off_value"
-            app:iconSpaceReserved="false" />
-
-        <!-- Session-overview preview font size. Position 0 means OFF (follow the effective
-             terminal size); positions 1..9 map to 8..16 dp in DisplayPreferencesFragment, which
-             also configures UnitSeekBarPreference's display offset so the label shows dp rather
-             than the position. -->
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-font-size-overview"
-            app:title="@string/terminal_font_size_overview_title"
-            app:min="0"
-            android:max="9"
-            app:defaultValue="0"
-            app:showSeekBarValue="true"
-            app:valueUnit="dp"
-            app:valueZeroText="@string/terminal_font_size_off_value"
-            app:iconSpaceReserved="false" />
-
         <com.termux.app.fragments.settings.UnitSeekBarPreference
             app:key="button_bg_inactive_alpha"
             app:title="@string/termux_button_bg_inactive_alpha_title"
@@ -181,6 +137,50 @@
     <PreferenceCategory
         app:title="@string/terminal_category_title"
         app:iconSpaceReserved="false">
+
+        <!-- Base terminal font size, in density-independent pixels — the size used in portrait and
+             the fallback in landscape when no landscape size is set. The pinch-to-zoom gesture
+             writes this preference only when that landscape override is off, so both entry points
+             stay in sync by construction. The bounds and the step are (re)applied from code in
+             DisplayPreferencesFragment, because they live in TermuxAppSharedPreferences;
+             app:min / android:max only need to form a valid range so the preference inflates. -->
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-font-size"
+            app:title="@string/terminal_font_size_title"
+            app:min="1"
+            android:max="256"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:iconSpaceReserved="false" />
+
+        <!-- Landscape-only font size. Slider position 0 means OFF (follow the base size);
+             positions 1..9 map to 8..16 dp in DisplayPreferencesFragment, which also configures
+             UnitSeekBarPreference's display offset so the label shows dp rather than the position. -->
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-font-size-landscape"
+            app:title="@string/terminal_font_size_landscape_title"
+            app:min="0"
+            android:max="9"
+            app:defaultValue="0"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:valueZeroText="@string/terminal_font_size_off_value"
+            app:iconSpaceReserved="false" />
+
+        <!-- Session-overview preview font size. Position 0 means OFF (follow the effective
+             terminal size); positions 1..9 map to 8..16 dp in DisplayPreferencesFragment, which
+             also configures UnitSeekBarPreference's display offset so the label shows dp rather
+             than the position. -->
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-font-size-overview"
+            app:title="@string/terminal_font_size_overview_title"
+            app:min="0"
+            android:max="9"
+            app:defaultValue="0"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:valueZeroText="@string/terminal_font_size_off_value"
+            app:iconSpaceReserved="false" />
 
         <Preference
             app:key="terminal-transcript-rows"
