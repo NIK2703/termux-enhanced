@@ -1,0 +1,138 @@
+package com.termux.app.terminal;
+
+/**
+ * Pure width policy for the tab strip. The controller owns the measured title and the views;
+ * this class owns the arithmetic that must stay identical between selected and inactive states.
+ *
+ * <p>A tab is frozen at its selected-state width. The inactive state keeps the same outer width
+ * and reclaims the close footprint through the title slot or through the root gravity, so
+ * selecting a tab never changes its width.</p>
+ */
+final class TabWidthPolicy {
+
+    private TabWidthPolicy() {}
+
+    /** Title content width used by the stable outer width. Truncated titles use the base cap. */
+    static int contentWidth(boolean truncated, int naturalWidthPx, int baseMaxWidthPx) {
+        if (truncated) return Math.max(0, baseMaxWidthPx);
+        return Math.max(0, Math.min(naturalWidthPx, baseMaxWidthPx));
+    }
+
+    /** Outer width of a tab, excluding its trailing layout margin. */
+    static int stableWidth(int padStartPx, int padEndPx, int gapPx, int closeWidthPx,
+                           int contentWidthPx) {
+        return Math.max(0, padStartPx) + Math.max(0, contentWidthPx)
+                + Math.max(0, gapPx) + Math.max(0, closeWidthPx)
+                + Math.max(0, padEndPx);
+    }
+
+    /**
+     * Title width in the selected state. A truncated title includes the close gap because its
+     * close button has no start margin; a short title keeps its natural width and the gap is
+     * carried by the close button's margin.
+     */
+    static int selectedTitleWidth(boolean truncated, int contentWidthPx,
+                                  int baseMaxWidthPx, int gapPx) {
+        if (!truncated) return Math.max(0, contentWidthPx);
+        return Math.max(0, baseMaxWidthPx) + Math.max(0, gapPx);
+    }
+
+    /**
+     * Title width in the inactive state. A truncated title fills the whole inner width; a short
+     * title keeps its natural width and is centred by the root's horizontal gravity.
+     */
+    static int inactiveTitleWidth(boolean truncated, int stableWidthPx, int padStartPx,
+                                  int contentWidthPx) {
+        if (!truncated) return Math.max(0, contentWidthPx);
+        return Math.max(0, stableWidthPx - 2 * Math.max(0, padStartPx));
+    }
+
+    /** Start margin of the close button in the selected state. */
+    static int selectedCloseMargin(boolean truncated, int gapPx) {
+        return truncated ? 0 : Math.max(0, gapPx);
+    }
+
+    /**
+     * Physical left edge of the title inside a fixed-width tab.
+     *
+     * <p>The root centres its children as a group. Selected short titles include the close
+     * footprint in that group; inactive titles leave it out and centre alone. The result is used
+     * by the selection animation, so it must agree with the real layout in both directions.</p>
+     */
+    static int titleStart(boolean rtl, int stableWidthPx, int padStartPx, int padEndPx,
+                          int titleWidthPx, int closeMarginPx, int closeWidthPx,
+                          boolean closeVisible) {
+        final int padStart = Math.max(0, padStartPx);
+        final int padEnd = Math.max(0, padEndPx);
+        final int titleWidth = Math.max(0, titleWidthPx);
+        final int contentWidth = Math.max(0, stableWidthPx - padStart - padEnd);
+        final int groupWidth = titleWidth
+                + (closeVisible
+                        ? Math.max(0, closeMarginPx) + Math.max(0, closeWidthPx)
+                        : 0);
+        final int offset = Math.max(0, contentWidth - groupWidth) / 2;
+        if (rtl) {
+            return Math.max(0, stableWidthPx - padStart - offset - titleWidth);
+        }
+        return padStart + offset;
+    }
+
+    /**
+     * All per-state title values in one immutable result. The controller stores these in its
+     * render state and both the live selection and the swipe interpolation read the same
+     * numbers instead of rebuilding the formula with slightly different arguments.
+     */
+    static final class Geometry {
+        final boolean truncated;
+        final int stableWidth;
+        final int contentWidth;
+        final int selectedTitleWidth;
+        final int inactiveTitleWidth;
+        final int selectedCloseMargin;
+        final int selectedTitleStart;
+        final int inactiveTitleStart;
+
+        Geometry(boolean truncated, int stableWidth, int contentWidth,
+                 int selectedTitleWidth, int inactiveTitleWidth, int selectedCloseMargin,
+                 int selectedTitleStart, int inactiveTitleStart) {
+            this.truncated = truncated;
+            this.stableWidth = stableWidth;
+            this.contentWidth = contentWidth;
+            this.selectedTitleWidth = selectedTitleWidth;
+            this.inactiveTitleWidth = inactiveTitleWidth;
+            this.selectedCloseMargin = selectedCloseMargin;
+            this.selectedTitleStart = selectedTitleStart;
+            this.inactiveTitleStart = inactiveTitleStart;
+        }
+
+        int desiredTitleWidth(boolean closeVisible) {
+            return closeVisible ? selectedTitleWidth : inactiveTitleWidth;
+        }
+    }
+
+    /**
+     * Resolve every width/start value from the measured title and the current strip metrics.
+     * {@code rtl} only affects the physical start; the widths are direction-independent.
+     */
+    static Geometry measure(boolean rtl, boolean truncated, int naturalWidthPx,
+                            int baseMaxWidthPx, int padStartPx, int padEndPx,
+                            int gapPx, int closeWidthPx) {
+        final int contentWidth = contentWidth(truncated, naturalWidthPx, baseMaxWidthPx);
+        final int stableWidth = stableWidth(padStartPx, padEndPx, gapPx, closeWidthPx,
+                contentWidth);
+        final int selectedTitleWidth = selectedTitleWidth(truncated, contentWidth,
+                baseMaxWidthPx, gapPx);
+        final int inactiveTitleWidth = inactiveTitleWidth(truncated, stableWidth,
+                padStartPx, contentWidth);
+        final int selectedCloseMargin = selectedCloseMargin(truncated, gapPx);
+        // Inactive tabs mirror the start inset on the end, so the inactive title start uses
+        // padStart for both sides.
+        final int selectedTitleStart = titleStart(rtl, stableWidth, padStartPx, padEndPx,
+                selectedTitleWidth, selectedCloseMargin, closeWidthPx, true);
+        final int inactiveTitleStart = titleStart(rtl, stableWidth, padStartPx, padStartPx,
+                inactiveTitleWidth, 0, closeWidthPx, false);
+        return new Geometry(truncated, stableWidth, contentWidth, selectedTitleWidth,
+                inactiveTitleWidth, selectedCloseMargin, selectedTitleStart,
+                inactiveTitleStart);
+    }
+}

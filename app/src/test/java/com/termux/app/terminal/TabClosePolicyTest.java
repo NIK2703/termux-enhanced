@@ -41,32 +41,31 @@ public class TabClosePolicyTest {
     @Test
     public void frozenOrWidthOwnerReplacesTransition() {
         Assert.assertEquals(TabClosePolicy.ChangingAction.DISABLE_REPLACE,
-                TabClosePolicy.changingAction(true, false, false, false));
+                TabClosePolicy.changingAction(true, false, false));
         Assert.assertEquals(TabClosePolicy.ChangingAction.DISABLE_REPLACE,
-                TabClosePolicy.changingAction(false, true, false, false));
+                TabClosePolicy.changingAction(false, true, false));
         Assert.assertEquals(TabClosePolicy.ChangingAction.DISABLE_REPLACE,
-                TabClosePolicy.changingAction(false, true, true, true));
+                TabClosePolicy.changingAction(false, true, true));
     }
 
     @Test
-    public void fittedFadeKeepsChangingOffButLetsHeirAnimate() {
+    public void fittedFadeKeepsChangingOff() {
         Assert.assertEquals(TabClosePolicy.ChangingAction.DISABLE_TYPE_ONLY,
-                TabClosePolicy.changingAction(false, false, false, true));
-        Assert.assertEquals(TabClosePolicy.ChangingAction.ENABLE_TYPE_ONLY,
-                TabClosePolicy.changingAction(false, false, true, true));
+                TabClosePolicy.changingAction(false, false, true));
     }
 
     @Test
     public void noOwnerRestoresChanging() {
         Assert.assertEquals(TabClosePolicy.ChangingAction.ENABLE,
-                TabClosePolicy.changingAction(false, false, false, false));
+                TabClosePolicy.changingAction(false, false, false));
     }
 
     @Test
-    public void heirAnimationNeedsNoFrozenOverviewAndNoWidthOwner() {
-        Assert.assertTrue(TabClosePolicy.heirTransitionAllowed(false, false));
-        Assert.assertFalse(TabClosePolicy.heirTransitionAllowed(true, false));
-        Assert.assertFalse(TabClosePolicy.heirTransitionAllowed(false, true));
+    public void selectionAnimationIsBlockedByEveryGeometryOwner() {
+        Assert.assertTrue(TabClosePolicy.selectionAnimationAllowed(false, false, false));
+        Assert.assertFalse(TabClosePolicy.selectionAnimationAllowed(false, false, true));
+        Assert.assertFalse(TabClosePolicy.selectionAnimationAllowed(true, false, false));
+        Assert.assertFalse(TabClosePolicy.selectionAnimationAllowed(false, true, false));
     }
 
     @Test

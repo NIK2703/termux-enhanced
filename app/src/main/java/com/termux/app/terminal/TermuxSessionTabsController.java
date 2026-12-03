@@ -8,13 +8,18 @@ import android.animation.LayoutTransition;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.text.Layout;
 import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -30,6 +35,7 @@ import android.widget.TextView;
 import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
@@ -117,7 +123,6 @@ public class TermuxSessionTabsController {
         @Nullable View[] neighbours;
         @Nullable float[] shifts;
         int neighbourCount;
-        boolean heirTransitionActive;
         boolean finished;
 
         CloseRun(View tabView, TerminalSession session, int startWidth, CloseMode mode) {
@@ -165,6 +170,34 @@ public class TermuxSessionTabsController {
     /** Whether the trailing placeholder page is currently present (for tab-strip blending). */
     private boolean mPlaceholderActive = false;
 
+    /**
+     * Lower page index of the pair currently interpolated by {@link #onPageScrolled}, or -1
+     * when no swipe transition is active. Used to discard ghosts when the pager changes pair.
+     */
+    private int mSwipeTransitionPosition = -1;
+
+    /**
+     * A pager landing has already committed the new selection. The remaining
+     * {@code onPageScrolled()} callbacks of that settle are stale: selection now owns the title
+     * translation and close fade, so re-applying the finger interpolation would cancel the
+     * animation and snap the label to an intermediate position. Cleared only when a new user
+     * drag starts, never by a stale callback from the same settle: a programmatic
+     * {@code setCurrentItem(..., false)} may not emit another scroll-state transition.
+     */
+    private boolean mSwipeSelectionCommitted;
+
+    /**
+     * True while a pager drag/scroll owns the tab tint. onPageScrolled() writes the active ratio
+     * per frame; the selection path must not paint a solid target underneath it.
+     */
+    private boolean mPagerTintOwned;
+
+    /**
+     * One-shot bypass for the close-heir switch. The heir must start its tap-style activation
+     * on the close click, while the closing run still owns the row's width/geometry.
+     */
+    private boolean mAllowCloseHeirSelectionAnimation;
+
     /** Long-press lift -> horizontal drag-reorder state machine for the tab strip. */
     private final TabStripDragController mDragController;
 
@@ -185,6 +218,8 @@ public class TermuxSessionTabsController {
      * freeze begins.</p>
      */
     private boolean mOverviewClosingFrozen;
+    /** True while applying selection under an opaque overview snapshot. */
+    private boolean mSuppressSelectionAnimations;
     @Nullable private List<TermuxSession> mFrozenSessions;
     private boolean mFrozenSessionsDirty;
     private boolean mFrozenSelectionDirty;
@@ -235,9 +270,18 @@ public class TermuxSessionTabsController {
         int maxLines = -1;
         int padStart = -1;
         int padEnd = -1;
+        int stableWidthPx = -1;    // selected-state outer width, reused by the inactive state
+        int titleContentWidthPx = -1; // natural title width before the close footprint
+        int titleWidthPx = -1;     // last exact title layout width applied
+        int selectedTitleWidthPx = -1; // title width when the close button is in the layout
+        int selectedCloseMarginPx = -1; // close margin when the close button is in the layout
+        int selectedTitleStartPx = -1;  // physical title left in the selected state
+        int inactiveTitleStartPx = -1;  // physical title left when the close button is hidden
+        boolean titleTruncated;    // whether the base render needed the wide truncation path
         int maxWidthApplied = -1;  // last title maxWidth applied
         int closeMarginApplied = -1; // last close-button marginStart applied
         int bgColor;               // last background colour applied
+        float bgActiveRatio;       // last active/inactive blend actually painted
         boolean bgValid = false;
         int bgStrokeWidth = -1;    // stroke width of the installed background
         int bgStrokeColor = 0;     // stroke colour of the installed background
@@ -250,6 +294,13 @@ public class TermuxSessionTabsController {
         boolean errorColor;
         int textColorApplied = 0;  // last scheme text colour applied (drives the colour diff)
         GradientDrawable bgDrawable; // reused background — mutated, never reallocated
+        @Nullable ValueAnimator titleShiftAnimator; // selection slide; separate from title alpha
+        @Nullable ValueAnimator closeFadeAnimator;  // tap-selection close fade; swipe sets alpha directly
+        @Nullable ValueAnimator bgAnimator;         // tap-selection tint fade; swipe writes the ratio directly
+        @Nullable Drawable swipeCloseGhost;          // incoming close drawn without changing layout
+        boolean swipeCloseGhostAttached;
+        float swipeCloseAlpha;
+        boolean swipeTitleShifted;  // title translation was written by a pager swipe
 
         TabRenderState(View tabView) {
             root = tabView;
@@ -554,7 +605,7 @@ public class TermuxSessionTabsController {
                 if (state.title == null && state.titleView.getContentDescription() != null) {
                     state.title = state.titleView.getContentDescription().toString();
                 }
-                applyTitleLayout(state, closeVisible);
+                applyTitleLayoutWithShift(state, closeVisible, false);
             }
         }
     }
@@ -580,6 +631,20 @@ public class TermuxSessionTabsController {
     }
 
     public void updateTabs(List<TermuxSession> sessions) {
+        updateTabs(sessions, null);
+    }
+
+    /**
+     * Reconcile the strip with the session list, optionally forcing the session that must be
+     * active after a removal.
+     *
+     * <p>The session list shrinks before the pager is re-anchored. During that window the
+     * pager's numeric active index still belongs to the old list and may resolve to the tab
+     * after the real heir. Callers that already know the landing session pass it here so the
+     * strip selects by identity, not by a stale index.</p>
+     */
+    public void updateTabs(List<TermuxSession> sessions,
+                           @Nullable TerminalSession preferredActiveSession) {
         if (mTabsContainer == null) return;
         if (mOverviewClosingFrozen) {
             // Keep the last model for one reconciliation after the overlay is gone. The strip
@@ -601,8 +666,13 @@ public class TermuxSessionTabsController {
         }
         mTitleRefreshDeferred = false;
 
-        TerminalSession currentSession = mActivity.getCurrentSession();
+        TerminalSession currentSession = preferredActiveSession;
         int currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
+        if (currentSessionIndex < 0) {
+            // No explicit landing target, or it is no longer live: keep the normal resolution.
+            currentSession = mActivity.getCurrentSession();
+            currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
+        }
 
         if (mAwaitingSelectedNewTab && newCount > sessionCount) {
             mExpectedSelectedTabIndex = newCount - 1;
@@ -757,7 +827,7 @@ public class TermuxSessionTabsController {
         final int viewport = mTabsScroll.getWidth();
         if (viewport <= 0) return;
         final int scrollX = mTabsScroll.getScrollX();
-        final int maxScroll = Math.max(0, mTabsContainer.getWidth() - viewport);
+        final int maxScroll = maxScrollFor(viewport);
         int target = scrollX;
         if (tabView.getLeft() < scrollX) {
             target = tabView.getLeft();                          // clipped on the left
@@ -787,6 +857,34 @@ public class TermuxSessionTabsController {
             mClampScheduled = false;
             clampActiveTabVisible();
         }, () -> mClampScheduled = false);
+    }
+
+    /** Width of the tab row in the coordinate space used by HorizontalScrollView. */
+    private int stripContentWidth() {
+        if (mTabsContainer == null) return 0;
+        final int measured = mTabsContainer.getMeasuredWidth();
+        return measured > 0 ? measured : mTabsContainer.getWidth();
+    }
+
+    private int maxScrollFor(int viewportWidth) {
+        if (viewportWidth <= 0) return 0;
+        return Math.max(0, stripContentWidth() - viewportWidth);
+    }
+
+    /** Scroll X that centres {@code tabView}, clamped to the strip's scroll range. */
+    private int centredScrollX(View tabView, int viewportWidth, int maxScroll) {
+        int scrollX = tabView.getLeft() - viewportWidth / 2 + tabView.getWidth() / 2;
+        if (scrollX < 0) scrollX = 0;
+        if (scrollX > maxScroll) scrollX = maxScroll;
+        return scrollX;
+    }
+
+    /** Drop every queued/running strip scroll before a new owner takes over. */
+    private void cancelPendingStripScroll() {
+        mScrollSeqPending = -1;
+        cancelCentreScroll();
+        cancelScrollAnim();
+        if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
     }
 
     /** True when the strip's measured and laid-out geometry agree and no row transition is live. */
@@ -879,13 +977,19 @@ public class TermuxSessionTabsController {
 
     private static final int TAB_OPEN_DURATION_MS = 300;
 
+    /** Steady-state close-button alpha; keep in sync with item_session_tab.xml. */
+    private static final float TAB_CLOSE_REST_ALPHA = 0.7f;
+
+    /** Close-button fade when selection adds or removes the icon. */
+    private static final long TAB_CLOSE_FADE_MS = 160L;
+
     /**
-     * Expands a new tab from width 0 to its natural width. The pin makes the other tabs slide
-     * left while the (+) button stays fixed.
+     * Expands a new tab from width 0 to its stable selected-state width. The pin makes the other
+     * tabs slide left while the (+) button stays fixed.
      *
-     * <p>The target is measured with UNSPECIFIED width because the container measures its
-     * wrap_content children the same way. WRAP_CONTENT is restored at the end so a later OSC
-     * title can resize the tab; the layout listener re-pins if the width changes.
+     * <p>The target comes from {@link TabRenderState#stableWidthPx}; the tab is then measured
+     * with that exact width so its title is frozen at the final layout width. The root returns
+     * to the same stable width at the end, never to {@code WRAP_CONTENT}.</p>
      */
     private void startTabOpenAnimation(final View tabView) {
         if (tabView == null || mTabsContainer == null) return;
@@ -893,27 +997,47 @@ public class TermuxSessionTabsController {
         final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
         if (lp == null) return;
 
-        final int widthSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-        final int heightSpec = View.MeasureSpec.makeMeasureSpec(mTabHeightPx,
-                View.MeasureSpec.EXACTLY);
-        tabView.measure(widthSpec, heightSpec);
-        final int targetWidth = tabView.getMeasuredWidth();
+        final TabRenderState state = getRenderState(tabView);
+        // The expansion owns the title; a selection slide from a reused view must not survive
+        // into the open animation.
+        cancelTitleShift(state);
+        cancelCloseFade(state);
+        removeSwipeCloseGhost(state);
+        state.swipeTitleShifted = false;
+        if (state.closeButton != null && state.closeButton.getVisibility() == View.VISIBLE) {
+            state.closeButton.setAlpha(TAB_CLOSE_REST_ALPHA);
+            setCloseClickable(state.closeButton, true);
+        }
+        final int targetWidth = state.stableWidthPx > 0
+                ? state.stableWidthPx
+                : state.titleContentWidthPx >= 0
+                        ? TabWidthPolicy.stableWidth(mPadStartPx, mPadEndPx,
+                                mCloseGapPx, mCloseWidthPx, state.titleContentWidthPx)
+                        : 0;
         if (targetWidth <= 0) {
             lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             tabView.setLayoutParams(lp);
             return;
         }
 
+        final int widthSpec = View.MeasureSpec.makeMeasureSpec(targetWidth,
+                View.MeasureSpec.EXACTLY);
+        final int heightSpec = View.MeasureSpec.makeMeasureSpec(mTabHeightPx,
+                View.MeasureSpec.EXACTLY);
+        tabView.measure(widthSpec, heightSpec);
+
         // The title is measured once at the width it will have after the expansion. During the
         // animation its layout width stays fixed, so the growing tab only clips it; the text is
         // never re-wrapped or re-truncated frame by frame. The title also fades in from fully
         // transparent in step with the width.
-        final TabRenderState state = getRenderState(tabView);
         final TextView titleView = state.titleView;
         if (titleView != null) {
             final ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
-            if (titleLp != null) {
-                titleLp.width = titleView.getMeasuredWidth();
+            final int measuredTitleWidth = titleView.getMeasuredWidth();
+            final int titleWidth = measuredTitleWidth > 0
+                    ? measuredTitleWidth : state.titleWidthPx;
+            if (titleLp != null && titleWidth > 0) {
+                titleLp.width = titleWidth;
                 titleView.setLayoutParams(titleLp);
             }
             titleView.setAlpha(0f);
@@ -948,7 +1072,7 @@ public class TermuxSessionTabsController {
                     tabView.setTag(R.id.session_tab_open_anim_tag, null);
                     restoreOpenTitle(tabView);
                     if (tabView.getParent() == mTabsContainer) {
-                        lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        lp.width = state.stableWidthPx > 0 ? state.stableWidthPx : targetWidth;
                         tabView.setLayoutParams(lp);
                     }
                 }
@@ -982,7 +1106,7 @@ public class TermuxSessionTabsController {
         if (state.title == null) return;
         boolean closeVisible = state.closeButton != null
                 && state.closeButton.getVisibility() == View.VISIBLE;
-        applyTitleLayout(state, closeVisible);
+        applyTitleLayoutWithShift(state, closeVisible, false);
     }
 
     /** True while this tab's width is being driven by its open animation. */
@@ -1094,18 +1218,7 @@ public class TermuxSessionTabsController {
         mTabsContainer.requestLayout();
     }
 
-    /** Enable CHANGING without replacing the transition, so an in-flight heir animation lives. */
-    private void enableChangingTypeOnly() {
-        if (mTabsContainer == null) return;
-        LayoutTransition transition = mTabsContainer.getLayoutTransition();
-        if (transition == null) {
-            mTabsContainer.setLayoutTransition(createTabLayoutTransition(true));
-            return;
-        }
-        transition.enableTransitionType(LayoutTransition.CHANGING);
-    }
-
-    /** Disable CHANGING without cancelling an in-flight heir animation. */
+    /** Disable CHANGING without cancelling an in-flight selection animation. */
     private void disableChangingTypeOnly() {
         if (mTabsContainer == null) return;
         LayoutTransition transition = mTabsContainer.getLayoutTransition();
@@ -1137,24 +1250,26 @@ public class TermuxSessionTabsController {
         return false;
     }
 
-    /** True while a fitted close is animating its heir's selection width. */
-    private boolean hasHeirTransitionActive() {
-        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            if (mCloseRuns.get(i).heirTransitionActive) return true;
-        }
-        return false;
-    }
-
-    /** A replaced transition cancels every heir animation; drop their flags with it. */
-    private void clearHeirTransitions() {
-        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            mCloseRuns.get(i).heirTransitionActive = false;
-        }
-    }
-
     /** True while any open or close owns the row's width/geometry. */
     private boolean isGeometryAnimationRunning() {
         return mOpenAnimationsRunning > 0 || isClosing();
+    }
+
+    /**
+     * Single gate for selection content animations (title shift and close fade). An open or
+     * close owns the row's geometry, so a selection that lands inside that window must not run
+     * a second animation. The close hand-off selects its heir only after the closing run has
+     * been removed, which is why the tap-style switch is not suppressed there.
+     *
+     * @param eligible caller-specific preconditions (fresh tab, line-count change, closing tag)
+     */
+    private boolean canAnimateSelection(boolean eligible) {
+        if (!eligible) return false;
+        if (mAllowCloseHeirSelectionAnimation) return true;
+        return TabClosePolicy.selectionAnimationAllowed(
+                mOverviewClosingFrozen,
+                mSuppressSelectionAnimations,
+                isGeometryAnimationRunning());
     }
 
     /**
@@ -1186,17 +1301,13 @@ public class TermuxSessionTabsController {
         }
         final boolean widthOwner = mOpenAnimationsRunning > 0 || hasWidthClose();
         final TabClosePolicy.ChangingAction action = TabClosePolicy.changingAction(
-                mOverviewClosingFrozen, widthOwner, hasHeirTransitionActive(), hasFittedClose());
+                mOverviewClosingFrozen, widthOwner, hasFittedClose());
         switch (action) {
             case DISABLE_REPLACE:
-                clearHeirTransitions();
                 setChangingTransitionEnabled(false);
                 break;
             case DISABLE_TYPE_ONLY:
                 disableChangingTypeOnly();
-                break;
-            case ENABLE_TYPE_ONLY:
-                enableChangingTypeOnly();
                 break;
             case ENABLE:
                 setChangingTransitionEnabled(true);
@@ -1234,7 +1345,8 @@ public class TermuxSessionTabsController {
         // (Re)bind the session reference and the click listeners only when the session mapped
         // to this view changed (structural reuse after a middle tab closed). Keeps the
         // stale-closure fix without allocating three lambdas per tab per animation frame.
-        if (freshState || state.session != terminalSession) {
+        final boolean sessionChanged = freshState || state.session != terminalSession;
+        if (sessionChanged) {
             state.session = terminalSession;
             // Bind the session reference onto the view so closeSession() can locate the exact
             // tab to animate without relying on positional index (which shifts as other tabs
@@ -1276,17 +1388,12 @@ public class TermuxSessionTabsController {
             linesChanged = true;
         }
 
-        final boolean selectionChanged = state.selected != isSelected;
-        // GONE lets the title use the close button's footprint.
-        boolean closeVisibilityChanged = false;
-        if (closeButton != null) {
-            int desiredVisibility = isSelected ? View.VISIBLE : View.GONE;
-            closeVisibilityChanged = closeButton.getVisibility() != desiredVisibility;
-            if (closeVisibilityChanged) closeButton.setVisibility(desiredVisibility);
-        }
+        // A fresh tab appears with its close icon already in place; only a live selection
+        // change fades it in. GONE lets the title use the close footprint when inactive.
+        final boolean animateSelection = canAnimateSelection(!freshState && !linesChanged
+                && !Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag)));
 
-        applyTabSidePadding(tabView, state, isSelected && closeButton != null);
-
+        boolean titleChanged = false;
         if (terminalSession != null) {
             String name = terminalSession.mSessionName;
             String title = terminalSession.getTitle();
@@ -1294,13 +1401,8 @@ public class TermuxSessionTabsController {
             String displayTitle = SessionTitleUtils.resolveDisplayName(mActivity, name, title);
 
             // The state keeps the full title; applyTitleLayout() builds the visible prefix.
-            boolean titleChanged = !TextUtils.equals(state.title, displayTitle);
+            titleChanged = !TextUtils.equals(state.title, displayTitle);
             if (titleChanged) state.title = displayTitle;
-
-            if (titleChanged || linesChanged || selectionChanged || closeVisibilityChanged
-                    || state.maxWidthApplied < 0) {
-                applyTitleLayout(state, isSelected && closeButton != null);
-            }
 
             // Text colour, close tint and strike-through derive solely from (running, exit).
             boolean sessionRunning = terminalSession.isRunning();
@@ -1337,20 +1439,19 @@ public class TermuxSessionTabsController {
             }
         }
 
-        // Selection state: apply only on change (setSelected invalidates + re-renders).
-        if (selectionChanged) {
-            state.selected = isSelected;
-            tabView.setSelected(isSelected);
-        }
+        // A title refresh during an active selection must not cancel the shift and snap the
+        // label to its final position. Re-target the running shift from the label's current
+        // visual position instead. Reused views and line-count changes are structural and
+        // still land without an animation.
+        final boolean continueTitleShift = titleChanged && !sessionChanged && !linesChanged
+                && state.titleShiftAnimator != null;
 
-        // Translucent background matching the signal panel: apply only when the target colour
-        // differs from the cached one (setBackground allocates a new drawable every call).
-        // Skipped mid-page-switch so the blend painted by onPageScrolled() is not snapped back
-        // to a solid colour during the swipe (resetPageSelection re-asserts the clean state).
-        if (mSchemeApplied && !mActivity.isTerminalPageSwitchInProgress()) {
-            int desiredBg = isSelected ? mSchemeBgActive : mSchemeBg;
-            setTabBackground(tabView, desiredBg, isSelected ? 1f : 0f);
-        }
+        // Selection, close visibility, padding, background and title geometry are one visual
+        // state. The populate path and the live selection path both go through this helper.
+        applyTabVisualState(tabView, state, isSelected, animateSelection,
+                titleChanged || linesChanged || state.maxWidthApplied < 0,
+                continueTitleShift,
+                !mActivity.isTerminalPageSwitchInProgress() && !isPagerMoving());
     }
 
     /**
@@ -1739,8 +1840,74 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * Lays out the title and close button. Truncated titles keep the same total width whether
-     * the close button is visible or hidden.
+     * Natural width of a non-truncated title at the base cap.
+     *
+     * <p>This measures the source with {@link Paint} instead of building another {@link
+     * StaticLayout}. A title that soft-wraps in two-line mode fills the base cap, so only its
+     * explicit hard-broken lines can be narrower. The source is used rather than the rendered
+     * text because the renderer inserts line breaks for soft wraps; those breaks must not be
+     * mistaken for hard breaks here.</p>
+     */
+    private static int naturalTitleWidth(TextView tv, String text, int maxWidthPx) {
+        if (text == null || text.isEmpty() || maxWidthPx <= 0) return 0;
+        final String source = stripTrailingTruncationMarker(text);
+        if (source.isEmpty()) return 0;
+        final Paint paint = tv.getPaint();
+        final int maxLines = tv.getMaxLines();
+        if (maxLines <= 1) {
+            return Math.min(maxWidthPx,
+                    ceilTextWidth(paint, source, 0, trimmedLineEnd(source, 0, source.length())));
+        }
+
+        int max = 0;
+        int lineStart = 0;
+        for (int i = 0; i <= source.length(); i++) {
+            final boolean end = i == source.length();
+            final char c = end ? 0 : source.charAt(i);
+            if (!end && c != '\n' && c != '\r') continue;
+
+            final int width = ceilTextWidth(paint, source, lineStart,
+                    trimmedLineEnd(source, lineStart, i));
+            if (width > maxWidthPx) return maxWidthPx;
+            if (width > max) max = width;
+            if (!end && c == '\r' && i + 1 < source.length()
+                    && source.charAt(i + 1) == '\n') {
+                i++;
+            }
+            lineStart = i + 1;
+        }
+        return max;
+    }
+
+    /** End of a visible line, excluding the trailing whitespace the renderer trims. */
+    private static int trimmedLineEnd(String text, int start, int end) {
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return end;
+    }
+
+    private static int ceilTextWidth(Paint paint, String text, int start, int end) {
+        if (start >= end) return 0;
+        return (int) Math.ceil(paint.measureText(text, start, end));
+    }
+
+    /** True when the rendered text and its fade spans are already what the view holds. */
+    private static boolean sameTitleText(@Nullable CharSequence current,
+                                         @Nullable CharSequence next) {
+        if (current == next) return true;
+        if (current == null || next == null || !TextUtils.equals(current, next)) return false;
+        final Spanned currentSpanned = current instanceof Spanned ? (Spanned) current : null;
+        final Spanned nextSpanned = next instanceof Spanned ? (Spanned) next : null;
+        if (currentSpanned == null || nextSpanned == null) {
+            final Spanned spanned = currentSpanned != null ? currentSpanned : nextSpanned;
+            return spanned == null
+                    || spanned.getSpans(0, spanned.length(), Object.class).length == 0;
+        }
+        return TextFade.sameFades(currentSpanned, nextSpanned);
+    }
+
+    /**
+     * Lays out the title and close button. The outer width is frozen at the selected-state
+     * value, so hiding the close button cannot resize the tab.
      */
     private void applyTitleLayout(TabRenderState state, boolean closeVisible) {
         final TextView titleView = state.titleView;
@@ -1756,32 +1923,37 @@ public class TermuxSessionTabsController {
         final int baseMaxWidth = mTitleMaxWidthPx;
         final int gap = mCloseGapPx;
         final int closeWidth = mCloseWidthPx;
-        // The extra end inset on inactive tabs comes out of the reclaimed close footprint.
-        final int activeTitleWidth = baseMaxWidth + gap;
-        final int inactiveTitleWidth = activeTitleWidth + closeWidth
-                - Math.max(0, mPadStartPx - mPadEndPx);
 
-        // The base cap keeps this decision stable while the close button toggles.
+        // The base cap keeps the truncation decision stable while the close button toggles.
         final TitleRender atBase = renderTitle(titleView, state.title, baseMaxWidth);
         final boolean titleTruncated = atBase.truncated;
+        final int naturalWidth = titleTruncated
+                ? baseMaxWidth
+                : naturalTitleWidth(titleView, state.title, baseMaxWidth);
+        final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        final TabWidthPolicy.Geometry geometry = TabWidthPolicy.measure(rtl, titleTruncated,
+                naturalWidth, baseMaxWidth, mPadStartPx, mPadEndPx, gap, closeWidth);
+        final int desiredTitleWidth = geometry.desiredTitleWidth(closeVisible);
+        // Truncated titles need a maxWidth wider than the base cap in the inactive state;
+        // short titles keep the base cap because their exact width is already below it.
+        final int maxWidth = titleTruncated ? desiredTitleWidth : baseMaxWidth;
+        final int closeMargin = closeVisible ? geometry.selectedCloseMargin : 0;
 
-        final int maxWidth;
-        final int closeMargin;
-        final TitleRender render;
+        state.stableWidthPx = geometry.stableWidth;
+        state.titleContentWidthPx = geometry.contentWidth;
+        state.titleWidthPx = desiredTitleWidth;
+        state.titleTruncated = geometry.truncated;
+        state.selectedTitleWidthPx = geometry.selectedTitleWidth;
+        state.selectedCloseMarginPx = geometry.selectedCloseMargin;
+        state.selectedTitleStartPx = geometry.selectedTitleStart;
+        state.inactiveTitleStartPx = geometry.inactiveTitleStart;
 
-        if (titleTruncated) {
-            maxWidth = closeVisible ? activeTitleWidth : inactiveTitleWidth;
-            closeMargin = 0;
-            // One renderer for both line counts. The first line uses the narrower of the two
-            // strip widths so selecting a tab cannot reflow it; the second line fills the
-            // current edge and fades instead of ellipsizing.
-            render = renderTitle(titleView, state.title, maxWidth,
-                    Math.min(activeTitleWidth, inactiveTitleWidth));
-        } else {
-            // Same cap in both states keeps natural breaks identical.
-            maxWidth = baseMaxWidth;
-            closeMargin = closeVisible ? gap : 0;
-            render = atBase;
+        // The outer width is the same in both states. Write it only when it changes; this is
+        // what prevents a selection from starting a width transition.
+        ViewGroup.LayoutParams rootLp = state.root.getLayoutParams();
+        if (rootLp != null && rootLp.width != geometry.stableWidth) {
+            rootLp.width = geometry.stableWidth;
+            state.root.setLayoutParams(rootLp);
         }
 
         if (state.maxWidthApplied != maxWidth) {
@@ -1795,19 +1967,213 @@ public class TermuxSessionTabsController {
             closeLp.setMarginStart(closeMargin);
             state.closeButton.setLayoutParams(closeLp);
         }
-        // Exact width prevents a truncated tab from shrinking when its prefix fits early.
-        final int desiredTitleWidth = titleTruncated
-                ? maxWidth : ViewGroup.LayoutParams.WRAP_CONTENT;
+        // Exact width for every state: wrap_content would re-measure the title when the close
+        // button or padding changes and would reintroduce a selection-dependent tab width.
         ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
         if (titleLp != null && titleLp.width != desiredTitleWidth) {
             titleLp.width = desiredTitleWidth;
             titleView.setLayoutParams(titleLp);
         }
-        titleView.setText(render.text, TextView.BufferType.SPANNABLE);
+
+        final TitleRender render;
+        if (titleTruncated) {
+            // One renderer for both line counts. The first line uses the narrower of the two
+            // strip widths so selecting a tab cannot reflow it; the second line fills the
+            // current edge and fades instead of ellipsizing.
+            render = renderTitle(titleView, state.title, maxWidth,
+                    Math.min(geometry.selectedTitleWidth, geometry.inactiveTitleWidth));
+        } else {
+            // The base render already has the natural breaks for both states.
+            render = atBase;
+        }
+        if (!sameTitleText(titleView.getText(), render.text)) {
+            titleView.setText(render.text, TextView.BufferType.SPANNABLE);
+        }
         // Keep the full title available to screen readers.
         if (!TextUtils.equals(titleView.getContentDescription(), state.title)) {
             titleView.setContentDescription(state.title);
         }
+    }
+
+    /**
+     * Applies the title geometry and, when requested, slides the label from its previous visual
+     * position instead of letting the new layout snap it across the tab.
+     *
+     * <p>The outer width never changes. Only the title's translation is animated, so the close
+     * button's appearance and the title's move share the same layout pass.</p>
+     */
+    private void applyTitleLayoutWithShift(TabRenderState state, boolean closeVisible,
+                                           boolean animate) {
+        final TextView titleView = state.titleView;
+        if (titleView == null) return;
+        final boolean canAnimate = animate
+                && !mOverviewClosingFrozen
+                && !mSuppressSelectionAnimations
+                && state.title != null
+                && titleView.isLaidOut()
+                && !isTabOpenAnimating(state.root)
+                && !Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag));
+        if (!canAnimate) {
+            cancelTitleShift(state);
+            applyTitleLayout(state, closeVisible);
+            return;
+        }
+        // Capture where the label is actually drawn before the new padding, close margin or
+        // title width changes its layout position.
+        final float oldVisualLeft = titleView.getLeft() + titleView.getTranslationX();
+        applyTitleLayout(state, closeVisible);
+        // A truncated title keeps its text anchor (left in LTR, right in RTL) fixed when its
+        // width changes; only the tail width moves, so translating the whole view would shift
+        // the anchor by the width delta.
+        final float shift = state.titleTruncated
+                ? 0f : oldVisualLeft - titleStartPx(state, closeVisible);
+        startTitleShift(state, shift);
+    }
+
+    /** Physical left edge the title will have after the current layout pass. */
+    private int titleStartPx(TabRenderState state, boolean closeVisible) {
+        final int stored = closeVisible ? state.selectedTitleStartPx : state.inactiveTitleStartPx;
+        if (stored >= 0) return stored;
+        ensureDimens();
+        final int padStart = state.padStart >= 0 ? state.padStart : mPadStartPx;
+        final int padEnd = state.padEnd >= 0
+                ? state.padEnd : (closeVisible ? mPadEndPx : mPadStartPx);
+        if (state.stableWidthPx <= 0) return padStart;
+        final int closeMargin = closeVisible ? Math.max(0, state.closeMarginApplied) : 0;
+        final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        return TabWidthPolicy.titleStart(rtl, state.stableWidthPx, padStart, padEnd,
+                Math.max(0, state.titleWidthPx), closeMargin, mCloseWidthPx, closeVisible);
+    }
+
+    /** Animate the title's translation from its old visual position back to zero. */
+    private void startTitleShift(TabRenderState state, float startTranslation) {
+        cancelTitleShift(state);
+        final TextView titleView = state.titleView;
+        if (titleView == null) return;
+        if (Math.abs(startTranslation) < 0.5f) {
+            titleView.setTranslationX(0f);
+            return;
+        }
+        titleView.setTranslationX(startTranslation);
+        final ValueAnimator animator = ValueAnimator.ofFloat(startTranslation, 0f);
+        animator.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(animation ->
+                titleView.setTranslationX((float) animation.getAnimatedValue()));
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (state.titleShiftAnimator != animation) return;
+                state.titleShiftAnimator = null;
+                titleView.setTranslationX(0f);
+            }
+        });
+        state.titleShiftAnimator = animator;
+        animator.start();
+    }
+
+    private void cancelTitleShift(TabRenderState state) {
+        final ValueAnimator animator = state.titleShiftAnimator;
+        state.titleShiftAnimator = null;
+        if (animator != null) animator.cancel();
+        if (state.titleView != null) state.titleView.setTranslationX(0f);
+    }
+
+    /** Close-button alpha at which the icon becomes clickable again during a fade or swipe. */
+    private static final float TAB_CLOSE_CLICK_ALPHA = TAB_CLOSE_REST_ALPHA * 0.5f;
+
+    /**
+     * Show or hide a tab's close button. Showing fades from fully transparent while the title
+     * takes its selected position. Hiding is immediate so the close footprint leaves the layout
+     * in the same pass that starts the title's return; the title animation owns that motion.
+     *
+     * @return true when the layout visibility changed
+     */
+    private boolean setCloseButtonVisible(TabRenderState state, boolean visible, boolean animate) {
+        final ImageButton close = state.closeButton;
+        if (close == null) return false;
+        final int desired = visible ? View.VISIBLE : View.GONE;
+        final boolean changed = close.getVisibility() != desired;
+        if (!changed) {
+            if (visible) {
+                if (!animate) {
+                    cancelCloseFade(state);
+                    close.setAlpha(TAB_CLOSE_REST_ALPHA);
+                    setCloseClickable(close, true);
+                } else if (state.closeFadeAnimator == null
+                        && close.getAlpha() < TAB_CLOSE_REST_ALPHA - 0.001f) {
+                    // A swipe may have left the icon part-way through its fade; finish from
+                    // where it is instead of snapping back to the resting opacity.
+                    startCloseFade(state, close.getAlpha(), TAB_CLOSE_REST_ALPHA);
+                } else {
+                    setCloseClickable(close, close.getAlpha() >= TAB_CLOSE_CLICK_ALPHA);
+                }
+            } else {
+                cancelCloseFade(state);
+                close.setAlpha(0f);
+                setCloseClickable(close, false);
+            }
+            return false;
+        }
+        cancelCloseFade(state);
+        if (visible) {
+            close.setVisibility(View.VISIBLE);
+            if (animate) {
+                startCloseFade(state, 0f, TAB_CLOSE_REST_ALPHA);
+            } else {
+                close.setAlpha(TAB_CLOSE_REST_ALPHA);
+                setCloseClickable(close, true);
+            }
+        } else {
+            close.setVisibility(View.GONE);
+            close.setAlpha(0f);
+            setCloseClickable(close, false);
+        }
+        return true;
+    }
+
+    private void startCloseFade(TabRenderState state, float from, float to) {
+        final ImageButton close = state.closeButton;
+        if (close == null) return;
+        cancelCloseFade(state);
+        close.setAlpha(from);
+        setCloseClickable(close, from >= TAB_CLOSE_CLICK_ALPHA);
+        if (Math.abs(to - from) < 0.001f) {
+            close.setAlpha(to);
+            setCloseClickable(close, to >= TAB_CLOSE_CLICK_ALPHA);
+            return;
+        }
+        final ValueAnimator animator = ValueAnimator.ofFloat(from, to);
+        animator.setDuration(TAB_CLOSE_FADE_MS);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(animation -> {
+            final float alpha = (float) animation.getAnimatedValue();
+            close.setAlpha(alpha);
+            setCloseClickable(close, alpha >= TAB_CLOSE_CLICK_ALPHA);
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (state.closeFadeAnimator != animation) return;
+                state.closeFadeAnimator = null;
+                close.setAlpha(to);
+                setCloseClickable(close, to >= TAB_CLOSE_CLICK_ALPHA);
+            }
+        });
+        state.closeFadeAnimator = animator;
+        animator.start();
+    }
+
+    private static void cancelCloseFade(TabRenderState state) {
+        final ValueAnimator animator = state.closeFadeAnimator;
+        state.closeFadeAnimator = null;
+        if (animator != null) animator.cancel();
+    }
+
+    private static void setCloseClickable(ImageButton close, boolean clickable) {
+        if (close == null) return;
+        if (close.isClickable() != clickable) close.setClickable(clickable);
+        if (close.isFocusable() != clickable) close.setFocusable(clickable);
     }
 
     /**
@@ -1818,19 +2184,8 @@ public class TermuxSessionTabsController {
     private void closeSession(TerminalSession session) {
         if (session == null) return;
 
-        // Find the tab view that maps to this session.
-        View tabView = null;
-        if (mTabsContainer != null) {
-            for (int i = 0; i < getTabCount(); i++) {
-                View child = getTabAt(i);
-                if (child == null) continue;
-                Object tag = child.getTag(R.id.session_tab_session_tag);
-                if (tag == session) {
-                    tabView = child;
-                    break;
-                }
-            }
-        }
+        // Find the tab view that maps to this session by identity, not by position.
+        View tabView = findTabForSession(session);
 
         if (tabView == null) {
             // No view found (e.g. race) — just finish the session, the normal
@@ -1874,6 +2229,20 @@ public class TermuxSessionTabsController {
         mCloseRuns.add(run);
         syncCloseGeometry();
 
+        // The close owns the strip geometry until removal. Drop any centre scroll left over from
+        // an earlier tab switch so it cannot run alongside the fade/collapse.
+        cancelPendingStripScroll();
+
+        // The heir must become active and start its tap-style activation on the close click,
+        // not after the closing run. The one-shot bypass above lets the selection animation
+        // coexist with the close's width/geometry ownership.
+        mAllowCloseHeirSelectionAnimation = true;
+        try {
+            switchToHeirForClose(run);
+        } finally {
+            mAllowCloseHeirSelectionAnimation = false;
+        }
+
         switch (mode) {
             case IMMEDIATE:
                 finishClose(run, false, false);
@@ -1904,12 +2273,8 @@ public class TermuxSessionTabsController {
         return TabClosePolicy.resolveCloseMode(startWidth, centeredFitted, ltr);
     }
 
-    /**
-     * Fitted, centred close: keep the slot while the tab fades, then move both sides inward by
-     * half a slot while the heir widens into its selected state. The final removal clears the
-     * translations and the removed slot in the same layout.
-     */
-    private void runFittedClose(final CloseRun run) {
+    /** Shared fade phase; the two close geometries only supply their settle step. */
+    private void runCloseFade(final CloseRun run, @androidx.annotation.NonNull Runnable afterFade) {
         ObjectAnimator fade = ObjectAnimator.ofFloat(run.tabView, View.ALPHA, 1f, 0f);
         fade.setDuration(TabClosePolicy.FADE_MS);
         fade.setInterpolator(new AccelerateDecelerateInterpolator());
@@ -1917,67 +2282,72 @@ public class TermuxSessionTabsController {
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (run.finished) return;
-                if (mTabsContainer == null) {
-                    finishClose(run, false, false);
-                    return;
-                }
-
-                final ViewGroup.LayoutParams lp = run.tabView.getLayoutParams();
-                int endMargin = 0;
-                if (lp instanceof ViewGroup.MarginLayoutParams) {
-                    endMargin = ((ViewGroup.MarginLayoutParams) lp).getMarginEnd();
-                }
-                final float shift = (run.startWidth + endMargin) / 2f;
-
-                final int childCount = mTabsContainer.getChildCount();
-                final View[] neighbours = new View[childCount];
-                final float[] shifts = new float[childCount];
-                int count = 0;
-                for (int i = 0; i < childCount; i++) {
-                    View child = mTabsContainer.getChildAt(i);
-                    if (child == run.tabView) continue;
-                    neighbours[count] = child;
-                    shifts[count] = child.getLeft() < run.tabView.getLeft() ? shift : -shift;
-                    child.setTranslationX(0f);
-                    count++;
-                }
-                run.neighbours = neighbours;
-                run.shifts = shifts;
-                run.neighbourCount = count;
-                final int neighbourCount = count;
-
-                // The closing tab is fully transparent. Its heir may widen at the same moment
-                // the survivors start closing the gap, so selection width and the gap form one
-                // motion. If another width-driven owner exists, CHANGING stays off and the
-                // selection lands without that animation.
-                beginHeirTransition(run);
-                if (!activateHeirAtGapStart(run.session)) {
-                    run.heirTransitionActive = false;
-                    syncCloseGeometry();
-                }
-
-                ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
-                gap.setDuration(TabClosePolicy.SETTLE_MS);
-                gap.setInterpolator(new AccelerateDecelerateInterpolator());
-                gap.addUpdateListener(animation1 -> {
-                    final float progress = (float) animation1.getAnimatedValue();
-                    for (int i = 0; i < neighbourCount; i++) {
-                        View child = run.neighbours[i];
-                        if (child.getParent() == mTabsContainer) {
-                            child.setTranslationX(run.shifts[i] * progress);
-                        }
-                    }
-                });
-                gap.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation1) {
-                        finishClose(run, true, true);
-                    }
-                });
-                gap.start();
+                afterFade.run();
             }
         });
         fade.start();
+    }
+
+    /**
+     * Fitted, centred close: keep the slot while the tab fades, then move both sides inward by
+     * half a slot while the heir widens into its selected state. The final removal clears the
+     * translations and the removed slot in the same layout.
+     */
+    private void runFittedClose(final CloseRun run) {
+        runCloseFade(run, () -> {
+            if (mTabsContainer == null) {
+                finishClose(run, false, false);
+                return;
+            }
+
+            final ViewGroup.LayoutParams lp = run.tabView.getLayoutParams();
+            int endMargin = 0;
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                endMargin = ((ViewGroup.MarginLayoutParams) lp).getMarginEnd();
+            }
+            final float shift = (run.startWidth + endMargin) / 2f;
+
+            final int childCount = mTabsContainer.getChildCount();
+            final View[] neighbours = new View[childCount];
+            final float[] shifts = new float[childCount];
+            int count = 0;
+            for (int i = 0; i < childCount; i++) {
+                View child = mTabsContainer.getChildAt(i);
+                if (child == run.tabView) continue;
+                neighbours[count] = child;
+                shifts[count] = child.getLeft() < run.tabView.getLeft() ? shift : -shift;
+                child.setTranslationX(0f);
+                count++;
+            }
+            run.neighbours = neighbours;
+            run.shifts = shifts;
+            run.neighbourCount = count;
+            final int neighbourCount = count;
+
+            // The gap moves the survivors only. The heir is selected by the ordinary
+            // tap-style switch after the closing view is gone (finishClose), so the title
+            // has one animation instead of a gap-start shift that the pager landing would
+            // then have to correct.
+            ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
+            gap.setDuration(TabClosePolicy.SETTLE_MS);
+            gap.setInterpolator(new AccelerateDecelerateInterpolator());
+            gap.addUpdateListener(animation1 -> {
+                final float progress = (float) animation1.getAnimatedValue();
+                for (int i = 0; i < neighbourCount; i++) {
+                    View child = run.neighbours[i];
+                    if (child.getParent() == mTabsContainer) {
+                        child.setTranslationX(run.shifts[i] * progress);
+                    }
+                }
+            });
+            gap.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation1) {
+                    finishClose(run, true, true);
+                }
+            });
+            gap.start();
+        });
     }
 
     /**
@@ -1997,90 +2367,28 @@ public class TermuxSessionTabsController {
         lp.width = run.startWidth;
         tabView.setLayoutParams(lp);
 
-        ObjectAnimator fade = ObjectAnimator.ofFloat(tabView, View.ALPHA, 1f, 0f);
-        fade.setDuration(TabClosePolicy.FADE_MS);
-        fade.setInterpolator(new AccelerateDecelerateInterpolator());
-        fade.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (run.finished) return;
-                if (mTabsContainer == null || tabView.getParent() != mTabsContainer) {
-                    finishClose(run, false, false);
-                    return;
-                }
-
-                ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
-                collapse.setDuration(TabClosePolicy.SETTLE_MS);
-                collapse.setInterpolator(new AccelerateDecelerateInterpolator());
-                collapse.addUpdateListener(animation1 -> {
-                    if (tabView.getParent() != mTabsContainer) return;
-                    lp.width = (int) animation1.getAnimatedValue();
-                    tabView.setLayoutParams(lp);
-                });
-                collapse.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator animation1) {
-                        finishClose(run, false, false);
-                    }
-                });
-                collapse.start();
+        runCloseFade(run, () -> {
+            if (mTabsContainer == null || tabView.getParent() != mTabsContainer) {
+                finishClose(run, false, false);
+                return;
             }
+
+            ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
+            collapse.setDuration(TabClosePolicy.SETTLE_MS);
+            collapse.setInterpolator(new AccelerateDecelerateInterpolator());
+            collapse.addUpdateListener(animation1 -> {
+                if (tabView.getParent() != mTabsContainer) return;
+                lp.width = (int) animation1.getAnimatedValue();
+                tabView.setLayoutParams(lp);
+            });
+            collapse.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation1) {
+                    finishClose(run, false, false);
+                }
+            });
+            collapse.start();
         });
-        fade.start();
-    }
-
-    /**
-     * Enable the heir's selection width animation for a fitted close, unless a width-driven
-     * owner needs the row live. The policy itself lives in {@link #syncCloseGeometry()}.
-     */
-    private void beginHeirTransition(CloseRun run) {
-        if (!TabClosePolicy.heirTransitionAllowed(
-                mOverviewClosingFrozen, mOpenAnimationsRunning > 0 || hasWidthClose())) {
-            run.heirTransitionActive = false;
-            syncCloseGeometry();
-            return;
-        }
-        run.heirTransitionActive = true;
-        syncCloseGeometry();
-    }
-
-    /**
-     * Hand the active state to the closing tab's heir when the fitted close reaches its gap
-     * phase. At that point the closing tab is fully transparent, so the heir can fade in its
-     * close cross and widen while the survivors close the gap. The heir is the same session the
-     * session list will pick after removal: the right neighbour, or the left one for the last tab.
-     *
-     * @return true when the heir was selected.
-     */
-    private boolean activateHeirAtGapStart(@androidx.annotation.NonNull TerminalSession closingSession) {
-        if (mTabsContainer == null || mOverviewClosingFrozen) return false;
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) return false;
-        final int closingIndex = service.getIndexOfSession(closingSession);
-        if (closingIndex < 0) return false;
-        if (mActivity.getCurrentSession() != closingSession) return false;
-        TerminalSession heirSession =
-                TermuxTerminalSessionActivityClient.pickHeir(service, closingSession);
-        if (heirSession == null) return false;
-        final int heirIndex = service.getIndexOfSession(heirSession);
-        if (heirIndex < 0) return false;
-
-        if (mExpectedSelectedTabIndex == closingIndex) {
-            resetExpectedSelectedNewTab();
-        }
-
-        // beginHeirTransition() already enabled CHANGING when this fitted close is allowed to
-        // animate its selection. The closing tab keeps its frozen geometry and only follows the
-        // tint change.
-        setCurrentSession(heirIndex);
-
-        TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
-        if (client != null) {
-            // The strip fits, so a delayed centre scroll would only start after the gap and move
-            // it a second time. Apply its final position now.
-            client.setCurrentSession(heirSession, false, false, true);
-        }
-        return true;
     }
 
     /**
@@ -2098,7 +2406,6 @@ public class TermuxSessionTabsController {
                              boolean clearTranslations) {
         if (run.finished) return;
         run.finished = true;
-        run.heirTransitionActive = false;
         // Keep the current run registered for this pass: a fitted close still needs type-only
         // off, while a width close still needs the live-layout policy. Other active runs are
         // included in the policy too.
@@ -2114,6 +2421,11 @@ public class TermuxSessionTabsController {
         resetClosedTabView(run.tabView);
         mCloseRuns.remove(run);
 
+        // Normally the heir was already selected on the close click. This remains as a fallback
+        // for a close that could not switch at the start (e.g. the service was not ready yet);
+        // the guard inside makes the normal path a no-op.
+        switchToHeirForClose(run);
+
         if (run.mode == CloseMode.FITTED_CENTERED
                 && mTabsScroll instanceof ElasticHorizontalScrollView) {
             ((ElasticHorizontalScrollView) mTabsScroll).snapCenterOnNextLayout();
@@ -2128,8 +2440,41 @@ public class TermuxSessionTabsController {
             });
         } else {
             syncCloseGeometry();
+            // A close removes the strip view before the service list shrinks. Both the
+            // post-removal update and the pager hand-off now resolve the landing session by
+            // identity, so this is a single selection instead of a stale-index pass followed
+            // by a correction.
             run.session.finishIfRunning();
             flushDeferredTitleRefresh();
+        }
+    }
+
+    /**
+     * Land an active close on the same session and through the same code path as a tab tap.
+     * Called as soon as the close run is registered so the heir's tint, close icon and title
+     * shift start with the click. The guard makes the later completion call a no-op when this
+     * first switch succeeded; the post-removal sync then only reconciles the numeric page index.
+     */
+    private void switchToHeirForClose(@androidx.annotation.NonNull CloseRun run) {
+        if (mOverviewClosingFrozen) return;
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return;
+        final int closingIndex = service.getIndexOfSession(run.session);
+        if (closingIndex < 0) return;
+        if (mActivity.getCurrentSession() != run.session) return;
+        TerminalSession heir = TermuxTerminalSessionActivityClient.pickHeir(service, run.session);
+        if (heir == null) return;
+
+        if (mExpectedSelectedTabIndex == closingIndex) {
+            resetExpectedSelectedNewTab();
+        }
+
+        TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
+        if (client != null) {
+            // animate=false gives the same immediate pager landing and tab selection as a tap,
+            // but scrollTabStrip=false leaves strip positioning to the close transaction.
+            client.setCurrentSession(heir, false, false, false,
+                    SessionPagerManager.LandingReason.CLOSE_HEIR, false);
         }
     }
 
@@ -2140,6 +2485,22 @@ public class TermuxSessionTabsController {
         if (lp != null) {
             lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             tabView.setLayoutParams(lp);
+        }
+        TabRenderState state = (TabRenderState) tabView.getTag(R.id.session_tab_render_state_tag);
+        if (state != null) {
+            final ValueAnimator shift = state.titleShiftAnimator;
+            state.titleShiftAnimator = null;
+            if (shift != null) shift.cancel();
+            if (state.titleView != null) state.titleView.setTranslationX(0f);
+            state.swipeTitleShifted = false;
+            cancelCloseFade(state);
+            cancelTabBackgroundAnim(state);
+            removeSwipeCloseGhost(state);
+            if (state.closeButton != null) {
+                state.closeButton.setAlpha(TAB_CLOSE_REST_ALPHA);
+                setCloseClickable(state.closeButton,
+                        state.closeButton.getVisibility() == View.VISIBLE);
+            }
         }
         tabView.setTag(R.id.session_tab_closing_tag, null);
     }
@@ -2181,10 +2542,7 @@ public class TermuxSessionTabsController {
         mEndScrollActive = true;
         setPinRightEdge(true);
         // A queued or running centre scroll would fight the pin.
-        mScrollSeqPending = -1;
-        cancelCentreScroll();
-        cancelScrollAnim();
-        if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
+        cancelPendingStripScroll();
         pinStripToEnd();
     }
 
@@ -2194,7 +2552,7 @@ public class TermuxSessionTabsController {
         if (!mPinRightEdge || !isStripReady()) return;
         final int viewport = mTabsScroll.getWidth();
         if (viewport <= 0) return;
-        final int maxScroll = Math.max(0, mTabsContainer.getWidth() - viewport);
+        final int maxScroll = maxScrollFor(viewport);
         if (mTabsScroll.getScrollX() != maxScroll) mTabsScroll.scrollTo(maxScroll, 0);
     }
 
@@ -2289,11 +2647,7 @@ public class TermuxSessionTabsController {
                 final View tabView = mTabsContainer.getChildAt(idx);
                 if (tabView == null) return;
                 final int scrollW = mTabsScroll.getWidth();
-                final int maxScroll = Math.max(0,
-                        mTabsContainer.getMeasuredWidth() - scrollW);
-                int scrollX = tabView.getLeft() - scrollW / 2 + tabView.getWidth() / 2;
-                if (scrollX < 0) scrollX = 0;
-                if (scrollX > maxScroll) scrollX = maxScroll;
+                final int scrollX = centredScrollX(tabView, scrollW, maxScrollFor(scrollW));
                 // Drive scrollTo() to a fixed target; smoothScrollTo() would re-clamp it
                 // against the live content width.
                 final int fromX = mTabsScroll.getScrollX();
@@ -2320,10 +2674,7 @@ public class TermuxSessionTabsController {
         mEndScrollActive = false;
         setPinRightEdge(false);
         mPinnedTabIndex = -1;
-        mScrollSeqPending = -1;
-        cancelCentreScroll();
-        cancelScrollAnim();
-        if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
+        cancelPendingStripScroll();
         applyImmediateCentreScroll(index);
     }
 
@@ -2346,15 +2697,12 @@ public class TermuxSessionTabsController {
             }
             return;
         }
-        final int maxScroll = Math.max(0, mTabsContainer.getMeasuredWidth() - scrollW);
-        int scrollX = tabView.getLeft() - scrollW / 2 + tabView.getWidth() / 2;
-        if (scrollX < 0) scrollX = 0;
-        if (scrollX > maxScroll) scrollX = maxScroll;
+        final int scrollX = centredScrollX(tabView, scrollW, maxScrollFor(scrollW));
         if (mTabsScroll.getScrollX() != scrollX) mTabsScroll.scrollTo(scrollX, 0);
     }
 
     /**
-     * Finish the hidden width animation of a just-added tab at its natural width and drop the
+     * Finish the hidden width animation of a just-added tab at its stable width and drop the
      * add pin before the overview closing snapshot is taken.
      *
      * <p>The strip is fully covered by the overview, so the 150 ms reveal has nothing to show.
@@ -2367,10 +2715,7 @@ public class TermuxSessionTabsController {
         mEndScrollActive = false;
         setPinRightEdge(false);
         mPinnedTabIndex = -1;
-        mScrollSeqPending = -1;
-        cancelCentreScroll();
-        cancelScrollAnim();
-        if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
+        cancelPendingStripScroll();
 
         for (int i = 0, n = getTabCount(); i < n; i++) {
             final View tabView = getTabAt(i);
@@ -2378,9 +2723,11 @@ public class TermuxSessionTabsController {
             final Object tag = tabView.getTag(R.id.session_tab_open_anim_tag);
             if (!(tag instanceof Animator)) continue;
             cancelTabOpenAnimation(tabView);
+            final TabRenderState state = getRenderState(tabView);
             final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
             if (lp != null) {
-                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.width = state.stableWidthPx > 0
+                        ? state.stableWidthPx : ViewGroup.LayoutParams.WRAP_CONTENT;
                 tabView.setLayoutParams(lp);
             }
         }
@@ -2494,10 +2841,10 @@ public class TermuxSessionTabsController {
      * tab's width to settle, put the strip at the final position without animation, then run
      * {@code done}.
      *
-     * <p>The all-sessions overview uses this for its closing hand-off. Selecting a tab can change
-     * its width (the close button and its padding appear), so scrolling before the selection is
-     * applied would centre the old geometry. Scrolling in the ordinary delayed way after the
-     * overlay is gone would be the visible "settle" the hand-off must avoid.</p>
+     * <p>The all-sessions overview uses this for its closing hand-off. The tab's outer width is
+     * stable across selection, but the close button, padding, title geometry and scroll target
+     * still change. Applying the selection while the overlay covers the strip makes that final
+     * geometry and position land before the reveal instead of producing a visible settle.</p>
      */
     public void prepareSelectionForOverview(int index,
                                             @androidx.annotation.NonNull Runnable done) {
@@ -2525,21 +2872,26 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * Apply a selection whose width change must already be final on the next layout pass.
+     * Apply a selection whose final content geometry and scroll position must already be in
+     * place on the next layout pass.
      *
-     * <p>Selecting a tab toggles its close button, which changes the width of short (not
-     * truncated) tabs. mTabsContainer's LayoutTransition.CHANGING animates that width for
-     * 220 ms, so a single layout pass would leave the strip mid-animation: the overview would
-     * snapshot the old X positions and capture ghosts whose landing rects are neither the old
-     * nor the final geometry. The strip is invisible under the overlay, so the width animation
-     * has nothing to show — apply it immediately instead. CHANGING stays off until the next
-     * layout has measured the final widths; re-enabling it earlier would animate the pending
-     * change again. An in-flight new-tab width animation owns the same switch, so leave
-     * re-enabling to it in that case.</p>
+     * <p>Selection no longer changes a tab's outer width, but it still toggles the close
+     * button, padding and title geometry. A title update can also resize a tab. CHANGING is
+     * therefore disabled while the overlay owns the strip: the overview must snapshot the
+     * final X positions instead of capturing a mid-animation frame. CHANGING stays off until
+     * the next layout has measured the final widths; an in-flight new-tab width animation owns
+     * the same switch, so leave re-enabling to it in that case.</p>
      */
     private void applyHiddenSelection(int index, @Nullable Runnable done) {
         setChangingTransitionEnabled(false);
-        setCurrentSession(index);
+        // The overview snapshots the strip immediately after this selection. Land the final
+        // close alpha and title position now instead of capturing an animation frame.
+        mSuppressSelectionAnimations = true;
+        try {
+            setCurrentSession(index);
+        } finally {
+            mSuppressSelectionAnimations = false;
+        }
         mTabsContainer.requestLayout();
 
         runAfterNextLayout(() -> {
@@ -2583,6 +2935,24 @@ public class TermuxSessionTabsController {
             if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
             action.run();
         }, 32L);
+    }
+
+    /**
+     * Scroll to the tab bound to {@code session}, resolving the strip position by identity.
+     * Callers that hold a session (tab tap, close heir, overview) must use this instead of a
+     * service index: during a close the service list still contains the closing session, so its
+     * numeric index can be one ahead of the tab strip.
+     */
+    public void scrollToTabSession(@Nullable TerminalSession session, int fallbackIndex,
+                                   boolean immediate) {
+        final View tabView = findTabForSession(session);
+        int index = fallbackIndex;
+        if (tabView != null && mTabsContainer != null) {
+            final int resolved = mTabsContainer.indexOfChild(tabView);
+            if (resolved >= 0 && resolved < getTabCount()) index = resolved;
+        }
+        if (immediate) scrollToTabIndexImmediately(index);
+        else scrollToTabIndex(index);
     }
 
     /**
@@ -2643,6 +3013,7 @@ public class TermuxSessionTabsController {
             View tabView = getTabAt(i);
             if (tabView == null) continue;
             TabRenderState state = getRenderState(tabView);
+            cancelTabBackgroundAnim(state);
             state.bgValid = false;
             final boolean selected = tabView.isSelected();
             setTabBackground(tabView, selected ? mSchemeBgActive : mSchemeBg,
@@ -2685,6 +3056,7 @@ public class TermuxSessionTabsController {
                 state.closeButton.setColorFilter(textColor, android.graphics.PorterDuff.Mode.SRC_ATOP);
             }
             final boolean selected = tabView.isSelected();
+            cancelTabBackgroundAnim(state);
             final int desiredBg = selected ? bgActive : bg;
             setTabBackground(tabView, desiredBg, selected ? 1f : 0f);
             // Keep the diff cache in sync with what we just painted INSTEAD of dropping it.
@@ -2715,10 +3087,7 @@ public class TermuxSessionTabsController {
         if (mOverviewClosingFrozen) return;
         mEndScrollActive = reserved;
         // A reservation change cancels queued and running centre scrolls.
-        mScrollSeqPending = -1;
-        cancelCentreScroll();
-        cancelScrollAnim();
-        if (mTabsScroll != null) mTabsScroll.removeCallbacks(mScrollRunnable);
+        cancelPendingStripScroll();
         if (!reserved) {
             // The user took over: release the pin so the strip follows them.
             setPinRightEdge(false);
@@ -2726,39 +3095,89 @@ public class TermuxSessionTabsController {
         }
     }
 
+    /**
+     * Apply the visual half of a tab state: selection tint, close visibility, side padding,
+     * background and title geometry. Both {@link #populateTabView} and
+     * {@link #applyTabSelectionState} call this; neither reimplements the order.
+     *
+     * @param animateSelection     whether close/title changes may animate
+     * @param forceTitleLayout     title text, line count or first layout changed
+     * @param continueTitleShift   a running title shift must be re-targeted, not restarted
+     * @param applyBackground      false during a pager swipe so the blended tint survives
+     */
+    private void applyTabVisualState(View tabView, TabRenderState state, boolean isSelected,
+                                     boolean animateSelection, boolean forceTitleLayout,
+                                     boolean continueTitleShift, boolean applyBackground) {
+        final boolean selectionChanged = state.selected != isSelected;
+        if (selectionChanged) {
+            state.selected = isSelected;
+            tabView.setSelected(isSelected);
+        }
+        if (mSchemeApplied && applyBackground) {
+            // A tap/close selection fades the tint in step with the close icon and title shift.
+            // A pager swipe passes applyBackground=false: onPageScrolled() owns the ratio there.
+            animateTabBackground(tabView, isSelected, animateSelection);
+        }
+        if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+            // The close animation owns this tab's width and content. Only its tint follows the
+            // new active tab; touching the close button/padding/title here would resize the
+            // fading tab mid-animation.
+            state.selected = isSelected;
+            state.swipeTitleShifted = false;
+            return;
+        }
+
+        final boolean closeVisibilityChanged = setCloseButtonVisible(state, isSelected,
+                animateSelection);
+        applyTabSidePadding(tabView, state, isSelected && state.closeButton != null);
+        if ((forceTitleLayout || selectionChanged || closeVisibilityChanged)
+                && state.title != null) {
+            final boolean animateTitleShift =
+                    (animateSelection && (selectionChanged || closeVisibilityChanged))
+                            || (continueTitleShift
+                                && !selectionChanged && !closeVisibilityChanged);
+            applyTitleLayoutWithShift(state, isSelected && state.closeButton != null,
+                    animateTitleShift);
+        }
+        state.selected = isSelected;
+    }
+
+    private boolean isPagerMoving() {
+        final ViewPager2 pager = mActivity.getTerminalPager();
+        return pager != null && pager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE;
+    }
+
     private void applyTabSelectionState(int index) {
         if (mTabsContainer == null) return;
+        // Any applied selection is the authority from now on. A swipe settle may still deliver
+        // scroll callbacks with a decreasing offset; those must not cancel the title shift that
+        // this selection just started.
+        mSwipeSelectionCommitted = true;
+        finishSwipeGhosts();
+        final boolean animateSelection = canAnimateSelection(true);
+        // A real swipe commits onPageSelected at its START. Do not paint the final tint there:
+        // onPageScrolled() owns the active/inactive ratio until the pager settles. A tap or a
+        // close runs without a drag, so it uses the animated tint path below.
+        final boolean pagerOwnsTint = mPagerTintOwned;
+        for (int i = 0, n = getTabCount(); i < n; i++) {
+            View child = getTabAt(i);
+            if (child == null) continue;
+            final TabRenderState state = getRenderState(child);
+            if (pagerOwnsTint) cancelTabBackgroundAnim(state);
+            applyTabVisualState(child, state, i == index,
+                    animateSelection, false, false, !pagerOwnsTint);
+        }
+        // A cancelled swipe can leave a sub-pixel translation on a tab whose selection did not
+        // change. The selection loop above only re-lays out changed tabs, so clear the rest.
         for (int i = 0, n = getTabCount(); i < n; i++) {
             View child = getTabAt(i);
             if (child == null) continue;
             TabRenderState state = getRenderState(child);
-            boolean isSelected = (i == index);
-            final boolean selectionChanged = state.selected != isSelected;
-            child.setSelected(isSelected);
-            if (mSchemeApplied) {
-                int desiredBg = isSelected ? mSchemeBgActive : mSchemeBg;
-                setTabBackground(child, desiredBg, isSelected ? 1f : 0f);
+            if (!state.swipeTitleShifted) continue;
+            state.swipeTitleShifted = false;
+            if (state.titleShiftAnimator == null && state.titleView != null) {
+                state.titleView.setTranslationX(0f);
             }
-            if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
-                // The close animation owns this tab's width and content. Only its tint follows
-                // the new active tab; touching the close button/padding/title here would resize
-                // the fading tab mid-animation.
-                state.selected = isSelected;
-                continue;
-            }
-            boolean closeVisibilityChanged = false;
-            if (state.closeButton != null) {
-                int desiredVisibility = isSelected ? View.VISIBLE : View.GONE;
-                closeVisibilityChanged = state.closeButton.getVisibility() != desiredVisibility;
-                if (closeVisibilityChanged) {
-                    state.closeButton.setVisibility(desiredVisibility);
-                }
-            }
-            applyTabSidePadding(child, state, isSelected && state.closeButton != null);
-            if ((selectionChanged || closeVisibilityChanged) && state.title != null) {
-                applyTitleLayout(state, isSelected && state.closeButton != null);
-            }
-            state.selected = isSelected;
         }
         applyAddButtonSchemeBackground();
     }
@@ -2852,6 +3271,28 @@ public class TermuxSessionTabsController {
         mCurrentSessionIndex = -1;
     }
 
+    /**
+     * Select the tab bound to {@code session}, falling back to {@code fallbackIndex} only when
+     * that session has no tab in the strip.
+     *
+     * <p>Pager callbacks during a close carry indices from before the strip dropped the closing
+     * view. Resolving the session against the strip keeps the selection correct even while the
+     * pager and service list are briefly one index apart.</p>
+     */
+    public void setCurrentSession(@Nullable TerminalSession session, int fallbackIndex) {
+        if (session != null && mTabsContainer != null) {
+            View tabView = findTabForSession(session);
+            if (tabView != null && tabView.getParent() == mTabsContainer) {
+                int index = mTabsContainer.indexOfChild(tabView);
+                if (index >= 0 && index < getTabCount()) {
+                    setCurrentSession(index);
+                    return;
+                }
+            }
+        }
+        setCurrentSession(fallbackIndex);
+    }
+
     public void setCurrentSession(int index) {
         if (mTabsContainer == null) return;
         if (index < 0 || index >= mTabsContainer.getChildCount() - 1) return;
@@ -2898,6 +3339,22 @@ public class TermuxSessionTabsController {
     // ── Intermediate page-scroll support ──────────────────────────────────
 
     /**
+     * A new user drag starts. Any previous landing's selection is no longer authoritative:
+     * from here on {@link #onPageScrolled} owns the intermediate appearance again. Clearing on
+     * the gesture rather than only on IDLE also covers programmatic jumps that never emit IDLE.
+     */
+    public void onPageDragStarted() {
+        mSwipeSelectionCommitted = false;
+        mPagerTintOwned = true;
+        // A tap-selection tint may still be fading when the finger lands. The swipe now owns
+        // the ratio, so stop every tab-local animator before the first scroll frame.
+        for (int i = 0, n = getTabCount(); i < n; i++) {
+            View child = getTabAt(i);
+            if (child != null) cancelTabBackgroundAnim(getRenderState(child));
+        }
+    }
+
+    /**
      * Called during a horizontal page swipe ({@code onPageScrolled} from ViewPager2).
      * Interpolates the tab strip scroll position and the selection background of the
      * two adjacent tabs so the user sees a smooth transition between tabs rather than
@@ -2933,6 +3390,7 @@ public class TermuxSessionTabsController {
         View leftTab = mTabsContainer.getChildAt(leftIdx);
         View rightTab = mTabsContainer.getChildAt(rightIdx);
         if (leftTab == null || rightTab == null) return;
+        mPagerTintOwned = true;
 
         // 1. Interpolate the HorizontalScrollView scroll position so the tab
         //    strip follows the finger during the swipe.
@@ -2950,26 +3408,236 @@ public class TermuxSessionTabsController {
         }
 
         // 2. Interpolate background tints: left tab fades from active → normal,
-        //    right tab fades from normal → active.
-        int blendedLeft = blendColors(mSchemeBgActive, mSchemeBg, positionOffset);
-        int blendedRight = blendColors(mSchemeBg, mSchemeBgActive, positionOffset);
-        setTabBackground(leftTab, blendedLeft, 1f - positionOffset);
-        setTabBackground(rightTab, blendedRight, positionOffset);
+        //    right tab fades from normal → active. This must run even after onPageSelected()
+        //    committed the landing at the start of the drag; otherwise the solid tint applied
+        //    there makes the background switch in one frame instead of following the pager.
+        final TabRenderState leftState = getRenderState(leftTab);
+        final TabRenderState rightState = getRenderState(rightTab);
+        cancelTabBackgroundAnim(leftState);
+        cancelTabBackgroundAnim(rightState);
+        applyTabBackgroundRatio(leftTab, 1f - positionOffset);
+        applyTabBackgroundRatio(rightTab, positionOffset);
 
-        // 3. Show the close button on the tab closer to the finger.
-        boolean closerToLeft = positionOffset < 0.5f;
-        applySwipeCloseVisibility(leftTab, getRenderState(leftTab).closeButton, closerToLeft);
-        applySwipeCloseVisibility(rightTab, getRenderState(rightTab).closeButton, !closerToLeft);
+        // The landing has already committed the selection. Keep following the pager with the
+        // strip scroll and tint above, but let the selection animators own the tab content: a
+        // late settle frame would otherwise cancel them and snap the label through an
+        // intermediate position (the observed "right, then left" jerk).
+        if (mSwipeSelectionCommitted) return;
+
+        // 3. Interpolate the close icon and the label position. The degree is the pager's
+        //    positionOffset: at 0 the left tab is selected, at 1 the right tab is selected.
+        //    This keeps the motion tied to the finger instead of snapping at 0.5.
+        if (mSwipeTransitionPosition != position) {
+            discardSwipeGhosts();
+            mSwipeTransitionPosition = position;
+        }
+        final float leftSelectedness = 1f - positionOffset;
+        final float rightSelectedness = positionOffset;
+        if (leftIdx < getTabCount()) {
+            applySwipeTab(getRenderState(leftTab), leftSelectedness);
+        }
+        if (rightIdx < getTabCount()) {
+            applySwipeTab(getRenderState(rightTab), rightSelectedness);
+        }
     }
 
-    private void applySwipeCloseVisibility(View tabView, ImageButton closeButton, boolean visible) {
-        if (closeButton == null) return;
-        int desiredVisibility = visible ? View.VISIBLE : View.GONE;
-        if (closeButton.getVisibility() == desiredVisibility) return;
-        closeButton.setVisibility(desiredVisibility);
-        TabRenderState state = getRenderState(tabView);
-        applyTabSidePadding(tabView, state, visible);
-        if (state.title != null) applyTitleLayout(state, visible);
+    /**
+     * Interpolates one tab between its selected and inactive appearance for a pager swipe.
+     * The layout geometry is not changed for short titles: the incoming close is drawn as an
+     * overlay ghost and the title is translated, so the strip never re-measures per frame.
+     * Truncated titles need the selected title width during the swipe, otherwise the incoming
+     * close would overlap the wider inactive second line.
+     */
+    private void applySwipeTab(TabRenderState state, float selectedness) {
+        if (state.titleView == null && state.closeButton == null) return;
+        if (Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag))) return;
+        if (isTabOpenAnimating(state.root)) return;
+        ensureDimens();
+
+        final float fraction = Math.max(0f, Math.min(1f, selectedness));
+        if (state.titleTruncated) {
+            primeSwipeSelectedGeometry(state);
+        }
+        cancelTitleShift(state);
+
+        final ImageButton close = state.closeButton;
+        final float closeAlpha = TAB_CLOSE_REST_ALPHA * fraction;
+        final boolean realCloseVisible = close != null
+                && close.getVisibility() == View.VISIBLE;
+        if (realCloseVisible) {
+            cancelCloseFade(state);
+            removeSwipeCloseGhost(state);
+            close.setAlpha(closeAlpha);
+            setCloseClickable(close, closeAlpha >= TAB_CLOSE_CLICK_ALPHA);
+        } else if (close != null) {
+            state.swipeCloseAlpha = closeAlpha;
+            if (closeAlpha > 0.001f) {
+                showSwipeCloseGhost(state, closeAlpha);
+            } else {
+                detachSwipeCloseGhost(state);
+            }
+        }
+
+        final TextView title = state.titleView;
+        if (title != null && state.selectedTitleStartPx >= 0 && state.inactiveTitleStartPx >= 0) {
+            final float delta = state.inactiveTitleStartPx - state.selectedTitleStartPx;
+            // The title still has its pre-swipe layout: selected tabs start at the selected
+            // left edge, inactive tabs at the inactive one. Translate from that edge to the
+            // other state's visual edge. Truncated titles keep their text anchor fixed while
+            // the tail width changes, so they never translate.
+            final float translation;
+            if (state.titleTruncated) {
+                translation = 0f;
+            } else {
+                translation = state.selected
+                        ? delta * (1f - fraction)
+                        : -delta * fraction;
+            }
+            title.setTranslationX(translation);
+            state.swipeTitleShifted = true;
+        }
+    }
+
+    /**
+     * Gives a truncated tab the selected-state title width and close footprint during a swipe.
+     * The title's left edge does not move for truncated titles, so this only reflows the second
+     * line; it never makes the label jump. Doing it for the incoming tab keeps the close icon
+     * from covering the wider inactive text.
+     */
+    private void primeSwipeSelectedGeometry(TabRenderState state) {
+        final ImageButton close = state.closeButton;
+        if (close == null) return;
+        if (close.getVisibility() != View.VISIBLE) {
+            cancelCloseFade(state);
+            close.setVisibility(View.VISIBLE);
+            close.setAlpha(0f);
+            setCloseClickable(close, false);
+        }
+        applyTabSidePadding(state.root, state, true);
+        if (state.title != null && !hasSelectedGeometry(state)) {
+            applyTitleLayout(state, true);
+        }
+    }
+
+    private boolean hasSelectedGeometry(TabRenderState state) {
+        return state.closeButton != null
+                && state.closeButton.getVisibility() == View.VISIBLE
+                && state.padEnd == mPadEndPx
+                && state.selectedTitleWidthPx >= 0
+                && state.selectedCloseMarginPx >= 0
+                && state.titleWidthPx == state.selectedTitleWidthPx
+                && state.closeMarginApplied == state.selectedCloseMarginPx;
+    }
+
+    /** Draws the incoming close as an overlay so the inactive layout is not disturbed. */
+    private void showSwipeCloseGhost(TabRenderState state, float alpha) {
+        final ImageButton close = state.closeButton;
+        if (close == null) return;
+        ensureSwipeCloseGhost(state);
+        final Drawable ghost = state.swipeCloseGhost;
+        if (ghost == null) return;
+        final int size = mCloseWidthPx;
+        if (size <= 0) return;
+        final int rootWidth = state.stableWidthPx > 0
+                ? state.stableWidthPx : state.root.getWidth();
+        final int rootHeight = state.root.getHeight() > 0
+                ? state.root.getHeight() : mTabHeightPx;
+        final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        final int left = rtl
+                ? mPadEndPx
+                : Math.max(0, rootWidth - mPadEndPx - size);
+        final int top = Math.max(0, (rootHeight - size) / 2);
+        ghost.setBounds(left, top, left + size, top + size);
+        ghost.setAlpha(Math.round(alpha * 255f));
+        if (!state.swipeCloseGhostAttached) {
+            state.root.getOverlay().add(ghost);
+            state.swipeCloseGhostAttached = true;
+        }
+        state.root.invalidate();
+    }
+
+    /**
+     * Snapshots the close icon at full opacity. The real button may be GONE and unmeasured in
+     * the inactive state, so measure and lay it out into a small bitmap instead of relying on
+     * its current drawing state.
+     */
+    private void ensureSwipeCloseGhost(TabRenderState state) {
+        if (state.swipeCloseGhost != null) return;
+        final ImageButton close = state.closeButton;
+        if (close == null) return;
+        final int size = mCloseWidthPx;
+        if (size <= 0) return;
+        final Bitmap bitmap = Bitmap.createBitmap(mActivity.getResources().getDisplayMetrics(),
+                size, size, Bitmap.Config.ARGB_8888);
+        final Canvas canvas = new Canvas(bitmap);
+        final float oldAlpha = close.getAlpha();
+        final int oldLeft = close.getLeft();
+        final int oldTop = close.getTop();
+        final int oldRight = close.getRight();
+        final int oldBottom = close.getBottom();
+        close.setAlpha(1f);
+        close.measure(View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY));
+        close.layout(0, 0, size, size);
+        close.draw(canvas);
+        close.layout(oldLeft, oldTop, oldRight, oldBottom);
+        close.setAlpha(oldAlpha);
+        state.swipeCloseGhost = new BitmapDrawable(mActivity.getResources(), bitmap);
+    }
+
+    private static void detachSwipeCloseGhost(TabRenderState state) {
+        if (state.swipeCloseGhost != null && state.swipeCloseGhostAttached) {
+            state.root.getOverlay().remove(state.swipeCloseGhost);
+            state.swipeCloseGhostAttached = false;
+            state.root.invalidate();
+        }
+    }
+
+    private static void removeSwipeCloseGhost(TabRenderState state) {
+        detachSwipeCloseGhost(state);
+        state.swipeCloseGhost = null;
+        state.swipeCloseAlpha = 0f;
+    }
+
+    /** Drop ghosts when the pager moves to a different page pair without a clean settle. */
+    private void discardSwipeGhosts() {
+        for (int i = 0, n = getTabCount(); i < n; i++) {
+            final View child = getTabAt(i);
+            if (child == null) continue;
+            removeSwipeCloseGhost(getRenderState(child));
+        }
+    }
+
+    /**
+     * Hands the ghost's opacity over to the real close button before selection geometry is
+     * applied. Without this hand-off the winning tab would briefly hide its close and fade it
+     * in again after the pager settles.
+     */
+    private void finishSwipeGhosts() {
+        for (int i = 0, n = getTabCount(); i < n; i++) {
+            final View child = getTabAt(i);
+            if (child == null) continue;
+            final TabRenderState state = getRenderState(child);
+            if (state.swipeCloseGhost == null) continue;
+            if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
+                removeSwipeCloseGhost(state);
+                continue;
+            }
+            final float alpha = state.swipeCloseAlpha;
+            removeSwipeCloseGhost(state);
+            final ImageButton close = state.closeButton;
+            if (close == null) continue;
+            if (alpha > 0.001f) {
+                close.setVisibility(View.VISIBLE);
+                close.setAlpha(alpha);
+                setCloseClickable(close, alpha >= TAB_CLOSE_CLICK_ALPHA);
+            } else {
+                close.setVisibility(View.GONE);
+                close.setAlpha(0f);
+                setCloseClickable(close, false);
+            }
+        }
+        mSwipeTransitionPosition = -1;
     }
 
     /**
@@ -2986,8 +3654,13 @@ public class TermuxSessionTabsController {
      */
     public void resetPageSelection(int currentIndex) {
         if (mTabsContainer == null) return;
+        // The pager no longer owns the tint. applyTabSelectionState() can now fade any leftover
+        // swipe blend to the exact selected/inactive targets.
+        mPagerTintOwned = false;
         applyTabSelectionState(currentIndex);
         mCurrentSessionIndex = currentIndex;
+        // A later drag will set mPagerTintOwned again at its start; keeping the selection
+        // committed until then also suppresses late scroll callbacks from this same settle.
     }
 
     /** Cached (+) button drawable: rebuilt only when the scheme colours actually change. */
@@ -3036,6 +3709,55 @@ public class TermuxSessionTabsController {
     }
 
     /**
+     * Paint the tab background for an active/inactive blend. Normal mode interpolates the scheme
+     * fills; overlay mode ignores {@code color} and interpolates the overlay fills from the same
+     * ratio. Both the swipe path and the tap-selection animator call this one method.
+     */
+    private void applyTabBackgroundRatio(View view, float activeRatio) {
+        final float ratio = Math.max(0f, Math.min(1f, activeRatio));
+        final int color = blendColors(mSchemeBg, mSchemeBgActive, ratio);
+        setTabBackground(view, color, ratio);
+    }
+
+    private static void cancelTabBackgroundAnim(@Nullable TabRenderState state) {
+        if (state == null) return;
+        final ValueAnimator animator = state.bgAnimator;
+        state.bgAnimator = null;
+        if (animator != null) animator.cancel();
+    }
+
+    /**
+     * Move a tab between the inactive and selected tint. A tap uses the same 220 ms window as the
+     * title shift and close fade; a swipe never calls this because {@code onPageScrolled()} owns
+     * the ratio and writes it per frame.
+     */
+    private void animateTabBackground(View view, boolean selected, boolean animate) {
+        final TabRenderState state = getRenderState(view);
+        final float target = selected ? 1f : 0f;
+        cancelTabBackgroundAnim(state);
+        final float from = state.bgValid ? state.bgActiveRatio : target;
+        if (!animate || Math.abs(from - target) < 0.001f) {
+            applyTabBackgroundRatio(view, target);
+            return;
+        }
+        final ValueAnimator animator = ValueAnimator.ofFloat(from, target);
+        animator.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(animation ->
+                applyTabBackgroundRatio(view, (float) animation.getAnimatedValue()));
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (state.bgAnimator != animation) return;
+                state.bgAnimator = null;
+                applyTabBackgroundRatio(view, target);
+            }
+        });
+        state.bgAnimator = animator;
+        animator.start();
+    }
+
+    /**
      * Set a rounded-rectangle background on a tab/view, preserving the rounded shape (the
      * previous {@code setBackgroundTintList} flattened it).
      *
@@ -3044,6 +3766,7 @@ public class TermuxSessionTabsController {
      */
     private void setTabBackground(View view, int color, float activeRatio) {
         TabRenderState state = (TabRenderState) view.getTag(R.id.session_tab_render_state_tag);
+        if (state != null) state.bgActiveRatio = activeRatio;
         GradientDrawable d = (state != null) ? state.bgDrawable : null;
         if (d == null) {
             d = new GradientDrawable();

@@ -3294,7 +3294,8 @@ public final class SessionOverviewController {
             // Do not let the ordinary instant-switch path start a second, visible centring
             // animation after the terminal has finished expanding.
             mActivity.getTermuxTerminalSessionClient()
-                    .setCurrentSession(session, false, false, true);
+                    .setCurrentSession(session, false, false, true,
+                            SessionPagerManager.LandingReason.OVERVIEW);
         }
     }
 
@@ -3304,7 +3305,7 @@ public final class SessionOverviewController {
         final TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (service == null || tabs == null) return;
         final int index = service.getIndexOfSession(session);
-        if (index >= 0) tabs.scrollToTabIndexImmediately(index);
+        if (index >= 0) tabs.scrollToTabSession(session, index, true);
     }
 
     /**
@@ -4073,7 +4074,7 @@ public final class SessionOverviewController {
             final TerminalSession current = mActivity.getCurrentSession();
             final int activeIndex = current != null
                     ? service.getIndexOfSession(current) : -1;
-            if (activeIndex >= 0) tabs.scrollToTabIndexImmediately(activeIndex);
+            if (activeIndex >= 0) tabs.scrollToTabSession(current, activeIndex, true);
         }
         // Do not scroll here. A drop can be committed while the grid is scrolled away from the
         // active card; re-centring on it would jump back to the opening position.

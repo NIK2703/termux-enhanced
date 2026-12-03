@@ -6190,7 +6190,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // "double movement" on tab creation). Correctness no longer depends on that order:
         // getCurrentSession() resolves a live session and the pager re-highlights the landed tab.
         if (mTermuxSessionTabsController != null && mServiceConnectionManager.getTermuxService() != null) {
-            mTermuxSessionTabsController.updateTabs(mServiceConnectionManager.getTermuxService().getTermuxSessions());
+            mTermuxSessionTabsController.updateTabs(mServiceConnectionManager.getTermuxService().getTermuxSessions(), target);
         }
 
         if (mSessionPagerManager != null)
@@ -6522,21 +6522,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /**
      * The session the user is currently on.
      *
-     * <p>Reads the cached {@link #mTerminalView} first — the value every caller during a page
-     * transition expects. The cache has no liveness check, so after a tab close it can return a
-     * just-killed session (terminal kept showing {@code signal 9} under a different tab): when the
-     * cached session is no longer in the service list, fall back to the pager's active index
-     * against the live list.
+     * <p>The pager manager is the single authority: it resolves the active index against the live
+     * service list and falls back to the view cache only while the service is not ready. The
+     * activity's {@link #mTerminalView} is a cache of the view for that session, not a second
+     * source of truth — reading it first let a just-killed session survive a tab close.
      */
     @Nullable
     public TerminalSession getCurrentSession() {
-        if (mTerminalView != null) {
-            TerminalSession cached = mTerminalView.getCurrentSession();
-            if (cached != null
-                    && (mSessionPagerManager == null || mSessionPagerManager.isSessionLive(cached)))
-                return cached;
+        if (mSessionPagerManager != null) {
+            TerminalSession active = mSessionPagerManager.getActiveSession();
+            if (active != null) return active;
         }
-        if (mSessionPagerManager != null) return mSessionPagerManager.getActiveSession();
         return mTerminalView != null ? mTerminalView.getCurrentSession() : null;
     }
 

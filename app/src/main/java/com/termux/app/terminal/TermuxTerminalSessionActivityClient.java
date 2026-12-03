@@ -539,6 +539,29 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
                                   boolean immediateTabScroll) {
+        setCurrentSession(session, showToast, animate, immediateTabScroll,
+                SessionPagerManager.LandingReason.TAB_TAP);
+    }
+
+    /**
+     * As {@link #setCurrentSession(TerminalSession, boolean, boolean, boolean)}, with an explicit
+     * landing reason for the close/overview callers. The tab strip is centred by default.
+     */
+    public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
+                                  boolean immediateTabScroll,
+                                  @androidx.annotation.NonNull SessionPagerManager.LandingReason reason) {
+        setCurrentSession(session, showToast, animate, immediateTabScroll, reason, true);
+    }
+
+    /**
+     * As above, but lets the caller suppress the strip's centre scroll. A close-heir switch uses
+     * {@code false}: the close animation owns the row's width/scroll geometry until removal, and
+     * a centre scroll started at click time would race that animation.
+     */
+    public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
+                                  boolean immediateTabScroll,
+                                  @androidx.annotation.NonNull SessionPagerManager.LandingReason reason,
+                                  boolean scrollTabStrip) {
         if (session == null) return;
 
         // Switching sessions invalidates any in-flight shell-completion context
@@ -560,34 +583,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         int index = service.getIndexOfSession(session);
         if (index < 0) return;
 
-        // If the target page is already the current page, pager.setCurrentItem() is a no-op
-        // (the pager silently skips the scroll and fires NO callbacks).  This leaves
-        // switchInProgress stuck at true and onSessionPageSelected() uninvoked, which means
-        // tab highlight, text-input restore and directory recording are skipped for what
-        // should be a perfectly valid session-switch request (e.g. clicking the already-visible
-        // tab). Handle it inline so bookkeeping runs and the flag is cleared.
-        if (index == pager.getCurrentItem()) {
-            SessionPagerManager pagerManager = mActivity.getSessionPagerManager();
-            if (pagerManager != null) pagerManager.setActiveIndex(index);
-            onSessionPageSelected(session);
-            mActivity.setTerminalPageSwitchInProgress(false);
-            return;
-        }
+        SessionPagerManager pagerManager = mActivity.getSessionPagerManager();
+        if (pagerManager == null) return;
+        // One landing owns the pager move, the active index, the tab highlight and the
+        // per-session bookkeeping. This includes the "already on this page" case, where
+        // ViewPager2 would otherwise silently skip its callback.
+        int landed = pagerManager.landOnSession(session, index, animate, reason);
+        if (landed < 0) return;
 
-        if (pager != null) {
-            // Mark a page switch in progress BEFORE the switch so the per-page focus
-            // listener does not pop the IME while the old page loses focus mid-switch.
-            mActivity.setTerminalPageSwitchInProgress(true);
-            pager.setCurrentItem(index, animate);
-            // Tab click (animate == false): no intermediate onPageScrolled events, so centre the
-            // selected tab ourselves from the strip's current scroll position. Scroll-only —
-            // highlight stays solely with onTerminalPageSelected().
-            if (!animate) {
-                TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-                if (tabs != null) {
-                    if (immediateTabScroll) tabs.scrollToTabIndexImmediately(index);
-                    else tabs.scrollToTabIndex(index);
-                }
+        // Tab click (animate == false): no intermediate onPageScrolled events, so centre the
+        // selected tab ourselves from the strip's current scroll position. Scroll-only — the
+        // highlight stays solely with the landing. A close-heir caller passes false because its
+        // close animation still owns the row geometry until the tab is removed.
+        if (!animate && scrollTabStrip) {
+            TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+            if (tabs != null) {
+                tabs.scrollToTabSession(session, landed, immediateTabScroll);
             }
         }
     }
@@ -1131,15 +1142,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean closingIsActive = (active == finishedSession);
         final TerminalSession target = closingIsActive ? pickHeir(service, finishedSession) : active;
 
-        // Step the pager off the page that is about to disappear BEFORE the list changes — but only
-        // when the page going away is the one on screen. Removing the page the pager is anchored on
-        // is what leaves the dead ViewHolder on screen and the parked index stale; see
-        // SessionPagerManager.parkOnSessionBeforeRemoval() for the measured evidence. With the
-        // right-neighbour policy the heir sits at removedIndex+1 before the removal and at
-        // removedIndex after it, so the park lands one page PAST the final target; the sync below
-        // then steps back one page (a real move, not the no-op it is when the heir is the left
-        // neighbour). The park's job is only to get off the doomed page — where it lands exactly is
-        // the sync's business.
+        // An animated close already used the tap-style switch after detaching its tab. This
+        // fallback covers a session that exits without that path (natural exit, or no tab view):
+        // step the pager off the page that is about to disappear BEFORE the list changes. Removing
+        // the page the pager is anchored on is what leaves the dead ViewHolder on screen and the
+        // parked index stale; see SessionPagerManager.parkOnSessionBeforeRemoval() for the measured
+        // evidence. The park's job is only to get off the doomed page — the sync below owns the
+        // final index.
         SessionPagerManager pagerManager = mActivity.getSessionPagerManager();
         if (closingIsActive && pagerManager != null) {
             pagerManager.parkOnSessionBeforeRemoval(target);

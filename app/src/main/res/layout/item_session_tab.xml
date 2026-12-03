@@ -4,7 +4,7 @@
     android:layout_height="@dimen/terminal_tab_height_double"
     android:layout_marginEnd="4dp"
     android:orientation="horizontal"
-    android:gravity="center_vertical"
+    android:gravity="center_vertical|center_horizontal"
     android:background="@drawable/session_tab_background"
     android:paddingStart="12dp"
     android:paddingEnd="@dimen/terminal_tab_padding_end">

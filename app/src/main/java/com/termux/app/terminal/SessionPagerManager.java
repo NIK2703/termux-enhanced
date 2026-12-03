@@ -68,6 +68,106 @@ public final class SessionPagerManager {
     }
 
     /**
+     * Why a landing happened. The reason does not change the landing itself; it documents the
+     * caller and keeps the single entry point readable when a close, a tap and a pager callback
+     * all converge on it.
+     */
+    public enum LandingReason {
+        TAB_TAP,
+        PAGER_SWIPE,
+        CLOSE_HEIR,
+        NATURAL_EXIT,
+        OVERVIEW,
+        ADD,
+        RESTORE,
+        REORDER,
+        SYNC
+    }
+
+    /** The last session whose full landing side effects ran. Used to make duplicate callbacks no-ops. */
+    @Nullable
+    private TerminalSession mLastLandedSession;
+
+    /** The explicit landing currently in flight, if any. */
+    private int mPendingLandingIndex = -1;
+    @NonNull
+    private LandingReason mPendingLandingReason = LandingReason.SYNC;
+    private boolean mPendingLandingApplied;
+
+    /**
+     * The single entry point for changing the active session.
+     *
+     * <p>Every caller (tab tap, close heir, overview, add, restore, reorder, pager sync) resolves
+     * its target through this method. It resolves the session by identity against the live
+     * service list, moves the pager at most once, and makes sure {@link #applyLanding} runs once
+     * even when {@code setCurrentItem()} does not dispatch a callback (same page, adapter just
+     * rebuilt, or a programmatic jump that is a no-op).</p>
+     *
+     * @param target        session that must become active, or null to use {@code fallbackIndex}
+     * @param fallbackIndex index to use when {@code target} is null or no longer live
+     * @param animate       true for a smooth pager scroll, false for an instant jump
+     * @param reason        caller, for diagnostics and for future policy
+     * @return the landed index, or -1 when there is no live session to land on
+     */
+    public int landOnSession(@Nullable TerminalSession target, int fallbackIndex,
+                             boolean animate, @NonNull LandingReason reason) {
+        return landOnSession(target, fallbackIndex, animate, reason, true);
+    }
+
+    /**
+     * Same as {@link #landOnSession(TerminalSession, int, boolean, LandingReason)} but lets a
+     * structural sync skip the landing when the same page is already active. A close uses this
+     * after the heir was already landed before removal, so the post-removal sync cannot run a
+     * second selection pass over the same tab.
+     */
+    private int landOnSession(@Nullable TerminalSession target, int fallbackIndex,
+                              boolean animate, @NonNull LandingReason reason, boolean force) {
+        if (mTerminalPager == null || mTerminalPagerAdapter == null) return -1;
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return -1;
+
+        final int size = service.getTermuxSessionsSize();
+        if (size <= 0) {
+            clearLandedState();
+            return -1;
+        }
+
+        int index = (target != null) ? service.getIndexOfSession(target) : -1;
+        if (index < 0) index = fallbackIndex;
+        if (index < 0) index = getActiveIndex();
+        if (index < 0) index = 0;
+        if (index >= size) index = size - 1;
+        if (terminalSessionAt(service, index) == null) return -1;
+
+        mPendingLandingIndex = index;
+        mPendingLandingReason = reason;
+        mPendingLandingApplied = false;
+
+        if (mTerminalPager.getCurrentItem() != index) {
+            // Raise the guard before the jump so a page losing focus cannot pop the IME.
+            mActivity.setTerminalPageSwitchInProgress(true);
+            mTerminalPager.setCurrentItem(index, animate);
+            // A synchronous callback already applied the landing. If it did not, apply it here
+            // only when the pager has actually moved; otherwise the callback will do it.
+            if (!mPendingLandingApplied && mTerminalPager.getCurrentItem() == index) {
+                mPendingLandingApplied = true;
+                applyLanding(index, reason, force);
+            }
+        } else {
+            // setCurrentItem() is a no-op on the current page. Run the bookkeeping explicitly.
+            mPendingLandingApplied = true;
+            applyLanding(index, reason, force);
+        }
+        return index;
+    }
+
+    private void clearLandedState() {
+        mLastLandedSession = null;
+        mPendingLandingIndex = -1;
+        mPendingLandingApplied = false;
+    }
+
+    /**
      * The index of the page the user is on — the single authority for "which session is active"
      * for everything that is not a finger gesture. A gesture writes it from {@code onPageSelected};
      * the activity's {@code mTerminalView} is only a cache of the view for it (may be null); the
@@ -129,11 +229,6 @@ public final class SessionPagerManager {
         return mActiveIndex;
     }
 
-    /** Record the active page index. The only way anything may move the active page. */
-    public void setActiveIndex(int index) {
-        mActiveIndex = index;
-    }
-
     /**
      * @return true while {@code session} is still in the service's live session list.
      * Used to tell a still-valid cached view apart from one showing a just-killed session —
@@ -193,15 +288,10 @@ public final class SessionPagerManager {
         if (activeIndex < 0 || activeIndex >= size) {
             activeIndex = Math.max(0, Math.min(mTerminalPager.getCurrentItem(), size - 1));
         }
-        final int landingIndex = activeIndex;
-        mActiveIndex = landingIndex;
 
-        // Keep the visible page on the same session. setCurrentItem may not dispatch when the
-        // index is unchanged, so update the tab selection explicitly as well.
-        if (mTerminalPager.getCurrentItem() != landingIndex) {
-            mTerminalPager.setCurrentItem(landingIndex, false);
-        }
-        withTabsController(tabs -> tabs.setCurrentSession(landingIndex));
+        // The adapter moved under the same active session. Force the landing so the tab strip
+        // is re-selected by identity even when the page number did not change.
+        landOnSession(active, activeIndex, false, LandingReason.REORDER);
     }
 
     /**
@@ -357,7 +447,7 @@ public final class SessionPagerManager {
         if (service == null) return;
         final int index = service.getIndexOfSession(session);
         if (index < 0 || index == mTerminalPager.getCurrentItem()) return;
-        mTerminalPager.setCurrentItem(index, false);
+        landOnSession(session, index, false, LandingReason.CLOSE_HEIR);
     }
 
     /**
@@ -378,9 +468,7 @@ public final class SessionPagerManager {
         }
         int index = service.getIndexOfSession(session);
         if (index < 0) return false;   // the session died; leave the window where it is
-        if (index == mTerminalPager.getCurrentItem()) return true;
-        mTerminalPager.setCurrentItem(index, false);
-        return true;
+        return landOnSession(session, index, false, LandingReason.OVERVIEW) >= 0;
     }
 
     @Nullable
@@ -738,6 +826,9 @@ public final class SessionPagerManager {
                     // A user swipe releases the reserved right-edge pin. This re-enables
                     // onPageScrolled()'s finger-follow instant scroll.
                     withTabsController(tabs -> tabs.setEndScrollReserved(false));
+                    // A previous landing committed its selection; this new gesture takes the
+                    // intermediate appearance back from the selection animators.
+                    withTabsController(TermuxSessionTabsController::onPageDragStarted);
                 } else if (state == ViewPager2.SCROLL_STATE_IDLE) {
                     mUserScrollInProgress = false;
                     // Gesture over — drop the picker overlay. Safe to clear the pending pick:
@@ -887,27 +978,25 @@ public final class SessionPagerManager {
 
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
 
-        int index;
+        TerminalSession target;
         if (mPendingInitialSession != null) {
-            index = service.getIndexOfSession(mPendingInitialSession);
+            target = mPendingInitialSession;
             mPendingInitialSession = null;
         } else {
-            TerminalSession stored = mActivity.getTermuxTerminalSessionClient().getCurrentStoredSessionOrLast();
-            index = (stored != null) ? service.getIndexOfSession(stored) : 0;
+            target = mActivity.getTermuxTerminalSessionClient().getCurrentStoredSessionOrLast();
         }
+        int index = (target != null) ? service.getIndexOfSession(target) : 0;
         if (index < 0) index = 0;
         if (index >= service.getTermuxSessionsSize()) index = service.getTermuxSessionsSize() - 1;
 
         if (index >= 0) {
-            mTerminalPager.setCurrentItem(index, false);
-            // ViewPager2 does NOT fire onPageSelected() for the initially-selected
-            // page, so the active-view pointer, extra-keys target and IME focus would
-            // stay uninitialised until the first manual swipe. Trigger the same
-            // bookkeeping explicitly for the startup page.
-            onTerminalPageSelected(index);
+            // The facade runs the startup landing explicitly: ViewPager2 does not fire
+            // onPageSelected() for the initially-selected page, so the active-view pointer,
+            // extra-keys target and IME focus would otherwise stay uninitialised.
+            final int landed = landOnSession(target, index, false, LandingReason.RESTORE);
             // Mirror the onPageSelected() behaviour: if we land on the last tab with the
             // feature enabled, present the trailing placeholder page so a right-swipe works.
-            if (!mColdStartSessionPending) managePlaceholderForPosition(index);
+            if (landed >= 0 && !mColdStartSessionPending) managePlaceholderForPosition(landed);
         }
 
         // With fewer than two sessions there is nothing to swipe between, so disable
@@ -1339,6 +1428,28 @@ public final class SessionPagerManager {
      * 300 ms safety net — both waiting for something that could not happen for an already-attached view.
      */
     private void onTerminalPageSelected(int position) {
+        LandingReason reason = LandingReason.PAGER_SWIPE;
+        if (position == mPendingLandingIndex) {
+            reason = mPendingLandingReason;
+            mPendingLandingApplied = true;
+        } else {
+            // A user gesture or an unrelated callback superseded the queued landing.
+            mPendingLandingIndex = -1;
+            mPendingLandingApplied = false;
+        }
+        applyLanding(position, reason, false);
+    }
+
+    /**
+     * Apply one landing: active index, active view, tab highlight and per-session bookkeeping.
+     *
+     * <p>This is the only place that writes the derived active state. Duplicate callbacks are
+     * no-ops when the same page and session are already landed and the activity still points at
+     * that session's view. {@code force} is used by explicit requests (a tab tap, a close heir,
+     * a reorder) where the caller wants the full side effects even if the page number is
+     * unchanged.</p>
+     */
+    private void applyLanding(int position, @NonNull LandingReason reason, boolean force) {
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
@@ -1350,6 +1461,7 @@ public final class SessionPagerManager {
             mActivity.setTerminalView(null);
             withTabsController(TermuxSessionTabsController::clearSelection);
             mActivity.setTerminalPageSwitchInProgress(false);
+            clearLandedState();
             return;
         }
         // Clamp instead of bailing out. An out-of-range index means the list shrank under us — the
@@ -1359,6 +1471,21 @@ public final class SessionPagerManager {
 
         final TerminalSession selected = terminalSessionAt(service, position);
         if (selected == null) return;
+
+        if (!force && selected == mLastLandedSession) {
+            TerminalView currentView = mActivity.getTerminalView();
+            if (currentView != null && currentView.getCurrentSession() == selected) {
+                // The same session is already landed; only its numeric index may have moved
+                // because a session before it was removed. Re-anchor the index without a
+                // second selection pass: repeating the tab highlight and onSessionPageSelected()
+                // is what restarted the title shift after a close.
+                mActiveIndex = position;
+                if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
+                    setRenderWindowForPage(position);
+                }
+                return;
+            }
+        }
 
         // The session we are LEAVING, captured before the active index moves. It may be a session
         // that was just killed — persisting its state is then a harmless no-op, which is vastly
@@ -1440,8 +1567,11 @@ public final class SessionPagerManager {
         // Refresh the tab highlight. setCurrentSession(position) (NOT updateTabs()) because
         // updateTabs() does removeAllViews() + recreate every tab, thrashing on every swipe;
         // setCurrentSession() only flips selection state / close-button visibility in place.
+        // Resolve against the tab's session tag, not the numeric index. A close removes the
+        // closing tab before the service list shrinks, so pager indices during the hand-off can
+        // still be one position ahead of the strip.
         final int landedIndex = position;
-        withTabsController(tabs -> tabs.setCurrentSession(landedIndex));
+        withTabsController(tabs -> tabs.setCurrentSession(selected, landedIndex));
 
         // Mirror the existing setCurrentSession() side effects for the newly-visible session so
         // per-session text input, tab highlight and background colour stay consistent. Avoid
@@ -1473,6 +1603,8 @@ public final class SessionPagerManager {
         if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
             setRenderWindowForPage(position);
         }
+
+        mLastLandedSession = selected;
     }
 
     /**
@@ -1714,32 +1846,22 @@ public final class SessionPagerManager {
 
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
 
-        if (restoreIndex >= 0 && restoreIndex < service.getTermuxSessionsSize()) {
-            // Closing the ACTIVE tab: the caller already parked the pager on the heir before the
-            // removal (parkOnSessionBeforeRemoval), so this call only has to correct the parked
-            // index to the heir's index in the NEW list. With the right-neighbour policy the heir
-            // sat at removedIndex+1 and now sits at removedIndex, so this is a real single-page step
-            // back — the same shape as closing the first tab, which has always landed correctly.
-            // Closing the LAST tab falls back to the left neighbour, whose index does not shift:
-            // there this call is a silent no-op.
-            //
-            // Closing a BACKGROUND tab: nothing was parked, so this call re-anchors the pager on the
-            // page that already shows the target session — the user's page may have shifted index
-            // (the closed tab was to its left) without the user's session changing at all.
-            //
-            // Either way the explicit landing call below is what moves the active state.
-            mTerminalPager.setCurrentItem(restoreIndex, false);
-        }
+        final LandingReason reason = (newSize > oldSize)
+                ? LandingReason.ADD
+                : (target != null ? LandingReason.CLOSE_HEIR : LandingReason.SYNC);
+        TerminalSession landingTarget = target;
+        if (landingTarget == null) landingTarget = terminalSessionAt(service, restoreIndex);
+
+        // The adapter now matches the live list. One landing owns the pager move, the active
+        // index, the tab highlight and the per-session side effects. A close that already
+        // landed its heir before removal passes force=false, so this sync cannot run a second
+        // selection pass over the same tab.
+        int activeIndex = landOnSession(landingTarget, restoreIndex, false, reason, false);
+        if (activeIndex < 0) activeIndex = Math.max(0, mTerminalPager.getCurrentItem());
 
         // Re-enable swipe only when there are ≥2 sessions — with a single tab a
         // horizontal drag should not show the stretch/bounce edge-effect animation.
         updatePagerUserInputEnabled();
-
-        // Re-point the active page: fix the active index, the active view, the tab highlight and
-        // the per-session bookkeeping. Needed precisely because setCurrentItem() above may have
-        // done nothing at all.
-        int activeIndex = mTerminalPager.getCurrentItem();
-        onTerminalPageSelected(activeIndex);
 
         // syncWithServiceList() above drops the trailing placeholder page (it must, so the
         // diff operates on a clean real-session list). On a foreground-from-background this
@@ -1760,9 +1882,11 @@ public final class SessionPagerManager {
         updatePagerUserInputEnabled();
 
         // Arming/dropping the placeholder changes the page count, and dropping it while parked on it
-        // moves the parked index. Re-land if that happened — onTerminalPageSelected is idempotent.
+        // moves the parked index. Re-land if that happened; the landing is idempotent.
         final int settledIndex = mTerminalPager.getCurrentItem();
-        if (settledIndex != activeIndex) onTerminalPageSelected(settledIndex);
+        if (settledIndex != activeIndex) {
+            landOnSession(null, settledIndex, false, LandingReason.SYNC, false);
+        }
     }
 
     /**

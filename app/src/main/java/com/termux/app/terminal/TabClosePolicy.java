@@ -22,8 +22,6 @@ final class TabClosePolicy {
         DISABLE_REPLACE,
         /** Turn CHANGING off without cutting off a running heir selection animation. */
         DISABLE_TYPE_ONLY,
-        /** Turn CHANGING on without replacing the transition that is already running. */
-        ENABLE_TYPE_ONLY,
         /** No close or open owns the row; restore normal CHANGING. */
         ENABLE
     }
@@ -50,20 +48,23 @@ final class TabClosePolicy {
      * The single CHANGING decision for an open or a close.
      *
      * <p>A frozen overview and any width-driven owner outrank everything: the row must be laid
-     * out live and must not animate a simultaneous reflow. Otherwise a fitted close allows only
-     * its heir's already-running type animation, while a fitted close in its fade phase keeps
-     * CHANGING off.</p>
+     * out live and must not animate a simultaneous reflow. Otherwise a fitted close keeps
+     * CHANGING off for its own fade/gap phase.</p>
      */
     static ChangingAction changingAction(boolean frozen, boolean widthOwner,
-                                         boolean heirActive, boolean fittedOwner) {
+                                         boolean fittedOwner) {
         if (frozen || widthOwner) return ChangingAction.DISABLE_REPLACE;
-        if (heirActive) return ChangingAction.ENABLE_TYPE_ONLY;
         if (fittedOwner) return ChangingAction.DISABLE_TYPE_ONLY;
         return ChangingAction.ENABLE;
     }
 
-    /** A fitted close may animate its heir only when no width-driven owner needs live layout. */
-    static boolean heirTransitionAllowed(boolean frozen, boolean widthOwner) {
-        return !frozen && !widthOwner;
+    /**
+     * Whether a selection change may animate its title shift and close fade while a geometry
+     * owner is running. Width-driven owners and open animations need the row to land live.
+     * Centralised here so the populate and selection paths cannot drift apart.
+     */
+    static boolean selectionAnimationAllowed(boolean frozen, boolean suppressed,
+                                             boolean geometryOwner) {
+        return !frozen && !suppressed && !geometryOwner;
     }
 }

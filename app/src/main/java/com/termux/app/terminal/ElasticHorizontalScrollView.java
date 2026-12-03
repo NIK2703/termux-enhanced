@@ -395,13 +395,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 getPaddingLeft() + (viewportWidth - laidOutContentWidth) / 2;
             centerTranslation = centeredLeft - content.getLeft();
         }
-        // A width change inside a fitted strip (selecting a tab reveals its close button) must
+        // A width change inside a fitted strip (an OSC title update or a tab open/close) must
         // glide: the tab row itself is already moving through LayoutTransition.CHANGING. A
-        // viewport change (rotation, split-screen) is a new frame, not a selection animation,
-        // so it snaps. A per-frame width animation has no separate row transition left to
-        // follow, so its centring tracks the width directly. A transition to/from an
-        // overflowing strip is bridged below unless this layout is a close's snap layout,
-        // which already owns the final geometry.
+        // viewport change (rotation, split-screen) is a new frame, not a row animation, so it
+        // snaps. A per-frame width animation has no separate row transition left to follow, so
+        // its centring tracks the width directly. A transition to/from an overflowing strip is
+        // bridged below unless this layout is a close's snap layout, which already owns the
+        // final geometry.
         final boolean snap = mSnapCenterOnNextLayout;
         mSnapCenterOnNextLayout = false;
         if (snap || viewportChanged) {
