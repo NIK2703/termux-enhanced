@@ -3226,6 +3226,31 @@ public final class TerminalView extends View {
                 out);
     }
 
+    /**
+     * Bounds of a resting glyph grid with the given columns/rows, using this view's current
+     * renderer metrics. Unlike {@link #getTerminalContentBounds(Rect)} this does not read the
+     * attached emulator, so it can describe the normal terminal grid while the session still
+     * carries the overview grid. The overview closing flight uses it to target the grid the
+     * target page will have after the expansion, before that page is bound.
+     *
+     * <p>The grid is laid out exactly as {@link #updateSize()} lays out the attached one:
+     * horizontally centered for {@code columns} and pinned to the top edge. The current
+     * {@code mGridOffsetX} is deliberately not reused because it belongs to the attached
+     * emulator, whose column count may be the overview one.</p>
+     */
+    public boolean getTerminalContentBoundsForGrid(int columns, int rows, Rect out) {
+        if (mRenderer == null || columns <= 0 || rows <= 0) {
+            out.setEmpty();
+            return false;
+        }
+        final float fontWidth = mRenderer.getFontWidth();
+        final float gridLeft = Math.round(Math.max(0f, (getWidth() - columns * fontWidth) / 2f));
+        return TerminalGridGeometry.visibleBounds(getWidth(), getHeight(),
+                columns, rows,
+                fontWidth, mRenderer.getFontLineSpacing(),
+                gridLeft, 0f, out);
+    }
+
     /** Committed Autofill value is written to the terminal, then the flag is reset. */
     @RequiresApi(api = Build.VERSION_CODES.O)
     @Override

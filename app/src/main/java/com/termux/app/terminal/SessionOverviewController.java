@@ -5588,19 +5588,32 @@ public final class SessionOverviewController {
         if (cardStart == null || cardStart.isEmpty()) return null;
 
         final TerminalView terminal = mActivity.getActiveTerminalView();
-        final Rect terminalContent = new Rect();
-        final boolean hasTerminalContent = terminal != null
+        final TerminalEmulator targetEmulator = card.session.getEmulator();
+        if (targetEmulator == null) return null;
+
+        // The closing flight must land on the target's normal grid, not on the grid of the
+        // session that happens to be active. The active view supplies only the pager slot
+        // geometry, which is the same for every page; its emulator may still be on the overview
+        // grid, and the target may never have been the active page at all.
+        final boolean hasTerminalSlot = terminal != null
                 && terminal.isAttachedToWindow()
-                && terminal.getWidth() > 0 && terminal.getHeight() > 0
-                && terminal.getTerminalContentBounds(terminalContent);
+                && terminal.getWidth() > 0 && terminal.getHeight() > 0;
+        final ViewportGrid terminalGrid = hasTerminalSlot
+                ? TerminalPreviewRenderer.viewportGridDp(
+                        terminal.getWidth(), terminal.getHeight(),
+                        terminalTextSizeDp(), previewDensity(), previewTypeface())
+                : null;
+
+        final Rect terminalContent = new Rect();
+        final boolean hasTerminalContent = terminalGrid != null
+                && terminal != null
+                && terminal.getTerminalContentBoundsForGrid(
+                        terminalGrid.columns, terminalGrid.rows, terminalContent);
         final Rect targetWindow = hasTerminalContent
                 ? windowRectOf(terminal, terminalContent)
                 : windowRectOf(mContentArea);
         final Rect terminalTarget = offsetRect(targetWindow, origin);
         if (terminalTarget.isEmpty()) return null;
-
-        final TerminalEmulator targetEmulator = card.session.getEmulator();
-        if (targetEmulator == null) return null;
 
         // The first half of the expansion is the resting card growing, so make sure the session
         // really carries the overview grid the card preview was rendered from. This is a no-op
@@ -5610,12 +5623,8 @@ public final class SessionOverviewController {
         // The live-terminal grid is applied at the midpoint, not here. Keeping the overview grid
         // for the first half makes the frame start as an exact copy of the card; the second half
         // then expands at the terminal pitch and lands on the live view without a late reflow.
-        final ViewportGrid terminalGrid = hasTerminalContent && terminal != null
-                && card.session.isRunning()
-                ? TerminalPreviewRenderer.viewportGridDp(
-                        terminal.getWidth(), terminal.getHeight(),
-                        terminalTextSizeDp(), previewDensity(), previewTypeface())
-                : null;
+        // terminalGrid is built from the target's normal font and the pager slot, so it is valid
+        // whether or not this session was the active one before the overview opened.
 
         // The target terminal is live even when its page is not current. Output arriving during
         // the expansion repaints this raster through onSessionTextChanged(), and the fixed size
