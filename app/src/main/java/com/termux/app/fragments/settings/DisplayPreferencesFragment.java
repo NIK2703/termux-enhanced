@@ -37,9 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The single "Display" screen. Subsections:
- * Theme, Language, Panel Transparency (former Appearance),
- * View, Window (former Display),
- * Tabs (moved here from the deleted Sessions screen).
+ * Appearance (theme, colors and panel transparency), Tabs, Terminal, and Window.
  *
  * No global PreferenceDataStore is used — every persisted key is wired with an
  * explicit OnPreferenceChangeListener (and setPersistent(false) where needed) so

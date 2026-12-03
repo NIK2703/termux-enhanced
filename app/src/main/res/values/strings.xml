@@ -825,6 +825,7 @@
     <string name="terminal_font_size_title" formatted="false">Font size</string>
     <string name="terminal_font_size_landscape_title" formatted="false">Landscape font size</string>
     <string name="terminal_font_size_overview_title" formatted="false">Terminal font size in overview mode</string>
+    <string name="terminal_font_size_overview_summary">Causes all terminals to recompose whenever you enter or leave overview mode</string>
     <string name="terminal_font_size_off_value">OFF</string>
 
     <!-- ===================== Floating bubble window =====================

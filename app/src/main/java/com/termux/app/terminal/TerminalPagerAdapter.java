@@ -9,6 +9,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
@@ -89,12 +90,34 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     private boolean mSizeClaimsSuspended = false;
 
     /**
-     * Declare whether this window is in the front, and apply it to every bound page.
+     * Sessions whose pages the pager is actually exposing, or is about to expose during the
+     * current scroll. ViewPager2 also keeps the pages immediately before and after the current
+     * one bound ({@code offscreenPageLimit == 1}); those are not in this pair until the scroll
+     * callback reveals them.
+     */
+    @Nullable
+    private TerminalSession mVisibleSessionA;
+    @Nullable
+    private TerminalSession mVisibleSessionB;
+
+    /**
+     * Session a closing overview is returning to.
      *
-     * <p><b>Every bound page, not just the selected one</b>: ViewPager2 keeps the neighbours bound
-     * ({@code offscreenPageLimit == 1}) so a drag reveals them live, which makes them pages this
-     * window is about to be showing. Leaving them out means their sessions keep a stale size and the
-     * repair lands as a reflow in the middle of the user's swipe.
+     * <p>While set, only this session may reclaim its live grid. The page being left and the
+     * bound neighbours keep the overview grid until the pager actually exposes them, which is
+     * what makes the close lazy. The target clears when the pager settles on it, or immediately
+     * for a close that does not switch sessions.</p>
+     */
+    @Nullable
+    private TerminalSession mPendingClaimSession;
+
+    /**
+     * Declare whether this window is in the front, and apply it to the pages it is exposing.
+     *
+     * <p>ViewPager2 keeps the neighbours bound ({@code offscreenPageLimit == 1}), but a page that
+     * is merely cached for a future swipe is not on screen and must not resize its session. The
+     * pager's scroll callback adds the neighbour to the visible pair before it is drawn, which is
+     * the point at which its live grid is restored.</p>
      *
      * <p>What this does not restore is a session no page of this window has bound — a tab several
      * pages away, repaired on the switch to it instead
@@ -104,26 +127,124 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     public void setWindowInFront(boolean inFront) {
         if (mWindowInFront == inFront) return;
         mWindowInFront = inFront;
+        if (inFront) seedVisiblePageIfEmpty();
         applySizeAuthorityToBoundPages();
     }
 
     /**
-     * Suspend or resume pty size claims for every bound page.
+     * Suspend pty size claims for every bound page.
      *
      * <p>The overview applies its own font size to every session, so a rebind during a card
      * reorder must not let the page's live terminal view resize that session. New binds read
-     * this flag in {@link #onBindViewHolder}; resuming claims every currently bound page when
-     * this window is in front, so the active one republishes its live geometry.</p>
+     * this flag in {@link #onBindViewHolder}; resuming claims only the page the close returns to,
+     * so the sessions the user did not choose stay on the overview grid.</p>
      */
     public void setSizeClaimsSuspended(boolean suspended) {
-        if (mSizeClaimsSuspended == suspended) return;
+        setSizeClaimsSuspended(suspended, null);
+    }
+
+    /**
+     * Resume claims after the overview closes, restricted to {@code resumeTarget} when one is
+     * supplied. A null target is the ordinary suspend/resume path and uses the visible pair.
+     */
+    public void setSizeClaimsSuspended(boolean suspended, @Nullable TerminalSession resumeTarget) {
+        if (mSizeClaimsSuspended == suspended) {
+            if (!suspended && resumeTarget != null) {
+                mPendingClaimSession = resumeTarget;
+                applySizeAuthorityToBoundPages();
+            }
+            return;
+        }
         mSizeClaimsSuspended = suspended;
+        mPendingClaimSession = suspended ? null : resumeTarget;
         applySizeAuthorityToBoundPages();
+    }
+
+    /** Forget a close's target without granting any other page its live grid. */
+    public void clearPendingSizeClaim() {
+        mPendingClaimSession = null;
+    }
+
+    /**
+     * Update the pair of pages the pager is exposing. A page that newly enters the pair is about
+     * to be drawn, so its session may reclaim the live grid now. A page that was already visible
+     * but was deliberately left on the overview grid (the page being left after a close) is not
+     * reflowed merely because the pager scrolls it away.
+     */
+    public void setVisibleSessions(@Nullable TerminalSession a, @Nullable TerminalSession b) {
+        if (a == b) b = null;
+        if (a == mVisibleSessionA && b == mVisibleSessionB) return;
+        final TerminalSession previousA = mVisibleSessionA;
+        final TerminalSession previousB = mVisibleSessionB;
+        mVisibleSessionA = a;
+        mVisibleSessionB = b;
+        if (!shouldClaimSize()) return;
+        claimEntering(a, previousA, previousB);
+        claimEntering(b, previousA, previousB);
+    }
+
+    /**
+     * Called by the pager when it settles on {@code session}.
+     *
+     * <p>At rest is authoritative: the close either landed on its target or a gesture
+     * interrupted the switch and settled somewhere else. Either way no page may stay gated on
+     * the old target, so clear it and let the settled page claim its live grid.</p>
+     */
+    public void onPagerAtRest(@Nullable TerminalSession session) {
+        mPendingClaimSession = null;
+        ensureSizeClaim(session);
+    }
+
+    /** Called by the landing path for the session the pager selected. */
+    public void onSessionLanded(@Nullable TerminalSession session) {
+        ensureSizeClaim(session);
+    }
+
+    private void claimEntering(@Nullable TerminalSession session,
+                               @Nullable TerminalSession previousA,
+                               @Nullable TerminalSession previousB) {
+        if (session == null || session == previousA || session == previousB) return;
+        if (mPendingClaimSession != null && session != mPendingClaimSession) return;
+        ensureSizeClaim(session);
+    }
+
+    private void ensureSizeClaim(@Nullable TerminalSession session) {
+        if (session == null || !shouldClaimSize()) return;
+        if (mPendingClaimSession != null && session != mPendingClaimSession) return;
+        final TerminalView view = mSessionViews.get(session);
+        if (view == null) return;
+        // Rising edge publishes the view's live geometry; reassert covers a page that already
+        // had authority but was resized underneath it by the overview.
+        view.setSizeAuthority(true);
+        view.reassertSessionSize();
+    }
+
+    private boolean isVisibleSession(@Nullable TerminalSession session) {
+        return session != null && (session == mVisibleSessionA || session == mVisibleSessionB);
     }
 
     /** The single rule for whether a bound page may publish its geometry to its pty. */
     private boolean shouldClaimSize() {
         return mWindowInFront && !mSizeClaimsSuspended;
+    }
+
+    private boolean shouldClaimSizeFor(@Nullable TerminalSession session, int position) {
+        if (!shouldClaimSize() || session == null) return false;
+        if (mPendingClaimSession != null) return session == mPendingClaimSession;
+        if (isVisibleSession(session)) return true;
+        // Before the first scroll callback the pager has no visible pair yet. The current page
+        // is the one the window is presenting, so let it establish the geometry on bind.
+        final ViewPager2 pager = mActivity.getTerminalPager();
+        return pager != null && pager.getCurrentItem() == position;
+    }
+
+    private void seedVisiblePageIfEmpty() {
+        if (mVisibleSessionA != null || mVisibleSessionB != null) return;
+        final ViewPager2 pager = mActivity.getTerminalPager();
+        final int position = pager != null ? pager.getCurrentItem() : -1;
+        if (position >= 0 && position < mSessions.size()) {
+            mVisibleSessionA = mSessions.get(position).getTerminalSession();
+        }
     }
 
     /** Apply the current front/suspension state to every bound page. */
@@ -132,8 +253,15 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // code free to bind or recycle a page, i.e. to edit mSessionViews under this loop.
         final int count = mSessionViews.size();
         final TerminalView[] views = mSessionViews.values().toArray(new TerminalView[count]);
-        final boolean authority = shouldClaimSize();
-        for (TerminalView view : views) view.setSizeAuthority(authority);
+        final boolean claims = shouldClaimSize();
+        final TerminalSession pending = mPendingClaimSession;
+        for (TerminalView view : views) {
+            final TerminalSession session = view.getCurrentSession();
+            final boolean authority = claims && session != null
+                    && (session == pending
+                        || (pending == null && isVisibleSession(session)));
+            view.setSizeAuthority(authority);
+        }
     }
 
     /**
@@ -491,7 +619,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // and attachSession() both call it. Deciding afterwards would let the first updateSize() of
         // every bind run on the flag left over from the holder's previous life. The overview also
         // suspends claims while it owns the grid, so a reorder cannot resize the active session.
-        terminalView.setSizeAuthority(shouldClaimSize());
+        // A page that is only cached for a future swipe does not claim; it gets the live grid from
+        // the scroll callback when it actually enters the visible pair.
+        terminalView.setSizeAuthority(shouldClaimSizeFor(session, position));
         // Bind the shared client so input/IME/gestures route here.
         terminalView.setTerminalViewClient(mViewClient);
         // (Re)apply the per-page terminal margins: the view may be a recycled holder

@@ -19,8 +19,10 @@ import com.termux.view.ElasticOverdrag;
 /**
  * The session tab strip, with the same elastic ("rubber band") over-drag the terminal pager has.
  *
- * <p>While the tabs fit inside the window there is no end to pull away from and the strip is
- * deliberately inert (see {@link #overScrollBy}). Mirrors {@link PagerOverscrollController} (a
+ * <p>In the ordinary panel, while the tabs fit inside the window there is no end to pull away
+ * from and the strip is deliberately inert (see {@link #overScrollBy}). The over-terminal strip
+ * is the exception: it floats centered and stays elastic even when it fits, so a pull in either
+ * direction still stretches it. Mirrors {@link PagerOverscrollController} (a
  * {@code ViewPager2} cannot be subclassed into one) — same {@link ElasticOverdrag} model, same
  * accumulators/bleed/spring/fly-out, so a pull feels identical on both surfaces; read that
  * class's doc for the shared reasoning. Only the genuinely different parts are documented here.
@@ -256,6 +258,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /**
      * Center the tab row inside the viewport while it fits. A requestLayout is enough: the
      * position is decided from the measured widths in {@link #onLayout}.
+     *
+     * <p>This is also the over-terminal mode. Unlike the ordinary fitted strip, the centered
+     * strip stays elastic even when the tabs do not fill the viewport: see
+     * {@link #overScrollBy}.
      */
     public void setCenterContentWhenFits(boolean center) {
         if (mCenterContentWhenFits == center) return;
@@ -502,18 +508,23 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * {@link #OVER_SCROLL_NEVER} the framework forces it to 0, so honouring a non-zero margin
      * here would let the framework scroll past the end and count it as finger travel as well.
      *
-     * <p><b>A strip with nothing to scroll has no end to pull away from.</b> {@code scrollRangeX}
-     * is 0 while the tabs fit inside the window (the ordinary case for one or two of them); every
-     * drag frame would then read as a full-width pull out of a gesture with nowhere to go, so the
-     * {@code scrollRangeX > 0} gate keeps the whole elastic layer switched off. Runtime rather
-     * than one-off at attach time because the range moves as tabs come and go; a pull already
-     * held at such a moment is simply no longer fed, and the release still springs back to 0.
+     * <p><b>In the ordinary panel, a strip with nothing to scroll has no end to pull away from.</b>
+     * {@code scrollRangeX} is 0 while the tabs fit inside the window (the ordinary case for one or
+     * two of them); every drag frame would then read as a full-width pull out of a gesture with
+     * nowhere to go, so the gate keeps the whole elastic layer switched off. Runtime rather than
+     * one-off at attach time because the range moves as tabs come and go; a pull already held at
+     * such a moment is simply no longer fed, and the release still springs back to 0.
+     *
+     * <p>The over-terminal strip is the exception: it is centered even while it fits, and a pull
+     * in either direction is part of that floating surface's feel. With a zero range the whole
+     * delta is unconsumed, which is exactly the travel the elastic layer should absorb, so the
+     * same arithmetic works without a scroll range.
      */
     @Override
     protected boolean overScrollBy(int deltaX, int deltaY, int scrollX, int scrollY,
                                    int scrollRangeX, int scrollRangeY,
                                    int maxOverScrollX, int maxOverScrollY, boolean isTouchEvent) {
-        if (deltaX != 0 && scrollRangeX > 0) {
+        if (deltaX != 0 && (scrollRangeX > 0 || mCenterContentWhenFits)) {
             final int wanted = scrollX + deltaX;
             final int clamped = Math.max(0, Math.min(scrollRangeX, wanted));
             // Where the list will actually stop. The difference is finger travel it had nowhere
@@ -533,6 +544,39 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
         return super.overScrollBy(deltaX, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY,
                 maxOverScrollX, maxOverScrollY, isTouchEvent);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A centered fitted strip is drawn with a translation, but {@code HorizontalScrollView}'s
+     * private {@code inChild()} test uses the child's layout bounds. A horizontal drag that starts
+     * on the visually centered tabs can therefore look outside those bounds on the down event,
+     * and the scroll view never arms its gesture. Offset the child's layout bounds only for the
+     * duration of the down-event check; the translation and the final layout are restored before
+     * the event is dispatched to the children.
+     */
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && mCenterContentWhenFits && isContentFitted()) {
+            final View content = getChildCount() > 0 ? getChildAt(0) : null;
+            if (content != null) {
+                // inChild() already subtracts scrollX from the child's layout bounds, so only
+                // the visual translation has to be added for the hit test to see the drawn row.
+                final int visualOffset = Math.round(
+                        mCenterTranslationPx + mHandoffTranslationPx + mTranslationPx);
+                if (visualOffset != 0) {
+                    content.offsetLeftAndRight(visualOffset);
+                    try {
+                        return super.onInterceptTouchEvent(ev);
+                    } finally {
+                        content.offsetLeftAndRight(-visualOffset);
+                    }
+                }
+            }
+        }
+        return super.onInterceptTouchEvent(ev);
     }
 
     /**

@@ -361,6 +361,9 @@ public final class SessionPagerManager {
      */
     private void setRenderWindow(@Nullable TerminalSession a, @Nullable TerminalSession b) {
         if (a == b) b = null;
+        // Keep the adapter's exposed pair in sync even when the render pair did not change: the
+        // adapter may have been created after the manager already resolved its first window.
+        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.setVisibleSessions(a, b);
         if (mRenderWindowReady && a == mRenderSessionA && b == mRenderSessionB) return;
         final TerminalSession previousA = mRenderSessionA;
         final TerminalSession previousB = mRenderSessionB;
@@ -415,9 +418,15 @@ public final class SessionPagerManager {
             // Out of range means either no page has been selected yet or the settled item is the
             // trailing placeholder. Neither has a terminal to keep live.
             setRenderWindow(null, null);
+            if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onPagerAtRest(null);
             return;
         }
-        setRenderWindow(terminalSessionAt(service, position), null);
+        final TerminalSession settled = terminalSessionAt(service, position);
+        setRenderWindow(settled, null);
+        // The close target is only pending until the pager really settles on it. Clearing it here
+        // (rather than at selection time) keeps the page being left from reclaiming the live grid
+        // while the close is still scrolling it away.
+        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onPagerAtRest(settled);
     }
 
     /**
@@ -1560,6 +1569,9 @@ public final class SessionPagerManager {
         final TerminalView landedView = getPagerPageView(position);
         mActivity.setTerminalView(landedView);
 
+        // The landing is a positive "this page is now presented" signal. It may be the first time
+        // the page can claim after the overview, so grant the claim before reasserting the size.
+        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onSessionLanded(selected);
         // One comparison when the page was already bound and in the pager's live set; it earns its
         // keep for a session that was not — too far to be bound, or resized by the other window.
         reassertLandedPageSize(landedView);
@@ -1755,6 +1767,9 @@ public final class SessionPagerManager {
      */
     public void setWindowInFront(boolean inFront) {
         if (mTerminalPagerAdapter == null) return;
+        if (inFront && mRenderWindowReady) {
+            mTerminalPagerAdapter.setVisibleSessions(mRenderSessionA, mRenderSessionB);
+        }
         mTerminalPagerAdapter.setWindowInFront(inFront);
     }
 
@@ -1766,6 +1781,22 @@ public final class SessionPagerManager {
     public void setSizeClaimsSuspended(boolean suspended) {
         if (mTerminalPagerAdapter == null) return;
         mTerminalPagerAdapter.setSizeClaimsSuspended(suspended);
+    }
+
+    /**
+     * Restore claims after the overview closes. Only {@code resumeTarget} may republish its live
+     * geometry immediately; every other session keeps the overview grid until its page is exposed
+     * by a scroll or a later landing.
+     */
+    public void setSizeClaimsSuspended(boolean suspended, @Nullable TerminalSession resumeTarget) {
+        if (mTerminalPagerAdapter == null) return;
+        mTerminalPagerAdapter.setSizeClaimsSuspended(suspended, resumeTarget);
+    }
+
+    /** Forget the close target when no page switch follows. */
+    public void clearPendingSizeClaim() {
+        if (mTerminalPagerAdapter == null) return;
+        mTerminalPagerAdapter.clearPendingSizeClaim();
     }
 
     /** No specific target session: keep the active page (or land on the newly added one). */

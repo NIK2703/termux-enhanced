@@ -2851,10 +2851,23 @@ public final class SessionOverviewController {
         // back to the scheme colour after the content is restored, never before: a transparent
         // overview over live content would flash the terminal through the grid.
         restoreLiveContentAfterOverview();
-        // The overview no longer owns the grid. Restore the pty claims only now, after the
-        // closing flight has finished, so a page rebound during the close cannot reflow the
-        // terminal before the overview is actually gone.
-        setPtySizeClaimsSuspended(false);
+        // The overview no longer owns the grid. Restore pty claims only for the session this
+        // close is returning to: the selected card was already moved to the live grid at the
+        // flight midpoint, while every other session must keep the overview grid until the pager
+        // actually exposes its page. Resuming all bound pages here would reflow the page being
+        // left and its cached neighbours on every close.
+        final TerminalSession currentSession = mActivity.getCurrentSession();
+        final TerminalSession claimTarget = returnTargetSession != null
+                ? returnTargetSession : currentSession;
+        final boolean switchesSession = returnTargetSession != null
+                && returnTargetSession != currentSession;
+        setPtySizeClaimsSuspended(false, claimTarget);
+        if (!switchesSession) {
+            // Back, an outside tap, or an activity stop keeps the current page; there is no
+            // programmatic scroll whose settle would clear the target.
+            final SessionPagerManager pager = mActivity.getSessionPagerManager();
+            if (pager != null) pager.clearPendingSizeClaim();
+        }
         // The overview may have published the normal content grid while this page was not laid
         // out again (the keyboard was already hidden, so onSizeChanged never fired). Republish
         // the view's own geometry before it becomes interactive; updateSize() is a no-op when
@@ -5582,8 +5595,7 @@ public final class SessionOverviewController {
         if (cardStart == null || cardStart.isEmpty()) return null;
 
         final TerminalView terminal = mActivity.getActiveTerminalView();
-        final TerminalEmulator targetEmulator = card.session.getEmulator();
-        if (targetEmulator == null) return null;
+        if (card.session.getEmulator() == null) return null;
 
         // The closing flight must land on the target's normal grid, not on the grid of the
         // session that happens to be active. The active view supplies only the pager slot
@@ -5604,10 +5616,10 @@ public final class SessionOverviewController {
         applyGridToSession(mOverviewGrid, card.session);
 
         // The live-terminal grid is applied at the midpoint, not here. Keeping the overview grid
-        // for the first half makes the frame start as an exact copy of the card; the second half
-        // then expands at the terminal pitch and lands on the live view without a late reflow.
-        // terminalGrid is built from the target's normal font and the pager slot, so it is valid
-        // whether or not this session was the active one before the overview opened.
+        // for the first half makes the frame start with the same grid content as the card; the
+        // second half then expands at the terminal pitch and lands on the live view without a
+        // late reflow. terminalGrid is built from the target's normal font and the pager slot, so
+        // it is valid whether or not this session was the active one before the overview opened.
 
         // The target terminal is live even when its page is not current. Output arriving during
         // the expansion repaints this raster through onSessionTextChanged(), and the fixed size
@@ -6525,9 +6537,10 @@ public final class SessionOverviewController {
 
     /**
      * Window-local rect of a glyph grid with the given columns/rows in the active terminal slot.
-     * Shared by the closing capture (normal grid) and the per-frame flight (target's current
-     * grid), so both use the same terminal viewport and fallback chain. Falls back to the whole
-     * content area when the terminal slot is unavailable; returns false when neither is usable.
+     * Shared by the closing capture and the per-frame flight; both pass the captured normal grid,
+     * so the flight keeps one size path while the emulator grid switches at the midpoint. Falls
+     * back to the whole content area when the terminal slot is unavailable; returns false when
+     * neither is usable.
      */
     private boolean terminalTargetLocal(int columns, int rows, @NonNull int[] origin,
                                         @NonNull Rect out) {
@@ -8262,8 +8275,13 @@ public final class SessionOverviewController {
      * session is resized back to the terminal grid in the middle of the overview.
      */
     private void setPtySizeClaimsSuspended(boolean suspended) {
+        setPtySizeClaimsSuspended(suspended, null);
+    }
+
+    private void setPtySizeClaimsSuspended(boolean suspended,
+                                           @Nullable TerminalSession resumeTarget) {
         final SessionPagerManager pager = mActivity.getSessionPagerManager();
-        if (pager != null) pager.setSizeClaimsSuspended(suspended);
+        if (pager != null) pager.setSizeClaimsSuspended(suspended, resumeTarget);
     }
 
     private void clearOpeningGridHandoff(@Nullable TerminalSession session) {
@@ -8452,19 +8470,19 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Bring every session that still carries a stale terminal size to the window's normal grid.
+     * Publish the overview grid to every session whose emulator still differs from it.
      *
-     * <p>Only the pager's active page and its neighbours publish their view size to their
-     * sessions. A session several tabs away can therefore keep the compressed grid it had when
-     * the keyboard was last up: its preview was painted at that smaller grid while its card was
-     * sized for a normal terminal, and the grid only became normal after the card was selected.
-     * Publishing here makes the thumbnail and the live terminal agree from the first frame.</p>
+     * <p>A session several tabs away can keep the live grid from before the previous close, or
+     * the compressed grid it had when the keyboard was last up. Its preview would then be painted
+     * with the wrong columns/rows while the card is sized for the overview font. Publishing here
+     * makes the thumbnail and the emulator agree from the first frame.</p>
      *
-     * <p>{@link TerminalEmulator#hasSize} keeps this idempotent: an already-normal session costs
-     * one comparison and no pty ioctl. A session with no emulator is skipped on purpose —
-     * resizing it would fork a shell just to draw a thumbnail. Every caller of
-     * {@link #updateGridAspect()} schedules a full preview render, so no per-card dirty marking
-     * is needed here.</p>
+     * <p>{@link TerminalEmulator#hasSize} keeps this idempotent: a session already left on the
+     * overview grid by the lazy close costs one comparison and no pty ioctl, so re-entering the
+     * overview only rebuilds the terminals whose font actually changed. A session with no
+     * emulator is skipped on purpose — resizing it would fork a shell just to draw a thumbnail.
+     * Every caller of {@link #updateGridAspect()} schedules a full preview render, so no per-card
+     * dirty marking is needed here.</p>
      *
      * <p>A running overview flight owns the terminal sizes. The selected session is switched
      * to the overview pitch exactly once, at the flight's midpoint, by
