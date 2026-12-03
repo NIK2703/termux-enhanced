@@ -3218,9 +3218,7 @@ public final class TerminalView extends View {
             out.setEmpty();
             return false;
         }
-        return TerminalGridGeometry.visibleBounds(getWidth(), getHeight(),
-                mEmulator.mColumns, mEmulator.mRows,
-                mRenderer.getFontWidth(), mRenderer.getFontLineSpacing(),
+        return terminalContentBounds(mEmulator.mColumns, mEmulator.mRows,
                 mGridOffsetX,
                 glyphYOffset() + mRenderer.mFontLineSpacingAndAscent,
                 out);
@@ -3230,8 +3228,9 @@ public final class TerminalView extends View {
      * Bounds of a resting glyph grid with the given columns/rows, using this view's current
      * renderer metrics. Unlike {@link #getTerminalContentBounds(Rect)} this does not read the
      * attached emulator, so it can describe the normal terminal grid while the session still
-     * carries the overview grid. The overview closing flight uses it to target the grid the
-     * target page will have after the expansion, before that page is bound.
+     * carries the overview grid, or the target session's grid while another page is active.
+     * The overview closing flight uses it to target the grid the target page will have after
+     * the expansion, before that page is bound.
      *
      * <p>The grid is laid out exactly as {@link #updateSize()} lays out the attached one:
      * horizontally centered for {@code columns} and pinned to the top edge. The current
@@ -3245,10 +3244,16 @@ public final class TerminalView extends View {
         }
         final float fontWidth = mRenderer.getFontWidth();
         final float gridLeft = Math.round(Math.max(0f, (getWidth() - columns * fontWidth) / 2f));
+        return terminalContentBounds(columns, rows, gridLeft, 0f, out);
+    }
+
+    /** Shared geometry pass for the current grid and a hypothetical resting grid. */
+    private boolean terminalContentBounds(int columns, int rows,
+                                          float gridLeft, float gridTop, Rect out) {
         return TerminalGridGeometry.visibleBounds(getWidth(), getHeight(),
                 columns, rows,
-                fontWidth, mRenderer.getFontLineSpacing(),
-                gridLeft, 0f, out);
+                mRenderer.getFontWidth(), mRenderer.getFontLineSpacing(),
+                gridLeft, gridTop, out);
     }
 
     /** Committed Autofill value is written to the terminal, then the flag is reset. */

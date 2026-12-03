@@ -2462,13 +2462,7 @@ public final class SessionOverviewController {
         // Make the active emulator match the view before the frame is drawn. This is
         // synchronous; the renderer reads the same emulator the view uses.
         final TerminalSession session = mActivity.getCurrentSession();
-        final TerminalEmulator emulator = session != null ? session.getEmulator() : null;
-        final ViewportGrid grid = TerminalPreviewRenderer.viewportGridDp(
-                terminal.getWidth(), terminal.getHeight(), terminalTextSizeDp(),
-                previewDensity(), previewTypeface());
-        if (grid != null && emulator != null && !grid.matches(emulator)) {
-            session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
-        }
+        applyGridToSession(terminalGridForViewport(terminal), session);
 
         finishOpeningPreparation();
     }
@@ -5595,25 +5589,14 @@ public final class SessionOverviewController {
         // session that happens to be active. The active view supplies only the pager slot
         // geometry, which is the same for every page; its emulator may still be on the overview
         // grid, and the target may never have been the active page at all.
-        final boolean hasTerminalSlot = terminal != null
-                && terminal.isAttachedToWindow()
-                && terminal.getWidth() > 0 && terminal.getHeight() > 0;
-        final ViewportGrid terminalGrid = hasTerminalSlot
-                ? TerminalPreviewRenderer.viewportGridDp(
-                        terminal.getWidth(), terminal.getHeight(),
-                        terminalTextSizeDp(), previewDensity(), previewTypeface())
-                : null;
-
-        final Rect terminalContent = new Rect();
-        final boolean hasTerminalContent = terminalGrid != null
-                && terminal != null
-                && terminal.getTerminalContentBoundsForGrid(
-                        terminalGrid.columns, terminalGrid.rows, terminalContent);
-        final Rect targetWindow = hasTerminalContent
-                ? windowRectOf(terminal, terminalContent)
-                : windowRectOf(mContentArea);
-        final Rect terminalTarget = offsetRect(targetWindow, origin);
-        if (terminalTarget.isEmpty()) return null;
+        final ViewportGrid terminalGrid = terminalGridForViewport(terminal);
+        final Rect terminalTarget = new Rect();
+        if (!terminalTargetLocal(
+                terminalGrid != null ? terminalGrid.columns : 0,
+                terminalGrid != null ? terminalGrid.rows : 0,
+                origin, terminalTarget)) {
+            return null;
+        }
 
         // The first half of the expansion is the resting card growing, so make sure the session
         // really carries the overview grid the card preview was rendered from. This is a no-op
@@ -6224,7 +6207,8 @@ public final class SessionOverviewController {
         // visual size there; re-reading the layout slot would snap the flight back to the
         // unscaled thumbnail on the very first frame.
         final Rect start = transition.cardStartLocal;
-        final Rect target = closingTerminalTarget(origin, transition.terminalTargetLocal);
+        final Rect target = mScratchTargetRect;
+        closingTerminalTarget(transition, origin, target);
         final boolean addButtonSource = transition.addButtonSource != null;
         Rect hole = null;
         float holeCornerRadius = transition.startCornerRadius;
@@ -6523,24 +6507,45 @@ public final class SessionOverviewController {
         return true;
     }
 
-    @Nullable
-    private Rect closingTerminalTarget(@NonNull int[] origin, @NonNull Rect fallback) {
+    /**
+     * Window-local rect the closing ghost should reach for the target session's current grid.
+     * The grid changes at the font handoff (overview to normal) and the flight follows it in the
+     * same frame. Only the active view's slot and renderer metrics are borrowed: the columns and
+     * rows come from the target session, so this is independent of which page is active.
+     */
+    private void closingTerminalTarget(@NonNull ClosingTransition transition,
+                                       @NonNull int[] origin, @NonNull Rect out) {
+        final TerminalEmulator emulator = transition.session.getEmulator();
+        if (emulator != null && terminalTargetLocal(emulator.mColumns, emulator.mRows, origin, out)) {
+            return;
+        }
+        out.set(transition.terminalTargetLocal);
+    }
+
+    /**
+     * Window-local rect of a glyph grid with the given columns/rows in the active terminal slot.
+     * Shared by the closing capture (normal grid) and the per-frame flight (target's current
+     * grid), so both use the same terminal viewport and fallback chain. Falls back to the whole
+     * content area when the terminal slot is unavailable; returns false when neither is usable.
+     */
+    private boolean terminalTargetLocal(int columns, int rows, @NonNull int[] origin,
+                                        @NonNull Rect out) {
         final TerminalView terminal = mActivity.getActiveTerminalView();
         if (terminal != null && terminal.isAttachedToWindow()
                 && terminal.getWidth() > 0 && terminal.getHeight() > 0
-                && terminal.getTerminalContentBounds(mScratchContentRect)) {
+                && terminal.getTerminalContentBoundsForGrid(columns, rows, mScratchContentRect)) {
             windowRectOf(terminal, mScratchContentRect, mScratchLocation, mScratchWindowRect);
-            // source and destination are the same rect here; all four coordinates are read by
-            // set() before it mutates anything.
-            offsetRect(mScratchWindowRect, origin, mScratchWindowRect);
-            if (!mScratchWindowRect.isEmpty()) return mScratchWindowRect;
+            offsetRect(mScratchWindowRect, origin, out);
+            if (!out.isEmpty()) return true;
         }
         if (mContentArea != null
                 && localRect(mContentArea, origin, mScratchLocation, mScratchWindowRect)
                 && !mScratchWindowRect.isEmpty()) {
-            return mScratchWindowRect;
+            out.set(mScratchWindowRect);
+            return true;
         }
-        return fallback;
+        out.setEmpty();
+        return false;
     }
 
     private void finishClosingTransition(@NonNull ClosingTransition transition) {
@@ -8274,6 +8279,22 @@ public final class SessionOverviewController {
     }
 
     /**
+     * Normal terminal grid for the active terminal slot. Used by the opening preparation and by
+     * the closing capture, both of which need the slot geometry independent of the session's
+     * current overview grid. Returns null until the view has a usable size.
+     */
+    @Nullable
+    private ViewportGrid terminalGridForViewport(@Nullable TerminalView terminal) {
+        if (terminal == null || !terminal.isAttachedToWindow()
+                || terminal.getWidth() <= 0 || terminal.getHeight() <= 0) {
+            return null;
+        }
+        return TerminalPreviewRenderer.viewportGridDp(
+                terminal.getWidth(), terminal.getHeight(),
+                terminalTextSizeDp(), previewDensity(), previewTypeface());
+    }
+
+    /**
      * Re-target the cards after the live terminal viewport changed.
      *
      * <p>The terminal may resize from an IME-compressed height to its current height after the
@@ -8469,9 +8490,7 @@ public final class SessionOverviewController {
             // The opening flight keeps the live grid for its first half. Applying the overview
             // grid here would reflow the source before the frame has even started shrinking.
             if (session == mOpeningGridHandoffSession) continue;
-            final TerminalEmulator emulator = session.getEmulator();
-            if (emulator == null || grid.matches(emulator)) continue;
-            session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+            applyGridToSession(grid, session);
         }
     }
 
