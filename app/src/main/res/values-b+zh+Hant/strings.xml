@@ -138,8 +138,8 @@
     <string name="input_history_max_popup_limit_summary">輸入紀錄彈出視窗中僅顯示前 %1$d 筆項目，其餘項目可透過自動補全使用。</string>
     <string name="per_directory_input_history_title">依目錄分別儲存輸入紀錄</string>
     <string name="per_directory_input_history_summary">為每個工作目錄分別儲存輸入紀錄。關閉後，所有工作階段共用同一個全域紀錄。</string>
-    <string name="input_history_absorb_prefixes_title">新增至輸入紀錄時刪除較短前綴</string>
-    <string name="input_history_absorb_prefixes_summary">將較長的項目新增至輸入紀錄時，會刪除其較短的前綴。若要輸入前綴，請在紀錄/自動補全彈出視窗中向右滑動某個項目。</string>
+    <string name="input_history_absorb_prefixes_title">新增至輸入紀錄時刪除較短的前綴</string>
+    <string name="input_history_absorb_prefixes_summary">將較長的項目新增至輸入紀錄時，會刪除其較短的前綴。若要輸入前綴，請在輸入紀錄或自動補全彈出視窗中向右滑動某個項目。</string>
     <string name="text_input_append_enter_title">傳送時附加 Enter</string>
     <string name="directory_history_max_title">工作目錄紀錄的最大項目數</string>
     <string name="restore_tabs_title">啟動時還原分頁</string>
@@ -259,7 +259,7 @@
     <string name="termux_tab_height_mode_double">兩行</string>
     <string name="termux_tab_height_mode_double_landscape_single">兩行，橫向時一行</string>
     <string name="termux_tab_panel_position_title">分頁面板位置</string>
-    <string name="tab_panel_over_terminal_title">終端機上方的分頁面板</string>
+    <string name="tab_panel_over_terminal_title">分頁面板置於終端機之上</string>
     <string name="termux_tab_panel_position_top">頂部</string>
     <string name="termux_tab_panel_position_bottom">底部</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">底部，橫向時頂部</string>
@@ -656,10 +656,14 @@
         <item>GB</item>
     </string-array>
 
-    <!-- Terminal font size (Display > Terminal). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">字型大小</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">橫向時的字型大小</string>
+    <string name="terminal_font_size_overview_title" formatted="false">總覽模式下的終端機字型大小</string>
+    <string name="terminal_font_size_overview_summary">進入或退出總覽模式時，終端機會重新排版</string>
+    <string name="terminal_font_size_off_value">關閉</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

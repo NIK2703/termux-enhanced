@@ -173,8 +173,8 @@
     <string name="notification_wake_lock_held"> (قفل الاستيقاظ مفعّل)</string>
     <string name="per_directory_input_history_summary">الاحتفاظ بسجل إدخال منفصل لكل دليل عمل. عند الإيقاف، تشارك جميع الجلسات سجلًا واحدًا عامًا.</string>
     <string name="per_directory_input_history_title">سجل الإدخال حسب الدليل</string>
-    <string name="input_history_absorb_prefixes_title">حذف البادئات القصيرة عند الإضافة إلى سجل الإدخال</string>
-    <string name="input_history_absorb_prefixes_summary">عند إضافة عنصر أطول إلى سجل الإدخال، تُحذف بادئاته الأقصر. لإدخال بادئة، اسحب لليمين على عنصر في نافذة السجل/الإكمال التلقائي.</string>
+    <string name="input_history_absorb_prefixes_title">حذف البادئات الأقصر عند الإضافة إلى سجل الإدخال</string>
+    <string name="input_history_absorb_prefixes_summary">عند إضافة عنصر أطول إلى سجل الإدخال، تُحذف بادئاته الأقصر. لإدخال بادئة، اسحب عنصرًا إلى اليمين في نافذة سجل الإدخال أو الإكمال التلقائي.</string>
     <string name="permission_run_command_description">تنفيذ أوامر اعتباطية داخل بيئة Termux والوصول إلى الملفات</string>
     <string name="permission_run_command_label">تشغيل الأوامر في بيئة Termux</string>
     <string name="restore_preference_title">استعادة حاوية Termux</string>
@@ -196,12 +196,12 @@
     <string name="termux_tab_height_mode_title">ارتفاع علامة التبويب</string>
     <string name="termux_tab_height_mode_single">سطر واحد</string>
     <string name="termux_tab_height_mode_double">سطران</string>
-    <string name="termux_tab_height_mode_double_landscape_single">سطران، سطر واحد في الوضع الأفقي</string>
+    <string name="termux_tab_height_mode_double_landscape_single">سطران؛ سطر واحد في الوضع الأفقي</string>
     <string name="termux_tab_panel_position_title">موضع لوحة علامات التبويب</string>
     <string name="tab_panel_over_terminal_title">لوحة علامات التبويب فوق الطرفية</string>
     <string name="termux_tab_panel_position_top">أعلى</string>
     <string name="termux_tab_panel_position_bottom">أسفل</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">أسفل، أعلى في الوضع الأفقي</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">أسفل؛ أعلى في الوضع الأفقي</string>
     <string name="termux_api_preferences_summary">تفضيلات تطبيق Termux:API</string>
     <string name="termux_button_bg_active_alpha_title" formatted="false">عتامة خلفية العناصر النشطة</string>
     <string name="termux_button_bg_inactive_alpha_title" formatted="false">عتامة خلفية العناصر غير النشطة</string>
@@ -311,7 +311,7 @@
     <string name="extra_keys_visibility_title">إظهار لوحة الأزرار الإضافية</string>
     <string name="extra_keys_visibility_always">دائمًا</string>
     <string name="extra_keys_visibility_keyboard">فقط عند فتح لوحة المفاتيح</string>
-    <string name="extra_keys_visibility_keyboard_landscape">دائمًا؛ في الوضع الأفقي، فقط عند فتح لوحة المفاتيح</string>
+    <string name="extra_keys_visibility_keyboard_landscape">دائمًا؛ في الوضع الأفقي، فقط عندما تكون لوحة المفاتيح مفتوحة</string>
     <string name="extra_keys_visibility_never">أبدًا</string>
 
     
@@ -419,9 +419,9 @@
     <string name="title_open_url">فتح الرابط</string>
     <string name="action_open">فتح</string>
     <string name="fullscreen_title">ملء الشاشة</string>
-    <string name="fullscreen_mode_entry_off">تعطيل</string>
-    <string name="fullscreen_mode_entry_landscape">تفعيل في الوضع الأفقي</string>
-    <string name="fullscreen_mode_entry_on">تفعيل</string>
+    <string name="fullscreen_mode_entry_off">معطّل</string>
+    <string name="fullscreen_mode_entry_landscape">الوضع الأفقي فقط</string>
+    <string name="fullscreen_mode_entry_on">مفعّل</string>
     <string name="extend_into_cutout_title">الامتداد إلى فتحة الكاميرا</string>
     <string name="bubble_on_background_title">فقاعة عند الانتقال إلى الخلفية</string>
     <string name="bubble_on_background_summary">إظهار فقاعة عند انتقال التطبيق إلى الخلفية للوصول السريع إلى الطرفية فوق التطبيقات الأخرى</string>
@@ -638,10 +638,14 @@
         <item>MB</item>
         <item>GB</item>
     </string-array>
-    <!-- Terminal font size (Display > Terminal). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">حجم الخط</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">حجم الخط في الوضع الأفقي</string>
+    <string name="terminal_font_size_overview_title" formatted="false">حجم خط الطرفية في وضع النظرة العامة</string>
+    <string name="terminal_font_size_overview_summary">يعيد تركيب الطرفيات عند الدخول إلى وضع النظرة العامة أو الخروج منه.</string>
+    <string name="terminal_font_size_off_value">معطّل</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

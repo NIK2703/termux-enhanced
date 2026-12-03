@@ -151,7 +151,7 @@
     <string name="per_directory_input_history_summary">प्रत्येक कार्य निर्देशिका के लिए अलग इनपुट इतिहास रखें। अक्षम होने पर सभी सत्र एक साझा इतिहास का उपयोग करते हैं।</string>
     <string name="per_directory_input_history_title">निर्देशिका-वार इनपुट इतिहास</string>
     <string name="input_history_absorb_prefixes_title">इनपुट इतिहास में जोड़ते समय छोटे उपसर्ग हटाएँ</string>
-    <string name="input_history_absorb_prefixes_summary">जब इनपुट इतिहास में कोई लंबी प्रविष्टि जोड़ी जाती है, तो उसके छोटे उपसर्ग हटा दिए जाते हैं। उपसर्ग दर्ज करने के लिए इतिहास/ऑटोकम्प्लीट विंडो में किसी प्रविष्टि पर दाएँ स्वाइप करें।</string>
+    <string name="input_history_absorb_prefixes_summary">जब इनपुट इतिहास में कोई लंबी प्रविष्टि जोड़ी जाती है, तो उसके छोटे उपसर्ग हटा दिए जाते हैं। उपसर्ग दर्ज करने के लिए इनपुट इतिहास या ऑटोकम्प्लीट विंडो में किसी प्रविष्टि को दाईं ओर स्वाइप करें।</string>
     <string name="permission_run_command_description">Termux वातावरण में कोई भी कमांड चलाना और फ़ाइलों तक पहुँचना</string>
     <string name="permission_run_command_label">Termux वातावरण में कमांड चलाना</string>
     <string name="restore_preference_title">Termux कंटेनर पुनर्स्थापित करें</string>
@@ -276,7 +276,7 @@
     <string name="extra_keys_text_all_caps_title">लेबल बड़े अक्षरों में</string>
     <string name="tabs_category_title">टैब</string>
     <string name="session_overview_preview_throttle_title">अवलोकन मोड में टर्मिनल की अधिकतम रीफ़्रेश दर</string>
-    <string name="session_overview_preview_throttle_unit">fps</string>
+    <string name="session_overview_preview_throttle_unit">फ़्रेम/सेकंड</string>
     <string name="session_overview_preview_throttle_off_value">बंद</string>
     <string name="input_panel_title">इनपुट पैनल</string>
     <string name="window_category_title">विंडो</string>
@@ -294,7 +294,7 @@
     <string name="extra_keys_visibility_title">अतिरिक्त बटन पैनल दिखाएँ</string>
     <string name="extra_keys_visibility_always">हमेशा</string>
     <string name="extra_keys_visibility_keyboard">केवल जब कीबोर्ड खुला हो</string>
-    <string name="extra_keys_visibility_keyboard_landscape">हमेशा, लैंडस्केप में केवल जब कीबोर्ड खुला हो</string>
+    <string name="extra_keys_visibility_keyboard_landscape">हमेशा; लैंडस्केप में केवल जब कीबोर्ड खुला हो</string>
     <string name="extra_keys_visibility_never">कभी नहीं</string>
 
     
@@ -403,9 +403,9 @@
     <string name="title_open_url">लिंक खोलें</string>
     <string name="action_open">खोलें</string>
     <string name="fullscreen_title">पूर्ण स्क्रीन</string>
-    <string name="fullscreen_mode_entry_off">अक्षम करें</string>
-    <string name="fullscreen_mode_entry_landscape">लैंडस्केप में सक्षम करें</string>
-    <string name="fullscreen_mode_entry_on">सक्षम करें</string>
+    <string name="fullscreen_mode_entry_off">बंद</string>
+    <string name="fullscreen_mode_entry_landscape">केवल लैंडस्केप</string>
+    <string name="fullscreen_mode_entry_on">चालू</string>
     <string name="extend_into_cutout_title">कटआउट में विस्तार करें</string>
     <string name="bubble_on_background_title">पृष्ठभूमि में बबल</string>
     <string name="bubble_on_background_summary">ऐप के पृष्ठभूमि में जाने पर अन्य ऐप्स के ऊपर टर्मिनल तक त्वरित पहुँच के लिए बबल दिखाएँ</string>
@@ -625,10 +625,14 @@
         <item>GB</item>
     </string-array>
 
-    <!-- Terminal font size (Display > Terminal). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">फ़ॉन्ट आकार</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">लैंडस्केप में फ़ॉन्ट आकार</string>
+    <string name="terminal_font_size_overview_title" formatted="false">अवलोकन मोड में टर्मिनल का फ़ॉन्ट आकार</string>
+    <string name="terminal_font_size_overview_summary">अवलोकन मोड में प्रवेश करने या उससे बाहर निकलने पर टर्मिनल फिर से व्यवस्थित होते हैं।</string>
+    <string name="terminal_font_size_off_value">बंद</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

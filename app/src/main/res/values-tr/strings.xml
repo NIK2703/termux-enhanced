@@ -129,8 +129,8 @@
 <string name="input_history_max_popup_limit_summary">Giriş geçmişi açılır penceresinde yalnızca ilk %1$d giriş gösterilir; geri kalanına otomatik tamamlama yoluyla ulaşılabilir.</string>
 <string name="per_directory_input_history_title">Dizin başına giriş geçmişi</string>
 <string name="per_directory_input_history_summary">Her çalışma dizini için ayrı bir giriş geçmişi tutun. Kapalıyken tüm oturumlar ortak bir geçmiş kullanır.</string>
-<string name="input_history_absorb_prefixes_title">Giriş geçmişine eklerken kısa önekleri kaldır</string>
-<string name="input_history_absorb_prefixes_summary">Giriş geçmişine daha uzun bir öğe eklendiğinde, bu öğenin daha kısa önekleri kaldırılır. Önek girmek için geçmiş/otomatik tamamlama penceresindeki bir öğenin üzerinde sağa kaydırın.</string>
+<string name="input_history_absorb_prefixes_title">Giriş geçmişine eklerken daha kısa ön ekleri kaldır</string>
+<string name="input_history_absorb_prefixes_summary">Giriş geçmişine daha uzun bir öğe eklendiğinde, bu öğenin daha kısa ön ekleri kaldırılır. Bir ön ek girmek için giriş geçmişindeki veya otomatik tamamlama açılır penceresindeki bir öğeyi sağa kaydırın.</string>
 <string name="text_input_append_enter_title">Gönderirken Enter ekle</string>
 <string name="directory_history_max_title">Geçmişte tutulacak en fazla dizin sayısı</string>
 <string name="restore_tabs_title">Başlatıldığında sekmeleri geri yükle</string>
@@ -181,12 +181,12 @@
     <string name="termux_tab_height_mode_title">Sekme yüksekliği</string>
     <string name="termux_tab_height_mode_single">Tek satır</string>
     <string name="termux_tab_height_mode_double">İki satır</string>
-    <string name="termux_tab_height_mode_double_landscape_single">İki satır, yatay yönde tek satır</string>
+    <string name="termux_tab_height_mode_double_landscape_single">İki satır (yatay yönde tek satır)</string>
     <string name="termux_tab_panel_position_title">Sekme paneli konumu</string>
     <string name="tab_panel_over_terminal_title">Terminalin üzerinde sekme paneli</string>
     <string name="termux_tab_panel_position_top">Üst</string>
     <string name="termux_tab_panel_position_bottom">Alt</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">Alt, yatay yönde üst</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">Alt (yatay yönde üstte)</string>
     <string name="text_input_toggle_button_title">Giriş panelini aç/kapat düğmesi</string>
     <string name="text_input_over_terminal_title">Giriş panelini terminalin üstünde</string>
 
@@ -255,8 +255,8 @@
 
     
     <string name="autocomplete_sentences_enabled_title">Cümle otomatik tamamlama</string>
-    <string name="autocomplete_sentences_enabled_summary">Yazarken giriş geçmişinden cümle otomatik tamamlama öner.</string>
-    <string name="suggestions_max_count_title">En fazla otomatik tamamlama önerisi</string>
+    <string name="autocomplete_sentences_enabled_summary">Yazarken giriş geçmişinden cümle otomatik tamamlama önerileri sun.</string>
+    <string name="suggestions_max_count_title">En fazla otomatik tamamlama önerisi sayısı</string>
 <string name="appearance_category_title">Görünüm</string>
 <string name="input_preferences_title">Giriş</string>
 <string name="input_preferences_summary">Ek düğmeler, giriş paneli, klavye, kısayollar, sistem düğmeleri</string>
@@ -297,7 +297,7 @@
     <string name="extra_keys_visibility_title">Ek düğmeler panelini göster</string>
     <string name="extra_keys_visibility_always">Her zaman</string>
     <string name="extra_keys_visibility_keyboard">Yalnızca klavye açıkken</string>
-    <string name="extra_keys_visibility_keyboard_landscape">Her zaman; yatay yönde, yalnızca klavye açıkken</string>
+    <string name="extra_keys_visibility_keyboard_landscape">Her zaman (yatay yönde yalnızca klavye açıkken)</string>
     <string name="extra_keys_visibility_never">Asla</string>
 
     
@@ -441,9 +441,9 @@
 
     
     <string name="fullscreen_title">Tam ekran</string>
-    <string name="fullscreen_mode_entry_off">Devre dışı bırak</string>
-    <string name="fullscreen_mode_entry_landscape">Yatay yönde etkinleştir</string>
-    <string name="fullscreen_mode_entry_on">Etkinleştir</string>
+    <string name="fullscreen_mode_entry_off">Kapalı</string>
+    <string name="fullscreen_mode_entry_landscape">Yalnızca yatay</string>
+    <string name="fullscreen_mode_entry_on">Açık</string>
     <string name="extend_into_cutout_title">Çentik alanına genişletme</string>
     <string name="bubble_on_background_title">Arka planda baloncuk</string>
     <string name="bubble_on_background_summary">Uygulama arka plana geçtiğinde diğer uygulamaların üzerinde terminale hızlı erişim için baloncuk göster</string>
@@ -697,6 +697,10 @@
          and the same step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Yazı tipi boyutu</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Yatay yönde yazı tipi boyutu</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Genel bakış modunda terminal yazı tipi boyutu</string>
+    <string name="terminal_font_size_overview_summary">Genel bakış moduna girerken veya bu moddan çıkarken terminaller yeniden düzenlenir.</string>
+    <string name="terminal_font_size_off_value">KAPALI</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

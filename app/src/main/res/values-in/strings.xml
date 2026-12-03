@@ -147,8 +147,8 @@
 <string name="notification_wake_lock_held"> (wakelock ditahan)</string>
 <string name="per_directory_input_history_summary">Menyimpan riwayat input terpisah untuk setiap direktori kerja. Jika dinonaktifkan, semua sesi berbagi riwayat global.</string>
 <string name="per_directory_input_history_title">Riwayat input per direktori</string>
-<string name="input_history_absorb_prefixes_title">Hapus prefiks pendek saat menambahkan ke riwayat input</string>
-<string name="input_history_absorb_prefixes_summary">Saat item yang lebih panjang ditambahkan ke riwayat input, prefiksnya yang lebih pendek akan dihapus. Untuk memasukkan prefiks, geser ke kanan pada item di jendela riwayat/pelengkapan otomatis.</string>
+<string name="input_history_absorb_prefixes_title">Hapus awalan yang lebih pendek saat menambahkan ke riwayat input</string>
+<string name="input_history_absorb_prefixes_summary">Saat entri yang lebih panjang ditambahkan ke riwayat input, awalan yang lebih pendek akan dihapus. Untuk memasukkan awalan, geser ke kanan pada entri di popup riwayat atau pelengkapan otomatis.</string>
 <string name="permission_run_command_description">menjalankan perintah apa pun di lingkungan Termux dan mengakses file</string>
 <string name="permission_run_command_label">Menjalankan perintah di lingkungan Termux</string>
 <string name="restore_preference_title">Pemulihan kontainer Termux</string>
@@ -162,12 +162,12 @@
 <string name="termux_tab_height_mode_title">Tinggi tab</string>
 <string name="termux_tab_height_mode_single">Satu baris</string>
 <string name="termux_tab_height_mode_double">Dua baris</string>
-<string name="termux_tab_height_mode_double_landscape_single">Dua baris, satu baris dalam mode lanskap</string>
+<string name="termux_tab_height_mode_double_landscape_single">Dua baris; satu baris dalam mode lanskap</string>
 <string name="termux_tab_panel_position_title">Posisi panel tab</string>
 <string name="tab_panel_over_terminal_title">Panel tab di atas terminal</string>
 <string name="termux_tab_panel_position_top">Atas</string>
 <string name="termux_tab_panel_position_bottom">Bawah</string>
-<string name="termux_tab_panel_position_bottom_landscape_top">Bawah, atas dalam mode lanskap</string>
+<string name="termux_tab_panel_position_bottom_landscape_top">Bawah; atas dalam mode lanskap</string>
 <string name="tab_close_description">Tutup tab</string>
 <string name="termux_api_preferences_summary">Pengaturan aplikasi Termux:API</string>
 <string name="termux_button_bg_active_alpha_title" formatted="false">Opasitas latar belakang elemen aktif</string>
@@ -255,9 +255,9 @@
 <string name="backup_restore_preferences_summary">Kontainer Termux, pengaturan aplikasi</string>
 <string name="plugin_logging_category_title">Pencatatan log</string>
 <string name="tabs_category_title">Tab</string>
-<string name="session_overview_preview_throttle_title">Laju penyegaran terminal maksimum dalam mode ringkasan</string>
+<string name="session_overview_preview_throttle_title">Laju penyegaran maksimum terminal dalam mode ringkasan</string>
 <string name="session_overview_preview_throttle_unit">fps</string>
-<string name="session_overview_preview_throttle_off_value">NONAKTIF</string>
+<string name="session_overview_preview_throttle_off_value">MATI</string>
 <string name="input_preferences_summary">Tombol tambahan, panel input, keyboard, pintasan, tombol sistem</string>
 <string name="window_category_title">Jendela</string>
 <string name="theme_mode_entry_dark">Gelap</string>
@@ -416,9 +416,9 @@
 
     
     <string name="fullscreen_title">Layar penuh</string>
-    <string name="fullscreen_mode_entry_off">Nonaktifkan</string>
-    <string name="fullscreen_mode_entry_landscape">Aktifkan dalam mode lanskap</string>
-    <string name="fullscreen_mode_entry_on">Aktifkan</string>
+    <string name="fullscreen_mode_entry_off">Nonaktif</string>
+    <string name="fullscreen_mode_entry_landscape">Hanya lanskap</string>
+    <string name="fullscreen_mode_entry_on">Aktif</string>
     <string name="extend_into_cutout_title">Perpanjang ke area cutout</string>
     <string name="bubble_on_background_title">Gelembung di latar belakang</string>
     <string name="bubble_on_background_summary">Tampilkan gelembung saat aplikasi masuk ke latar belakang untuk akses cepat ke terminal di atas aplikasi lain</string>
@@ -641,7 +641,7 @@
 <string name="extra_keys_editor_signal_keyboard">Pengalih keyboard</string>
 <string name="extra_keys_editor_signal_paste">Tempel</string>
 <string name="extra_keys_editor_signal_send_input">Kirim isi panel input</string>
-<string name="extra_keys_editor_signal_toggle_input_panel">Alihkan panel input</string>
+<string name="extra_keys_editor_signal_toggle_input_panel">Pengalih panel input</string>
 <string name="extra_keys_editor_signal_scroll_lock">Kunci gulir</string>
 <string name="extra_keys_editor_signal_esc">Esc</string>
 <string name="extra_keys_editor_signal_tab">Tab</string>
@@ -691,6 +691,10 @@
          and the same step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Ukuran font</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Ukuran font dalam mode lanskap</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Ukuran font terminal dalam mode ringkasan</string>
+    <string name="terminal_font_size_overview_summary">Menyusun ulang tampilan terminal saat masuk atau keluar dari mode ringkasan</string>
+    <string name="terminal_font_size_off_value">MATI</string>
     <string name="system_buttons_category_title">Tombol sistem</string>
     <string name="input_additional_category_title">Tambahan</string>
     <string name="addons_category_title">Add-on</string>

@@ -138,8 +138,8 @@
     <string name="input_history_max_popup_limit_summary">输入历史弹窗中仅显示前 %1$d 条记录，其余记录可通过自动补全使用。</string>
     <string name="per_directory_input_history_title">按目录分别保存输入历史</string>
     <string name="per_directory_input_history_summary">为每个工作目录分别保存输入历史。关闭后，所有会话共享同一个全局历史。</string>
-    <string name="input_history_absorb_prefixes_title">添加到输入历史时删除较短前缀</string>
-    <string name="input_history_absorb_prefixes_summary">向输入历史添加较长的条目时，会删除其较短的前缀。要输入前缀，请在历史/自动补全弹窗中向右滑动某个条目。</string>
+    <string name="input_history_absorb_prefixes_title">添加到输入历史时删除较短的前缀</string>
+    <string name="input_history_absorb_prefixes_summary">向输入历史添加较长的条目时，会删除其较短的前缀。要输入前缀，请在输入历史或自动补全弹窗中向右滑动某个条目。</string>
     <string name="text_input_append_enter_title">发送时附加 Enter</string>
     <string name="directory_history_max_title">工作目录历史的最大条目数</string>
     <string name="restore_tabs_title">启动时恢复标签页</string>
@@ -259,7 +259,7 @@
     <string name="termux_tab_height_mode_double">两行</string>
     <string name="termux_tab_height_mode_double_landscape_single">两行，横屏时一行</string>
     <string name="termux_tab_panel_position_title">标签页面板位置</string>
-    <string name="tab_panel_over_terminal_title">终端上方的标签面板</string>
+    <string name="tab_panel_over_terminal_title">标签页面板置于终端之上</string>
     <string name="termux_tab_panel_position_top">顶部</string>
     <string name="termux_tab_panel_position_bottom">底部</string>
     <string name="termux_tab_panel_position_bottom_landscape_top">底部，横屏时顶部</string>
@@ -656,10 +656,14 @@
         <item>GB</item>
     </string-array>
 
-    <!-- Terminal font size (Display > Terminal). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">字体大小</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">横屏时的字体大小</string>
+    <string name="terminal_font_size_overview_title" formatted="false">概览模式下的终端字体大小</string>
+    <string name="terminal_font_size_overview_summary">进入或退出概览模式时，终端会重新排版</string>
+    <string name="terminal_font_size_off_value">关闭</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

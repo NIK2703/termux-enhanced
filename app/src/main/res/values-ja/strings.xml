@@ -116,7 +116,7 @@
 <string name="per_directory_input_history_title">ディレクトリごとの入力履歴</string>
 <string name="per_directory_input_history_summary">作業ディレクトリごとに個別の入力履歴を保持します。無効にすると、すべてのセッションで1つのグローバル履歴を共有します。</string>
 <string name="input_history_absorb_prefixes_title">入力履歴への追加時に短いプレフィックスを削除</string>
-<string name="input_history_absorb_prefixes_summary">より長い項目を入力履歴に追加すると、その項目のより短いプレフィックスが削除されます。プレフィックスを入力するには、履歴/オートコンプリートウィンドウの項目を右にスワイプします。</string>
+<string name="input_history_absorb_prefixes_summary">長い項目を入力履歴に追加すると、その項目の短いプレフィックスが削除されます。プレフィックスを入力するには、入力履歴またはオートコンプリートのポップアップ内の項目を右にスワイプします。</string>
 <string name="text_input_append_enter_title">送信時にEnterを追加</string>
 <string name="directory_history_max_title">最大記憶ディレクトリ数</string>
 <string name="restore_tabs_title">起動時にタブを復元</string>
@@ -174,12 +174,12 @@
 <string name="termux_tab_height_mode_title">タブの高さ</string>
 <string name="termux_tab_height_mode_single">1行</string>
 <string name="termux_tab_height_mode_double">2行</string>
-<string name="termux_tab_height_mode_double_landscape_single">2行、横向きのときは1行</string>
+<string name="termux_tab_height_mode_double_landscape_single">2行（横向きでは1行）</string>
 <string name="termux_tab_panel_position_title">タブパネルの位置</string>
 <string name="tab_panel_over_terminal_title">ターミナル上のタブパネル</string>
 <string name="termux_tab_panel_position_top">上</string>
 <string name="termux_tab_panel_position_bottom">下</string>
-<string name="termux_tab_panel_position_bottom_landscape_top">下、横向きでは上</string>
+<string name="termux_tab_panel_position_bottom_landscape_top">下（横向きでは上）</string>
 <string name="text_input_toggle_button_title">入力パネル切り替えボタン</string>
 <string name="text_input_over_terminal_title">入力パネルをターミナル上へ</string>
 
@@ -275,7 +275,7 @@
 <string name="input_panel_title">入力パネル</string>
 <string name="plugin_logging_category_title">ログ記録</string>
 <string name="tabs_category_title">タブ</string>
-<string name="session_overview_preview_throttle_title">概要モードでのターミナルの最大更新頻度</string>
+<string name="session_overview_preview_throttle_title">概要モード時のターミナルの更新頻度の上限</string>
 <string name="session_overview_preview_throttle_unit">fps</string>
 <string name="session_overview_preview_throttle_off_value">オフ</string>
 <string name="window_category_title">ウィンドウ</string>
@@ -292,7 +292,7 @@
     <string name="extra_keys_visibility_title">拡張ボタンパネルを表示</string>
     <string name="extra_keys_visibility_always">常に表示</string>
     <string name="extra_keys_visibility_keyboard">キーボード表示時のみ</string>
-    <string name="extra_keys_visibility_keyboard_landscape">常に表示、横向きではキーボード表示時のみ</string>
+    <string name="extra_keys_visibility_keyboard_landscape">常に表示（横向きではキーボード表示時のみ）</string>
     <string name="extra_keys_visibility_never">表示しない</string>
 
     
@@ -346,7 +346,7 @@
     <string name="extra_keys_editor_signal_keyboard">キーボード切替</string>
     <string name="extra_keys_editor_signal_paste">ペースト</string>
     <string name="extra_keys_editor_signal_send_input">入力パネルの内容を送信</string>
-    <string name="extra_keys_editor_signal_toggle_input_panel">入力パネルを切り替え</string>
+    <string name="extra_keys_editor_signal_toggle_input_panel">入力パネル切替</string>
     <string name="extra_keys_editor_signal_scroll_lock">スクロールロック</string>
     <string name="termux_api_debugging_title">Termux:API デバッグ</string>
     <string name="termux_float_debugging_title">Termux:Float デバッグ</string>
@@ -443,9 +443,9 @@
 
     
     <string name="fullscreen_title">全画面</string>
-    <string name="fullscreen_mode_entry_off">無効にする</string>
-    <string name="fullscreen_mode_entry_landscape">横向きのときに有効にする</string>
-    <string name="fullscreen_mode_entry_on">有効にする</string>
+    <string name="fullscreen_mode_entry_off">オフ</string>
+    <string name="fullscreen_mode_entry_landscape">横向きのときのみ</string>
+    <string name="fullscreen_mode_entry_on">オン</string>
     <string name="extend_into_cutout_title">ノッチ領域まで拡張</string>
     <string name="bubble_on_background_title">バックグラウンドでバブル</string>
     <string name="bubble_on_background_summary">アプリがバックグラウンドに移行したときに、他のアプリの上からターミナルにすばやくアクセスできるようバブルを表示します</string>
@@ -676,6 +676,10 @@
          and the same step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">フォントサイズ</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">横向きのフォントサイズ</string>
+    <string name="terminal_font_size_overview_title" formatted="false">概要モード時のターミナルのフォントサイズ</string>
+    <string name="terminal_font_size_overview_summary">概要モードに出入りするときに、ターミナルの表示が再構成されます。</string>
+    <string name="terminal_font_size_off_value">オフ</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

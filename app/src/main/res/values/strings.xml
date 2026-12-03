@@ -197,7 +197,7 @@
                 <string name="termux_tab_height_mode_title">Tab height</string>
                 <string name="termux_tab_height_mode_single">Single line</string>
                 <string name="termux_tab_height_mode_double">Two lines</string>
-                <string name="termux_tab_height_mode_double_landscape_single">Two lines; one line in landscape orientation</string>
+                <string name="termux_tab_height_mode_double_landscape_single">Two lines; single line in landscape orientation</string>
 
                 <!-- Extra keys special button mode -->
                 <string name="extra_keys_special_button_mode_title">Special keys behavior</string>
@@ -292,7 +292,7 @@
     <string name="per_directory_input_history_title">Per-directory input history</string>
     <string name="per_directory_input_history_summary">Keep a separate input history for each working directory. When off, all sessions share one global history.</string>
     <string name="input_history_absorb_prefixes_title">Remove shorter prefixes when adding to input history</string>
-    <string name="input_history_absorb_prefixes_summary">When a longer item is added to the input history, its shorter prefixes are removed. To enter a prefix, swipe right on an item in the history/autocomplete window.</string>
+    <string name="input_history_absorb_prefixes_summary">When a longer entry is added to the input history, its shorter prefixes are removed. To enter a prefix, swipe right on an entry in the history or autocomplete popup.</string>
 
     <!-- Text input preferences -->
     <string name="input_panel_title">Input panel</string>
@@ -567,9 +567,9 @@
     <string name="action_open">Open</string>
 
     <string name="fullscreen_title">Fullscreen</string>
-    <string name="fullscreen_mode_entry_off">Disable</string>
-    <string name="fullscreen_mode_entry_landscape">Enable in landscape orientation</string>
-    <string name="fullscreen_mode_entry_on">Enable</string>
+    <string name="fullscreen_mode_entry_off">Off</string>
+    <string name="fullscreen_mode_entry_landscape">Landscape only</string>
+    <string name="fullscreen_mode_entry_on">On</string>
     <string name="extend_into_cutout_title">Extend into display cutout</string>
     <string name="bubble_on_background_title">Background bubble</string>
     <string name="bubble_on_background_summary">Show a bubble when the app goes to the background for quick access to the terminal over other apps</string>
@@ -823,9 +823,9 @@
          fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Font size</string>
-    <string name="terminal_font_size_landscape_title" formatted="false">Landscape font size</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Font size in landscape orientation</string>
     <string name="terminal_font_size_overview_title" formatted="false">Terminal font size in overview mode</string>
-    <string name="terminal_font_size_overview_summary">Causes all terminals to recompose whenever you enter or leave overview mode</string>
+    <string name="terminal_font_size_overview_summary">Recomposes terminals when entering or leaving overview mode</string>
     <string name="terminal_font_size_off_value">OFF</string>
 
     <!-- ===================== Floating bubble window =====================

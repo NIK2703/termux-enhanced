@@ -147,8 +147,8 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="notification_wake_lock_held"> (Wakelock aktiv)</string>
     <string name="per_directory_input_history_summary">Für jedes Arbeitsverzeichnis einen separaten Eingabeverlauf führen. Wenn deaktiviert, verwenden alle Sitzungen einen gemeinsamen Verlauf.</string>
     <string name="per_directory_input_history_title">Eingabeverlauf pro Verzeichnis</string>
-    <string name="input_history_absorb_prefixes_title">Kurze Präfixe beim Hinzufügen zum Eingabeverlauf entfernen</string>
-    <string name="input_history_absorb_prefixes_summary">Beim Hinzufügen eines längeren Eintrags zum Eingabeverlauf werden seine kürzeren Präfixe entfernt. Um ein Präfix einzugeben, wischen Sie im Fenster für Verlauf/Autovervollständigung einen Eintrag nach rechts.</string>
+    <string name="input_history_absorb_prefixes_title">Kürzere Präfixe beim Hinzufügen zum Eingabeverlauf entfernen</string>
+    <string name="input_history_absorb_prefixes_summary">Beim Hinzufügen eines längeren Eintrags zum Eingabeverlauf werden seine kürzeren Präfixe entfernt. Um ein Präfix einzugeben, wischen Sie im Pop-up für den Eingabeverlauf oder die Autovervollständigung einen Eintrag nach rechts.</string>
     <string name="permission_run_command_description">beliebige Befehle in der Termux-Umgebung ausführen und auf Dateien zugreifen</string>
     <string name="permission_run_command_label">Befehle in der Termux-Umgebung ausführen</string>
     <string name="restore_preference_title">Termux-Container wiederherstellen</string>
@@ -162,12 +162,12 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_tab_height_mode_title">Tabhöhe</string>
     <string name="termux_tab_height_mode_single">Eine Zeile</string>
     <string name="termux_tab_height_mode_double">Zwei Zeilen</string>
-    <string name="termux_tab_height_mode_double_landscape_single">Zwei Zeilen, eine Zeile im Querformat</string>
+    <string name="termux_tab_height_mode_double_landscape_single">Zwei Zeilen; eine Zeile im Querformat</string>
     <string name="termux_tab_panel_position_title">Position der Tableiste</string>
-    <string name="tab_panel_over_terminal_title">Tab-Leiste über dem Terminal</string>
+    <string name="tab_panel_over_terminal_title">Tableiste über dem Terminal</string>
     <string name="termux_tab_panel_position_top">Oben</string>
     <string name="termux_tab_panel_position_bottom">Unten</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">Unten, im Querformat oben</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">Unten; im Querformat oben</string>
     <string name="shared_user_label">Termux-Benutzer</string>
     <string name="tab_close_description">Tab schließen</string>
     <string name="termux_api_preferences_summary">Einstellungen für die Termux:API-App</string>
@@ -417,9 +417,9 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="action_open">Öffnen</string>
 
     <string name="fullscreen_title">Vollbildmodus</string>
-    <string name="fullscreen_mode_entry_off">Deaktivieren</string>
-    <string name="fullscreen_mode_entry_landscape">Im Querformat aktivieren</string>
-    <string name="fullscreen_mode_entry_on">Aktivieren</string>
+    <string name="fullscreen_mode_entry_off">Aus</string>
+    <string name="fullscreen_mode_entry_landscape">Nur im Querformat</string>
+    <string name="fullscreen_mode_entry_on">Ein</string>
     <string name="extend_into_cutout_title">In den Displayausschnitt erweitern</string>
     <string name="bubble_on_background_title">Blase im Hintergrund</string>
     <string name="bubble_on_background_summary">Beim Wechsel in den Hintergrund eine Blase für den schnellen Zugriff auf das Terminal über anderen Apps anzeigen</string>
@@ -678,6 +678,10 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
          and the same step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Schriftgröße</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Schriftgröße im Querformat</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Terminal-Schriftgröße im Übersichtsmodus</string>
+    <string name="terminal_font_size_overview_summary">Stellt Terminals beim Betreten oder Verlassen des Übersichtsmodus neu dar</string>
+    <string name="terminal_font_size_off_value">AUS</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

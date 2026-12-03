@@ -124,8 +124,8 @@
     <string name="input_history_max_popup_limit_summary">Seules les %1$d premières entrées sont affichées dans la fenêtre de l’historique de saisie ; les autres sont accessibles via la saisie semi-automatique.</string>
     <string name="per_directory_input_history_title">Historique de saisie par répertoire</string>
     <string name="per_directory_input_history_summary">Conserver un historique de saisie distinct pour chaque répertoire de travail. Lorsque l\'option est désactivée, toutes les sessions partagent un historique commun.</string>
-    <string name="input_history_absorb_prefixes_title">Supprimer les préfixes courts lors de l’ajout à l’historique de saisie</string>
-    <string name="input_history_absorb_prefixes_summary">Lorsqu’un élément plus long est ajouté à l’historique de saisie, ses préfixes plus courts sont supprimés. Pour saisir un préfixe, balayez vers la droite sur un élément dans la fenêtre d’historique/d’autocomplétion.</string>
+    <string name="input_history_absorb_prefixes_title">Supprimer les préfixes plus courts lors de l’ajout à l’historique de saisie</string>
+    <string name="input_history_absorb_prefixes_summary">Lorsqu’un élément plus long est ajouté à l’historique de saisie, ses préfixes plus courts sont supprimés. Pour saisir un préfixe, balayez un élément vers la droite dans la fenêtre d’historique ou de saisie semi-automatique.</string>
     <string name="text_input_append_enter_title">Ajouter la touche Entrée lors de l\'envoi</string>
     <string name="directory_history_max_title">Nombre maximal de répertoires de travail dans l\'historique</string>
     <string name="restore_tabs_title">Restaurer les onglets au démarrage</string>
@@ -235,12 +235,12 @@
     <string name="termux_tab_height_mode_title">Hauteur de l\'onglet</string>
     <string name="termux_tab_height_mode_single">Ligne unique</string>
     <string name="termux_tab_height_mode_double">Deux lignes</string>
-    <string name="termux_tab_height_mode_double_landscape_single">Deux lignes, une ligne en mode paysage</string>
+    <string name="termux_tab_height_mode_double_landscape_single">Deux lignes ; une seule en mode paysage</string>
     <string name="termux_tab_panel_position_title">Position du panneau d\'onglets</string>
-    <string name="tab_panel_over_terminal_title">Panneau d\'onglets au-dessus du terminal</string>
+    <string name="tab_panel_over_terminal_title">Panneau d’onglets sur le terminal</string>
     <string name="termux_tab_panel_position_top">Haut</string>
     <string name="termux_tab_panel_position_bottom">Bas</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">Bas, en haut en mode paysage</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">Bas ; en haut en mode paysage</string>
 
     
 
@@ -274,7 +274,7 @@
     <string name="tabs_category_title">Onglets</string>
     <string name="session_overview_preview_throttle_title">Fréquence de rafraîchissement maximale du terminal en mode aperçu</string>
     <string name="session_overview_preview_throttle_unit">i/s</string>
-    <string name="session_overview_preview_throttle_off_value">DÉSACTIVÉ</string>
+    <string name="session_overview_preview_throttle_off_value">Inactif</string>
     <string name="input_panel_title">Panneau de saisie</string>
     <string name="window_category_title">Fenêtre</string>
     <string name="theme_mode_entry_dark">Sombre</string>
@@ -405,9 +405,9 @@
 
     
     <string name="fullscreen_title">Plein écran</string>
-    <string name="fullscreen_mode_entry_off">Désactiver</string>
-    <string name="fullscreen_mode_entry_landscape">Activer en mode paysage</string>
-    <string name="fullscreen_mode_entry_on">Activer</string>
+    <string name="fullscreen_mode_entry_off">Désactivé</string>
+    <string name="fullscreen_mode_entry_landscape">Mode paysage uniquement</string>
+    <string name="fullscreen_mode_entry_on">Activé</string>
     <string name="extend_into_cutout_title">Étendre dans l\'encoche</string>
     <string name="bubble_on_background_title">Bulle en arrière-plan</string>
     <string name="bubble_on_background_summary">Afficher une bulle lorsque l’application passe en arrière-plan pour accéder rapidement au terminal par-dessus les autres applications</string>
@@ -704,10 +704,14 @@
         <item>Mo</item>
         <item>Go</item>
     </string-array>
-    <!-- Terminal font size (Display > Terminal). The same value, the same bounds
-         and the same step the pinch gesture uses — see
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">Taille de police</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Taille de police en mode paysage</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Taille de police du terminal en mode aperçu</string>
+    <string name="terminal_font_size_overview_summary">Recompose les terminaux lors de l’entrée ou de la sortie du mode aperçu.</string>
+    <string name="terminal_font_size_off_value">Inactif</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only

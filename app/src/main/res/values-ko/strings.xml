@@ -136,7 +136,7 @@
     <string name="input_history_cleared">입력 기록이 지워졌습니다</string>
     <string name="input_history_empty">입력 기록이 없습니다</string>
     <string name="input_history_max_title">입력 기록의 최대 항목 수</string>
-    <string name="input_history_max_popup_limit_summary">입력 기록 팝업에는 처음 %1$d개 항목만 표시되며, 나머지는 자동 완성에서 사용할 수 있습니다.</string>
+    <string name="input_history_max_popup_limit_summary">입력 기록 팝업에는 처음 %1$d개 항목만 표시되며, 나머지는 자동 완성을 통해 사용할 수 있습니다.</string>
     <string name="msg_add_termux_debug_info">Termux 디버그 정보를 보고서에 추가할까요?</string>
     <string name="msg_terminal_panel_disabling">터미널 패널을 비활성화하는 중…</string>
     <string name="msg_terminal_panel_enabling">터미널 패널을 활성화하는 중…</string>
@@ -161,8 +161,8 @@
     </plurals>
     <string name="per_directory_input_history_summary">각 디렉터리마다 별도의 입력 기록을 유지합니다. 비활성화하면 모든 세션이 하나의 전역 기록을 공유합니다.</string>
     <string name="per_directory_input_history_title">디렉터리별 입력 기록</string>
-    <string name="input_history_absorb_prefixes_title">입력 기록에 추가할 때 짧은 접두사 삭제</string>
-    <string name="input_history_absorb_prefixes_summary">더 긴 항목을 입력 기록에 추가하면 해당 항목의 더 짧은 접두사가 삭제됩니다. 접두사를 입력하려면 기록/자동 완성 창의 항목을 오른쪽으로 스와이프하세요.</string>
+    <string name="input_history_absorb_prefixes_title">입력 기록에 추가할 때 더 짧은 접두사 삭제</string>
+    <string name="input_history_absorb_prefixes_summary">더 긴 항목을 입력 기록에 추가하면 해당 항목의 더 짧은 접두사가 삭제됩니다. 접두사를 입력하려면 입력 기록 또는 자동 완성 팝업에서 항목을 오른쪽으로 스와이프하세요.</string>
     <string name="permission_run_command_description">Termux 환경에서 임의의 명령을 실행하고 파일에 접근할 수 있습니다</string>
     <string name="permission_run_command_label">Termux 환경에서 명령 실행</string>
     <string name="restore_preference_title">Termux 컨테이너 복원</string>
@@ -179,12 +179,12 @@
     <string name="termux_tab_height_mode_title">탭 높이</string>
     <string name="termux_tab_height_mode_single">한 줄</string>
     <string name="termux_tab_height_mode_double">두 줄</string>
-    <string name="termux_tab_height_mode_double_landscape_single">두 줄, 가로 방향에서는 한 줄</string>
+    <string name="termux_tab_height_mode_double_landscape_single">두 줄(가로 방향에서는 한 줄)</string>
     <string name="termux_tab_panel_position_title">탭 패널 위치</string>
     <string name="tab_panel_over_terminal_title">터미널 위의 탭 패널</string>
     <string name="termux_tab_panel_position_top">위</string>
     <string name="termux_tab_panel_position_bottom">아래</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">아래, 가로 방향에서는 위</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">아래(가로 방향에서는 위)</string>
     <string name="termux_api_preferences_summary">Termux:API 앱 설정</string>
     <string name="termux_button_bg_active_alpha_title" formatted="false">활성 요소 배경 불투명도</string>
     <string name="termux_button_bg_inactive_alpha_title" formatted="false">비활성 요소 배경 불투명도</string>
@@ -278,9 +278,9 @@
     <string name="extra_keys_text_all_caps_title">모두 대문자 표시</string>
     <string name="window_category_title">창</string>
     <string name="tabs_category_title">탭</string>
-    <string name="session_overview_preview_throttle_title">개요 모드에서 터미널의 최대 새로 고침 빈도</string>
+    <string name="session_overview_preview_throttle_title">개요 모드에서 터미널의 최대 새로고침 빈도</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
-    <string name="session_overview_preview_throttle_off_value">사용 안 함</string>
+    <string name="session_overview_preview_throttle_off_value">끔</string>
     <string name="input_panel_title">입력 패널</string>
     <string name="theme_mode_entry_dark">어두운</string>
     <string name="theme_mode_entry_light">밝은</string>
@@ -295,7 +295,7 @@
     <string name="extra_keys_visibility_title">추가 버튼 패널 표시</string>
     <string name="extra_keys_visibility_always">항상 표시</string>
     <string name="extra_keys_visibility_keyboard">키보드가 열릴 때만</string>
-    <string name="extra_keys_visibility_keyboard_landscape">항상 표시, 가로 방향에서는 키보드가 열려 있을 때만</string>
+    <string name="extra_keys_visibility_keyboard_landscape">항상 표시(가로 방향에서는 키보드가 열려 있을 때만)</string>
     <string name="extra_keys_visibility_never">표시 안 함</string>
 
     
@@ -413,7 +413,7 @@
     
     <string name="fullscreen_title">전체 화면</string>
     <string name="fullscreen_mode_entry_off">사용 안 함</string>
-    <string name="fullscreen_mode_entry_landscape">가로 방향에서 사용</string>
+    <string name="fullscreen_mode_entry_landscape">가로 방향에서만 사용</string>
     <string name="fullscreen_mode_entry_on">사용</string>
     <string name="extend_into_cutout_title">노치 영역 확장</string>
     <string name="bubble_on_background_title">백그라운드에서 버블</string>
@@ -695,6 +695,10 @@
          and the same step the pinch gesture uses — see
          TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
     <string name="terminal_font_size_title" formatted="false">글꼴 크기</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">가로 방향의 글꼴 크기</string>
+    <string name="terminal_font_size_overview_title" formatted="false">개요 모드의 터미널 글꼴 크기</string>
+    <string name="terminal_font_size_overview_summary">개요 모드에 들어가거나 나갈 때 터미널 화면이 다시 구성됩니다.</string>
+    <string name="terminal_font_size_off_value">끔</string>
 
     <!-- ===================== Floating bubble window =====================
          Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only
