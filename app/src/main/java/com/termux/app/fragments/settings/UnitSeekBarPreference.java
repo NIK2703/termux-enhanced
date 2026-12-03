@@ -124,15 +124,38 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
 
     @Override
     public void onBindViewHolder(PreferenceViewHolder holder) {
-        super.onBindViewHolder(holder);
+        // Drop the watcher left on the view this preference was last bound to, so a stale
+        // binding cannot rewrite this preference's label through the old view.
+        if (mValueView != null) {
+            mValueView.removeTextChangedListener(this);
+            mValueView = null;
+        }
 
         TextView valueView = (TextView) holder.findViewById(androidx.preference.R.id.seekbar_value);
+
+        // A recycled row may still carry the watcher of the preference that used it before this
+        // one. Detach it before super.onBindViewHolder() writes this preference's raw value:
+        // otherwise the old watcher rewrites that number with its unit and offset (the FPS
+        // slider showed 12 for a value of 5 after a row previously used by the overview font
+        // slider, whose offset is +7), and the stale number is then given this preference's unit.
+        if (valueView != null) {
+            Object previous = valueView.getTag(R.id.seekbar_value_watcher_tag);
+            if (previous instanceof TextWatcher) {
+                valueView.removeTextChangedListener((TextWatcher) previous);
+                if (previous instanceof UnitSeekBarPreference) {
+                    UnitSeekBarPreference previousPreference = (UnitSeekBarPreference) previous;
+                    if (previousPreference.mValueView == valueView) {
+                        previousPreference.mValueView = null;
+                    }
+                }
+            }
+            valueView.setTag(R.id.seekbar_value_watcher_tag, null);
+        }
+
+        super.onBindViewHolder(holder);
+
         if (valueView == null) return;
 
-        Object previous = valueView.getTag(R.id.seekbar_value_watcher_tag);
-        if (previous instanceof TextWatcher) {
-            valueView.removeTextChangedListener((TextWatcher) previous);
-        }
         valueView.addTextChangedListener(this);
         valueView.setTag(R.id.seekbar_value_watcher_tag, this);
 
