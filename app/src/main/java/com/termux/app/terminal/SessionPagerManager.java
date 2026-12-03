@@ -76,7 +76,6 @@ public final class SessionPagerManager {
         TAB_TAP,
         PAGER_SWIPE,
         CLOSE_HEIR,
-        NATURAL_EXIT,
         OVERVIEW,
         ADD,
         RESTORE,
@@ -158,6 +157,10 @@ public final class SessionPagerManager {
             mPendingLandingApplied = true;
             applyLanding(index, reason, force);
         }
+        // The marker only identifies the synchronous callback above. A later callback is a
+        // duplicate or a new gesture; leaving the old marker set would mislabel it.
+        mPendingLandingIndex = -1;
+        mPendingLandingApplied = false;
         return index;
     }
 
@@ -1474,7 +1477,10 @@ public final class SessionPagerManager {
 
         if (!force && selected == mLastLandedSession) {
             TerminalView currentView = mActivity.getTerminalView();
-            if (currentView != null && currentView.getCurrentSession() == selected) {
+            // A null view is a deliberate "page not bound yet" state from the first landing:
+            // onPageBound() will re-point it as soon as the page exists. Re-running the full
+            // landing here would repeat onSessionPageSelected() for the same session.
+            if (currentView == null || currentView.getCurrentSession() == selected) {
                 // The same session is already landed; only its numeric index may have moved
                 // because a session before it was removed. Re-anchor the index without a
                 // second selection pass: repeating the tab highlight and onSessionPageSelected()

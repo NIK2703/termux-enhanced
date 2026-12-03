@@ -113,7 +113,7 @@ public class TermuxSessionTabsController {
     /** Close transactions currently in flight, one per closing tab. */
     private final List<CloseRun> mCloseRuns = new ArrayList<>();
 
-    /** One close transaction: its view, its geometry and whether the heir transition is live. */
+    /** One close transaction: its view, its geometry and its completion state. */
     private static final class CloseRun {
         final View tabView;
         final TerminalSession session;
@@ -177,20 +177,20 @@ public class TermuxSessionTabsController {
     private int mSwipeTransitionPosition = -1;
 
     /**
-     * A pager landing has already committed the new selection. The remaining
-     * {@code onPageScrolled()} callbacks of that settle are stale: selection now owns the title
-     * translation and close fade, so re-applying the finger interpolation would cancel the
-     * animation and snap the label to an intermediate position. Cleared only when a new user
-     * drag starts, never by a stale callback from the same settle: a programmatic
-     * {@code setCurrentItem(..., false)} may not emit another scroll-state transition.
+     * A tap/close landing has already committed the new selection. Any remaining scroll
+     * callbacks from that settle are stale: the selection animation owns the title translation
+     * and close fade, so re-applying the finger interpolation would cancel it and snap the label
+     * to an intermediate position. A user drag leaves this false until IDLE, so the finger
+     * interpolation owns the tab content for the whole gesture.
      */
     private boolean mSwipeSelectionCommitted;
 
     /**
-     * True while a pager drag/scroll owns the tab tint. onPageScrolled() writes the active ratio
-     * per frame; the selection path must not paint a solid target underneath it.
+     * True while a pager drag/scroll owns the tab visuals. {@code onPageScrolled()} writes the
+     * active tint ratio and interpolates close/label by {@code positionOffset}; the selection
+     * path must not paint a solid target or move the content underneath it.
      */
-    private boolean mPagerTintOwned;
+    private boolean mPagerOwnsVisuals;
 
     /**
      * One-shot bypass for the close-heir switch. The heir must start its tap-style activation
@@ -1258,14 +1258,23 @@ public class TermuxSessionTabsController {
     /**
      * Single gate for selection content animations (title shift and close fade). An open or
      * close owns the row's geometry, so a selection that lands inside that window must not run
-     * a second animation. The close hand-off selects its heir only after the closing run has
-     * been removed, which is why the tap-style switch is not suppressed there.
+     * a second animation. The close-heir switch ignores only the close that triggered it, because
+     * that close still owns the row when the switch starts. A second close or an open animation
+     * still suppresses the heir animation.
      *
      * @param eligible caller-specific preconditions (fresh tab, line-count change, closing tag)
      */
     private boolean canAnimateSelection(boolean eligible) {
         if (!eligible) return false;
-        if (mAllowCloseHeirSelectionAnimation) return true;
+        if (mAllowCloseHeirSelectionAnimation) {
+            // The close that triggered this switch owns the row and is already in mCloseRuns.
+            // Ignore that one owner, but not a second close or a tab still opening: those would
+            // fight the heir's title shift with another width animation.
+            return !mOverviewClosingFrozen
+                    && !mSuppressSelectionAnimations
+                    && mOpenAnimationsRunning == 0
+                    && mCloseRuns.size() == 1;
+        }
         return TabClosePolicy.selectionAnimationAllowed(
                 mOverviewClosingFrozen,
                 mSuppressSelectionAnimations,
@@ -2290,8 +2299,9 @@ public class TermuxSessionTabsController {
 
     /**
      * Fitted, centred close: keep the slot while the tab fades, then move both sides inward by
-     * half a slot while the heir widens into its selected state. The final removal clears the
-     * translations and the removed slot in the same layout.
+     * half a slot. The heir was already selected on the close click, so this gap step only moves
+     * the surviving slots. The final removal clears the translations and the removed slot in the
+     * same layout.
      */
     private void runFittedClose(final CloseRun run) {
         runCloseFade(run, () -> {
@@ -2324,10 +2334,9 @@ public class TermuxSessionTabsController {
             run.neighbourCount = count;
             final int neighbourCount = count;
 
-            // The gap moves the survivors only. The heir is selected by the ordinary
-            // tap-style switch after the closing view is gone (finishClose), so the title
-            // has one animation instead of a gap-start shift that the pager landing would
-            // then have to correct.
+            // The gap moves the survivors only. The heir was selected on the close click, so
+            // its title has one animation instead of a gap-start shift that the pager landing
+            // would then have to correct.
             ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
             gap.setDuration(TabClosePolicy.SETTLE_MS);
             gap.setInterpolator(new AccelerateDecelerateInterpolator());
@@ -3108,6 +3117,20 @@ public class TermuxSessionTabsController {
     private void applyTabVisualState(View tabView, TabRenderState state, boolean isSelected,
                                      boolean animateSelection, boolean forceTitleLayout,
                                      boolean continueTitleShift, boolean applyBackground) {
+        if (mPagerOwnsVisuals && !mAllowCloseHeirSelectionAnimation) {
+            // A pager scroll owns close opacity and label displacement until it settles. Leave the
+            // pre-gesture selection in place so onPageScrolled() can interpolate from it by
+            // positionOffset. A title refresh may still need to render new text; keep the current
+            // close visibility so the swipe ghost/alpha is not disturbed.
+            if (forceTitleLayout && state.title != null
+                    && !Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+                final boolean closeVisible = state.closeButton != null
+                        && state.closeButton.getVisibility() == View.VISIBLE;
+                applyTitleLayout(state, closeVisible);
+            }
+            return;
+        }
+
         final boolean selectionChanged = state.selected != isSelected;
         if (selectionChanged) {
             state.selected = isSelected;
@@ -3149,24 +3172,27 @@ public class TermuxSessionTabsController {
 
     private void applyTabSelectionState(int index) {
         if (mTabsContainer == null) return;
-        // Any applied selection is the authority from now on. A swipe settle may still deliver
-        // scroll callbacks with a decreasing offset; those must not cancel the title shift that
-        // this selection just started.
-        mSwipeSelectionCommitted = true;
-        finishSwipeGhosts();
-        final boolean animateSelection = canAnimateSelection(true);
-        // A real swipe commits onPageSelected at its START. Do not paint the final tint there:
-        // onPageScrolled() owns the active/inactive ratio until the pager settles. A tap or a
-        // close runs without a drag, so it uses the animated tint path below.
-        final boolean pagerOwnsTint = mPagerTintOwned;
+        // A real swipe commits onPageSelected at its START. The pager still owns the tab
+        // visuals there, so leave title/close interpolation to onPageScrolled() and do not mark
+        // the selection as committed until IDLE. A tap or close runs without a drag and commits
+        // here, which lets its selection animation finish without a late scroll frame canceling it.
+        final boolean pagerOwnsVisuals = mPagerOwnsVisuals
+                && !mAllowCloseHeirSelectionAnimation;
+        if (!pagerOwnsVisuals) {
+            mSwipeSelectionCommitted = true;
+            finishSwipeGhosts();
+        }
+        final boolean animateSelection = !pagerOwnsVisuals && canAnimateSelection(true);
         for (int i = 0, n = getTabCount(); i < n; i++) {
             View child = getTabAt(i);
             if (child == null) continue;
             final TabRenderState state = getRenderState(child);
-            if (pagerOwnsTint) cancelTabBackgroundAnim(state);
+            if (pagerOwnsVisuals) cancelTabBackgroundAnim(state);
             applyTabVisualState(child, state, i == index,
-                    animateSelection, false, false, !pagerOwnsTint);
+                    animateSelection, false, false, !pagerOwnsVisuals);
         }
+        if (pagerOwnsVisuals) return;
+
         // A cancelled swipe can leave a sub-pixel translation on a tab whose selection did not
         // change. The selection loop above only re-lays out changed tabs, so clear the rest.
         for (int i = 0, n = getTabCount(); i < n; i++) {
@@ -3339,13 +3365,14 @@ public class TermuxSessionTabsController {
     // ── Intermediate page-scroll support ──────────────────────────────────
 
     /**
-     * A new user drag starts. Any previous landing's selection is no longer authoritative:
-     * from here on {@link #onPageScrolled} owns the intermediate appearance again. Clearing on
-     * the gesture rather than only on IDLE also covers programmatic jumps that never emit IDLE.
+     * A new user drag starts. Any previous tap/close landing's selection animation is no longer
+     * authoritative: from here on {@link #onPageScrolled} owns the intermediate appearance again.
+     * Clearing on the gesture rather than only on IDLE also covers programmatic jumps that never
+     * emit IDLE.
      */
     public void onPageDragStarted() {
         mSwipeSelectionCommitted = false;
-        mPagerTintOwned = true;
+        mPagerOwnsVisuals = true;
         // A tap-selection tint may still be fading when the finger lands. The swipe now owns
         // the ratio, so stop every tab-local animator before the first scroll frame.
         for (int i = 0, n = getTabCount(); i < n; i++) {
@@ -3390,7 +3417,7 @@ public class TermuxSessionTabsController {
         View leftTab = mTabsContainer.getChildAt(leftIdx);
         View rightTab = mTabsContainer.getChildAt(rightIdx);
         if (leftTab == null || rightTab == null) return;
-        mPagerTintOwned = true;
+        mPagerOwnsVisuals = true;
 
         // 1. Interpolate the HorizontalScrollView scroll position so the tab
         //    strip follows the finger during the swipe.
@@ -3418,10 +3445,9 @@ public class TermuxSessionTabsController {
         applyTabBackgroundRatio(leftTab, 1f - positionOffset);
         applyTabBackgroundRatio(rightTab, positionOffset);
 
-        // The landing has already committed the selection. Keep following the pager with the
-        // strip scroll and tint above, but let the selection animators own the tab content: a
-        // late settle frame would otherwise cancel them and snap the label through an
-        // intermediate position (the observed "right, then left" jerk).
+        // A tap/close landing has committed its selection animation; a late settle frame must not
+        // cancel it and snap the label through an intermediate position. A user drag leaves this
+        // false until IDLE, so the finger interpolation below runs for the whole gesture.
         if (mSwipeSelectionCommitted) return;
 
         // 3. Interpolate the close icon and the label position. The degree is the pager's
@@ -3654,12 +3680,12 @@ public class TermuxSessionTabsController {
      */
     public void resetPageSelection(int currentIndex) {
         if (mTabsContainer == null) return;
-        // The pager no longer owns the tint. applyTabSelectionState() can now fade any leftover
-        // swipe blend to the exact selected/inactive targets.
-        mPagerTintOwned = false;
+        // The pager no longer owns the visuals. applyTabSelectionState() can now apply the exact
+        // selected/inactive targets and finish any leftover swipe ghost hand-off.
+        mPagerOwnsVisuals = false;
         applyTabSelectionState(currentIndex);
         mCurrentSessionIndex = currentIndex;
-        // A later drag will set mPagerTintOwned again at its start; keeping the selection
+        // A later drag will set mPagerOwnsVisuals again at its start; keeping the selection
         // committed until then also suppresses late scroll callbacks from this same settle.
     }
 

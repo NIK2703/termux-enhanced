@@ -6525,13 +6525,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * <p>The pager manager is the single authority: it resolves the active index against the live
      * service list and falls back to the view cache only while the service is not ready. The
      * activity's {@link #mTerminalView} is a cache of the view for that session, not a second
-     * source of truth — reading it first let a just-killed session survive a tab close.
+     * source of truth — reading it first let a just-killed session survive a tab close. Once the
+     * service is bound, an unresolved active session means there is no live session to return;
+     * the stale view must not be consulted.
      */
     @Nullable
     public TerminalSession getCurrentSession() {
         if (mSessionPagerManager != null) {
             TerminalSession active = mSessionPagerManager.getActiveSession();
             if (active != null) return active;
+            if (getTermuxService() != null) return null;
         }
         return mTerminalView != null ? mTerminalView.getCurrentSession() : null;
     }
