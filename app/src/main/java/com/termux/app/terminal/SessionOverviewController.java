@@ -6508,15 +6508,16 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Window-local rect the closing ghost should reach for the target session's current grid.
-     * The grid changes at the font handoff (overview to normal) and the flight follows it in the
-     * same frame. Only the active view's slot and renderer metrics are borrowed: the columns and
-     * rows come from the target session, so this is independent of which page is active.
+     * Window-local rect the closing ghost should reach. The size is the normal grid captured at
+     * selection, so the flight keeps one continuous size path while the font and emulator grid
+     * switch at the midpoint. Only the active view's slot is re-read, to follow layout/origin
+     * changes; the target's current grid must not be used here, because it changes at the
+     * handoff and would make the card jump at the midpoint.
      */
     private void closingTerminalTarget(@NonNull ClosingTransition transition,
                                        @NonNull int[] origin, @NonNull Rect out) {
-        final TerminalEmulator emulator = transition.session.getEmulator();
-        if (emulator != null && terminalTargetLocal(emulator.mColumns, emulator.mRows, origin, out)) {
+        final ViewportGrid grid = transition.terminalGrid;
+        if (grid != null && terminalTargetLocal(grid.columns, grid.rows, origin, out)) {
             return;
         }
         out.set(transition.terminalTargetLocal);
