@@ -567,6 +567,14 @@ public final class WcWidth {
         // Termux change: Return 0 instead of -1.
         if (ucs < 32 || (0x07F <= ucs && ucs < 0x0A0)) return 0;
 
+        // The generated emoji table is the authority for emoji code points. This
+        // keeps new emoji wide even when the hand-maintained jquast tables have
+        // not caught up, and keeps skin-tone modifiers, VS16, keycap and tag
+        // characters zero-width. It deliberately covers only code points with
+        // an emoji property, so the general tables remain in charge elsewhere.
+        final int emojiWidth = EmojiWidthData.width(ucs);
+        if (emojiWidth >= 0) return emojiWidth;
+
         if (intable(ZERO_WIDTH, ucs)) return 0;
         if (intable(ZERO_WIDTH_NOT_MARKS, ucs)) return 0;
 

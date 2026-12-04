@@ -158,21 +158,21 @@ public abstract class TerminalTestCase extends TestCase {
 			char[] text = lines[i].mText;
 			int usedChars = lines[i].getSpaceUsed();
 			int currentColumn = 0;
-			for (int j = 0; j < usedChars; j++) {
-				char c = text[j];
-				int codePoint;
-				if (Character.isHighSurrogate(c)) {
-					char lowSurrogate = text[++j];
-					assertTrue("High surrogate without following low surrogate", Character.isLowSurrogate(lowSurrogate));
-					codePoint = Character.toCodePoint(c, lowSurrogate);
+			for (int j = 0; j < usedChars; ) {
+				int codePoint = Character.codePointAt(text, j, usedChars);
+				if (Character.isHighSurrogate(text[j])) {
+					assertTrue("High surrogate without following low surrogate",
+						j + 1 < usedChars && Character.isLowSurrogate(text[j + 1]));
 				} else {
-					assertFalse("Low surrogate without preceding high surrogate", Character.isLowSurrogate(c));
-					codePoint = c;
+					assertFalse("Low surrogate without preceding high surrogate", Character.isLowSurrogate(text[j]));
 				}
-				assertFalse("Screen should never contain unassigned characters", Character.getType(codePoint) == Character.UNASSIGNED);
-				int width = WcWidth.width(codePoint);
+				assertFalse("Screen should never contain unassigned characters", Character.getType(codePoint) == Character.UNASSIGNED
+					&& EmojiWidthData.width(codePoint) < 0);
+				final int end = EmojiWidth.clusterEnd(text, j, usedChars);
+				final int width = EmojiWidth.clusterWidthAtEnd(text, j, end);
 				assertFalse("The first column should not start with combining character", currentColumn == 0 && width < 0);
-				if (width > 0) currentColumn += width;
+				currentColumn += width;
+				j = end;
 			}
 			assertEquals("Line whose width does not match screens. line=" + new String(lines[i].mText, 0, lines[i].getSpaceUsed()),
 					screen.mColumns, currentColumn);

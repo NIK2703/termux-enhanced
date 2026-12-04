@@ -235,29 +235,12 @@ public final class TerminalRow {
             currentCharIndex = 0;
         }
 
-        while (true) {
-            int newCharIndex = currentCharIndex;
-            char c = mText[newCharIndex++];
-            boolean isHigh = Character.isHighSurrogate(c);
-            int codePoint = isHigh ? Character.toCodePoint(c, mText[newCharIndex++]) : c;
-            int wcwidth = WcWidth.width(codePoint);
+        while (currentCharIndex < mSpaceUsed) {
+            int newCharIndex = EmojiWidth.clusterEnd(mText, currentCharIndex, mSpaceUsed);
+            int wcwidth = EmojiWidth.clusterWidthAtEnd(mText, currentCharIndex, newCharIndex);
             if (wcwidth > 0) {
                 currentColumn += wcwidth;
                 if (currentColumn == column) {
-                    while (newCharIndex < mSpaceUsed) {
-                        // Skip combining chars.
-                        if (Character.isHighSurrogate(mText[newCharIndex])) {
-                            if (WcWidth.width(Character.toCodePoint(mText[newCharIndex], mText[newCharIndex + 1])) <= 0) {
-                                newCharIndex += 2;
-                            } else {
-                                break;
-                            }
-                        } else if (WcWidth.width(mText[newCharIndex]) <= 0) {
-                            newCharIndex++;
-                        } else {
-                            break;
-                        }
-                    }
                     mCachedColumn = column;
                     mCachedCharIndex = newCharIndex;
                     return newCharIndex;
@@ -274,6 +257,49 @@ public final class TerminalRow {
             }
             currentCharIndex = newCharIndex;
         }
+        mCachedColumn = -1;
+        mCachedCharIndex = -1;
+        return mSpaceUsed;
+    }
+
+    /**
+     * Width of the grapheme cluster whose first cell is {@code column}.
+     * Returns 0 for an empty/out-of-range position.
+     */
+    int getClusterWidth(int column) {
+        if (column < 0 || column >= mColumns) return 0;
+        final int charIndex = findStartOfColumn(column);
+        if (charIndex >= mSpaceUsed) return 0;
+        final int end = EmojiWidth.clusterEnd(mText, charIndex, mSpaceUsed);
+        return EmojiWidth.clusterWidthAtEnd(mText, charIndex, end);
+    }
+
+    /**
+     * Start column of the cluster that contains {@code column}.
+     *
+     * <p>A combining mark can be written at the spacer cell of a wide
+     * character. Its real owner is the cluster starting one column earlier;
+     * all width and cursor bookkeeping has to use that column, not the spacer.</p>
+     */
+    int findClusterStartColumn(int column) {
+        if (column > 0 && wideDisplayCharacterStartingAt(column - 1)) return column - 1;
+        return column;
+    }
+
+    /**
+     * Whether the cluster whose first cell is {@code column} is a single
+     * regional indicator (and can therefore absorb a second one as a flag).
+     */
+    boolean isSingleRegionalIndicator(int column) {
+        if (column < 0 || column >= mColumns) return false;
+        final int charIndex = findStartOfColumn(column);
+        if (charIndex >= mSpaceUsed) return false;
+        final int codePoint = Character.isHighSurrogate(mText[charIndex])
+            ? Character.toCodePoint(mText[charIndex], mText[charIndex + 1])
+            : mText[charIndex];
+        if (!EmojiWidthData.isRegionalIndicator(codePoint)) return false;
+        final int end = EmojiWidth.clusterEnd(mText, charIndex, mSpaceUsed);
+        return end == charIndex + Character.charCount(codePoint);
     }
 
     /**
@@ -303,14 +329,14 @@ public final class TerminalRow {
             currentCharIndex = 0;
         }
         while (currentCharIndex < mSpaceUsed) {
-            char c = mText[currentCharIndex++];
-            int codePoint = Character.isHighSurrogate(c) ? Character.toCodePoint(c, mText[currentCharIndex++]) : c;
-            int wcwidth = WcWidth.width(codePoint);
+            int newCharIndex = EmojiWidth.clusterEnd(mText, currentCharIndex, mSpaceUsed);
+            int wcwidth = EmojiWidth.clusterWidthAtEnd(mText, currentCharIndex, newCharIndex);
             if (wcwidth > 0) {
                 if (currentColumn == column) return wcwidth == 2;
                 currentColumn += wcwidth;
                 if (currentColumn > column) return false;
             }
+            currentCharIndex = newCharIndex;
         }
         return false;
     }
@@ -339,8 +365,82 @@ public final class TerminalRow {
         return mBlankAndUniform;
     }
 
+    /**
+     * Replace one cell with a complete one-cell grapheme cluster.
+     *
+     * <p>Reflow normally writes a cluster one code point at a time. That is
+     * invalid for a text-presentation sequence such as {@code ⌚︎}: the base
+     * is two cells wide on its own, while the complete cluster is one cell.
+     * At the last column the intermediate base write would throw before its
+     * VS15 could narrow it. Installing the whole cluster atomically makes
+     * only the final width visible to the row.</p>
+     */
+    void setOneCellCluster(int columnToSet, char[] chars, int start, int end, long style) {
+        if (columnToSet < 0 || columnToSet >= mColumns || start < 0 || end > chars.length || start >= end) {
+            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): columnToSet=" + columnToSet
+                + ", start=" + start + ", end=" + end);
+        }
+        if (EmojiWidth.clusterWidthAtEnd(chars, start, end) != 1) {
+            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): cluster is not one cell wide");
+        }
+
+        // If the target is the spacer of a wide character, clear that wide
+        // character first so the target becomes an ordinary cell.
+        if (columnToSet > 0 && wideDisplayCharacterStartingAt(columnToSet - 1)) {
+            setChar(columnToSet - 1, ' ', style);
+        }
+
+        // The only caller reflows from a different row, so chars cannot alias mText and
+        // the cluster needs no defensive copy.
+        final int clusterLength = end - start;
+
+        final int oldStart = findStartOfColumn(columnToSet);
+        final int oldEnd = EmojiWidth.clusterEnd(mText, oldStart, mSpaceUsed);
+        final int oldWidth = EmojiWidth.clusterWidthAtEnd(mText, oldStart, oldEnd);
+        final int oldLength = oldEnd - oldStart;
+        // A narrow replacement of a wide cluster leaves its former spacer as
+        // a real blank cell, so the total row width does not change.
+        final int freedBlank = oldWidth == 2 ? 1 : 0;
+        final int replacementLength = clusterLength + freedBlank;
+        final int newSpaceUsed = mSpaceUsed - oldLength + replacementLength;
+
+        noteContentChanged();
+        mBlankAndUniform = false;
+        mStyle[columnToSet] = style;
+        noteStyleWritten(columnToSet);
+        mHasNonOneWidthOrSurrogateChars = true;
+
+        char[] text = mText;
+        if (newSpaceUsed > text.length) {
+            char[] newText = new char[text.length + Math.max(mColumns, newSpaceUsed - text.length)];
+            System.arraycopy(text, 0, newText, 0, oldStart);
+            System.arraycopy(text, oldEnd, newText, oldStart + replacementLength, mSpaceUsed - oldEnd);
+            text = mText = newText;
+        } else if (oldStart + replacementLength != oldEnd) {
+            System.arraycopy(text, oldEnd, text, oldStart + replacementLength, mSpaceUsed - oldEnd);
+        }
+        System.arraycopy(chars, start, text, oldStart, clusterLength);
+        if (freedBlank != 0) text[oldStart + clusterLength] = ' ';
+        mSpaceUsed = (short) newSpaceUsed;
+        mCachedColumn = -1;
+        mCachedCharIndex = -1;
+    }
+
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
     public void setChar(int columnToSet, int codePoint, long style) {
+        setChar(columnToSet, codePoint, style, false);
+    }
+
+    /**
+     * Set a cell, optionally forcing {@code codePoint} to be appended to the
+     * cluster already at {@code columnToSet}.
+     *
+     * <p>The forced form exists for code points that have a non-zero width on
+     * their own but belong to the previous cluster: the base after a ZWJ, or
+     * the second regional indicator of a flag. Those code points must not be
+     * inserted as a new cell merely because their standalone width is 1 or 2.</p>
+     */
+    void setChar(int columnToSet, int codePoint, long style, boolean forceCombining) {
         if (columnToSet  < 0 || columnToSet >= mStyle.length)
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
 
@@ -354,7 +454,7 @@ public final class TerminalRow {
         noteStyleWritten(columnToSet);
         if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle)) mBlankAndUniform = false;
 
-        final int newCodePointDisplayWidth = WcWidth.width(codePoint);
+        final int newCodePointDisplayWidth = forceCombining ? 0 : WcWidth.width(codePoint);
 
         if (!mHasNonOneWidthOrSurrogateChars) {
             if (codePoint >= Character.MIN_SUPPLEMENTARY_CODE_POINT || newCodePointDisplayWidth != 1) {
@@ -365,7 +465,7 @@ public final class TerminalRow {
             }
         }
 
-        final boolean newIsCombining = newCodePointDisplayWidth <= 0;
+        final boolean newIsCombining = forceCombining || newCodePointDisplayWidth <= 0;
 
         boolean wasExtraColForWideChar = (columnToSet > 0) && wideDisplayCharacterStartingAt(columnToSet - 1);
 
@@ -382,7 +482,7 @@ public final class TerminalRow {
 
         char[] text = mText;
         final int oldStartOfColumnIndex = findStartOfColumn(columnToSet);
-        final int oldCodePointDisplayWidth = WcWidth.width(text, oldStartOfColumnIndex);
+        final int oldCodePointDisplayWidth = EmojiWidth.clusterWidth(text, oldStartOfColumnIndex, mSpaceUsed);
 
         int oldCharactersUsedForColumn;
         if (columnToSet + oldCodePointDisplayWidth < mColumns) {
@@ -437,6 +537,37 @@ public final class TerminalRow {
         //noinspection ResultOfMethodCallIgnored - since we already now how many java chars is used.
         Character.toChars(codePoint, text, oldStartOfColumnIndex + (newIsCombining ? oldCharactersUsedForColumn : 0));
 
+        // A combining continuation can change the whole cluster's width. VS16,
+        // keycaps, skin-tone modifiers, the second regional indicator and a ZWJ
+        // base widen it; VS15 (text presentation) narrows an emoji-presentation
+        // base from two cells to one. The per-code-point branches below only see
+        // the zero-width mark, so adjust the row's implicit spacer cell here.
+        if (newIsCombining) {
+            final int newClusterWidth = EmojiWidth.clusterWidth(text, oldStartOfColumnIndex, mSpaceUsed);
+            if (newClusterWidth > oldCodePointDisplayWidth) {
+                consumeColumns(newNextColumnIndex, newClusterWidth - oldCodePointDisplayWidth);
+            } else if (newClusterWidth < oldCodePointDisplayWidth) {
+                // Narrowing frees the old second cell. Put a blank back where
+                // the wide glyph's implicit spacer used to be, or the row loses
+                // one column (⌚ followed by VS15 used to become seven columns
+                // wide on an eight-column row).
+                final int freedColumns = oldCodePointDisplayWidth - newClusterWidth;
+                if (mSpaceUsed + freedColumns > text.length) {
+                    char[] newText = new char[text.length + Math.max(mColumns, freedColumns)];
+                    System.arraycopy(text, 0, newText, 0, newNextColumnIndex);
+                    System.arraycopy(text, newNextColumnIndex, newText,
+                        newNextColumnIndex + freedColumns, mSpaceUsed - newNextColumnIndex);
+                    mText = text = newText;
+                } else {
+                    System.arraycopy(text, newNextColumnIndex, text,
+                        newNextColumnIndex + freedColumns, mSpaceUsed - newNextColumnIndex);
+                }
+                Arrays.fill(text, newNextColumnIndex, newNextColumnIndex + freedColumns, ' ');
+                mCachedColumn = -1;
+                mSpaceUsed += freedColumns;
+            }
+        }
+
         if (oldCodePointDisplayWidth == 2 && newCodePointDisplayWidth == 1) {
             // Replace second half of wide char with a space. Which mean that we actually add a ' ' java character.
             if (mSpaceUsed + 1 > text.length) {
@@ -471,6 +602,47 @@ public final class TerminalRow {
                 mSpaceUsed -= nextLen;
             }
         }
+    }
+
+    /**
+     * Remove {@code columnCount} display columns starting at {@code charIndex}.
+     *
+     * <p>Used when a combining continuation widens the cluster immediately to
+     * the left. Only the consumed columns disappear; if the last consumed cell
+     * is the first half of a wide cluster, its remaining half stays as a blank
+     * cell. This keeps the row's total width equal to {@link #mColumns} even
+     * when the next cell is a supplementary emoji rather than a plain space.</p>
+     */
+    private void consumeColumns(int charIndex, int columnCount) {
+        char[] text = mText;
+        int remaining = columnCount;
+        while (remaining > 0 && charIndex < mSpaceUsed) {
+            final int end = EmojiWidth.clusterEnd(text, charIndex, mSpaceUsed);
+            final int width = EmojiWidth.clusterWidthAtEnd(text, charIndex, end);
+            final int length = end - charIndex;
+            if (width <= 0) {
+                // A stray zero-width cluster owns no column, so drop it and
+                // keep looking for the columns that must be consumed.
+                System.arraycopy(text, end, text, charIndex, mSpaceUsed - end);
+                mSpaceUsed -= length;
+                continue;
+            }
+            if (width > remaining) {
+                final int keep = width - remaining;
+                System.arraycopy(text, end, text, charIndex + keep, mSpaceUsed - end);
+                Arrays.fill(text, charIndex, charIndex + keep, ' ');
+                mSpaceUsed += keep - length;
+                remaining = 0;
+            } else {
+                System.arraycopy(text, end, text, charIndex, mSpaceUsed - end);
+                mSpaceUsed -= length;
+                remaining -= width;
+            }
+        }
+        if (remaining > 0) {
+            throw new IllegalArgumentException("Cannot widen cluster past the end of the row");
+        }
+        mCachedColumn = -1;
     }
 
     boolean isBlank() {

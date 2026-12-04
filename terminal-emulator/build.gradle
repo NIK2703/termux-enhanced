@@ -47,6 +47,14 @@ android {
         unitTests.returnDefaultValues = true
     }
 
+    sourceSets {
+        test {
+            // Reuse the canonical Unicode data from scripts/data instead of
+            // keeping a second byte-for-byte copy under src/test/resources.
+            resources.srcDir rootProject.file("scripts/data")
+        }
+    }
+
     publishing {
         multipleVariants {
             withSourcesJar()

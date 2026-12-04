@@ -39,9 +39,9 @@ android {
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
-        versionCode 118025 // 0.118.0 base + mod release 25
+        versionCode 118026 // 0.118.0 base + mod release 26
 
-        versionName "0.118.0+enhanced.25" // base Termux version + mod release 25
+        versionName "0.118.0+enhanced.26" // base Termux version + mod release 26
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
 

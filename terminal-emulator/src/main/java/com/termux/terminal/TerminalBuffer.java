@@ -483,11 +483,16 @@ public final class TerminalBuffer {
                     }
                 }
 
-                for (int i = oldCharIndex; i < lastNonSpaceIndex; i++) {
-                    // Note that looping over java character, not cells.
-                    char c = oldLine.mText[i];
-                    int codePoint = (Character.isHighSurrogate(c)) ? Character.toCodePoint(c, oldLine.mText[++i]) : c;
-                    int displayWidth = WcWidth.width(codePoint);
+                for (int i = oldCharIndex; i < lastNonSpaceIndex; ) {
+                    // Reflow whole grapheme clusters, not individual code points. A ZWJ
+                    // family has several pictographic code points that each report width 2
+                    // on their own, but together they occupy one 2-cell slot. Advancing
+                    // currentOldCol per code point walks past oldLine.mStyle.length and
+                    // crashes on getStyle() during a font/orientation resize.
+                    final int clusterEnd = EmojiWidth.clusterEnd(oldLine.mText, i, lastNonSpaceIndex);
+                    final int displayWidth = EmojiWidth.clusterWidthAtEnd(oldLine.mText, i, clusterEnd);
+                    final int oldClusterColumn = currentOldCol;
+
                     // Use the last style if this is a zero-width character:
                     if (displayWidth > 0) styleAtCol = oldLine.getStyle(currentOldCol);
 
@@ -505,10 +510,27 @@ public final class TerminalBuffer {
 
                     int offsetDueToCombiningChar = ((displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0);
                     int outputColumn = currentOutputExternalColumn - offsetDueToCombiningChar;
-                    setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol);
+                    final int firstCodePoint = Character.codePointAt(oldLine.mText, i, clusterEnd);
+                    if (displayWidth == 1 && WcWidth.width(firstCodePoint) == 2) {
+                        // A text-presentation base (⌚ + VS15) is one cell as a cluster but
+                        // two cells on its own. Writing the base first at the last column
+                        // used to throw before its VS15 could narrow it. Install the whole
+                        // cluster atomically instead.
+                        setOneCellCluster(outputColumn, currentOutputExternalRow, oldLine.mText,
+                            i, clusterEnd, styleAtCol);
+                    } else {
+                        for (int charIndex = i; charIndex < clusterEnd; ) {
+                            int codePoint = Character.codePointAt(oldLine.mText, charIndex, clusterEnd);
+                            // Only the first code point starts the cell; the rest are forced into
+                            // the same cluster (ZWJ, VS16, keycap, flag or modifier continuations).
+                            setChar(outputColumn, currentOutputExternalRow, codePoint, styleAtCol,
+                                charIndex != i);
+                            charIndex += Character.charCount(codePoint);
+                        }
+                    }
 
                     if (displayWidth > 0) {
-                        if (oldCursorRow == externalOldRow && oldCursorColumn == currentOldCol) {
+                        if (oldCursorRow == externalOldRow && oldCursorColumn == oldClusterColumn) {
                             newCursorColumn = currentOutputExternalColumn;
                             newCursorRow = currentOutputExternalRow;
                             newCursorPlaced = true;
@@ -517,6 +539,7 @@ public final class TerminalBuffer {
                         currentOutputExternalColumn += displayWidth;
                         if (justToCursor && newCursorPlaced) break;
                     }
+                    i = clusterEnd;
                 }
                 // Old row has been copied. Check if we need to insert newline if old line was not wrapping:
                 if (externalOldRow != (oldScreenRows - 1) && !oldLine.mLineWrap) {
@@ -681,7 +704,21 @@ public final class TerminalBuffer {
         return line != null ? line : mBlankRow;
     }
 
+    /** Install a complete one-cell cluster without exposing an intermediate wide base. */
+    void setOneCellCluster(int column, int row, char[] chars, int start, int end, long style) {
+        if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
+            throw new IllegalArgumentException("TerminalBuffer.setOneCellCluster(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
+        row = externalToInternalRow(row);
+        markInternalRowDirty(row);
+        allocateFullLineIfNecessary(row).setOneCellCluster(column, chars, start, end, style);
+    }
+
     public void setChar(int column, int row, int codePoint, long style) {
+        setChar(column, row, codePoint, style, false);
+    }
+
+    /** Set a cell, optionally forcing the code point into the existing cluster. */
+    void setChar(int column, int row, int codePoint, long style, boolean forceCombining) {
         if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
             throw new IllegalArgumentException("TerminalBuffer.setChar(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
         // G7: this is the hottest write path in the emulator — it runs once per output code point,
@@ -692,7 +729,7 @@ public final class TerminalBuffer {
         // `row` has just been validated to be a live screen row.
         row = externalToInternalRow(row);
         markInternalRowDirty(row);
-        allocateFullLineIfNecessary(row).setChar(column, codePoint, style);
+        allocateFullLineIfNecessary(row).setChar(column, codePoint, style, forceCombining);
     }
 
     public long getStyleAt(int externalRow, int column) {

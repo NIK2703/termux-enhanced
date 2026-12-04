@@ -37,6 +37,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * was being done for every non-ASCII character) is only paid once per BMP code point. Supplementary
      * code points (>= 0x10000) are rare and fall back to the direct call. Values: 0 = unknown,
      * 1 = assigned, 2 = unassigned. Surrogates (0xD800..0xDFFF) are rejected arithmetically up front.
+     *
+     * <p>Emoji from newer Unicode versions than the runtime's {@code Character} tables are still
+     * accepted: the emulator carries concrete widths for all Unicode 15.1 emoji, so replacing those
+     * code points with U+FFFD would discard data we know how to render. This matters on Android
+     * releases whose ICU/Java Unicode data predates the emoji set.</p>
      */
     private static final byte BMP_TYPE_UNKNOWN = 0;
     private static final byte BMP_TYPE_ASSIGNED = 1;
@@ -46,7 +51,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private static boolean isUnassignedCodePoint(int codePoint) {
         if (codePoint >= 0xD800 && codePoint <= 0xDFFF) return true; // surrogate (shouldn't occur post-UTF8-decode)
         if (codePoint >= TerminalConstants.Unicode.BMP_LIMIT) {
-            return Character.getType(codePoint) == Character.UNASSIGNED;
+            if (Character.getType(codePoint) != Character.UNASSIGNED) return false;
+            return EmojiWidthData.width(codePoint) < 0;
         }
         byte[] cache = sBmpTypeCache;
         if (cache == null) {
@@ -57,7 +63,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
         int v = cache[codePoint];
         if (v == BMP_TYPE_UNKNOWN) {
-            v = (Character.getType(codePoint) == Character.UNASSIGNED) ? BMP_TYPE_UNASSIGNED : BMP_TYPE_ASSIGNED;
+            boolean unassigned = Character.getType(codePoint) == Character.UNASSIGNED;
+            if (unassigned && EmojiWidthData.width(codePoint) >= 0) unassigned = false;
+            v = unassigned ? BMP_TYPE_UNASSIGNED : BMP_TYPE_ASSIGNED;
             cache[codePoint] = (byte) v;
         }
         return v == BMP_TYPE_UNASSIGNED;
@@ -173,6 +181,19 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     /** The cursor position. Between (0,0) and (mRows-1, mColumns-1). */
     private int mCursorRow, mCursorCol;
+
+    /**
+     * Start column of the grapheme cluster currently being built on
+     * {@link #mCursorRow}, or -1 when the next printable code point starts a
+     * new cell. This is what lets a code point after ZWJ, or the second
+     * regional indicator of a flag, join the previous cell even though its
+     * standalone width is 1 or 2.
+     */
+    private int mGraphemeStartColumn = -1;
+    private int mGraphemeRow = -1;
+    private boolean mAfterZwj;
+    /** Reused scratch space for the rare right-margin cluster-widening probe. */
+    private char[] mClusterTrial = new char[8];
 
     /** The number of character rows and columns in the terminal screen. */
     public int mRows, mColumns;
@@ -533,6 +554,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mScreen.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), isAlternateBufferActive());
         mCursorCol = cursor[0];
         mCursorRow = cursor[1];
+        resetGraphemeState();
     }
 
     public int getCursorRow() {
@@ -731,6 +753,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 // the first cells are created with a red background, but when tabbing over
                 // them again with a green background they are not overwritten.
                 mCursorCol = nextTabStop(1);
+                resetGraphemeState();
                 break;
             case 10: // Line feed (LF, \n).
             case 11: // Vertical tab (VT, \v).
@@ -1482,6 +1505,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     private void doLinefeed() {
+        // LF is a grapheme break even when the cursor is already on the last
+        // row and no row movement happens.
+        resetGraphemeState();
         boolean belowScrollingRegion = mCursorRow >= mBottomMargin;
         int newCursorRow = mCursorRow + 1;
         if (belowScrollingRegion) {
@@ -1534,6 +1560,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin - 1, rows, mLeftMargin + 1, mTopMargin);
                     mScreen.blockSet(mLeftMargin, mTopMargin, 1, rows, ' ', TextStyle.encode(mForeColor, mBackColor, 0));
                 }
+                resetGraphemeState();
                 break;
             case '7': // DECSC save cursor - http://www.vt100.net/docs/vt510-rm/DECSC
                 saveCursor();
@@ -1549,6 +1576,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     mScreen.blockCopy(mLeftMargin + 1, mTopMargin, mRightMargin - mLeftMargin - 1, rows, mLeftMargin, mTopMargin);
                     mScreen.blockSet(mRightMargin - 1, mTopMargin, 1, rows, ' ', TextStyle.encode(mForeColor, mBackColor, 0));
                 }
+                resetGraphemeState();
                 break;
             case 'c': // RIS - Reset to Initial State (http://vt100.net/docs/vt510-rm/RIS).
                 reset();
@@ -1578,6 +1606,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 } else {
                     mCursorRow--;
                 }
+                resetGraphemeState();
                 break;
             case 'N': // SS2, ignore.
             case '0': // SS3, ignore.
@@ -1660,6 +1689,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 int charsToMove = columnsAfterCursor - spacesToInsert;
                 mScreen.blockCopy(mCursorCol, mCursorRow, charsToMove, 1, mCursorCol + spacesToInsert, mCursorRow);
                 blockClear(mCursorCol, mCursorRow, spacesToInsert);
+                resetGraphemeState();
             }
             break;
             case 'A': // "CSI${n}A" - Cursor up (CUU) ${n} rows.
@@ -1714,6 +1744,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         return;
                 }
                 mAboutToAutoWrap = false;
+                resetGraphemeState();
                 break;
             case 'K': // "CSI{n}K" - Erase in line (EL).
                 switch (getArg0(0)) {
@@ -1731,6 +1762,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         return;
                 }
                 mAboutToAutoWrap = false;
+                resetGraphemeState();
                 break;
             case 'L': // "${CSI}{N}L" - insert ${N} lines (IL).
             {
@@ -1740,6 +1772,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mScreen.blockCopy(0, mCursorRow, mColumns, linesToMove, 0, mCursorRow + linesToInsert);
                 blockClear(0, mCursorRow, mColumns, linesToInsert);
             }
+            resetGraphemeState();
             break;
             case 'M': // "${CSI}${N}M" - delete N lines (DL).
             {
@@ -1750,6 +1783,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mScreen.blockCopy(0, mCursorRow + linesToDelete, mColumns, linesToMove, 0, mCursorRow);
                 blockClear(0, mCursorRow + linesToMove, mColumns, linesToDelete);
             }
+            resetGraphemeState();
             break;
             case 'P': // "${CSI}{N}P" - delete ${N} characters (DCH).
             {
@@ -1765,11 +1799,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mScreen.blockCopy(mCursorCol + cellsToDelete, mCursorRow, cellsToMove, 1, mCursorCol, mCursorRow);
                 blockClear(mCursorCol + cellsToMove, mCursorRow, cellsToDelete);
             }
+            resetGraphemeState();
             break;
             case 'S': { // "${CSI}${N}S" - scroll up ${N} lines (default = 1) (SU).
                 final int linesToScroll = getArg0(1);
                 for (int i = 0; i < linesToScroll; i++)
                     scrollDownOneLine();
+                resetGraphemeState();
                 break;
             }
             case 'T':
@@ -1783,6 +1819,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     final int linesToScroll = Math.min(linesBetweenTopAndBottomMargins, linesToScrollArg);
                     mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin, linesBetweenTopAndBottomMargins - linesToScroll, mLeftMargin, mTopMargin + linesToScroll);
                     blockClear(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin, linesToScroll);
+                    resetGraphemeState();
                 } else {
                     // "${CSI}${func};${startx};${starty};${firstrow};${lastrow}T" - initiate highlight mouse tracking.
                     unimplementedSequence(b);
@@ -1791,6 +1828,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
             case 'X': // "${CSI}${N}X" - Erase ${N:=1} character(s) (ECH). FIXME: Clears character attributes?
                 mAboutToAutoWrap = false;
                 mScreen.blockSet(mCursorCol, mCursorRow, Math.min(getArg0(1), mColumns - mCursorCol), 1, ' ', getStyle());
+                resetGraphemeState();
                 break;
             case 'Z': // Cursor Backward Tabulation (CBT). Move the active position n tabs backward.
                 int numberOfTabs = getArg0(1);
@@ -1802,7 +1840,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                             break;
                         }
                     }
-                mCursorCol = newCol;
+                setCursorCol(newCol);
                 break;
             case '?': // Esc [ ? -- start of a private parameter byte
                 continueSequence(ESC_CSI_QUESTIONMARK);
@@ -2552,55 +2590,194 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
         final boolean autoWrap = isDecsetInternalBitSet(DECSET_BIT_AUTOWRAP);
         final int displayWidth = WcWidth.width(codePoint);
+        final boolean combining = displayWidth <= 0;
+        final boolean sameGraphemeRow = mGraphemeRow == mCursorRow && mGraphemeStartColumn >= 0;
+        final boolean joinAfterZwj = sameGraphemeRow && mAfterZwj && EmojiWidth.isJoinTarget(codePoint);
+        final boolean secondRegionalIndicator = !combining && !joinAfterZwj && sameGraphemeRow
+            && EmojiWidthData.isRegionalIndicator(codePoint)
+            && mScreen.getLineOrBlank(mCursorRow).isSingleRegionalIndicator(mGraphemeStartColumn);
+        final boolean forceCombining = joinAfterZwj || secondRegionalIndicator;
+        final boolean startsNewCell = !combining && !forceCombining;
         final boolean cursorInLastColumn = mCursorCol == mRightMargin - 1;
 
-        if (autoWrap) {
-            if (cursorInLastColumn && ((mAboutToAutoWrap && displayWidth == 1) || displayWidth == 2)) {
-                mScreen.setLineWrap(mCursorRow);
-                mCursorCol = mLeftMargin;
-                if (mCursorRow + 1 < mBottomMargin) {
-                    mCursorRow++;
-                } else {
-                    scrollDownOneLine();
+        if (startsNewCell) {
+            if (autoWrap) {
+                if (cursorInLastColumn && ((mAboutToAutoWrap && displayWidth == 1) || displayWidth == 2)) {
+                    mScreen.setLineWrap(mCursorRow);
+                    mCursorCol = mLeftMargin;
+                    if (mCursorRow + 1 < mBottomMargin) {
+                        mCursorRow++;
+                    } else {
+                        scrollDownOneLine();
+                    }
                 }
+            } else if (cursorInLastColumn && displayWidth == 2) {
+                // The behaviour when a wide character is output with cursor in the last column when
+                // autowrap is disabled is not obvious - it's ignored here.
+                return;
             }
-        } else if (cursorInLastColumn && displayWidth == 2) {
-            // The behaviour when a wide character is output with cursor in the last column when
-            // autowrap is disabled is not obvious - it's ignored here.
-            return;
+
+            if (mInsertMode && displayWidth > 0) {
+                // Move character to right one space.
+                int destCol = mCursorCol + displayWidth;
+                if (destCol < mRightMargin)
+                    mScreen.blockCopy(mCursorCol, mCursorRow, mRightMargin - destCol, 1, destCol, mCursorRow);
+            }
         }
 
-        if (mInsertMode && displayWidth > 0) {
-            // Move character to right one space.
-            int destCol = mCursorCol + displayWidth;
-            if (destCol < mRightMargin)
-                mScreen.blockCopy(mCursorCol, mCursorRow, mRightMargin - destCol, 1, destCol, mCursorRow);
+        final int column;
+        if (!startsNewCell) {
+            if (sameGraphemeRow) {
+                column = mGraphemeStartColumn;
+            } else {
+                final int offsetDueToCombiningChar =
+                    (combining && mCursorCol > 0 && !mAboutToAutoWrap) ? 1 : 0;
+                column = mCursorCol - offsetDueToCombiningChar;
+            }
+        } else {
+            column = mCursorCol;
         }
-
-        int offsetDueToCombiningChar = ((displayWidth <= 0 && mCursorCol > 0 && !mAboutToAutoWrap) ? 1 : 0);
-        int column = mCursorCol - offsetDueToCombiningChar;
 
         // Fix TerminalRow.setChar() ArrayIndexOutOfBoundsException index=-1 exception reported
         // The offsetDueToCombiningChar would never be 1 if mCursorCol was 0 to get column/index=-1,
         // so was mCursorCol changed after the offsetDueToCombiningChar conditional by another thread?
         // TODO: Check if there are thread synchronization issues with mCursorCol and mCursorRow, possibly causing others bugs too.
-        if (column < 0) column = 0;
-        mScreen.setChar(column, mCursorRow, codePoint, getStyle());
+        final int safeColumn = Math.max(0, column);
+        // A combining mark written at the spacer cell of a wide character
+        // belongs to the wide character's first cell. Resolve that before the
+        // width bookkeeping so cursor movement uses the real cluster start.
+        // A continuation cannot move the row, so resolving the line once is safe
+        // and avoids repeating externalToInternalRow() for every lookup.
+        final TerminalRow line = startsNewCell ? null : mScreen.getLineOrBlank(mCursorRow);
+        final int clusterColumn = startsNewCell ? safeColumn
+            : line.findClusterStartColumn(safeColumn);
+        final int oldClusterWidth = startsNewCell ? 0 : line.getClusterWidth(clusterColumn);
+        if (!startsNewCell && oldClusterWidth == 1 && clusterColumn == mRightMargin - 1
+                && clusterWouldWidenAtRightMargin(line, clusterColumn, codePoint)) {
+            // A text-presentation base already sits in the last column and this
+            // continuation (VS16, a keycap, a modifier, a flag's second RI or a
+            // ZWJ target) would make it two cells wide. Move the whole cluster
+            // to the next line instead of letting its second cell fall outside
+            // the buffer.
+            if (!autoWrap) return;
+            relocateClusterToNextLine(line, clusterColumn, codePoint);
+            return;
+        }
+        mScreen.setChar(clusterColumn, mCursorRow, codePoint, getStyle(), forceCombining);
 
-        if (autoWrap && displayWidth > 0)
-            mAboutToAutoWrap = (mCursorCol == mRightMargin - displayWidth);
+        if (startsNewCell) {
+            if (autoWrap && displayWidth > 0)
+                mAboutToAutoWrap = (mCursorCol == mRightMargin - displayWidth);
 
-        mCursorCol = Math.min(mCursorCol + displayWidth, mRightMargin - 1);
+            mCursorCol = Math.min(mCursorCol + displayWidth, mRightMargin - 1);
+            mGraphemeStartColumn = safeColumn;
+            mGraphemeRow = mCursorRow;
+            mAfterZwj = false;
+        } else {
+            // A continuation can change the cell width: VS16, a skin-tone
+            // modifier, a keycap mark or the second regional indicator widen
+            // it; VS15 narrows an emoji-presentation symbol to text
+            // presentation. Move the cursor over newly owned cells, and pull
+            // it back when the old second cell is released.
+            final int newClusterWidth = line.getClusterWidth(clusterColumn);
+            if (newClusterWidth != oldClusterWidth) {
+                if (newClusterWidth > oldClusterWidth) {
+                    final int clusterEndColumn = Math.min(clusterColumn + newClusterWidth, mRightMargin - 1);
+                    if (clusterEndColumn > mCursorCol) mCursorCol = clusterEndColumn;
+                } else {
+                    final int oldClusterEndColumn = Math.min(clusterColumn + oldClusterWidth,
+                        mRightMargin - 1);
+                    if (mCursorCol == oldClusterEndColumn) {
+                        mCursorCol = Math.min(clusterColumn + newClusterWidth, mRightMargin - 1);
+                    }
+                }
+                if (autoWrap) mAboutToAutoWrap = (clusterColumn == mRightMargin - newClusterWidth);
+            }
+            mGraphemeStartColumn = clusterColumn;
+            mGraphemeRow = mCursorRow;
+            mAfterZwj = (codePoint == 0x200D);
+        }
+    }
+
+    /**
+     * Whether appending {@code codePoint} to the one-cell cluster at
+     * {@code clusterColumn} would make it a two-cell cluster. Used only at the
+     * right margin, where the normal continuation path cannot grow the cell.
+     */
+    private boolean clusterWouldWidenAtRightMargin(TerminalRow line, int clusterColumn,
+                                                   int codePoint) {
+        final int limit = line.getSpaceUsed();
+        final int start = line.findStartOfColumn(clusterColumn);
+        final int end = EmojiWidth.clusterEnd(line.mText, start, limit);
+        final int clusterLength = end - start;
+        final int codePointLength = Character.charCount(codePoint);
+        final int needed = clusterLength + codePointLength;
+        if (mClusterTrial.length < needed) {
+            mClusterTrial = new char[Math.max(needed, mClusterTrial.length * 2)];
+        }
+        final char[] trial = mClusterTrial;
+        System.arraycopy(line.mText, start, trial, 0, clusterLength);
+        Character.toChars(codePoint, trial, clusterLength);
+        // The probe only runs for continuations, so the appended code point is
+        // part of the cluster and the range end is already known.
+        return EmojiWidth.clusterWidthAtEnd(trial, 0, needed) > 1;
+    }
+
+    /**
+     * Move a cluster from the last column of the current row to the left margin
+     * of the next row, then append the continuation that needed the second cell.
+     * This is the continuation equivalent of the autowrap that a wide base
+     * character performs before it is written.
+     */
+    private void relocateClusterToNextLine(TerminalRow oldLine, int clusterColumn, int codePoint) {
+        final int limit = oldLine.getSpaceUsed();
+        final int start = oldLine.findStartOfColumn(clusterColumn);
+        final int end = EmojiWidth.clusterEnd(oldLine.mText, start, limit);
+        final char[] cluster = new char[end - start];
+        System.arraycopy(oldLine.mText, start, cluster, 0, cluster.length);
+        final long clusterStyle = oldLine.getStyle(clusterColumn);
+        mScreen.setChar(clusterColumn, mCursorRow, ' ', clusterStyle);
+        mScreen.setLineWrap(mCursorRow);
+
+        mCursorCol = mLeftMargin;
+        if (mCursorRow + 1 < mBottomMargin) {
+            mCursorRow++;
+        } else {
+            scrollDownOneLine();
+        }
+
+        for (int i = 0; i < cluster.length; ) {
+            final int clusterCodePoint = Character.codePointAt(cluster, i, cluster.length);
+            mScreen.setChar(mLeftMargin, mCursorRow, clusterCodePoint, clusterStyle, i > 0);
+            i += Character.charCount(clusterCodePoint);
+        }
+        mScreen.setChar(mLeftMargin, mCursorRow, codePoint, getStyle(), true);
+
+        final int width = mScreen.getLineOrBlank(mCursorRow).getClusterWidth(mLeftMargin);
+        mCursorCol = Math.min(mLeftMargin + width, mRightMargin - 1);
+        mGraphemeStartColumn = mLeftMargin;
+        mGraphemeRow = mCursorRow;
+        mAfterZwj = codePoint == 0x200D;
+        mAboutToAutoWrap = (mLeftMargin == mRightMargin - width);
     }
 
     private void setCursorRow(int row) {
         mCursorRow = row;
         mAboutToAutoWrap = false;
+        resetGraphemeState();
     }
 
     private void setCursorCol(int col) {
         mCursorCol = col;
         mAboutToAutoWrap = false;
+        resetGraphemeState();
+    }
+
+    /** Forget which cell a continuation would belong to after a cursor move. */
+    private void resetGraphemeState() {
+        mGraphemeStartColumn = -1;
+        mGraphemeRow = -1;
+        mAfterZwj = false;
     }
 
     /** Set the cursor mode, but limit it to margins if {@link #DECSET_BIT_ORIGIN_MODE} is enabled. */
@@ -2613,6 +2790,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mCursorRow = Math.max(0, Math.min(row, mRows - 1));
         mCursorCol = Math.max(0, Math.min(col, mColumns - 1));
         mAboutToAutoWrap = false;
+        resetGraphemeState();
     }
 
     public int getScrollCounter() {
@@ -2646,6 +2824,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mBottomMargin = mRows;
         mRightMargin = mColumns;
         mAboutToAutoWrap = false;
+        resetGraphemeState();
         mForeColor = mSavedStateMain.mSavedForeColor = mSavedStateAlt.mSavedForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
         mBackColor = mSavedStateMain.mSavedBackColor = mSavedStateAlt.mSavedBackColor = TextStyle.COLOR_INDEX_BACKGROUND;
         setDefaultTabStops();

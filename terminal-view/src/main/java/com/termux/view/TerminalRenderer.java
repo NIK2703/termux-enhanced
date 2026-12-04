@@ -15,6 +15,8 @@ import android.util.SparseArray;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import com.termux.terminal.EmojiWidth;
+import com.termux.terminal.EmojiWidthData;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
 import com.termux.terminal.TerminalRow;
@@ -241,6 +243,13 @@ public final class TerminalRenderer {
     private int[] mRunCursorStyle;
     private boolean[] mRunReverseVideo;
     private boolean[] mRunFontWidthMismatch;
+    /**
+     * True when the run holds one complete emoji grapheme cluster. Such a run is
+     * kept isolated and fitted to its exact cell slot: emoji fallback glyphs
+     * routinely advance a fraction of a pixel past two cells, and merging them
+     * with adjacent text makes that error accumulate across the row.
+     */
+    private boolean[] mRunEmojiCluster;
     /**
      * H1: true when every code point of the run is a block-element "area fill" (U+2580..U+259F,
      * i.e. {@code ▀▄█▌▐░▒▓} and the quadrant / eighth variants). Such a glyph does not read as
@@ -1164,6 +1173,10 @@ public final class TerminalRenderer {
                           float heightOffset) {
         mRunCount = 0;
         final char[] line = lineObject.mText;
+        // This is a Java-char count, not a column count: a BMP-wide character
+        // uses two columns but one char. The column loop still finishes exactly
+        // at `columns` for a well-formed row; the tail guard below is defensive
+        // in case a malformed row runs out of text first.
         final int charsUsedInLine = lineObject.getSpaceUsed();
         // G2: the row-wide flag the tail pre-scan and the combining-char eater both consult.
         final boolean rowHasComplexChars = lineObject.hasNonOneWidthOrSurrogateChars();
@@ -1275,6 +1288,7 @@ public final class TerminalRenderer {
         int lastRunStartIndex = 0;
         boolean lastRunFontWidthMismatch = false;
         boolean lastRunBlockFill = false;
+        boolean lastRunEmojiCluster = false;
         // A3: scale factor (measured / expected) of the current run's mismatched glyphs, -1 = none.
         float lastRunMismatchRatio = -1.f;
         int currentCharIndex = 0;
@@ -1288,37 +1302,63 @@ public final class TerminalRenderer {
 
         for (int column = 0; column < lastColumn; ) {
             final boolean inTail = column >= tailStartCol;
+            // Defensive tail for a malformed row whose Java-char text ends
+            // before its columns do. Without this, clusterEnd()/clusterWidth()
+            // would be called at the limit and make zero progress, spinning on
+            // the last cell forever.
+            final boolean textExhausted = currentCharIndex >= charsUsedInLine;
+            final boolean tailCell = inTail || textExhausted;
             final char charAtIndex;
-            final boolean charIsHighsurrogate;
-            final int charsForCodePoint;
+            int charsForCodePoint;
             final int codePoint;
-            final int codePointWcWidth;
+            int codePointWcWidth;
             final float measuredCodePointWidth;
-            if (inTail) {
+            if (tailCell) {
                 charAtIndex = ' ';
-                charIsHighsurrogate = false;
                 charsForCodePoint = 1;
                 codePoint = ' ';
                 codePointWcWidth = 1;
                 measuredCodePointWidth = mFontWidth;
             } else {
                 charAtIndex = line[currentCharIndex];
-                // G1: ASCII needs no WcWidth table lookup, no surrogate branch and no
-                // measureCodePoint() call — three array reads instead.
-                if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
-                    charIsHighsurrogate = false;
+                if (rowHasComplexChars) {
+                    // A row with any wide/zero-width/surrogate code point may
+                    // hold emoji sequences. Measure the whole grapheme cluster
+                    // as one cell slot instead of walking its code points and
+                    // letting the combining-char eater hide the mismatch.
+                    final boolean isHighSurrogate = Character.isHighSurrogate(charAtIndex);
+                    codePoint = isHighSurrogate
+                        ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1])
+                        : charAtIndex;
+                    final int clusterEnd = EmojiWidth.clusterEnd(line, currentCharIndex, charsUsedInLine);
+                    charsForCodePoint = clusterEnd - currentCharIndex;
+                    codePointWcWidth = EmojiWidth.clusterWidthAtEnd(line, currentCharIndex, clusterEnd);
+                    if (charsForCodePoint > Character.charCount(codePoint)) {
+                        measuredCodePointWidth = measureNeutral(line, currentCharIndex, charsForCodePoint);
+                    } else if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
+                        measuredCodePointWidth = asciiMeasure[charAtIndex];
+                    } else {
+                        measuredCodePointWidth = measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
+                    }
+                } else if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
+                    // G1: ASCII needs no WcWidth table lookup, no surrogate branch and no
+                    // measureCodePoint() call — three array reads instead.
                     charsForCodePoint = 1;
                     codePoint = charAtIndex;
                     codePointWcWidth = asciiWc[charAtIndex];
                     measuredCodePointWidth = asciiMeasure[charAtIndex];
                 } else {
-                    charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
-                    charsForCodePoint = charIsHighsurrogate ? 2 : 1;
-                    codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
+                    final boolean isHighSurrogate = Character.isHighSurrogate(charAtIndex);
+                    charsForCodePoint = isHighSurrogate ? 2 : 1;
+                    codePoint = isHighSurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
                     codePointWcWidth = WcWidth.width(codePoint);
                     measuredCodePointWidth = measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
                 }
             }
+            final boolean clusterHasContinuation = !tailCell
+                && charsForCodePoint > Character.charCount(codePoint);
+            final boolean emojiCluster = !tailCell && rowHasComplexChars
+                && isEmojiCluster(codePoint, codePointWcWidth);
             // G5: the width the cell is supposed to occupy — wcwidth is 0, 1 or 2, so
             // the multiply is avoided for the (by far most common) single-width case.
             final float expectedCodePointWidth = (codePointWcWidth == 1) ? mFontWidth
@@ -1334,7 +1374,7 @@ public final class TerminalRenderer {
             // point of every frame removed from the hottest loop in the renderer.
             // T8: the tail's ' ' is already known to match (the row was disqualified above when
             // it didn't), so this collapses to false with no multiply.
-            final boolean fontWidthMismatch = inTail ? false
+            final boolean fontWidthMismatch = tailCell ? false
                 : (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) ? asciiMismatch[charAtIndex]
                 : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > mFontWidthTolerance;
 
@@ -1362,7 +1402,10 @@ public final class TerminalRenderer {
             // fall outside the range, so the hot path only pays one compare.
             final boolean blockFill = codePoint >= 0x2580 && codePoint <= 0x259F;
 
-            if (blockFill != lastRunBlockFill || style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged) {
+            if (emojiCluster || lastRunEmojiCluster
+                    || blockFill != lastRunBlockFill || style != lastRunStyle
+                    || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection
+                    || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged) {
                 if (column != 0) {
                     final int columnWidthSinceLastRun = column - lastRunStartColumn;
                     int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
@@ -1376,7 +1419,7 @@ public final class TerminalRenderer {
                     }
                     addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
                         lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                        lastRunBlockFill);
+                        lastRunBlockFill, lastRunEmojiCluster);
                 }
                 measuredWidthForRun = 0.f;
                 lastRunStyle = style;
@@ -1387,6 +1430,7 @@ public final class TerminalRenderer {
                 lastRunStartIndex = currentCharIndex;
                 lastRunFontWidthMismatch = fontWidthMismatch;
                 lastRunBlockFill = blockFill;
+                lastRunEmojiCluster = emojiCluster;
                 lastRunMismatchRatio = mismatchRatio;
                 // F0: whether the run may be trimmed at all is decided by what the run *is*:
                 //  · underline / strike-through are text decorations that drawTextRun() paints
@@ -1403,13 +1447,16 @@ public final class TerminalRenderer {
             column += codePointWcWidth;
             currentCharIndex += charsForCodePoint;
             // F0: remember how far the run's real content reaches. A trailing blank is a
-            // genuine ' ' that has gone through clear(): `mSpaceUsed` is the column count (not
-            // the content length), so the loop above walks all `columns` cells of every row
-            // and every one of those blanks used to be shaped and drawn.
-            if (codePoint != ' ') {
+            // genuine ' ' that has gone through clear(), or one of the blank cells supplied
+            // after the row's Java-char text is exhausted; the loop walks all `columns`
+            // cells of every row and every one of those blanks used to be shaped and drawn.
+            if (codePoint != ' ' || clusterHasContinuation) {
                 runContentEnd = currentCharIndex;
                 runContentColumn = column;
             }
+            // A combining mark over a space is visible, and a sequence is one
+            // run of characters; either way the run must keep its full text.
+            if (clusterHasContinuation) runHasCombining = true;
             // G2: the combining-char eater called WcWidth.width(line, i) for *every* cell of
             // every row — a 64 KB static table read per cell, on the hot path, to almost always
             // conclude "nothing to eat". `hasNonOneWidthOrSurrogateChars()` is a maintained
@@ -1418,10 +1465,15 @@ public final class TerminalRenderer {
             // without it provably has no combining mark here and the loop can be skipped
             // wholesale. Measured on the render scan stand: 16.6 -> 14.3 µs/frame on its own.
             if (rowHasComplexChars) {
-                while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
+                while (currentCharIndex < charsUsedInLine) {
+                    // A cluster's width is zero exactly when its base code point has
+                    // zero width, so the whole-cluster scan is unnecessary here.
+                    final int nextCodePoint =
+                        Character.codePointAt(line, currentCharIndex, charsUsedInLine);
+                    if (WcWidth.width(nextCodePoint) > 0) break;
                     // Eat combining chars so that they are treated as part of the last non-combining code point,
                     // instead of e.g. being considered inside the cursor in the next run.
-                    currentCharIndex += Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;
+                    currentCharIndex += Character.charCount(nextCodePoint);
                     // F0: a combining mark over a *space* is visible, and a mark belongs to the
                     // code point before it, so a run that swallowed any must keep its full text.
                     runHasCombining = true;
@@ -1457,7 +1509,7 @@ public final class TerminalRenderer {
         if ((!g3 || g3Start > 0) && lastRunStartColumn >= 0) {
             addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
                 lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                lastRunBlockFill);
+                lastRunBlockFill, lastRunEmojiCluster);
         }
         if (g3) {
             // The tail run's char count is 0 unless the style carries a text
@@ -1470,7 +1522,7 @@ public final class TerminalRenderer {
                 & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
             addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
                 tailColumns * mFontWidth, tailStyle, tailEffect, false, cursorShape, reverseVideo, false,
-                false, false);
+                false, false, false);
         }
 
         // Resolve each run's colors once here so that pass A (backgrounds) and pass B (text)
@@ -1546,7 +1598,8 @@ public final class TerminalRenderer {
             drawRunText(canvas, line, heightOffset, mRunStartColumn[i], mRunWidthColumns[i],
                 mRunTextColumns[i], mRunStartChar[i], mRunCharCount[i], mRunMeasuredWidth[i],
                 mRunCursorColor[i], mRunCursorStyle[i], mRunEffect[i],
-                mRunForeColor[i], mRunBackColor[i], mRunFontWidthMismatch[i], rawBgColor, mRunBlockFill[i]);
+                mRunForeColor[i], mRunBackColor[i], mRunFontWidthMismatch[i], rawBgColor,
+                mRunBlockFill[i], mRunEmojiCluster[i]);
         }
 
         return mRunCount;
@@ -1566,6 +1619,7 @@ public final class TerminalRenderer {
             mRunCursorStyle = new int[columns];
             mRunReverseVideo = new boolean[columns];
             mRunFontWidthMismatch = new boolean[columns];
+            mRunEmojiCluster = new boolean[columns];
             mRunBlockFill = new boolean[columns];
             mRunForeColor = new int[columns];
             mRunBackColor = new int[columns];
@@ -1589,6 +1643,7 @@ public final class TerminalRenderer {
             && mRunReverseVideo[a] == mRunReverseVideo[b]
             && mRunCursorColor[a] == mRunCursorColor[b]
             && mRunBlockFill[a] == mRunBlockFill[b]
+            && !mRunEmojiCluster[a] && !mRunEmojiCluster[b]
             && !mRunFontWidthMismatch[a] && !mRunFontWidthMismatch[b]
             && mRunEffect[a] == mRunEffect[b];
     }
@@ -1628,6 +1683,7 @@ public final class TerminalRenderer {
         mRunCursorStyle[to] = mRunCursorStyle[from];
         mRunReverseVideo[to] = mRunReverseVideo[from];
         mRunFontWidthMismatch[to] = mRunFontWidthMismatch[from];
+        mRunEmojiCluster[to] = mRunEmojiCluster[from];
         mRunBlockFill[to] = mRunBlockFill[from];
         mRunForeColor[to] = mRunForeColor[from];
         mRunBackColor[to] = mRunBackColor[from];
@@ -1636,7 +1692,7 @@ public final class TerminalRenderer {
     private void addRun(TerminalRenderSource source, int startColumn, int runWidthColumns, int runTextColumns,
                         int startCharIndex, int runWidthChars, float measuredWidth,
                         long style, int effect, boolean insideCursor, int cursorStyle, boolean reverseVideo, boolean insideSelection,
-                        boolean fontWidthMismatch, boolean blockFill) {
+                        boolean fontWidthMismatch, boolean blockFill, boolean emojiCluster) {
         final int cursorColor = insideCursor ? source.getPalette()[TextStyle.COLOR_INDEX_CURSOR] : 0;
         final boolean invertCursorTextColor = insideCursor && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
         mRunStartColumn[mRunCount] = startColumn;
@@ -1651,6 +1707,7 @@ public final class TerminalRenderer {
         mRunCursorStyle[mRunCount] = cursorStyle;
         mRunReverseVideo[mRunCount] = reverseVideo || invertCursorTextColor || insideSelection;
         mRunFontWidthMismatch[mRunCount] = fontWidthMismatch;
+        mRunEmojiCluster[mRunCount] = emojiCluster;
         mRunBlockFill[mRunCount] = blockFill;
         mRunCount++;
     }
@@ -1726,6 +1783,23 @@ public final class TerminalRenderer {
     }
 
     /**
+     * Does this cell own a two-column emoji glyph that should be isolated and fitted to its slot?
+     *
+     * <p>Sequence width, not merely the presence of a continuation, decides this. A text
+     * presentation sequence such as U+231A U+FE0E is one column; treating it as an emoji cluster
+     * makes the renderer scale its ordinary text glyph across two columns, which stretches the
+     * glyph and clips its right edge. A bare emoji-presentation symbol, an emoji variation
+     * sequence, a flag and a keycap remain two-column emoji clusters.</p>
+     */
+    static boolean isEmojiCluster(int codePoint, int clusterWidth) {
+        if (clusterWidth != 2) return false;
+        // The Emoji property already covers regional indicators and keycap
+        // bases; Extended_Pictographic adds pictographs that are not Emoji.
+        return EmojiWidthData.isEmoji(codePoint)
+            || EmojiWidthData.isExtendedPictographic(codePoint);
+    }
+
+    /**
      * May a font-width-mismatched run be rescaled to fit its cells, or is the measurement degenerate
      * and the run has to be drawn as it is?
      *
@@ -1768,7 +1842,8 @@ public final class TerminalRenderer {
     private void drawRunText(Canvas canvas, char[] text, float y, int startColumn, int runWidthColumns,
                              int runTextColumns, int startCharIndex, int runWidthChars, float mes,
                              int cursor, int cursorStyle, int effect, int foreColor, int backColor,
-                             boolean fontWidthMismatch, int baseBgColor, boolean blockFill) {
+                             boolean fontWidthMismatch, int baseBgColor, boolean blockFill,
+                             boolean emojiCluster) {
         // foreColor/backColor are pre-resolved ARGB colors (palette lookup + reverse-video swap done
         // once per run in render()); only the effect bits and the dim adjustment are handled here.
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
@@ -1913,7 +1988,7 @@ public final class TerminalRenderer {
             // their exact cell geometry.
             boolean cellFitMatrix = false;
             float textX = left;
-            if (mCellFitted && runWidthChars > 0 && runTextColumns > 0) {
+            if ((mCellFitted || emojiCluster) && runWidthChars > 0 && runTextColumns > 0) {
                 final float shapedWidth = measureShapedRunWidth(text, startCharIndex, runWidthChars);
                 final float expectedWidth = runTextColumns * mFontWidth;
                 final float fitScale = cellFitScale(expectedWidth, shapedWidth);
