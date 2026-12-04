@@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
+import com.termux.terminal.TerminalTrace;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,11 +26,11 @@ import java.util.Map;
  * directly at a fractional text size with subpixel positioning on leaves hairline gaps between
  * neighbouring glyphs and runs, because each glyph edge lands at a partial device pixel.</p>
  *
- * <p>Resting cards and the card side of a flight use one uniform scale on both axes, so no glyph
- * is stretched and no background band is introduced. The live-terminal side of a flight is the
- * exception: when the view stretches its glyph grid, the frame scales each axis independently so
- * the grid covers the bitmap exactly. That mapping is visual only; the pty grid and the natural
- * cell metrics do not change.</p>
+ * <p>With the stretched-glyph-grid option off, resting cards and the card side of a flight use
+ * one uniform scale on both axes, so no glyph is stretched and no background band is introduced.
+ * With it on, the resting preview and the card side of the flight use the same independent-axis
+ * mapping as the live terminal: the integer grid covers the bitmap exactly. That mapping is
+ * visual only; the pty grid and the natural cell metrics do not change.</p>
  *
  * <p>The {@code *Dp} entry points keep the user's font size in density-independent units above
  * this class. They convert to the integer ppem used by the bitmap and pty geometry exactly once,
@@ -548,14 +549,31 @@ public final class TerminalPreviewRenderer {
     }
 
     /**
+     * Paint a resting card with the same independent-axis mapping as the live stretched
+     * terminal.
+     *
+     * <p>The target is the card preview rectangle, not the natural grid rectangle. Both axes are
+     * scaled independently so the integer grid covers the whole bitmap. This is a visual mapping
+     * only: the emulator's columns, rows and cell metrics are unchanged.</p>
+     */
+    public static void renderDpStretched(@NonNull TerminalRenderSource source,
+                                         @NonNull Bitmap target, int textSizeDp, float density,
+                                         @NonNull Typeface typeface, int topRow,
+                                         int backgroundTransparencyPercent) {
+        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
+                typeface, topRow, backgroundTransparencyPercent, false, true);
+    }
+
+    /**
      * Paint a flight frame into a bitmap that spans the whole terminal view.
      *
-     * <p>{@code stretchToFill} selects the live-terminal side of a transition: both axes are
-     * scaled independently so the integer grid covers the bitmap exactly, matching the view's
-     * fill mode. When false, the frame is on the card side: the grid is scaled by width and
-     * pinned to the top, matching what {@code TopCropImageView} does to a resting card. Switching
-     * between the two modes at the font hand-off keeps both ends of the flight pixel-consistent
-     * without ever scaling a bitmap that is already on screen.</p>
+     * <p>{@code stretchToFill} selects the fill mapping: both axes are scaled independently so
+     * the integer grid covers the bitmap exactly, matching the stretched terminal view. When
+     * false, the frame is width-filled and pinned to the top, matching the option-off resting
+     * card. The option-on flight keeps fill mode on both ends; the option-off flight switches
+     * from width-fit on the card side to fill on the live-terminal side at the font hand-off.
+     * Both rules keep the bitmap on screen untouched and only change how the next raster is
+     * painted.</p>
      */
     public static void renderDpForFlight(@NonNull TerminalRenderSource source,
                                          @NonNull Bitmap target, int textSizeDp, float density,
@@ -570,6 +588,20 @@ public final class TerminalPreviewRenderer {
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent, boolean flight,
                                      boolean stretchToFill) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_PREVIEW_RENDER);
+        try {
+            renderLockedInternal(source, target, textSizePx, typeface, topRow,
+                    backgroundTransparencyPercent, flight, stretchToFill);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private static void renderLockedInternal(@NonNull TerminalRenderSource source,
+                                             @NonNull Bitmap target, int textSizePx,
+                                             @NonNull Typeface typeface, int topRow,
+                                             int backgroundTransparencyPercent, boolean flight,
+                                             boolean stretchToFill) {
         if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) return;
         if (source.getColumns() <= 0 || source.getRows() <= 0) return;
         final TerminalRenderer renderer = rendererFor(textSizePx, typeface);

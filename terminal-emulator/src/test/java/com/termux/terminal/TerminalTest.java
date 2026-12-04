@@ -1,6 +1,7 @@
 package com.termux.terminal;
 
 import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 
 public class TerminalTest extends TerminalTestCase {
 
@@ -25,6 +26,63 @@ public class TerminalTest extends TerminalTestCase {
 		assertEquals("hello", mTerminal.getScreen().getTranscriptText());
 		enterString("\r\nworld");
 		assertEquals("hello\nworld", mTerminal.getScreen().getTranscriptText());
+	}
+
+	public void testAsciiFastPathWithSplitUtf8() {
+		withTerminalSized(6, 2);
+		enterString("A");
+		final byte[] euro = "\u20AC".getBytes(StandardCharsets.UTF_8);
+		mTerminal.append(new byte[]{euro[0]}, 1);
+		mTerminal.append(new byte[]{euro[1], euro[2]}, 2);
+		enterString("B");
+		assertLinesAre("A\u20ACB   ", "      ");
+
+		// An ASCII byte after an incomplete lead is a rewind, not a continuation: the decoder
+		// must emit a replacement and then process the ASCII byte through the fast path.
+		withTerminalSized(6, 2);
+		mTerminal.append(new byte[]{(byte) 0xE2}, 1);
+		mTerminal.append(new byte[]{'A'}, 1);
+		assertLinesAre("\uFFFDA    ", "      ");
+		assertInvariants();
+	}
+
+	public void testBulkAsciiRunWrapsAndUpdatesCursor() {
+		withTerminalSized(10, 3);
+		enterString("abcdefghijklmnopqrstuvwxyz");
+		assertLinesAre("abcdefghij", "klmnopqrst", "uvwxyz    ");
+		assertCursorAt(2, 6);
+		assertLineWraps(true, true, false);
+	}
+
+	public void testBulkAsciiRunWithoutAutowrapOverwritesLastColumn() {
+		withTerminalSized(10, 2);
+		enterString("\033[?7l");
+		enterString("abcdefghijklm");
+		assertLinesAre("abcdefghim", "          ");
+		assertCursorAt(0, 9);
+	}
+
+	public void testBulkAsciiRunAppliesOneStyleToEveryCell() {
+		withTerminalSized(8, 1);
+		enterString("\033[31mabc def");
+		assertLinesAre("abc def ");
+		for (int column = 0; column < 7; column++) {
+			assertForegroundColorAt(0, column, 1);
+		}
+	}
+
+	public void testBulkAsciiRunDoesNotBypassLineDrawing() {
+		withTerminalSized(8, 1);
+		enterString("\033(0qqqq");
+		assertLinesAre("\u2500\u2500\u2500\u2500    ");
+	}
+
+	public void testBulkAsciiRunDoesNotBypassInsertMode() {
+		withTerminalSized(8, 1);
+		enterString("abcd");
+		placeCursorAndAssert(0, 1);
+		enterString("\033[4hab");
+		assertLinesAre("aabbcd  ");
 	}
 
 	public void testScrollDownInAltBuffer() {

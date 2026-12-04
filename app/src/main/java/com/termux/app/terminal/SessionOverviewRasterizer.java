@@ -9,6 +9,7 @@ import android.os.Process;
 import androidx.annotation.NonNull;
 
 import com.termux.terminal.TerminalRenderSnapshot;
+import com.termux.terminal.TerminalTrace;
 import com.termux.view.TerminalPreviewRenderer;
 
 import java.util.concurrent.ExecutorService;
@@ -49,10 +50,11 @@ final class SessionOverviewRasterizer {
 
     void submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                        int textSizeDp, float density, @NonNull Typeface typeface,
-                       int backgroundTransparencyPercent, int generation,
+                       int backgroundTransparencyPercent, boolean stretchToFill, int generation,
                        @NonNull Completion completion) {
         submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, false, false, generation, completion);
+                backgroundTransparencyPercent, false, stretchToFill, generation, completion,
+                TerminalTrace.TAG_PREVIEW_LANE);
     }
 
     void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
@@ -60,7 +62,8 @@ final class SessionOverviewRasterizer {
                      int backgroundTransparencyPercent, boolean stretchToFill, int generation,
                      @NonNull Completion completion) {
         submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, true, stretchToFill, generation, completion);
+                backgroundTransparencyPercent, true, stretchToFill, generation, completion,
+                TerminalTrace.TAG_FRAME_LANE);
     }
 
     private void submit(@NonNull ExecutorService executor,
@@ -68,22 +71,32 @@ final class SessionOverviewRasterizer {
                         int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, boolean flight,
                         boolean stretchToFill, int generation,
-                        @NonNull Completion completion) {
+                        @NonNull Completion completion, @NonNull String traceTag) {
         if (mReleased) return;
         try {
             executor.execute(() -> {
+                final boolean trace = TerminalTrace.beginSection(traceTag);
                 try {
-                    if (flight) {
-                        TerminalPreviewRenderer.renderDpForFlight(snapshot, target, textSizeDp,
-                                density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent, stretchToFill);
-                    } else {
-                        TerminalPreviewRenderer.renderDp(snapshot, target, textSizeDp, density,
-                                typeface, snapshot.getTopRow(), backgroundTransparencyPercent);
+                    try {
+                        if (flight) {
+                            TerminalPreviewRenderer.renderDpForFlight(snapshot, target,
+                                    textSizeDp, density, typeface, snapshot.getTopRow(),
+                                    backgroundTransparencyPercent, stretchToFill);
+                        } else if (stretchToFill) {
+                            TerminalPreviewRenderer.renderDpStretched(snapshot, target,
+                                    textSizeDp, density, typeface, snapshot.getTopRow(),
+                                    backgroundTransparencyPercent);
+                        } else {
+                            TerminalPreviewRenderer.renderDp(snapshot, target, textSizeDp,
+                                    density, typeface, snapshot.getTopRow(),
+                                    backgroundTransparencyPercent);
+                        }
+                    } catch (Throwable ignored) {
+                        // Keep the previous surface; the completion still releases the in-flight
+                        // flag.
                     }
-                } catch (Throwable ignored) {
-                    // Keep the previous surface; the completion still releases the in-flight flag.
                 } finally {
+                    TerminalTrace.endSection(trace);
                     if (!mReleased) {
                         mMainHandler.post(() -> {
                             if (!mReleased) completion.onRasterComplete(generation);

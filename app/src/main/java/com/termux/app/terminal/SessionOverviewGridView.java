@@ -39,6 +39,11 @@ public class SessionOverviewGridView extends ViewGroup {
     private int mLastMeasuredWidth = -1;
     /** Terminal-grid aspect; 0 falls back to the content-area aspect. */
     private double mCardAspect;
+    /**
+     * Fill the largest card the slot policy allows. Used by stretched previews, whose glyph
+     * grid is painted into the card rectangle instead of preserving a natural bitmap aspect.
+     */
+    private boolean mFillSlots;
     /** Exact card size derived from the integer-column raster; ≤0 uses the aspect path. */
     private int mExactCardWidth = -1;
     private int mExactCardHeight = -1;
@@ -135,6 +140,19 @@ public class SessionOverviewGridView extends ViewGroup {
         requestLayout();
     }
 
+    /**
+     * Fill the largest card the slot policy allows instead of using an exact natural size.
+     *
+     * <p>The size is recomputed from this view's measured dimensions on every layout pass. A
+     * rotation therefore reflows the cards in the same traversal, without waiting for an
+     * external geometry callback or a second requestLayout.</p>
+     */
+    public void setFillSlots(boolean fill) {
+        if (mFillSlots == fill) return;
+        mFillSlots = fill;
+        requestLayout();
+    }
+
     /** Largest card the current policy can place, packed as {@code {maxWidth, maxHeight}}. */
     public int[] getMaxCardSlotSize() {
         final int width = getWidth() > 0 ? getWidth() : mLastMeasuredWidth;
@@ -143,19 +161,17 @@ public class SessionOverviewGridView extends ViewGroup {
         final int availableWidth = Math.max(0, width - getPaddingLeft() - getPaddingRight());
         final int availableHeight = Math.max(0,
                 viewportHeight - getPaddingTop() - getPaddingBottom());
-        final int columns = SessionOverviewGridMath.COLUMNS;
-        final int visibleRows = SessionOverviewGridMath.VISIBLE_ROWS;
-        final int maxWidth = Math.max(0,
-                (availableWidth - mGapPx * (columns + 1)) / columns);
-        final int maxHeight = Math.max(0,
-                (availableHeight - (mGapPx * (visibleRows - 1) + mOuterGapPx * 2)) / visibleRows);
-        return new int[]{maxWidth, maxHeight};
+        return SessionOverviewGridMath.fillCardSize(
+                availableWidth, availableHeight, mGapPx, mOuterGapPx);
     }
 
     private SessionOverviewGridMath.Layout computeLayout(int sessionCount, int availableWidth,
                                                           int stableHeight, int visibleHeight) {
         final SessionOverviewGridMath.Layout layout;
-        if (mExactCardWidth > 0 && mExactCardHeight > 0) {
+        if (mFillSlots) {
+            layout = SessionOverviewGridMath.computeFill(sessionCount, availableWidth,
+                    stableHeight, mGapPx, mOuterGapPx);
+        } else if (mExactCardWidth > 0 && mExactCardHeight > 0) {
             layout = SessionOverviewGridMath.compute(sessionCount, availableWidth,
                     stableHeight, mGapPx, mOuterGapPx, mExactCardWidth, mExactCardHeight);
         } else {

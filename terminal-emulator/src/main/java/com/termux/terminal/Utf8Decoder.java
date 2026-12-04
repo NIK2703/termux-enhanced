@@ -66,6 +66,11 @@ final class Utf8Decoder {
         return mCodePoint;
     }
 
+    /** True when the next byte starts a new sequence rather than continuing one. */
+    boolean isAccepting() {
+        return mState == ACCEPT;
+    }
+
     /** Reset the decoder to accept a new sequence. */
     void reset() {
         mState = ACCEPT;

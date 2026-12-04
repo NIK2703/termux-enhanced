@@ -1,11 +1,27 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
+// Java has no preprocessor, so the tracing implementation is selected at Gradle
+// configuration time. The normal build compiles the no-op source set and does not link
+// android.os.Trace; -PtermuxTerminalTrace=true compiles the real Perfetto/atrace wrapper.
+def terminalTrace = (System.getenv("TERMUX_TERMINAL_TRACE")
+        ?: project.findProperty("termuxTerminalTrace")
+        ?: "false").toString().toBoolean()
+
 android {
     namespace "com.termux.emulator"
 
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
+
+    sourceSets {
+        main {
+            java {
+                // Only one of these defines com.termux.terminal.TerminalTrace.
+                srcDirs += (terminalTrace ? "src/terminalTrace/java" : "src/noTrace/java")
+            }
+        }
+    }
 
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()

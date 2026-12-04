@@ -467,4 +467,27 @@ public class TerminalRowTest extends TestCase {
 		assertEquals('ö', row.mText[row.findStartOfColumn(COLUMNS - 1)]);
 	}
 
+	public void testBulkAsciiSpacesKeepBlankUniformWhenStyleMatches() {
+		row.clear(TextStyle.NORMAL);
+		row.setAsciiRun(0, new byte[]{' ', ' ', ' '}, 0, 3, TextStyle.NORMAL);
+		assertTrue(row.isBlankAndUniform());
+		assertEquals(TextStyle.NORMAL, row.getStyle(2));
+	}
+
+	public void testBulkAsciiTextBreaksBlankUniformWhenStyleMatches() {
+		row.clear(TextStyle.NORMAL);
+		row.setAsciiRun(0, new byte[]{'a', 'b', 'c'}, 0, 3, TextStyle.NORMAL);
+		assertFalse(row.isBlankAndUniform());
+		assertEquals(TextStyle.NORMAL, row.getStyle(2));
+	}
+
+	public void testBulkAsciiDifferentStyleBreaksBlankUniformAndFillsStyles() {
+		row.clear(TextStyle.NORMAL);
+		final long differentStyle = TextStyle.NORMAL + 1;
+		row.setAsciiRun(0, new byte[]{' ', ' ', ' '}, 0, 3, differentStyle);
+		assertFalse(row.isBlankAndUniform());
+		assertEquals(differentStyle, row.getStyle(0));
+		assertEquals(differentStyle, row.getStyle(2));
+	}
+
 }

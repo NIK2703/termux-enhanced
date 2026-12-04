@@ -14,6 +14,21 @@ public class Utf8DecoderTest extends TestCase {
 
     private final Utf8Decoder mDecoder = new Utf8Decoder();
 
+    public void testAcceptingTracksSequenceState() {
+        mDecoder.reset();
+        assertTrue(mDecoder.isAccepting());
+        assertEquals(Utf8Decoder.ACCEPT, mDecoder.decode((byte) 'A'));
+        assertTrue(mDecoder.isAccepting());
+
+        assertFalse(mDecoder.decode((byte) 0xE2) == Utf8Decoder.ACCEPT);
+        assertFalse(mDecoder.isAccepting());
+        assertFalse(mDecoder.decode((byte) 0x82) == Utf8Decoder.ACCEPT);
+        assertFalse(mDecoder.isAccepting());
+        assertEquals(Utf8Decoder.ACCEPT, mDecoder.decode((byte) 0xAC));
+        assertTrue(mDecoder.isAccepting());
+        assertEquals(0x20AC, mDecoder.codePoint());
+    }
+
     public void testDecodesAllScalarValues() {
         final byte[] encoded = new byte[4];
 

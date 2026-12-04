@@ -55,6 +55,7 @@ import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
@@ -155,6 +156,16 @@ public final class SessionOverviewController {
     private int mOverlayOriginalBottomMargin;
     private int mGridOriginalPaddingTop;
     private int mGridOriginalPaddingBottom;
+    /**
+     * Original horizontal grid padding, captured before the stretched overview adds the live
+     * terminal margins as an inset. Kept separately because the system-bar extension only owns
+     * the vertical padding.
+     */
+    private int mGridOriginalPaddingLeft;
+    private int mGridOriginalPaddingRight;
+    private boolean mGridHorizontalMarginsCaptured;
+    /** A setting change arrived while a flight owned the old card geometry. */
+    private boolean mStretchGridRefreshPending;
     private boolean mRootOriginalClipChildren;
     private boolean mRootOriginalClipToPadding;
 
@@ -619,6 +630,33 @@ public final class SessionOverviewController {
 
     public boolean isShowing() {
         return mShowing;
+    }
+
+    /**
+     * Re-apply the stretched-glyph-grid setting while the overview is visible.
+     *
+     * <p>The setting changes both the card policy and the preview mapping: on, cards fill their
+     * grid slots and the terminal margins become an outer inset; off, the historical
+     * natural-size cards and their centring are restored. A flight captured the old mapping, so
+     * leave it alone until it lands; the next layout/show will pick up the new value.</p>
+     */
+    public void onStretchGlyphGridChanged() {
+        if (!mShowing || mActivityStopped || mGrid == null) return;
+        if (mTransition != null || mClosingTransition != null || mPendingClosingCard != null) {
+            mStretchGridRefreshPending = true;
+            return;
+        }
+        mStretchGridRefreshPending = false;
+        applyOverviewGridHorizontalMargins();
+        updateGridAspect();
+        schedulePreviewRender();
+    }
+
+    /** Land a setting change that arrived while a flight owned the old card geometry. */
+    private void applyPendingStretchGridRefresh() {
+        if (!mStretchGridRefreshPending) return;
+        mStretchGridRefreshPending = false;
+        onStretchGlyphGridChanged();
     }
 
     /** Called by the activity before a configuration-change recreate destroys this controller. */
@@ -2586,6 +2624,7 @@ public final class SessionOverviewController {
                 mOpeningGridHandoffSession = transition.session;
             }
         }
+        applyOverviewGridHorizontalMargins();
         updateGridAspect();
         buildCards(service.getTermuxSessions());
         if (mCards.isEmpty()) {
@@ -2604,6 +2643,7 @@ public final class SessionOverviewController {
             mActivity.restoreTextInputPanelAfterOverview();
             mActivity.updateToggleTextInputButtonIcon();
             setAddButtonVisible(false);
+            restoreOverviewGridHorizontalMargins();
             // applyOverviewBackground() changed the window colour before the card list turned
             // out to be empty; put the normal scheme background back.
             mActivity.applySchemeColors();
@@ -2816,6 +2856,7 @@ public final class SessionOverviewController {
         // is open can legitimately change which session owns the panel. A session switch that
         // follows (if any) then applies the target session's own panel state.
         mShowing = false;
+        mStretchGridRefreshPending = false;
         if (animateAddButton) {
             // The strip copy is already in its final place. Lift the hidden floating controls to
             // that same height before restoring the input panel or starting the return flight:
@@ -2836,6 +2877,7 @@ public final class SessionOverviewController {
         mActivity.restoreTextInputPanelAfterOverview(!consumedAddButton);
         if (mOverlay != null) mOverlay.setVisibility(View.GONE);
         restoreOverlayFromSystemBars();
+        restoreOverviewGridHorizontalMargins();
         if (animateAddButton && !consumedAddButton) {
             // A quick close can interrupt the opening flight. Replace it with the reverse
             // before the strip becomes visible again. A closing flight that already belongs to
@@ -2959,6 +3001,53 @@ public final class SessionOverviewController {
         if (listener != null && observer != null && observer.isAlive()) {
             observer.removeOnGlobalLayoutListener(listener);
         }
+    }
+
+    /**
+     * Add the live terminal's left and right margins as horizontal grid padding when the
+     * stretched-glyph-grid option is on.
+     *
+     * <p>The overview cards are terminals. In stretch mode they fill the width that remains
+     * after the same screen-to-terminal margin the live page uses, and the existing
+     * {@code session_overview_gap} remains the terminal-to-terminal gap between columns. The
+     * option-off layout deliberately keeps the old full-width, natural-size cards.</p>
+     */
+    private void applyOverviewGridHorizontalMargins() {
+        if (mGrid == null) return;
+        if (!mGridHorizontalMarginsCaptured) {
+            mGridOriginalPaddingLeft = mGrid.getPaddingLeft();
+            mGridOriginalPaddingRight = mGrid.getPaddingRight();
+            mGridHorizontalMarginsCaptured = true;
+        }
+        int left = 0;
+        int right = 0;
+        if (stretchGlyphGridEnabled()) {
+            final int[] margins = mActivity.getTerminalMarginsPxForOverview();
+            if (margins != null && margins.length >= 3) {
+                left = Math.max(0, margins[0]);
+                right = Math.max(0, margins[2]);
+            }
+        }
+        final int paddingLeft = mGridOriginalPaddingLeft + left;
+        final int paddingRight = mGridOriginalPaddingRight + right;
+        if (mGrid.getPaddingLeft() == paddingLeft
+                && mGrid.getPaddingRight() == paddingRight) {
+            return;
+        }
+        mGrid.setPadding(paddingLeft, mGrid.getPaddingTop(),
+                paddingRight, mGrid.getPaddingBottom());
+    }
+
+    /** Restore the horizontal padding captured by {@link #applyOverviewGridHorizontalMargins()}. */
+    private void restoreOverviewGridHorizontalMargins() {
+        if (mGrid == null || !mGridHorizontalMarginsCaptured) return;
+        mGridHorizontalMarginsCaptured = false;
+        if (mGrid.getPaddingLeft() == mGridOriginalPaddingLeft
+                && mGrid.getPaddingRight() == mGridOriginalPaddingRight) {
+            return;
+        }
+        mGrid.setPadding(mGridOriginalPaddingLeft, mGrid.getPaddingTop(),
+                mGridOriginalPaddingRight, mGrid.getPaddingBottom());
     }
 
     /**
@@ -4091,6 +4180,16 @@ public final class SessionOverviewController {
 
     /** Repaint the card preview when a session produces output while the overview is open. */
     public void onSessionTextChanged(@NonNull TerminalSession session) {
+        final boolean trace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_TEXT_CHANGED);
+        try {
+            onSessionTextChangedInternal(session);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void onSessionTextChangedInternal(@NonNull TerminalSession session) {
         final Transition opening = mTransition;
         if (opening != null && opening.frame != null && opening.session == session) {
             opening.frame.markDirty();
@@ -4218,6 +4317,7 @@ public final class SessionOverviewController {
 
         applyOverviewBackground();
         extendOverlayIntoSystemBars();
+        applyOverviewGridHorizontalMargins();
         if (mStatusBarExtensionApplied) {
             applyOverviewStatusBarAppearance(mOverlayBackgroundColor);
         }
@@ -4293,10 +4393,11 @@ public final class SessionOverviewController {
                 try {
                     // The flight starts at the live terminal pitch and switches to the overview
                     // pitch at its midpoint, when the destination card's geometry takes over.
+                    transition.stretchGlyphGrid = stretchGlyphGridEnabled();
                     transition.frame = new TerminalFrameSource(activeSession, mRasterizer,
                             terminalContent.width(), terminalContent.height(),
                             terminalTextSizeDp(), previewDensity(), previewTypeface(),
-                            previewBackgroundTransparency(), stretchGlyphGridEnabled(),
+                            previewBackgroundTransparency(), transition.stretchGlyphGrid,
                             () -> scrollTopRow(activeSession));
                     transition.session = activeSession;
                     transition.terminalSource = windowRectOf(terminal, terminalContent);
@@ -4469,6 +4570,9 @@ public final class SessionOverviewController {
     private static float paintedTerminalHeight(int viewWidth, int viewHeight,
                                                @Nullable TerminalFrameSource frame) {
         if (frame == null || frame.getWidth() <= 0 || viewWidth <= 0) return viewHeight;
+        // Fill mode covers the whole view height on both axes; width-fit mode covers only the
+        // height implied by the source aspect.
+        if (frame.isStretchToFill()) return viewHeight;
         return Math.min(viewHeight,
                 frame.getHeight() * ((float) viewWidth / frame.getWidth()));
     }
@@ -4634,6 +4738,7 @@ public final class SessionOverviewController {
                 ghost.setImportantForAccessibility(
                         View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 ghost.setImageDrawable(new LiveTerminalDrawable(transition.frame));
+                ghost.setStretchToFill(transition.stretchGlyphGrid);
                 // At progress zero this is the live terminal, which is square and has no
                 // outline. The radius grows with the flight toward the card.
                 transition.terminalOutline = new RoundedOutlineProvider(0f);
@@ -5472,6 +5577,7 @@ public final class SessionOverviewController {
             active.previewDirty = true;
             requestCardPreview(active);
         }
+        applyPendingStretchGridRefresh();
     }
 
     /**
@@ -5625,19 +5731,20 @@ public final class SessionOverviewController {
         // the expansion repaints this raster through onSessionTextChanged(), and the fixed size
         // keeps the flight geometry stable. The frame starts at the overview pitch and switches
         // to the live terminal pitch halfway through the expansion.
+        final boolean stretchGlyphGrid = stretchGlyphGridEnabled();
         TerminalFrameSource frame;
         try {
             frame = new TerminalFrameSource(card.session, mRasterizer,
                     terminalTarget.width(), terminalTarget.height(),
                     previewTextSizeDp(), previewDensity(), previewTypeface(),
-                    previewBackgroundTransparency(), false,
+                    previewBackgroundTransparency(), stretchGlyphGrid,
                     () -> scrollTopRow(card.session));
         } catch (RuntimeException ignored) {
             return null;
         }
 
         final ClosingTransition transition = new ClosingTransition(card, frame,
-                cardStart, terminalTarget);
+                cardStart, terminalTarget, stretchGlyphGrid);
         transition.terminalGrid = terminalGrid;
         transition.startCornerRadius = card.thumbnailCornerRadius;
         if (liftStart != null) {
@@ -5709,6 +5816,9 @@ public final class SessionOverviewController {
         // square with the image so no transparent strip appears below it during the hand-off; the
         // scale converges to an exact fit when the ghost reaches the terminal rect.
         ghost.setCenterCrop(addButtonSource);
+        // The frame and the resting preview use the same independent-axis mapping when the
+        // setting is on. Center-crop above keeps precedence for the special square source.
+        ghost.setStretchToFill(transition.stretchGlyphGrid);
         // The terminal image is invisible on the first add-button frame; the source ghost owns
         // the pixels. The view itself stays opaque so the elevation shadow is already present.
         ghost.setAlpha(addButtonSource ? 1f : 0f);
@@ -6625,6 +6735,7 @@ public final class SessionOverviewController {
         // leave the highlight on the session that is still current.
         restoreTabSelectionToCurrentSession();
         requestVisibleDirtyPreviews();
+        applyPendingStretchGridRefresh();
     }
 
     /** Put the real add button back after a cancelled or failed terminal-add flight. */
@@ -7988,6 +8099,33 @@ public final class SessionOverviewController {
     }
 
     /**
+     * Bitmap width for one card preview.
+     *
+     * <p>Option off keeps the historical natural-metric bitmap, which the centred ImageView
+     * draws at 1:1. Option on paints into the actual card rectangle so the preview can fill both
+     * axes. The preview view is preferred over the cached card size because a layout pass can
+     * have measured the card before the controller's listener runs.</p>
+     */
+    private int previewBitmapWidth(@NonNull Card card, @Nullable GridRaster raster,
+                                   @Nullable TerminalEmulator emulator, boolean stretch) {
+        if (!stretch && raster != null && emulator != null) {
+            return raster.widthFor(emulator.mColumns);
+        }
+        final int viewWidth = card.preview.getWidth();
+        return viewWidth > 0 ? viewWidth : mCardWidth;
+    }
+
+    /** Height counterpart of {@link #previewBitmapWidth}. */
+    private int previewBitmapHeight(@NonNull Card card, @Nullable GridRaster raster,
+                                    @Nullable TerminalEmulator emulator, boolean stretch) {
+        if (!stretch && raster != null && emulator != null) {
+            return raster.heightFor(emulator.mRows);
+        }
+        final int viewHeight = card.preview.getHeight();
+        return viewHeight > 0 ? viewHeight : mCardHeight;
+    }
+
+    /**
      * Schedule one card's next preview. This is the only entry point that submits preview work;
      * it never touches another card.
      */
@@ -8025,12 +8163,9 @@ public final class SessionOverviewController {
         final float density = previewDensity();
         final Typeface typeface = previewTypeface();
         final GridRaster raster = mGridRaster;
-        final int viewWidth = card.preview.getWidth();
-        final int viewHeight = card.preview.getHeight();
-        final int bitmapWidth = raster != null
-                ? raster.widthFor(emulator.mColumns) : (viewWidth > 0 ? viewWidth : mCardWidth);
-        final int bitmapHeight = raster != null
-                ? raster.heightFor(emulator.mRows) : (viewHeight > 0 ? viewHeight : mCardHeight);
+        final boolean stretch = stretchGlyphGridEnabled();
+        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
+        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
         if (bitmapWidth <= 0 || bitmapHeight <= 0) return;
 
         final int backgroundTransparency = previewBackgroundTransparency();
@@ -8042,12 +8177,16 @@ public final class SessionOverviewController {
 
         final int topRow = scrollTopRow(card.session);
         final TerminalRenderSnapshot snapshot;
+        final boolean snapshotTrace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_CARD_SNAPSHOT);
         try {
             snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
         } catch (RuntimeException ignored) {
             // The emulator may have been resized between the size read and the copy. The next
             // output/layout callback will request again.
             return;
+        } finally {
+            TerminalTrace.endSection(snapshotTrace);
         }
 
         card.previewDirty = false;
@@ -8056,7 +8195,7 @@ public final class SessionOverviewController {
         card.previewLastSubmitMs = now;
         final int generation = ++card.previewGeneration;
         mRasterizer.submitPreview(snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparency, generation,
+                backgroundTransparency, stretch, generation,
                 completedGeneration -> onCardPreviewRendered(card, target, completedGeneration));
     }
 
@@ -8250,7 +8389,9 @@ public final class SessionOverviewController {
         }
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(previewTextSizeDp(), previewDensity());
-            transition.frame.setStretchToFill(false);
+            // The card endpoint uses the same stretched mapping as the preview. With the
+            // option off this restores the historical width-fit/top-crop frame.
+            transition.frame.setStretchToFill(transition.stretchGlyphGrid);
         }
     }
 
@@ -8259,7 +8400,7 @@ public final class SessionOverviewController {
         applyGridToSession(transition.terminalGrid, transition.session);
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
-            transition.frame.setStretchToFill(stretchGlyphGridEnabled());
+            transition.frame.setStretchToFill(transition.stretchGlyphGrid);
         }
     }
 
@@ -8450,21 +8591,33 @@ public final class SessionOverviewController {
             grid = TerminalPreviewRenderer.emulatorGridDp(emulator, textSizeDp, density, typeface);
         }
         mOverviewGrid = grid;
+        final boolean stretch = stretchGlyphGridEnabled();
         if (grid != null) {
             refreshSessionSizesToCurrentWindow(grid);
-            final int[] slot = mGrid.getMaxCardSlotSize();
-            mGridRaster = TerminalPreviewRenderer.fitGridRasterDp(grid.columns, grid.rows,
-                    slot[0], slot[1], textSizeDp, density, typeface);
-            if (mGridRaster != null) {
-                mGrid.setCardSize(mGridRaster.widthFor(grid.columns),
-                        mGridRaster.heightFor(grid.rows));
+            if (stretch) {
+                // Fill mode paints into the card rectangle and lets the grid derive that
+                // rectangle from its own measured width and height. No fitted raster is needed,
+                // and a rotation reflows the cards in the layout pass instead of waiting for
+                // this controller callback to run again.
+                mGridRaster = null;
+                mGrid.setFillSlots(true);
             } else {
-                // Degenerate metrics: fall back to the aspect path, which renders uniformly.
-                mGrid.setCardSize(0, 0);
-                mGrid.setCardAspect(grid.aspect());
+                mGrid.setFillSlots(false);
+                final int[] slot = mGrid.getMaxCardSlotSize();
+                mGridRaster = TerminalPreviewRenderer.fitGridRasterDp(grid.columns, grid.rows,
+                        slot[0], slot[1], textSizeDp, density, typeface);
+                if (mGridRaster != null) {
+                    mGrid.setCardSize(mGridRaster.widthFor(grid.columns),
+                            mGridRaster.heightFor(grid.rows));
+                } else {
+                    // Degenerate metrics: fall back to the aspect path, which renders uniformly.
+                    mGrid.setCardSize(0, 0);
+                    mGrid.setCardAspect(grid.aspect());
+                }
             }
         } else {
             mGridRaster = null;
+            mGrid.setFillSlots(false);
             mGrid.setCardSize(0, 0);
             mGrid.setCardAspect(0);
         }
@@ -8530,18 +8683,15 @@ public final class SessionOverviewController {
             return false;
         }
 
-        // The raster fixes only the bitmap rectangle. The ImageView is CENTER, so a card whose
-        // grid is smaller than the reference slot is centred at 1:1, never stretched to the card
-        // edges. TerminalPreviewRenderer paints at the user's integer ppem with one uniform
-        // canvas scale: no width-derived textScaleX and no fractional-size subpixel glyph edges,
+        // Option off: the raster fixes the natural bitmap rectangle and the centred ImageView
+        // draws it at 1:1, never stretching it to the card edges. Option on: the bitmap is the
+        // card rectangle and the renderer applies the same independent-axis grid mapping as the
+        // live terminal. Neither path uses width-derived textScaleX or fractional glyph sizes,
         // which is what produced hairline gaps between neighbouring cells.
         final GridRaster raster = mGridRaster;
-        final int viewWidth = card.preview.getWidth();
-        final int viewHeight = card.preview.getHeight();
-        final int bitmapWidth = raster != null
-                ? raster.widthFor(emulator.mColumns) : (viewWidth > 0 ? viewWidth : mCardWidth);
-        final int bitmapHeight = raster != null
-                ? raster.heightFor(emulator.mRows) : (viewHeight > 0 ? viewHeight : mCardHeight);
+        final boolean stretch = stretchGlyphGridEnabled();
+        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
+        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
         if (bitmapWidth <= 0 || bitmapHeight <= 0) {
             return false;
         }
@@ -8561,10 +8711,22 @@ public final class SessionOverviewController {
         final boolean newBitmap = oldBitmap != card.bitmap;
 
         final int topRow = scrollTopRow(card.session);
-        // One uniform scale for every card, the same path the flight frames use. The bitmap
-        // already has the raster's exact grid size, so the ImageView never scales it again.
-        TerminalPreviewRenderer.renderDp(emulator, card.bitmap, textSizeDp, previewDensity(),
-                typeface, topRow, backgroundTransparency);
+        // Off: one uniform scale into the exact natural grid bitmap, which the centred
+        // ImageView draws at 1:1. On: the same independent-axis visual mapping as the live
+        // stretched terminal, into the card rectangle. Neither path changes the pty grid.
+        final boolean renderTrace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_CARD_RENDER);
+        try {
+            if (stretch) {
+                TerminalPreviewRenderer.renderDpStretched(emulator, card.bitmap, textSizeDp,
+                        previewDensity(), typeface, topRow, backgroundTransparency);
+            } else {
+                TerminalPreviewRenderer.renderDp(emulator, card.bitmap, textSizeDp,
+                        previewDensity(), typeface, topRow, backgroundTransparency);
+            }
+        } finally {
+            TerminalTrace.endSection(renderTrace);
+        }
         // Keep the old preview visible until the replacement has been fully rendered. Clearing
         // the ImageView first would expose a blank card for a frame whenever the grid aspect
         // changes, for example after closing the active session.
@@ -8587,21 +8749,16 @@ public final class SessionOverviewController {
     /** Mark a stale bitmap dirty after a layout pass; the throttle agent reuses this flag. */
     private void markResizedPreviewsDirty() {
         final GridRaster raster = mGridRaster;
+        final boolean stretch = stretchGlyphGridEnabled();
         for (Card card : mCards) {
             final Bitmap bitmap = card.bitmap;
             final TerminalEmulator emulator = card.session.getEmulator();
-            // With a raster the bitmap is the exact natural-metric grid, not the view rectangle.
-            // A smaller session is centred in its card by the ImageView, so comparing it to the
-            // view size would mark every such card dirty on every pass.
-            final int width;
-            final int height;
-            if (raster != null && emulator != null) {
-                width = raster.widthFor(emulator.mColumns);
-                height = raster.heightFor(emulator.mRows);
-            } else {
-                width = card.preview.getWidth();
-                height = card.preview.getHeight();
-            }
+            // Off: the bitmap is the exact natural-metric grid, not the view rectangle. A
+            // smaller session is centred in its card by the ImageView, so comparing it to the
+            // view size would mark every such card dirty on every pass. On: the bitmap is the
+            // card rectangle, so both axes have to match the current view.
+            final int width = previewBitmapWidth(card, raster, emulator, stretch);
+            final int height = previewBitmapHeight(card, raster, emulator, stretch);
             if (width <= 0 || height <= 0) continue;
             if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
                 card.previewDirty = true;
@@ -8944,6 +9101,8 @@ public final class SessionOverviewController {
     private static final class ClosingTransition {
         final Card card;
         final TerminalSession session;
+        /** Mapping captured when the flight started; a settings change must not split its ends. */
+        final boolean stretchGlyphGrid;
         @Nullable TerminalFrameSource frame;
         /** Live-terminal grid applied when the expansion reaches the font hand-off. */
         @Nullable ViewportGrid terminalGrid;
@@ -8986,18 +9145,22 @@ public final class SessionOverviewController {
         int scrollbarThumbShiftPx;
 
         ClosingTransition(Card card, @Nullable TerminalFrameSource frame,
-                         @NonNull Rect cardStartLocal, @NonNull Rect terminalTargetLocal) {
+                         @NonNull Rect cardStartLocal, @NonNull Rect terminalTargetLocal,
+                         boolean stretchGlyphGrid) {
             this.card = card;
             this.session = card.session;
             this.frame = frame;
             this.cardStartLocal = new Rect(cardStartLocal);
             this.terminalTargetLocal = new Rect(terminalTargetLocal);
+            this.stretchGlyphGrid = stretchGlyphGrid;
         }
     }
 
     /** Everything owned by one opening flight, released as a unit. */
     private static final class Transition {
         @Nullable TerminalFrameSource frame;
+        /** Mapping captured when the flight started; a settings change must not split its ends. */
+        boolean stretchGlyphGrid;
         @Nullable TerminalSession session;
         Rect terminalSource;
         Rect terminalSourceLocal;

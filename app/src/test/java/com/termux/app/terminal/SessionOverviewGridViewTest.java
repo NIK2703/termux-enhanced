@@ -173,6 +173,74 @@ public class SessionOverviewGridViewTest {
     }
 
     @Test
+    public void horizontalInsetAndExactCardSizeFillTheRemainingWidth() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        SessionOverviewGridView grid = newGrid(activity, 4);
+        final int terminalMargin = 24;
+        grid.setPadding(terminalMargin, 0, terminalMargin, 0);
+        grid.setViewportHeight(HEIGHT);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+
+        final int[] slot = grid.getMaxCardSlotSize();
+        Assert.assertTrue(slot[0] > 0);
+        Assert.assertTrue(slot[1] > 0);
+        grid.setCardSize(slot[0], slot[1]);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, WIDTH, grid.getMeasuredHeight());
+
+        SessionOverviewGridMath.Layout layout = grid.getGridLayout();
+        Assert.assertNotNull(layout);
+        Assert.assertEquals(slot[0], layout.cardWidth);
+        Assert.assertEquals(slot[1], layout.cardHeight);
+        // The exact card fills the width left by the terminal margin; the remaining side space
+        // is the inter-card gap, not a second margin.
+        Assert.assertEquals(terminalMargin + layout.gap, grid.getChildAt(0).getLeft());
+        Assert.assertEquals(terminalMargin + layout.gap,
+                WIDTH - grid.getChildAt(1).getRight());
+        Assert.assertEquals(layout.gap,
+                grid.getChildAt(1).getLeft() - grid.getChildAt(0).getRight());
+    }
+
+    @Test
+    public void fillModeReflowsTheCardsWhenTheViewportRotates() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        SessionOverviewGridView grid = newGrid(activity, 4);
+        grid.setFillSlots(true);
+        grid.setViewportHeight(HEIGHT);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, WIDTH, grid.getMeasuredHeight());
+
+        SessionOverviewGridMath.Layout portrait = grid.getGridLayout();
+        Assert.assertNotNull(portrait);
+        final int portraitWidth = portrait.cardWidth;
+        final int portraitHeight = portrait.cardHeight;
+        Assert.assertTrue(portraitWidth > 0 && portraitHeight > 0);
+
+        final int landscapeWidth = 2400;
+        final int landscapeHeight = 1080;
+        grid.setViewportHeight(landscapeHeight);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(landscapeWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, landscapeWidth, grid.getMeasuredHeight());
+
+        SessionOverviewGridMath.Layout landscape = grid.getGridLayout();
+        Assert.assertNotNull(landscape);
+        final int[] expected = SessionOverviewGridMath.fillCardSize(
+                landscapeWidth, landscapeHeight, landscape.gap, landscape.outerGap);
+        Assert.assertEquals(expected[0], landscape.cardWidth);
+        Assert.assertEquals(expected[1], landscape.cardHeight);
+        Assert.assertTrue(landscape.cardWidth > portraitWidth);
+        Assert.assertTrue(landscape.cardHeight < portraitHeight);
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            Assert.assertEquals(landscape.cardWidth, grid.getChildAt(i).getWidth());
+            Assert.assertEquals(landscape.cardHeight, grid.getChildAt(i).getHeight());
+        }
+    }
+
+    @Test
     public void keyboardSizedViewportDoesNotShrinkTheCards() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         SessionOverviewGridView grid = newGrid(activity, 4);

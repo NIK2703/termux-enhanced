@@ -2343,12 +2343,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mSessionPagerManager.setTerminalBackgroundTransparency(getEffectiveBackgroundTransparency());
     }
 
-    /** Push the stretched-glyph-grid setting to every terminal page. */
+    /** Push the stretched-glyph-grid setting to every terminal page and the overview. */
     private void applyTerminalStretchGlyphGrid() {
-        if (mSessionPagerManager == null) return;
         final TermuxAppSharedPreferences prefs = getPreferences();
         if (prefs == null) return;
-        mSessionPagerManager.setStretchGlyphGrid(prefs.isTerminalStretchGlyphGridEnabled());
+        final boolean enabled = prefs.isTerminalStretchGlyphGridEnabled();
+        if (mSessionPagerManager != null) mSessionPagerManager.setStretchGlyphGrid(enabled);
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.onStretchGlyphGridChanged();
+        }
     }
 
     /**
@@ -6416,7 +6419,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *         been re-applied to already-bound pages yet. Falls back to the adapter's configured
      *         values when no page is bound.
      */
-    private int[] getTerminalMarginsPxForOverview() {
+    public int[] getTerminalMarginsPxForOverview() {
         final TerminalView terminal = getActiveTerminalView();
         if (terminal != null
                 && terminal.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {

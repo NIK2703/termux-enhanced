@@ -21,6 +21,12 @@ android {
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "1" // per-ABI split APKs requested for this fork
+    // Opt-in Perfetto/atrace slices for the Java terminal path. The normal build uses the
+    // no-op TerminalTrace source set from :terminal-emulator, so this implementation is not
+    // compiled into the APK unless the property (or env var) is true.
+    def terminalTrace = (System.getenv("TERMUX_TERMINAL_TRACE")
+            ?: project.findProperty("termuxTerminalTrace")
+            ?: "false").toString().toBoolean()
 
     dependencies {
         implementation "androidx.annotation:annotation:1.9.0"
@@ -111,6 +117,17 @@ android {
             storePassword keystoreProps.getProperty('storePassword', defaultPass)
             keyAlias keystoreProps.getProperty('keyAlias', defaultAlias)
             keyPassword keystoreProps.getProperty('keyPassword', defaultPass)
+        }
+    }
+
+    sourceSets {
+        release {
+            if (terminalTrace) {
+                // A trace-enabled release APK must be profileable so Perfetto/atrace can
+                // capture the Java Trace slices. Normal release builds do not get this
+                // manifest and stay non-profileable.
+                manifest.srcFile "src/terminalTrace/AndroidManifest.xml"
+            }
         }
     }
 

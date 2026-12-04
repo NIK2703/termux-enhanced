@@ -713,6 +713,25 @@ public final class TerminalBuffer {
         allocateFullLineIfNecessary(row).setOneCellCluster(column, chars, start, end, style);
     }
 
+    /**
+     * Write a contiguous printable-ASCII run into one row, marking the row dirty once.
+     *
+     * <p>The emulator's bulk output path has already checked that the bytes are printable ASCII
+     * and that the run does not cross a control sequence or the right margin.</p>
+     */
+    void setAsciiRun(int column, int row, byte[] bytes, int offset, int length, long style) {
+        if (length <= 0) return;
+        if (row < 0 || row >= mScreenRows || column < 0 || column + length > mColumns
+                || offset < 0 || offset + length > bytes.length) {
+            throw new IllegalArgumentException("TerminalBuffer.setAsciiRun(): row=" + row
+                + ", column=" + column + ", length=" + length + ", mScreenRows=" + mScreenRows
+                + ", mColumns=" + mColumns + ", offset=" + offset + ", bytes=" + bytes.length);
+        }
+        row = externalToInternalRow(row);
+        markInternalRowDirty(row);
+        allocateFullLineIfNecessary(row).setAsciiRun(column, bytes, offset, length, style);
+    }
+
     public void setChar(int column, int row, int codePoint, long style) {
         setChar(column, row, codePoint, style, false);
     }

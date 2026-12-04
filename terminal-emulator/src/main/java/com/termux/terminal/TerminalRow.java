@@ -432,6 +432,64 @@ public final class TerminalRow {
     }
 
     /**
+     * Write a contiguous run of printable ASCII bytes into one row.
+     *
+     * <p>Every byte is one cell wide and one Java char, so a plain row needs one
+     * {@code arraycopy}, one style fill and one content-version bump instead of one full
+     * {@link #setChar} call per character. Rows that already contain a wide, surrogate or
+     * combining character fall back to {@code setChar} so overwriting a wide cell keeps the
+     * row's cluster invariants.</p>
+     */
+    void setAsciiRun(int columnToSet, byte[] bytes, int offset, int length, long style) {
+        if (length <= 0) return;
+        if (columnToSet < 0 || columnToSet + length > mColumns
+                || offset < 0 || offset + length > bytes.length) {
+            throw new IllegalArgumentException("TerminalRow.setAsciiRun(): column=" + columnToSet
+                + ", length=" + length + ", columns=" + mColumns + ", offset=" + offset
+                + ", bytes=" + bytes.length);
+        }
+        if (mHasNonOneWidthOrSurrogateChars) {
+            for (int i = 0; i < length; i++) {
+                setChar(columnToSet + i, bytes[offset + i] & 0xFF, style);
+            }
+            return;
+        }
+
+        final int end = columnToSet + length;
+        if (end > mText.length) {
+            final char[] grown = new char[Math.max(end, mText.length + mColumns)];
+            System.arraycopy(mText, 0, grown, 0, mText.length);
+            mText = grown;
+        }
+        final boolean wasBlankAndUniform = mBlankAndUniform;
+        final long uniformStyle = mStyle[0];
+        // A blank uniform row already has this style in every cell. If the run uses that same
+        // style, the style fill and the uniform-suffix update are both redundant; otherwise the
+        // fill is required as usual.
+        final boolean keepUniformStyle = wasBlankAndUniform && style == uniformStyle;
+        noteContentChanged();
+        boolean hasNonSpace = false;
+        for (int i = 0; i < length; i++) {
+            final int value = bytes[offset + i] & 0xFF;
+            mText[columnToSet + i] = (char) value;
+            if (value != ' ') hasNonSpace = true;
+        }
+        if (!keepUniformStyle) {
+            Arrays.fill(mStyle, columnToSet, end, style);
+            noteStyleRangeWritten(end);
+        }
+        if (wasBlankAndUniform && (!keepUniformStyle || hasNonSpace)) {
+            mBlankAndUniform = false;
+        }
+        if (mSpaceUsed < end) {
+            mSpaceUsed = (short) end;
+            // The memoized scan may have stopped at the old end.
+            mCachedColumn = -1;
+            mCachedCharIndex = -1;
+        }
+    }
+
+    /**
      * Set a cell, optionally forcing {@code codePoint} to be appended to the
      * cluster already at {@code columnToSet}.
      *

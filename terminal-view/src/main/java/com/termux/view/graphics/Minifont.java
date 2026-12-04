@@ -1,14 +1,17 @@
 package com.termux.view.graphics;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.util.LruCache;
 
 /**
@@ -121,8 +124,9 @@ public final class Minifont {
             state.shade.setColor(color);
             state.shadeColor = color;
             state.shadeColorSet = true;
-            // setColor() also overwrites alpha, so the cached alpha is no longer valid.
-            state.shadeAlpha = -1;
+            // setColor() already installed the colour's own alpha. Remember that instead of
+            // invalidating it, so a full block (alpha == colour alpha) needs no setAlpha().
+            state.shadeAlpha = color >>> 24;
         }
         if (state.shadeAlpha != alpha) {
             state.shade.setAlpha(alpha);
@@ -139,6 +143,15 @@ public final class Minifont {
     public static final class DrawState {
         private final Paint tint = new Paint();
         private final Paint shade = new Paint();
+        /** M3: paint and shader used only by the tiled repeated-glyph path. */
+        private final Paint tiled = new Paint();
+        private final Matrix tiledMatrix = new Matrix();
+        private BitmapShader tiledShader;
+        private Mask tiledMask;
+        private int tiledColor;
+        private boolean tiledColorSet;
+        private boolean tiledAtop;
+        private boolean tiledAtopSet;
         private int shadeColor;
         private int shadeAlpha = -1;
         private boolean shadeColorSet;
@@ -160,13 +173,15 @@ public final class Minifont {
          * ring instead of taking the synchronized shared-cache path for every cell. Masks are
          * immutable and keyed by all of their geometry inputs, so both layers are safe to reuse.
          */
-        private static final int MASK_RING_SIZE = 8;
+        private static final int MASK_RING_SIZE = 32;
         private final Mask[] maskRing = new Mask[MASK_RING_SIZE];
         private Mask lastMask;
 
         private DrawState() {
             tint.setFilterBitmap(false);
             tint.setAntiAlias(false);
+            tiled.setFilterBitmap(false);
+            tiled.setAntiAlias(false);
             shade.setStyle(Paint.Style.FILL);
             shade.setAntiAlias(false);
         }
@@ -201,23 +216,70 @@ public final class Minifont {
             if (right <= left || bottom <= top) return;
             final int width = right - left;
             final int height = bottom - top;
-            Mask mask = null;
-            if (lastMask != null && lastMask.matches(codePoint, width, height, fontWidthPx)) {
-                mask = lastMask;
-            } else {
-                final int slot = maskSlot(codePoint, width, height, fontWidthPx);
-                final Mask recent = maskRing[slot];
-                if (recent != null && recent.matches(codePoint, width, height, fontWidthPx)) {
-                    mask = recent;
-                } else {
-                    mask = getMask(this, codePoint, width, height, fontWidthPx);
-                    if (mask != null) maskRing[slot] = mask;
-                }
-                if (mask != null) lastMask = mask;
-            }
+            final Mask mask = maskFor(codePoint, width, height, fontWidthPx);
             if (mask != null) {
                 canvas.drawBitmap(mask.bitmap, left + mask.xOffset, top, tint);
             }
+        }
+
+        /**
+         * M3: draw {@code count} identical, equally-wide glyphs as one tiled rectangle.
+         *
+         * <p>The mask is an exact cell-sized alpha bitmap, so repeating it with a
+         * {@link BitmapShader} produces the same pixels as {@code count} separate
+         * {@code drawBitmap()} calls while paying one shader setup and one draw. Glyphs with
+         * horizontal padding (diagonals) are rejected: their bitmap is wider than the cell and
+         * cannot be tiled at the shared edge without changing the geometry.</p>
+         *
+         * @return true when the span was drawn; false tells the caller to use the per-cell path
+         */
+        public boolean drawTiledGlyph(Canvas canvas, int codePoint,
+                                      int left, int top, int right, int bottom,
+                                      int cellWidth, int fontWidthPx,
+                                      int color, boolean srcAtop) {
+            if (right <= left || bottom <= top || cellWidth <= 0) return false;
+            final Mask mask = maskFor(codePoint, cellWidth, bottom - top, fontWidthPx);
+            if (mask == null || mask.xOffset != 0 || mask.bitmap.getWidth() != cellWidth) {
+                return false;
+            }
+            if (tiledMask != mask) {
+                tiledMask = mask;
+                tiledShader = new BitmapShader(mask.bitmap,
+                    Shader.TileMode.REPEAT, Shader.TileMode.CLAMP);
+                tiled.setShader(tiledShader);
+            }
+            if (!tiledColorSet || tiledColor != color) {
+                tiled.setColorFilter(getColorFilter(color));
+                tiledColor = color;
+                tiledColorSet = true;
+            }
+            if (!tiledAtopSet || tiledAtop != srcAtop) {
+                tiled.setXfermode(srcAtop ? SRC_ATOP_XFERMODE : null);
+                tiledAtop = srcAtop;
+                tiledAtopSet = true;
+            }
+            tiledMatrix.setTranslate(left, top);
+            tiledShader.setLocalMatrix(tiledMatrix);
+            canvas.drawRect(left, top, right, bottom, tiled);
+            return true;
+        }
+
+        private Mask maskFor(int codePoint, int width, int height, int fontWidthPx) {
+            if (lastMask != null && lastMask.matches(codePoint, width, height, fontWidthPx)) {
+                return lastMask;
+            }
+            final int slot = maskSlot(codePoint, width, height, fontWidthPx);
+            final Mask recent = maskRing[slot];
+            if (recent != null && recent.matches(codePoint, width, height, fontWidthPx)) {
+                lastMask = recent;
+                return recent;
+            }
+            final Mask mask = getMask(this, codePoint, width, height, fontWidthPx);
+            if (mask != null) {
+                maskRing[slot] = mask;
+                lastMask = mask;
+            }
+            return mask;
         }
 
         /** Direct-mapped slot; the geometry is nearly constant within a run, so the code point dominates. */

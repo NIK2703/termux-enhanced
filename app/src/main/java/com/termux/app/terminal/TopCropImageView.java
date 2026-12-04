@@ -23,6 +23,11 @@ import androidx.annotation.Nullable;
  * for the terminal frames that fly in and out of the grid, so the hand-off between them cannot
  * change the glyph aspect ratio or move the first row.</p>
  *
+ * <p>When the stretched-glyph-grid setting is on, the resting preview is painted with the same
+ * independent-axis stretch as the live terminal. The flight frame is rendered the same way and
+ * this view stretches it into the card rectangle, so the combined mapping is identical at the
+ * card endpoint and becomes the live terminal mapping at the terminal endpoint.</p>
+ *
  * <p>The view clips its own drawing rectangle because the ghost layer deliberately does not clip
  * its children; the rounded outline remains an additional clip for the card corners.</p>
  */
@@ -34,6 +39,8 @@ public final class TopCropImageView extends ImageView {
     private boolean mSkipClipBounds;
     /** Cover the view instead of width-filling it; used by the square add-button source. */
     private boolean mCenterCrop;
+    /** Scale both axes independently so the terminal grid fills the whole view. */
+    private boolean mStretchToFill;
     /** Optional card outline drawn over the frame while it is flying. */
     private final Paint mBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float mBorderWidth;
@@ -86,6 +93,18 @@ public final class TopCropImageView extends ImageView {
         updateScaleMatrix();
     }
 
+    /**
+     * Fill both axes independently. This is the card-side counterpart of the live terminal's
+     * stretched glyph grid: the frame bitmap is already painted with independent-axis scaling,
+     * and this matrix carries it into the current flight rectangle without changing the
+     * combined column and row pitch.
+     */
+    void setStretchToFill(boolean stretchToFill) {
+        if (mStretchToFill == stretchToFill) return;
+        mStretchToFill = stretchToFill;
+        updateScaleMatrix();
+    }
+
     private Rect widthBounds() {
         mClipRect.set(0, 0, getWidth(), getHeight());
         return mClipRect;
@@ -105,12 +124,13 @@ public final class TopCropImageView extends ImageView {
     }
 
     /**
-     * Recompute the width-fill matrix after the drawable or the view bounds changed.
+     * Recompute the fill matrix after the drawable or the view bounds changed.
      *
      * <p>{@link ImageView} in {@code MATRIX} mode draws the drawable at its intrinsic size and then
-     * applies this matrix, so the scale is simply available width divided by bitmap width. There is
-     * deliberately no vertical component and no centring translation: a taller image must be cut
-     * off at the bottom, and a shorter one must stay at the top.</p>
+     * applies this matrix. The default width-fill path has deliberately no vertical component and
+     * no centring translation: a taller image is cut off at the bottom, and a shorter one stays at
+     * the top. The stretched-glyph-grid path uses independent x/y scales instead; center-crop
+     * remains the special add-button mapping and takes precedence.</p>
      */
     private void updateScaleMatrix() {
         // The ImageView constructor can call setImageDrawable() through an android:src attribute
@@ -137,6 +157,13 @@ public final class TopCropImageView extends ImageView {
             final float dy = (availableHeight - drawableHeight * scale) / 2f;
             mScaleMatrix.setScale(scale, scale);
             mScaleMatrix.postTranslate(dx, dy);
+            setImageMatrix(mScaleMatrix);
+            return;
+        }
+        if (mStretchToFill && drawableHeight > 0) {
+            mScaleMatrix.setScale(
+                    availableWidth / (float) drawableWidth,
+                    availableHeight / (float) drawableHeight);
             setImageMatrix(mScaleMatrix);
             return;
         }

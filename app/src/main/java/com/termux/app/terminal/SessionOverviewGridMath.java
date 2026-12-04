@@ -253,6 +253,43 @@ public final class SessionOverviewGridMath {
                 layout.gridWidth, gridHeight, layout.left, top, slots);
     }
 
+    /**
+     * Largest card that fits one visible slot under the current column/row policy.
+     *
+     * <p>Stretch mode fills this size; the natural-metric path uses it as the outer bound for a
+     * fitted raster. The size depends only on the supplied viewport, so a viewport that rotates
+     * can recompute it from its new measured dimensions instead of reusing the old slot.</p>
+     *
+     * @return packed {@code {width, height}}; an axis is zero when the viewport cannot fit a card
+     *         on that axis. {@link #computeFill} returns an empty layout when either is zero.
+     */
+    public static int[] fillCardSize(int availableWidth, int availableHeight,
+                                     int gap, int outerGap) {
+        final int safeWidth = Math.max(0, availableWidth);
+        final int safeHeight = Math.max(0, availableHeight);
+        final int effectiveGap = Math.max(1, gap);
+        final int effectiveOuter = Math.max(0, outerGap);
+        final int minVisibleHeight =
+                effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
+        final int cardWidth = (safeWidth - effectiveGap * (COLUMNS + 1)) / COLUMNS;
+        final int cardHeight = (safeHeight - minVisibleHeight) / VISIBLE_ROWS;
+        return new int[]{Math.max(0, cardWidth), Math.max(0, cardHeight)};
+    }
+
+    /**
+     * Fill every visible slot with the largest card the policy allows.
+     *
+     * <p>Stretch mode uses this instead of an externally supplied exact size. The grid therefore
+     * derives its cards from the dimensions of the layout pass it is currently measuring, not
+     * from a previous orientation. Extra rows keep the same card size and become scrollable.</p>
+     */
+    public static Layout computeFill(int sessionCount, int availableWidth, int availableHeight,
+                                     int gap, int outerGap) {
+        final int[] card = fillCardSize(availableWidth, availableHeight, gap, outerGap);
+        return compute(sessionCount, availableWidth, availableHeight,
+                gap, outerGap, card[0], card[1]);
+    }
+
     /** Place an already-known exact card size; no aspect arithmetic or rounding happens. */
     public static Layout compute(int sessionCount, int availableWidth, int availableHeight,
                                  int gap, int cardWidth, int cardHeight) {

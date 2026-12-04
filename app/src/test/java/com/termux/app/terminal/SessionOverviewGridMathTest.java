@@ -398,6 +398,69 @@ public class SessionOverviewGridMathTest {
     }
 
     @Test
+    public void fillCardsUseEveryPixelLeftByTheSlotPolicy() {
+        final int gap = 4;
+        final int outerGap = 16;
+        for (int count = 2; count <= 8; count++) {
+            final SessionOverviewGridMath.Layout portrait =
+                    SessionOverviewGridMath.computeFill(count, 1080, 1920, gap, outerGap);
+            final SessionOverviewGridMath.Layout landscape =
+                    SessionOverviewGridMath.computeFill(count, 2400, 1080, gap, outerGap);
+            Assert.assertTrue(portrait.hasCards());
+            Assert.assertTrue(landscape.hasCards());
+
+            final int[] portraitSlot = SessionOverviewGridMath.fillCardSize(
+                    1080, 1920, gap, outerGap);
+            final int[] landscapeSlot = SessionOverviewGridMath.fillCardSize(
+                    2400, 1080, gap, outerGap);
+            Assert.assertEquals(portraitSlot[0], portrait.cardWidth);
+            Assert.assertEquals(portraitSlot[1], portrait.cardHeight);
+            Assert.assertEquals(landscapeSlot[0], landscape.cardWidth);
+            Assert.assertEquals(landscapeSlot[1], landscape.cardHeight);
+
+            Assert.assertEquals(gap, portrait.left);
+            Assert.assertEquals(gap, landscape.left);
+            if (count >= 3) {
+                Assert.assertEquals(outerGap, portrait.top);
+                Assert.assertEquals(outerGap, landscape.top);
+            } else {
+                Assert.assertEquals((1920 - portrait.contentHeight) / 2, portrait.top);
+                Assert.assertEquals((1080 - landscape.contentHeight) / 2, landscape.top);
+            }
+            Assert.assertEquals(1080 - gap * 2, portrait.contentWidth);
+            Assert.assertEquals(2400 - gap * 2, landscape.contentWidth);
+
+            // The same slot policy must turn the card shape with the viewport. A stale portrait
+            // card in a landscape grid is exactly the rotation regression this guards.
+            Assert.assertTrue(landscape.cardWidth > portrait.cardWidth);
+            Assert.assertTrue(landscape.cardHeight < portrait.cardHeight);
+            Assert.assertTrue(landscape.cardWidth > landscape.cardHeight);
+        }
+    }
+
+    @Test
+    public void exactCardSizeCanFillEveryVisibleSlot() {
+        final int gap = 4;
+        final int outerGap = 16;
+        final int maxWidth = (1080 - gap * 3) / 2;
+        final int maxHeight = (1920 - (gap + outerGap * 2)) / 2;
+        final SessionOverviewGridMath.Layout layout = SessionOverviewGridMath.compute(
+                4, 1080, 1920, gap, outerGap, maxWidth, maxHeight);
+
+        Assert.assertEquals(maxWidth, layout.cardWidth);
+        Assert.assertEquals(maxHeight, layout.cardHeight);
+        Assert.assertEquals(2 * maxWidth + gap, layout.contentWidth);
+        Assert.assertEquals(2 * maxHeight + gap, layout.contentHeight);
+        Assert.assertEquals(gap, layout.left);
+        Assert.assertEquals(outerGap, layout.top);
+        Assert.assertEquals(1920, layout.gridHeight);
+        Assert.assertFalse(layout.isScrollable());
+        Assert.assertEquals(layout.left, layout.slot(0).left);
+        Assert.assertEquals(layout.left + maxWidth + gap, layout.slot(1).left);
+        Assert.assertEquals(layout.top + maxHeight + gap, layout.slot(2).top);
+    }
+
+    @Test
     public void exactCardSizeNeverOverflowsTheViewport() {
         for (int availableWidth = 0; availableWidth <= 200; availableWidth++) {
             final SessionOverviewGridMath.Layout layout =

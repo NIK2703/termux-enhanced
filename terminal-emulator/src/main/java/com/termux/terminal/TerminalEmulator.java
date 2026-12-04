@@ -496,6 +496,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     public void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_RESIZE);
+        try {
+            resizeInternal(columns, rows, cellWidthPixels, cellHeightPixels);
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
+    }
+
+    private void resizeInternal(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         this.mCellWidthPixels = cellWidthPixels;
         this.mCellHeightPixels = cellHeightPixels;
 
@@ -642,8 +651,42 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * @param length the number of bytes in the array to process
      */
     public void append(byte[] buffer, int length) {
-        for (int i = 0; i < length; i++)
-            processByte(buffer[i]);
+        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_APPEND);
+        try {
+            int i = 0;
+            while (i < length) {
+                final int value = buffer[i] & 0xFF;
+                // Most terminal output is ASCII. While the UTF-8 decoder is between sequences,
+                // an ASCII byte is a complete code point by definition: skip the DFA table and
+                // hand it straight to the control/print path. A decoder that is mid-sequence
+                // still receives the byte normally, so malformed sequences keep the exact
+                // replacement behaviour of processByte().
+                if (value < 0x80 && mUtf8Decoder.isAccepting()) {
+                    // Printable ASCII is also the bulk case: collect the whole contiguous run
+                    // and write it into the row with one dirty mark and one content-version bump.
+                    if (value >= 32 && value < 0x7F && canBulkPlainAscii()) {
+                        int end = i + 1;
+                        while (end < length) {
+                            final int next = buffer[end] & 0xFF;
+                            if (next < 32 || next >= 0x7F) break;
+                            end++;
+                        }
+                        if (end - i >= 2) {
+                            emitPlainAsciiRun(buffer, i, end - i);
+                            i = end;
+                            continue;
+                        }
+                    }
+                    processCodePoint(value);
+                    i++;
+                } else {
+                    processByte(buffer[i]);
+                    i++;
+                }
+            }
+        } finally {
+            TerminalTrace.endSection(trace);
+        }
     }
 
     private void processByte(byte byteToProcess) {
@@ -690,6 +733,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
             return;
         } else if (mEscapeState == ESC_APC_ESCAPE) {
             doApcEscape(b);
+            return;
+        }
+
+        // Printable ASCII outside an escape sequence takes the default switch branch. Skip the
+        // switch and the sequence bookkeeping: mContinueSequence must still be cleared because
+        // this is ordinary data, not a continuation of an escape parser.
+        if (mEscapeState == ESC_NONE && b >= 32 && b < 0x7F) {
+            mContinueSequence = false;
+            emitCodePoint(b);
             return;
         }
 
@@ -2453,7 +2505,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
      */
     private void emitCodePoint(int codePoint) {
         mLastEmittedCodePoint = codePoint;
-        if (mUseLineDrawingUsesG0 ? mUseLineDrawingG0 : mUseLineDrawingG1) {
+        final boolean lineDrawing = mUseLineDrawingUsesG0 ? mUseLineDrawingG0 : mUseLineDrawingG1;
+        if (lineDrawing) {
             // http://www.vt100.net/docs/vt102-ug/table5-15.html.
             switch (codePoint) {
                 case '_':
@@ -2556,6 +2609,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     codePoint = '·'; // Centered dot.
                     break;
             }
+        }
+
+        // Printable ASCII with line drawing off is one cell wide, never combining and never an
+        // emoji/ZWJ continuation. That makes the general grapheme/width path below redundant:
+        // write the cell directly and update the same cursor/autowrap state. Insert mode still
+        // needs the general path because it shifts the rest of the row before writing.
+        if (!lineDrawing && !mInsertMode && codePoint >= 32 && codePoint < 0x7F) {
+            emitPlainAscii(codePoint);
+            return;
         }
 
         final boolean autoWrap = isDecsetInternalBitSet(DECSET_BIT_AUTOWRAP);
@@ -2667,6 +2729,103 @@ public final class TerminalEmulator implements TerminalRenderSource {
             mGraphemeRow = mCursorRow;
             mAfterZwj = (codePoint == 0x200D);
         }
+    }
+
+    /**
+     * Write one printable ASCII cell without the general width/grapheme machinery.
+     *
+     * <p>Callers have already excluded insert mode and line drawing. ASCII printable code points
+     * are one cell wide, are never combining marks, emoji join targets or regional indicators,
+     * so the only remaining behaviour is autowrap and the cursor/grapheme bookkeeping below.</p>
+     */
+    private void emitPlainAscii(int codePoint) {
+        final boolean autoWrap = isDecsetInternalBitSet(DECSET_BIT_AUTOWRAP);
+        if (autoWrap && mCursorCol == mRightMargin - 1 && mAboutToAutoWrap) {
+            mScreen.setLineWrap(mCursorRow);
+            mCursorCol = mLeftMargin;
+            if (mCursorRow + 1 < mBottomMargin) {
+                mCursorRow++;
+            } else {
+                scrollDownOneLine();
+            }
+        }
+
+        final int column = mCursorCol;
+        mScreen.setChar(column, mCursorRow, codePoint, getStyle(), false);
+        if (autoWrap) mAboutToAutoWrap = (mCursorCol == mRightMargin - 1);
+        mCursorCol = Math.min(mCursorCol + 1, mRightMargin - 1);
+        mGraphemeStartColumn = column;
+        mGraphemeRow = mCursorRow;
+        mAfterZwj = false;
+    }
+
+    /**
+     * Can a printable-ASCII byte use the bulk writer? All three conditions are stable for a
+     * contiguous printable run: only an escape sequence can change the line-drawing charset or
+     * the insert mode, and a printable byte cannot start one.
+     */
+    private boolean canBulkPlainAscii() {
+        return mEscapeState == ESC_NONE
+            && !mInsertMode
+            && !(mUseLineDrawingUsesG0 ? mUseLineDrawingG0 : mUseLineDrawingG1);
+    }
+
+    /**
+     * Write a contiguous printable-ASCII run with one row dirty mark and one content-version
+     * bump per row segment. Autowrap and cursor/grapheme bookkeeping match
+     * {@link #emitPlainAscii(int)} exactly, including the no-autowrap case where every remaining
+     * byte overwrites the last column.
+     */
+    private void emitPlainAsciiRun(byte[] buffer, int offset, int length) {
+        mContinueSequence = false;
+        final long style = getStyle();
+        final boolean autoWrap = isDecsetInternalBitSet(DECSET_BIT_AUTOWRAP);
+        int remaining = length;
+        int position = offset;
+        while (remaining > 0) {
+            if (autoWrap && mCursorCol == mRightMargin - 1 && mAboutToAutoWrap) {
+                mScreen.setLineWrap(mCursorRow);
+                mCursorCol = mLeftMargin;
+                if (mCursorRow + 1 < mBottomMargin) {
+                    mCursorRow++;
+                } else {
+                    scrollDownOneLine();
+                }
+            }
+
+            final int available = mRightMargin - mCursorCol;
+            if (available <= 0) {
+                // Defensive: the cursor is always clamped below the right margin.
+                mCursorCol = mRightMargin - 1;
+                break;
+            }
+            final int chunk = Math.min(remaining, available);
+            final int column = mCursorCol;
+            mScreen.setAsciiRun(column, mCursorRow, buffer, position, chunk, style);
+            mCursorCol = Math.min(mCursorCol + chunk, mRightMargin - 1);
+            if (autoWrap) {
+                // The flag describes the cell just written, not the new cursor position.
+                mAboutToAutoWrap = (column + chunk == mRightMargin);
+            }
+            mGraphemeStartColumn = column + chunk - 1;
+            mGraphemeRow = mCursorRow;
+            mAfterZwj = false;
+            position += chunk;
+            remaining -= chunk;
+
+            if (!autoWrap && remaining > 0) {
+                // Without autowrap every further byte overwrites the last column, so only the
+                // final byte of the run can remain visible.
+                mScreen.setAsciiRun(mRightMargin - 1, mCursorRow, buffer,
+                    offset + length - 1, 1, style);
+                mCursorCol = mRightMargin - 1;
+                mGraphemeStartColumn = mCursorCol;
+                mGraphemeRow = mCursorRow;
+                mAfterZwj = false;
+                break;
+            }
+        }
+        mLastEmittedCodePoint = buffer[offset + length - 1] & 0xFF;
     }
 
     /**

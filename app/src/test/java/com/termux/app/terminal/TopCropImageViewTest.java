@@ -66,6 +66,23 @@ public class TopCropImageViewTest {
     }
 
     @Test
+    public void stretchModeUsesIndependentAxisScales() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        TopCropImageView view = new TopCropImageView(activity);
+        view.setImageBitmap(Bitmap.createBitmap(40, 80, Bitmap.Config.ARGB_8888));
+        view.setStretchToFill(true);
+        layout(view, 100, 60);
+
+        Matrix matrix = view.getImageMatrix();
+        float[] values = new float[9];
+        matrix.getValues(values);
+        Assert.assertEquals(2.5f, values[Matrix.MSCALE_X], 0.001f);
+        Assert.assertEquals(0.75f, values[Matrix.MSCALE_Y], 0.001f);
+        Assert.assertEquals(0f, values[Matrix.MTRANS_X], 0.001f);
+        Assert.assertEquals(0f, values[Matrix.MTRANS_Y], 0.001f);
+    }
+
+    @Test
     public void sizeChangesRecomputeTheScale() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         TopCropImageView view = new TopCropImageView(activity);

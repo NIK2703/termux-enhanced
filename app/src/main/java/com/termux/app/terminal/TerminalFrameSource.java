@@ -11,6 +11,7 @@ import androidx.annotation.Nullable;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TerminalTrace;
 import com.termux.view.TerminalPreviewRenderer;
 
 /**
@@ -133,6 +134,11 @@ final class TerminalFrameSource {
         markDirty();
     }
 
+    /** True while the frame paints the live-terminal fill mapping instead of width-fit. */
+    boolean isStretchToFill() {
+        return mStretchToFill;
+    }
+
     boolean isOpaque() {
         return mBackgroundTransparencyPercent == 0;
     }
@@ -197,15 +203,22 @@ final class TerminalFrameSource {
     private void renderFirstFrameSynchronously() {
         final TerminalEmulator emulator = mSession.getEmulator();
         if (emulator == null || mFront == null) return;
-        final int topRow = mTopRowProvider.getTopRow();
+        final boolean trace =
+                TerminalTrace.beginSection(TerminalTrace.TAG_FRAME_RENDER_FIRST);
         try {
-            TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp, mDensity,
-                    mTypeface, topRow, mBackgroundTransparencyPercent, mStretchToFill);
-        } catch (RuntimeException ignored) {
-            // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
+            final int topRow = mTopRowProvider.getTopRow();
+            try {
+                TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
+                        mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
+                        mStretchToFill);
+            } catch (RuntimeException ignored) {
+                // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
+            }
+            recordTransientState(emulator, topRow);
+            mDirty = false;
+        } finally {
+            TerminalTrace.endSection(trace);
         }
-        recordTransientState(emulator, topRow);
-        mDirty = false;
     }
 
     /** Capture one snapshot on main and hand it to the frame raster lane. */
