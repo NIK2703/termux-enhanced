@@ -1,5 +1,6 @@
 # Local documentation / plans (not committed)
 docs/
+*.md
 
 # Local scratch (screenshots, logs, decompiled APKs, rollback backups)
 .tmp/
