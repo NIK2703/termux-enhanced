@@ -2343,6 +2343,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mSessionPagerManager.setTerminalBackgroundTransparency(getEffectiveBackgroundTransparency());
     }
 
+    /** Push the stretched-glyph-grid setting to every terminal page. */
+    private void applyTerminalStretchGlyphGrid() {
+        if (mSessionPagerManager == null) return;
+        final TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null) return;
+        mSessionPagerManager.setStretchGlyphGrid(prefs.isTerminalStretchGlyphGridEnabled());
+    }
+
     /**
      * Re-apply the current terminal palette to the placeholder page's overlay — the "+ new session"
      * block and the directory menu's rows.
@@ -7565,6 +7573,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // cheap and safe to re-apply on every styling reload.
         applyWallpaperWindowFlags();
         applyTerminalTransparency();
+        applyTerminalStretchGlyphGrid();
 
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
 

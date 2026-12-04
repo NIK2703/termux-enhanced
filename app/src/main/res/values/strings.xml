@@ -526,6 +526,8 @@
 
     <string name="terminal_cursor_blink_enabled_title">Cursor blinking</string>
 
+    <string name="terminal_stretch_glyph_grid_title">Stretch terminal glyph grid</string>
+
     <string name="bell_character_title">Bell behavior</string>
 
     <string name="terminal_margin_left_title">Left margin</string>

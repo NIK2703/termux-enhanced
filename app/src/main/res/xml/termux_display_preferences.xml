@@ -212,6 +212,12 @@
             app:defaultValue="false"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            app:key="terminal-stretch-glyph-grid"
+            app:title="@string/terminal_stretch_glyph_grid_title"
+            app:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
         <Preference
             app:key="terminal-cursor-blink-rate"
             app:title="@string/terminal_cursor_blink_rate_title"

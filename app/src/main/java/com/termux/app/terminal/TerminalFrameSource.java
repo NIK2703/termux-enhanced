@@ -44,6 +44,8 @@ final class TerminalFrameSource {
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
+    /** True on the live-terminal side of a flight, where the grid fills the whole bitmap. */
+    private boolean mStretchToFill;
 
     /** Bitmap currently handed to Canvas; only main reads it, RenderThread may still sample it. */
     @Nullable
@@ -75,7 +77,7 @@ final class TerminalFrameSource {
                         @NonNull SessionOverviewRasterizer rasterizer,
                         int width, int height,
                         int textSizeDp, float density, @NonNull Typeface typeface,
-                        int backgroundTransparencyPercent,
+                        int backgroundTransparencyPercent, boolean stretchToFill,
                         @NonNull TopRowProvider topRowProvider) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Terminal frame must have a positive size");
@@ -88,6 +90,7 @@ final class TerminalFrameSource {
         mDensity = density;
         mTypeface = typeface;
         mBackgroundTransparencyPercent = backgroundTransparencyPercent;
+        mStretchToFill = stretchToFill;
         mTopRowProvider = topRowProvider;
         // Flight frames use the same 8-bit format as resting cards: RGB_565 would tint their
         // light greys green and the colour would pop when the frame lands.
@@ -116,6 +119,17 @@ final class TerminalFrameSource {
         if (mReleased || (textSizeDp == mTextSizeDp && Float.compare(density, mDensity) == 0)) return;
         mTextSizeDp = textSizeDp;
         mDensity = density;
+        markDirty();
+    }
+
+    /**
+     * Switch the frame between the card-side width-fit and the live-terminal fill mapping.
+     * Called at the font hand-off, when the flight stops matching the card and starts matching
+     * the stretched terminal view.
+     */
+    void setStretchToFill(boolean stretchToFill) {
+        if (mReleased || stretchToFill == mStretchToFill) return;
+        mStretchToFill = stretchToFill;
         markDirty();
     }
 
@@ -185,8 +199,8 @@ final class TerminalFrameSource {
         if (emulator == null || mFront == null) return;
         final int topRow = mTopRowProvider.getTopRow();
         try {
-            TerminalPreviewRenderer.renderDp(emulator, mFront, mTextSizeDp, mDensity, mTypeface,
-                    topRow, mBackgroundTransparencyPercent);
+            TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp, mDensity,
+                    mTypeface, topRow, mBackgroundTransparencyPercent, mStretchToFill);
         } catch (RuntimeException ignored) {
             // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
         }
@@ -216,7 +230,7 @@ final class TerminalFrameSource {
         mInFlight = true;
         final int generation = ++mGeneration;
         mRasterizer.submitFrame(snapshot, target, mTextSizeDp, mDensity, mTypeface,
-                mBackgroundTransparencyPercent, generation,
+                mBackgroundTransparencyPercent, mStretchToFill, generation,
                 completedGeneration -> onFrameRendered(target, completedGeneration));
     }
 

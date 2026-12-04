@@ -575,6 +575,12 @@ public final class SessionPagerManager {
             mTerminalPagerAdapter.setTerminalBackgroundTransparency(percent);
     }
 
+    /** Push the stretched-glyph-grid setting to every terminal page. */
+    public void setStretchGlyphGrid(boolean stretch) {
+        if (mTerminalPagerAdapter != null)
+            mTerminalPagerAdapter.setStretchGlyphGrid(stretch);
+    }
+
     /**
      * True while the pager is being dragged by the user (a real swipe gesture), as opposed to a
      * programmatic {@code setCurrentItem()} (the "+" button, an instant tab click, a shortcut).
@@ -826,6 +832,8 @@ public final class SessionPagerManager {
                 mActivity.getProperties().getTerminalMarginRight(),
                 mActivity.getProperties().getTerminalMarginBottom());
         setTerminalBackgroundTransparency(mActivity.getProperties().getTerminalBackgroundTransparency());
+        setStretchGlyphGrid(mActivity.getPreferences() != null
+            && mActivity.getPreferences().isTerminalStretchGlyphGridEnabled());
 
         mTerminalPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override

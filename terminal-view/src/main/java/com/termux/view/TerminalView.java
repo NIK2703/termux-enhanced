@@ -109,16 +109,36 @@ public final class TerminalView extends View {
      */
     private int mBackgroundTransparencyPercent = 0;
 
+    /** True when the user asked the glyph grid to fill the whole view. Off by default. */
+    private boolean mStretchGlyphGrid;
+
     /**
-     * Horizontal pixel offset of the glyph grid, computed so that the leftover space
-     * (from glyphs that do not fit the view) is split symmetrically left and right.
-     * Applied by {@link TerminalRenderer#render} via canvas translation and mirrored in
-     * the pixel-to-cell coordinate mappers.
+     * Visual metrics of the glyph grid in view coordinates.
+     *
+     * <p>The renderer keeps the natural font metrics (advance and line spacing). In fill mode the
+     * view stretches the integer column/row grid to {@code viewWidth/columns} by
+     * {@code viewHeight/rows}. Every view-space operation (touch, selection, cursor invalidation,
+     * scroll and fling) uses these values, while the pty keeps the natural cell size.</p>
+     */
+    private float mVisualCellWidth = 0f;
+    private float mVisualRowHeight = 0f;
+    private float mGridScaleX = 1f;
+    private float mGridScaleY = 1f;
+    /**
+     * True in fill mode, where the renderer draws box/block glyphs from per-row visual cells
+     * instead of the scaled text pass. The natural fallback keeps the historical path.
+     */
+    private boolean mUseVisualGrid;
+
+    /**
+     * Horizontal pixel offset of the glyph grid in view coordinates.
+     *
+     * <p>Fill mode pins this to zero. The natural fallback centres the grid horizontally.</p>
      */
     float mGridOffsetX = 0f;
     /**
-     * Vertical pixel offset of the glyph grid, computed so that the leftover space
-     * (from glyphs that do not fit the view) is split symmetrically top and bottom.
+     * Vertical pixel offset of the glyph grid in view coordinates, excluding the elastic
+     * over-drag. Both modes pin the visual grid's top edge to zero.
      */
     float mGridOffsetY = 0f;
 
@@ -281,7 +301,7 @@ public final class TerminalView extends View {
      * {@code -T0 * rowHeight}. Only applied while the fling heads into history: the other end, the
      * live bottom, is anchored to "now", not to content, and must NOT recede.</p>
      */
-    private int mFlingAnchorShiftPx;
+    private float mFlingAnchorShiftPx;
 
     /** True when the current fling ends exactly at an edge (then no tail-cut, land precisely). */
     private boolean mFlingEndsAtEdge;
@@ -317,7 +337,7 @@ public final class TerminalView extends View {
      * The displacement actually applied to the glyph grid — whole pixels, same sign as
      * {@link #mOverdragRawPx}. Whole pixels because a fractional grid offset gives the adjacent
      * rows' background rects a fractional shared edge, which anti-aliases into visible hairline
-     * seams (the exact reason {@code mGridOffsetY} is snapped in {@code updateSize()}).
+     * seams (the same reason the horizontal grid offset is snapped in {@code updateSize()}).
      */
     private int mOverdragPx;
 
@@ -1122,11 +1142,11 @@ public final class TerminalView extends View {
      */
     private void markRowsIntersectingDirty(int yTop, int yBottom) {
         if (mEmulator == null || mRenderer == null) return;
-        final float lineSpacing = mRenderer.mFontLineSpacing;
-        if (lineSpacing <= 0) return;
+        final float lineSpacing = visualRowHeight();
+        if (lineSpacing <= 0f) return;
         final TerminalBuffer screen = mEmulator.getScreen();
         final int rows = mEmulator.mRows;
-        final double offset = glyphYOffset() + mRenderer.mFontLineSpacingAndAscent;
+        final float offset = glyphYOffset();
         int first = mTopRow + (int) Math.floor((yTop - offset) / lineSpacing);
         int last = mTopRow + (int) Math.ceil((yBottom - offset) / lineSpacing);
         final int minRow = Math.max(mTopRow, -screen.getActiveTranscriptRows());
@@ -1136,37 +1156,42 @@ public final class TerminalView extends View {
         for (int row = first; row <= last; row++) screen.markRowDirty(row);
     }
 
+    /** Visual width of one glyph cell in view coordinates. */
+    private float visualCellWidth() {
+        if (mVisualCellWidth > 0f) return mVisualCellWidth;
+        return mRenderer != null ? mRenderer.mFontWidth : 0f;
+    }
+
+    /** Visual height of one glyph row in view coordinates. */
+    private float visualRowHeight() {
+        if (mVisualRowHeight > 0f) return mVisualRowHeight;
+        return mRenderer != null ? mRenderer.mFontLineSpacing : 0f;
+    }
+
     /**
-     * Vertical offset of the glyph grid, including the elastic over-drag.
+     * Vertical offset of the visual glyph grid, including the elastic over-drag.
      *
      * <p>This is the ONE place the over-drag enters the rendering, and it is the whole point of
-     * doing the effect in glyph space: {@code TerminalRenderer.render()} derives the row band of a
-     * partial repaint from the very same {@code yOffset} it is handed
-     * ({@code base = yOffset + mFontLineSpacingAndAscent}), so invalidation and painting stay
-     * bit-exact even while the grid is displaced and new output is arriving. A
-     * {@code translationY} would instead invalidate the band at the un-shifted position and let
-     * the framework transform the damage — the two disagree by the pull on every frame.</p>
+     * doing the effect in glyph space: the renderer receives the same natural top edge and the
+     * same scale, so invalidation and painting stay bit-exact even while the grid is displaced
+     * and new output is arriving. A {@code translationY} would instead invalidate the band at the
+     * un-shifted position and let the framework transform the damage — the two disagree by the
+     * pull on every frame.</p>
      */
     private float glyphYOffset() {
         return mGridOffsetY + mOverdragPx;
     }
 
     /**
-     * View-y of the top edge of an external row (must match TerminalRenderer's row layout).
+     * View-y of the top edge of an external row.
      *
-     * This relies on the invariant that the glyph grid is pinned to the top of the view, i.e.
-     * {@code mGridOffsetY == -mRenderer.mFontLineSpacingAndAscent} exactly (set in
-     * {@link #updateSize()}, where both values are whole pixels). Substituting that identity makes
-     * {@code rowToPixelTop(r) == (r - mTopRow) * mFontLineSpacing}, the same integer band the
-     * renderer draws each row into after its {@code canvas.translate(xOffset, yOffset)}. If the
-     * grid is ever re-pinned (e.g. vertically centered) or the offsets stop being snapped to whole
-     * pixels, the 1px rounding mismatch between this method and the renderer will produce seams.
-     *
-     * <p>The over-drag term is whole pixels precisely to keep that invariant intact.</p>
+     * <p>The visual grid starts at {@link #glyphYOffset()} and advances by
+     * {@link #visualRowHeight()}. This is the same band the renderer draws after its natural
+     * transform is scaled, so touch mapping and damage stay aligned with the visible cells.</p>
      */
     private int rowToPixelTop(int externalRow) {
-        return Math.round(glyphYOffset() + mRenderer.mFontLineSpacingAndAscent
-            + (externalRow - mTopRow) * (float) mRenderer.mFontLineSpacing);
+        return Math.round(glyphYOffset()
+            + (externalRow - mTopRow) * visualRowHeight());
     }
 
     /**
@@ -1212,9 +1237,10 @@ public final class TerminalView extends View {
         if (isSelectingText() || mScrollbarDragging) { return; }
         int col = mEmulator.getCursorCol();
         int extRow = mEmulator.getCursorRow();
-        int left = (int) Math.floor(col * mRenderer.mFontWidth + mGridOffsetX);
+        final float cellWidth = visualCellWidth();
+        int left = (int) Math.floor(col * cellWidth + mGridOffsetX);
         // Cover up to two cells so a block cursor over a wide (wcwidth==2) char is fully included.
-        int right = (int) Math.ceil((col + 2) * mRenderer.mFontWidth + mGridOffsetX);
+        int right = (int) Math.ceil((col + 2) * cellWidth + mGridOffsetX);
         int top = rowToPixelTop(extRow);
         int bottom = rowToPixelTop(extRow + 1);
         if (left < 0) left = 0;
@@ -1304,6 +1330,22 @@ public final class TerminalView extends View {
     }
 
     /**
+     * Stretch the integer glyph grid over the whole view.
+     *
+     * <p>Off is the historical layout: the grid keeps its natural cell size, the horizontal
+     * leftover is centred and the vertical leftover stays below the bottom row. On is a visual
+     * transform only — the pty keeps the same columns/rows and natural cell size.</p>
+     */
+    public void setStretchGlyphGrid(boolean stretch) {
+        if (mStretchGlyphGrid == stretch) return;
+        mStretchGlyphGrid = stretch;
+        // A detached page has no grid to lay out yet; attachSession()/updateSize() will pick the
+        // setting up when it is bound. Updating a detached page here would attach its emulator as
+        // a side effect of a settings change.
+        if (mEmulator != null && mRenderer != null) updateSize();
+    }
+
+    /**
      * Show the real device wallpaper through the terminal background.
      *
      * <p>Only the terminal's <em>own</em> alpha changes here; making the wallpaper actually
@@ -1358,10 +1400,10 @@ public final class TerminalView extends View {
      * result into {@code out} (length >= 2) instead of allocating a new array. Preferred on hot
      * touch paths (mouse-wheel tracking, text-selection start) via the reusable {@link #mScratchColumnAndRow}. */
     public void getColumnAndRow(MotionEvent event, boolean relativeToScroll, int[] out) {
-        out[0] = (int) ((event.getX() - mGridOffsetX) / mRenderer.mFontWidth);
+        out[0] = (int) ((event.getX() - mGridOffsetX) / visualCellWidth());
         // Through glyphYOffset(), so a touch still hits the row it visually lands on while the
         // grid is displaced (selection and mouse reporting stay correct).
-        out[1] = (int) ((event.getY() - glyphYOffset() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        out[1] = (int) ((event.getY() - glyphYOffset()) / visualRowHeight());
         if (relativeToScroll) {
             out[1] += mTopRow;
         }
@@ -1425,10 +1467,10 @@ public final class TerminalView extends View {
      */
     private void captureFlingRemainder() {
         if (mFlingDeltaMode) return; // delta mode has no absolute position to derive it from
-        final int rowHeight = mRenderer != null ? mRenderer.mFontLineSpacing : 0;
-        if (rowHeight <= 0) return;
+        final float rowHeight = visualRowHeight();
+        if (rowHeight <= 0f) return;
         // The remainder belongs to the content axis, not to the raw scroller axis.
-        final int currPx = mScroller.getCurrY() + mFlingAnchorShiftPx;
+        final float currPx = mScroller.getCurrY() + mFlingAnchorShiftPx;
         mScrollRemainder = currPx - pxToRows(currPx, rowHeight) * rowHeight;
     }
 
@@ -1448,8 +1490,8 @@ public final class TerminalView extends View {
         if (rowShift <= 0) return;
         // mFlingRawVelocity > 0 == into history.
         if (mFlingRawVelocity <= 0f) return;
-        final int rowHeight = mRenderer != null ? mRenderer.mFontLineSpacing : 0;
-        if (rowHeight <= 0) return;
+        final float rowHeight = visualRowHeight();
+        if (rowHeight <= 0f) return;
         final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
         final int newTop = Math.max(-transcriptRows, mTopRow - rowShift);
         final int applied = mTopRow - newTop; // rows the viewport really moved (clamped)
@@ -1501,8 +1543,8 @@ public final class TerminalView extends View {
             newFlingEvent.recycle();
             return true;
         }
-        final int rowHeight = mRenderer != null ? mRenderer.mFontLineSpacing : 0;
-        if (rowHeight <= 0) {
+        final float rowHeight = visualRowHeight();
+        if (rowHeight <= 0f) {
             newFlingEvent.recycle();
             return true;
         }
@@ -1527,8 +1569,8 @@ public final class TerminalView extends View {
                 newFlingEvent.recycle();
                 return true;
             }
-            startPx = Math.min(0, Math.max(-transcriptRows, mTopRow)) * rowHeight;
-            minPx = -transcriptRows * rowHeight;
+            startPx = Math.round(Math.min(0, Math.max(-transcriptRows, mTopRow)) * rowHeight);
+            minPx = Math.round(-transcriptRows * rowHeight);
             maxPx = 0;
         }
         mFlingDeltaMode = appScrolled;
@@ -1565,11 +1607,11 @@ public final class TerminalView extends View {
             return;
         }
         boolean more = mScroller.computeScrollOffset();
-        final int rowHeight = mRenderer.mFontLineSpacing;
+        final float rowHeight = visualRowHeight();
         final int currPx = mScroller.getCurrY();
         // Content axis, not the raw scroller axis: every row of output that arrived since the
         // gesture started is folded in here (and into mTopRow), so the row target follows the text.
-        final int posPx = currPx + mFlingAnchorShiftPx;
+        final float posPx = currPx + mFlingAnchorShiftPx;
         int newRow = pxToRows(posPx, rowHeight);
 
         int diff;
@@ -1635,11 +1677,11 @@ public final class TerminalView extends View {
 
     /**
      * Quantize a pixel position on the fling axis to whole rows. Truncation toward zero
-     * matches the drag path's {@code (int) (distanceY / mFontLineSpacing)}: the fractional
+     * matches the drag path's {@code (int) (distanceY / visualRowHeight())}: the fractional
      * part stays inside the scroller and never accumulates error.
      */
-    private static int pxToRows(int px, int rowHeight) {
-        return px / rowHeight;
+    private static int pxToRows(float px, float rowHeight) {
+        return rowHeight > 0f ? (int) (px / rowHeight) : 0;
     }
 
     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
@@ -1728,7 +1770,7 @@ public final class TerminalView extends View {
      * shared model reads as "no quantum".
      */
     private float overdragUnitPx() {
-        return (mRenderer != null) ? (float) mRenderer.mFontLineSpacing : 0f;
+        return visualRowHeight();
     }
 
     /** Upper bound of the over-drag in px: 20 % of the view height, as whole glyph rows. */
@@ -1801,7 +1843,7 @@ public final class TerminalView extends View {
             // it still scrolls, the surplus starts the pull. Without the split a fast swipe would
             // hand its whole delta to doScroll(), which clamps at the edge, and lose up to one
             // event's worth of travel before the band picked the motion up — a visible hitch.
-            final float ls = (float) mRenderer.mFontLineSpacing;
+            final float ls = visualRowHeight();
             if (p > 0f) {
                 final float toEdge = (mTopRow + mEmulator.getScreen().getActiveTranscriptRows()) * ls;
                 if (!(p > toEdge)) return dy;   // ordinary scroll: the band is not involved
@@ -1953,8 +1995,10 @@ public final class TerminalView extends View {
 
     /** Quantize {@code px} of scroll into whole rows, leaving the sub-row part in {@link #mScrollRemainder}. */
     private int splitScrollPx(float px) {
-        int deltaRows = (int) (px / mRenderer.mFontLineSpacing);
-        mScrollRemainder = px - deltaRows * mRenderer.mFontLineSpacing;
+        final float rowHeight = visualRowHeight();
+        if (rowHeight <= 0f) return 0;
+        int deltaRows = (int) (px / rowHeight);
+        mScrollRemainder = px - deltaRows * rowHeight;
         return deltaRows;
     }
 
@@ -2636,41 +2680,82 @@ public final class TerminalView extends View {
             scrollTo(0, 0);
         }
 
-        // The glyph grid is pinned to the TOP edge of the view, so all leftover vertical space
-        // (from rows that do not fit the view) stays at the bottom: in translated coordinates the
-        // grid spans [mFontLineSpacingAndAscent, mFontLineSpacingAndAscent + rows*lineSpacing)
-        // and the vertical shift is exactly -mFontLineSpacingAndAscent. Horizontally the leftover
-        // space is split symmetrically. Both offsets are snapped to whole pixels below so that
-        // adjacent rows' background rects keep integer edges. Recomputed unconditionally: a
-        // sub-cell resize leaves columns/rows unchanged but still changes the leftover space.
+        // Fill mode stretches the integer grid over the whole view; otherwise keep the historical
+        // natural layout. Both modes use the same visual origin (top-left) so touch, damage and
+        // rendering share one mapping. The natural fallback still leaves the vertical leftover at
+        // the bottom and centres the horizontal leftover, exactly as before the option existed.
         //
         // The horizontal leftover is derived from the column count the renderer will actually lay
         // the row out with — mEmulator.mColumns — not from the one just computed for the pty.
         // The two differ whenever this view does not hold size authority (the bubble window, or an
         // offscreen pager page, resized the session), and placing the grid for a count the renderer
-        // does not use is what let the grid and the painted area disagree: render() fills
-        // [mGridOffsetX, mGridOffsetX + mEmulator.mColumns * fontWidth), so a leftover band at each
-        // edge fell outside every fill and outside every damage rect, and whatever had once been
-        // painted there stayed for good.
+        // does not use is what let the grid and the painted area disagree.
         final int layoutColumns = (mEmulator != null) ? mEmulator.mColumns : newColumns;
-        float gridWidth = layoutColumns * fontWidth;
-        float newGridOffsetX = Math.max(0f, (viewWidth - gridWidth) / 2f);
-        float newGridOffsetY = -fontLineSpacingAndAscent;
-        // Snap to whole pixels: with a fractional offset, adjacent rows' background rects share
-        // fractional edges; anti-aliased SRC_OVER compositing then leaves 25% of the drawColor
-        // background showing through each row seam (visible hairlines on non-default backgrounds).
-        newGridOffsetX = Math.round(newGridOffsetX);
-        newGridOffsetY = Math.round(newGridOffsetY);
-        // Assert the top-pinning invariant above so any future re-pin (vertical centering etc.)
-        // fails loudly instead of producing 1px-seam artifacts.
-        assert newGridOffsetY == -fontLineSpacingAndAscent : "grid must stay top-pinned";
-        final boolean gridOffsetChanged = (newGridOffsetX != mGridOffsetX) || (newGridOffsetY != mGridOffsetY);
+        final int layoutRows = (mEmulator != null) ? mEmulator.mRows : newRows;
+        final TerminalGridGeometry.FillGeometry fill = mStretchGlyphGrid
+            ? TerminalGridGeometry.fill(viewWidth, viewHeight, layoutColumns, layoutRows,
+                fontWidth, fontLineSpacing)
+            : null;
+
+        final float newVisualCellWidth;
+        final float newVisualRowHeight;
+        final float newGridScaleX;
+        final float newGridScaleY;
+        final float newGridOffsetX;
+        final float newGridOffsetY;
+        if (fill != null) {
+            newVisualCellWidth = fill.cellWidth;
+            newVisualRowHeight = fill.rowHeight;
+            newGridScaleX = fill.scaleX;
+            newGridScaleY = fill.scaleY;
+            newGridOffsetX = 0f;
+            newGridOffsetY = 0f;
+        } else {
+            // Natural fallback. The renderer still receives the same -ascent shift as before, so
+            // turning the option off reproduces the historical pixels exactly.
+            newVisualCellWidth = fontWidth;
+            newVisualRowHeight = fontLineSpacing;
+            newGridScaleX = 1f;
+            newGridScaleY = 1f;
+            final float gridWidth = layoutColumns * fontWidth;
+            // Snap to whole pixels: with a fractional offset, adjacent rows' background rects share
+            // fractional edges; anti-aliased SRC_OVER compositing then leaves 25% of the drawColor
+            // background showing through each row seam (visible hairlines on non-default backgrounds).
+            newGridOffsetX = Math.round(Math.max(0f, (viewWidth - gridWidth) / 2f));
+            newGridOffsetY = 0f;
+        }
+
+        final boolean modeChanged = (fill != null) != mUseVisualGrid;
+        final boolean scaleChanged = newVisualCellWidth != mVisualCellWidth
+            || newVisualRowHeight != mVisualRowHeight
+            || newGridScaleX != mGridScaleX
+            || newGridScaleY != mGridScaleY;
+        final boolean gridOffsetChanged = newGridOffsetX != mGridOffsetX
+            || newGridOffsetY != mGridOffsetY;
+
+        mUseVisualGrid = fill != null;
+        mVisualCellWidth = newVisualCellWidth;
+        mVisualRowHeight = newVisualRowHeight;
+        mGridScaleX = newGridScaleX;
+        mGridScaleY = newGridScaleY;
         mGridOffsetX = newGridOffsetX;
         mGridOffsetY = newGridOffsetY;
 
-        // One invalidate for both reasons. A geometry change and an offset change are both "the
-        // surface no longer matches the layout", and a full repaint is what repairs that.
-        if (sizeChanged || gridOffsetChanged) invalidate();
+        if (scaleChanged || modeChanged) {
+            // A fling position is stored in the old row pitch. Rebasing it at the new pitch keeps
+            // the content anchored instead of letting it jump; an over-drag is also a distance in
+            // old rows, so drop it rather than applying it at the wrong scale.
+            if (mFlingRawVelocity > 0f || !mScroller.isFinished()) {
+                stopFlingAndClear();
+            }
+            if (mOverdragRawPx != 0f || mOverdragPx != 0) {
+                resetOverdrag();
+            }
+        }
+
+        // One invalidate for every reason: a geometry change, a mode switch or an offset change
+        // all mean "the surface no longer matches the layout", and a full repaint repairs it.
+        if (sizeChanged || gridOffsetChanged || scaleChanged || modeChanged) invalidate();
     }
 
     @Override
@@ -2736,8 +2821,22 @@ public final class TerminalView extends View {
             // (IllegalArgumentException from externalToInternalRow).
             final int minTopRow = -mEmulator.getScreen().getActiveTranscriptRows();
             if (mTopRow < minTopRow) mTopRow = minTopRow;
+
+            // The renderer works in natural font coordinates; the canvas scale maps its output
+            // onto the visual grid. xOffset, yOffset and viewWidth stay natural, while the
+            // dirty rectangle stays in view coordinates and the renderer maps it with the
+            // visual row pitch in stretched mode.
+            final float naturalXOffset = mGridOffsetX / mGridScaleX;
+            final float naturalYOffset = glyphYOffset() / mGridScaleY
+                - mRenderer.mFontLineSpacingAndAscent;
+            // Ceil, not round: in fill mode this is the natural width of the grid, and rounding
+            // down would make the renderer's right-edge clip a fraction of a pixel short of the
+            // view. The extra sub-pixel is clipped by the canvas and keeps the last cell intact.
+            final int naturalViewWidth = mGridScaleX == 1f
+                ? getWidth() : (int) Math.ceil(getWidth() / mGridScaleX);
             mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3],
-                mGridOffsetX, glyphYOffset(), getWidth(), dirtyRect, mPixelsValid, true);
+                naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect,
+                mPixelsValid, true, mGridScaleX, mGridScaleY, mUseVisualGrid);
             // A full-clip frame really did paint every visible row — the surface now holds the
             // correct pixels for them, so the next partial repaint can safely skip non-dirty rows.
             // It is also the only moment it's safe to drop the dirty set wholesale: rows outside a
@@ -3059,25 +3158,25 @@ public final class TerminalView extends View {
     }
 
     public int getCursorX(float x) {
-        return (int) ((x - mGridOffsetX) / mRenderer.mFontWidth);
+        return (int) ((x - mGridOffsetX) / visualCellWidth());
     }
 
     public int getCursorY(float y) {
         // glyphYOffset(), so the mapping stays the inverse of getPointY() while the grid is
         // displaced by the elastic over-drag (selection and the band are mutually exclusive,
         // so in practice the extra term is only ever non-zero during a spring-back).
-        return (int) (((y - glyphYOffset()) / mRenderer.mFontLineSpacing) + mTopRow);
+        return (int) (((y - glyphYOffset()) / visualRowHeight()) + mTopRow);
     }
 
     public int getPointX(int cx) {
         if (cx > mEmulator.mColumns) {
             cx = mEmulator.mColumns;
         }
-        return Math.round(cx * mRenderer.mFontWidth + mGridOffsetX);
+        return Math.round(cx * visualCellWidth() + mGridOffsetX);
     }
 
     public int getPointY(int cy) {
-        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing + glyphYOffset());
+        return Math.round((cy - mTopRow) * visualRowHeight() + glyphYOffset());
     }
 
     public int getTopRow() {
@@ -3219,9 +3318,8 @@ public final class TerminalView extends View {
             return false;
         }
         return terminalContentBounds(mEmulator.mColumns, mEmulator.mRows,
-                mGridOffsetX,
-                glyphYOffset() + mRenderer.mFontLineSpacingAndAscent,
-                out);
+                visualCellWidth(), visualRowHeight(),
+                mGridOffsetX, glyphYOffset(), out);
     }
 
     /**
@@ -3232,10 +3330,11 @@ public final class TerminalView extends View {
      * The overview closing flight uses it to target the grid the target page will have after
      * the expansion, before that page is bound.
      *
-     * <p>The grid is laid out exactly as {@link #updateSize()} lays out the attached one:
-     * horizontally centered for {@code columns} and pinned to the top edge. The current
-     * {@code mGridOffsetX} is deliberately not reused because it belongs to the attached
-     * emulator, whose column count may be the overview one.</p>
+     * <p>The grid is laid out exactly as {@link #updateSize()} lays out the attached one: it
+     * covers the whole view in stretched-grid mode, otherwise it is horizontally centered for
+     * {@code columns} and pinned to the top edge. The current {@code mGridOffsetX} is
+     * deliberately not reused because it belongs to the attached emulator, whose column count
+     * may be the overview one.</p>
      */
     public boolean getTerminalContentBoundsForGrid(int columns, int rows, Rect out) {
         if (mRenderer == null || columns <= 0 || rows <= 0) {
@@ -3243,17 +3342,25 @@ public final class TerminalView extends View {
             return false;
         }
         final float fontWidth = mRenderer.getFontWidth();
+        final float lineSpacing = mRenderer.getFontLineSpacing();
+        if (mStretchGlyphGrid) {
+            final TerminalGridGeometry.FillGeometry fill = TerminalGridGeometry.fill(
+                getWidth(), getHeight(), columns, rows, fontWidth, lineSpacing);
+            if (fill != null) {
+                return terminalContentBounds(columns, rows, fill.cellWidth, fill.rowHeight,
+                    0f, 0f, out);
+            }
+        }
         final float gridLeft = Math.round(Math.max(0f, (getWidth() - columns * fontWidth) / 2f));
-        return terminalContentBounds(columns, rows, gridLeft, 0f, out);
+        return terminalContentBounds(columns, rows, fontWidth, lineSpacing, gridLeft, 0f, out);
     }
 
     /** Shared geometry pass for the current grid and a hypothetical resting grid. */
     private boolean terminalContentBounds(int columns, int rows,
+                                          float fontWidth, float lineSpacing,
                                           float gridLeft, float gridTop, Rect out) {
         return TerminalGridGeometry.visibleBounds(getWidth(), getHeight(),
-                columns, rows,
-                mRenderer.getFontWidth(), mRenderer.getFontLineSpacing(),
-                gridLeft, gridTop, out);
+                columns, rows, fontWidth, lineSpacing, gridLeft, gridTop, out);
     }
 
     /** Committed Autofill value is written to the terminal, then the flag is reset. */

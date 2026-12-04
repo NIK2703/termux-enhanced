@@ -979,6 +979,21 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
+     * Whether the terminal glyph grid is stretched over the whole view.
+     *
+     * <p>This is a visual transform only: the pty keeps the same columns, rows and natural cell
+     * size. Off by default, preserving the historical centred grid with bottom/right margins.</p>
+     */
+    public boolean isTerminalStretchGlyphGridEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID);
+    }
+
+    public void setTerminalStretchGlyphGridEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID, value);
+    }
+
+    /**
      * The wallpaper blur radius behind the terminal, in pixels. Larger values blur more; 0 is
      * a sharp wallpaper. Clamped to the documented range so a stale or out-of-range value from
      * an older build can never reach {@code WindowManager.LayoutParams#setBlurBehindRadius}.

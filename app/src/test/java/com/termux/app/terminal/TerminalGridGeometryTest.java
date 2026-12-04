@@ -11,13 +11,24 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
 
 /**
- * The terminal flight must use the glyph grid, not the full TerminalView. The view's background
- * margins around the grid are absent from the card preview, so including them changes the aspect
- * ratio mid-flight and makes the terminal jump when the preview appears.
+ * The terminal flight must use the glyph grid, not the full TerminalView in the natural fallback.
+ * The view's background margins around the grid are absent from the card preview, so including
+ * them changes the aspect ratio mid-flight and makes the terminal jump when the preview appears.
+ * The fill-mode case is the opposite: the visual grid is the whole view and the preview follows it.
  */
 @RunWith(RobolectricTestRunner.class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 public class TerminalGridGeometryTest {
+
+    @Test
+    public void fillGridBoundsCoverTheWholeView() {
+        final Rect out = new Rect();
+
+        Assert.assertTrue(TerminalGridGeometry.visibleBounds(
+                1080, 1920, 60, 40, 18f, 48f, 0f, 0f, out));
+
+        Assert.assertEquals(new Rect(0, 0, 1080, 1920), out);
+    }
 
     @Test
     public void gridBoundsExcludeTheTerminalBackgroundMargins() {

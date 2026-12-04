@@ -241,6 +241,10 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         Preference ratePref = findPreference("terminal-cursor-blink-rate");
         if (ratePref != null) ratePref.setEnabled(prefs.getTerminalCursorBlinkEnabled());
 
+        configureSwitch(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID,
+            prefs.isTerminalStretchGlyphGridEnabled(),
+            prefs::setTerminalStretchGlyphGridEnabled);
+
         configureSeekBarInt("terminal-margin-left", prefs.getTerminalMarginLeft(),
             value -> prefs.setTerminalMarginLeft(value));
 

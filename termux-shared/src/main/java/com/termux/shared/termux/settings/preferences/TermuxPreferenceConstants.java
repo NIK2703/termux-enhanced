@@ -528,6 +528,14 @@ public final class TermuxPreferenceConstants {
         public static final int MAX_TERMINAL_BACKGROUND_TRANSPARENCY = 50;
 
         /**
+         * Whether the glyph grid is stretched over the whole terminal view instead of keeping its
+         * natural cell size and leaving margins. Off by default; the visual transform does not
+         * change the pty grid size.
+         */
+        public static final String KEY_TERMINAL_STRETCH_GLYPH_GRID = "terminal-stretch-glyph-grid";
+        public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = false;
+
+        /**
          * Blur radius in pixels for the wallpaper behind-the-terminal system blur
          * ({@code FLAG_BLUR_BEHIND}). This single slider replaces the old on/off blur switch: a
          * radius of 0 disables the blur (sharp wallpaper) and any positive value enables it. Only

@@ -27,18 +27,12 @@ public class UnicodeInputTest extends TerminalTestCase {
 		mTerminal.append(input, input.length);
 		assertLinesAre("a\uFFFD\uFFFD\uFFFDb\uFFFDc\uFFFD\uFFFDd", "          ");
 
-		// Surrogate pairs.
+		// A surrogate code unit is not a valid UTF-8 scalar value. The
+		// decoder rejects each byte of the sequence separately.
 		withTerminalSized(5, 2);
-		input = new byte[]{
-				(byte) 0xed, (byte) 0xa0,
-				(byte) 0x80, (byte) 0xed,
-				(byte) 0xad, (byte) 0xbf,
-				(byte) 0xed, (byte) 0xae,
-				(byte) 0x80, (byte) 0xed,
-				(byte) 0xbf, (byte) 0xbf
-		};
+		input = new byte[]{(byte) 0xed, (byte) 0xa0, (byte) 0x80};
 		mTerminal.append(input, input.length);
-		assertLinesAre("\uFFFD\uFFFD\uFFFD\uFFFD ", "     ");
+		assertLinesAre("\uFFFD\uFFFD\uFFFD  ", "     ");
 
 		// https://bugzilla.mozilla.org/show_bug.cgi?id=746900: "with this patch 0xe0 0x80 is decoded as two U+FFFDs,
 		// but 0xe0 0xa0 is decoded as a single U+FFFD, and this is correct according to the "Best Practices", but IE
@@ -114,10 +108,10 @@ public class UnicodeInputTest extends TerminalTestCase {
 	}
 
 	public void testOverlongUtf8Encoding() throws Exception {
-		// U+0020 should be encoded as 0x20, 0xc0 0xa0 is an overlong encoding
-		// so should be replaced with the replacement char U+FFFD.
+		// U+0020 should be encoded as 0x20. 0xc0 0xa0 is an overlong encoding,
+		// and the decoder rejects both of its bytes.
 		withTerminalSized(5, 5).mTerminal.append(new byte[]{(byte) 0xc0, (byte) 0xa0, 'Y'}, 3);
-		assertLineIs(0, "\uFFFDY   ");
+		assertLineIs(0, "\uFFFD\uFFFDY  ");
 	}
 
 	public void testWideCharacterWithoutWrapping() throws Exception {

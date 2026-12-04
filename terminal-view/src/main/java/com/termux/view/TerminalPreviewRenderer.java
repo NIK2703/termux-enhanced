@@ -25,8 +25,11 @@ import java.util.Map;
  * directly at a fractional text size with subpixel positioning on leaves hairline gaps between
  * neighbouring glyphs and runs, because each glyph edge lands at a partial device pixel.</p>
  *
- * <p>The scale is the same on both axes, so no glyph is stretched and no background band is
- * introduced. The bitmap is drawn 1:1 by the card's {@code ImageView}.</p>
+ * <p>Resting cards and the card side of a flight use one uniform scale on both axes, so no glyph
+ * is stretched and no background band is introduced. The live-terminal side of a flight is the
+ * exception: when the view stretches its glyph grid, the frame scales each axis independently so
+ * the grid covers the bitmap exactly. That mapping is visual only; the pty grid and the natural
+ * cell metrics do not change.</p>
  *
  * <p>The {@code *Dp} entry points keep the user's font size in density-independent units above
  * this class. They convert to the integer ppem used by the bitmap and pty geometry exactly once,
@@ -517,17 +520,17 @@ public final class TerminalPreviewRenderer {
     /**
      * Paint an emulator into a thumbnail bitmap with one uniform scale.
      *
-     * <p>This is the only preview rasterisation path, used for both cards and flight snapshots.
-     * The bitmap is normally the exact size from {@link GridRaster}; because the grid aspect and
-     * the raster aspect are the same, the uniform scale fills it without stretching a single axis.
-     * Painting at the user's integer ppem and scaling the finished raster keeps glyph edges clean:
-     * a fractional text size with subpixel positioning leaves hairline gaps between cells.</p>
+     * <p>This is the resting-card rasterisation path. The bitmap is normally the exact size from
+     * {@link GridRaster}; because the grid aspect and the raster aspect are the same, the uniform
+     * scale fills it without stretching a single axis. Painting at the user's integer ppem and
+     * scaling the finished raster keeps glyph edges clean: a fractional text size with subpixel
+     * positioning leaves hairline gaps between cells.</p>
      */
     public static void render(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                               int textSizePx, @NonNull Typeface typeface, int topRow,
                               int backgroundTransparencyPercent) {
         renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent);
+                backgroundTransparencyPercent, false, false);
     }
 
     /**
@@ -541,12 +544,32 @@ public final class TerminalPreviewRenderer {
                                 int textSizeDp, float density, @NonNull Typeface typeface,
                                 int topRow, int backgroundTransparencyPercent) {
         renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent);
+                typeface, topRow, backgroundTransparencyPercent, false, false);
+    }
+
+    /**
+     * Paint a flight frame into a bitmap that spans the whole terminal view.
+     *
+     * <p>{@code stretchToFill} selects the live-terminal side of a transition: both axes are
+     * scaled independently so the integer grid covers the bitmap exactly, matching the view's
+     * fill mode. When false, the frame is on the card side: the grid is scaled by width and
+     * pinned to the top, matching what {@code TopCropImageView} does to a resting card. Switching
+     * between the two modes at the font hand-off keeps both ends of the flight pixel-consistent
+     * without ever scaling a bitmap that is already on screen.</p>
+     */
+    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
+                                         @NonNull Bitmap target, int textSizeDp, float density,
+                                         @NonNull Typeface typeface, int topRow,
+                                         int backgroundTransparencyPercent,
+                                         boolean stretchToFill) {
+        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
+                typeface, topRow, backgroundTransparencyPercent, true, stretchToFill);
     }
 
     private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
-                                     int backgroundTransparencyPercent) {
+                                     int backgroundTransparencyPercent, boolean flight,
+                                     boolean stretchToFill) {
         if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) return;
         if (source.getColumns() <= 0 || source.getRows() <= 0) return;
         final TerminalRenderer renderer = rendererFor(textSizePx, typeface);
@@ -554,31 +577,58 @@ public final class TerminalPreviewRenderer {
         final float gridWidth = source.getColumns() * renderer.mFontWidth;
         final float gridHeight = source.getRows() * renderer.mFontLineSpacing;
         if (gridWidth <= 0f || gridHeight <= 0f) return;
-        final float scale = Math.min(target.getWidth() / gridWidth,
-                target.getHeight() / gridHeight);
-        if (!(scale > 0f) || !Float.isFinite(scale)) return;
+        final float scaleX;
+        final float scaleY;
+        if (stretchToFill) {
+            scaleX = target.getWidth() / gridWidth;
+            scaleY = target.getHeight() / gridHeight;
+        } else if (flight) {
+            // A flight bitmap is wider than the glyph grid. Width-fill + top-pin is the same
+            // mapping TopCropImageView applies to the bitmap, so the card-side endpoint is
+            // identical to the resting preview.
+            scaleX = target.getWidth() / gridWidth;
+            scaleY = scaleX;
+        } else {
+            scaleX = Math.min(target.getWidth() / gridWidth,
+                    target.getHeight() / gridHeight);
+            scaleY = scaleX;
+        }
+        if (!(scaleX > 0f) || !Float.isFinite(scaleX)
+                || !(scaleY > 0f) || !Float.isFinite(scaleY)) return;
 
         final int clampedTopRow = Math.min(0, Math.max(topRow,
                 -source.getActiveTranscriptRows()));
         final Canvas canvas = new Canvas(target);
-        canvas.scale(scale, scale);
-        final float xOffset = (target.getWidth() / scale - gridWidth) / 2f;
-        final float yOffset = (target.getHeight() / scale - gridHeight) / 2f
-                - renderer.mFontLineSpacingAndAscent;
+        final float xOffset;
+        final float yOffset;
+        if (stretchToFill || flight) {
+            xOffset = 0f;
+            yOffset = -renderer.mFontLineSpacingAndAscent;
+        } else {
+            xOffset = (target.getWidth() / scaleX - gridWidth) / 2f;
+            yOffset = (target.getHeight() / scaleY - gridHeight) / 2f
+                    - renderer.mFontLineSpacingAndAscent;
+        }
+        // The renderer owns the scale now: passing contentScale and letting it transform the
+        // canvas once keeps the natural-coordinate row cache/geometry and the visual-coordinate
+        // minifont pass consistent. Scaling here as well would apply the factor twice.
+        // Only the live-terminal side uses the stretched visual grid. The card-side flight keeps
+        // the natural grid so it matches both the resting preview and the option-off layout.
         renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
-                xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scale)),
-                null, false);
+                xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
+                null, false, false, scaleX, scaleY, stretchToFill);
     }
 
     /**
-     * Flight snapshots use the same uniform path as cards. Keeping the name makes the transition
-     * call sites explicit: the flying grid must fill its bitmap so the scaled glyph pitch matches
-     * the card's pitch at progress zero.
+     * Pixel-size variant of {@link #renderDpForFlight} for callers that already hold px metrics.
+     * The frame is painted in card-side width-fit mode; callers switch it to fill mode at the
+     * font hand-off through {@code TerminalFrameSource#setStretchToFill}.
      */
     public static void renderForFlight(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                        int textSizePx, @NonNull Typeface typeface, int topRow,
                                        int backgroundTransparencyPercent) {
-        render(source, target, textSizePx, typeface, topRow, backgroundTransparencyPercent);
+        renderLocked(source, target, textSizePx, typeface, topRow,
+                backgroundTransparencyPercent, true, false);
     }
 
 }

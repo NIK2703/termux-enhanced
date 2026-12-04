@@ -175,8 +175,9 @@ public final class TerminalViewEmojiRenderTest {
             final float fontWidth = harness.view.mRenderer.getFontWidth();
             final int lineSpacing = harness.view.mRenderer.getFontLineSpacing();
             final float gridOffsetX = harness.view.getGridOffsetX();
-            final float cellTopY = harness.view.getGridOffsetY()
-                + harness.view.mRenderer.mFontLineSpacingAndAscent;
+            // The view now exposes the visual grid top directly; the renderer's ascent shift is
+            // internal to the render pass, so adding it here would move the audit down one ascent.
+            final float cellTopY = harness.view.getGridOffsetY();
             Log.i(TAG, String.format(Locale.US,
                 "view=%dx%d columns=%d rows=%d fontWidth=%.3f lineSpacing=%d "
                     + "gridX=%.1f cellTopY=%.1f",
@@ -235,8 +236,7 @@ public final class TerminalViewEmojiRenderTest {
             final float fontWidth = harness.view.mRenderer.getFontWidth();
             final int lineSpacing = harness.view.mRenderer.getFontLineSpacing();
             final float gridOffsetX = harness.view.getGridOffsetX();
-            final float cellTopY = harness.view.getGridOffsetY()
-                + harness.view.mRenderer.mFontLineSpacingAndAscent;
+            final float cellTopY = harness.view.getGridOffsetY();
             Log.i(TAG, String.format(Locale.US,
                 "pty view=%dx%d columns=%d rows=%d fontWidth=%.3f lineSpacing=%d "
                     + "gridX=%.1f cellTopY=%.1f",

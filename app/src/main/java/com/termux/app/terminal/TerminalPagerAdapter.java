@@ -343,6 +343,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      */
     private int mBackgroundTransparencyPercent = 0;
 
+    /**
+     * Whether the glyph grid is stretched over the whole terminal view. Owned here for the same
+     * reason as the margins and transparency: a page created later must pick up the current
+     * setting before its first frame.
+     */
+    private boolean mStretchGlyphGrid;
+
     public TerminalPagerAdapter(@NonNull TermuxActivity activity,
                                  @NonNull TermuxTerminalViewClient viewClient,
                                  @NonNull List<TermuxSession> sessions) {
@@ -482,10 +489,24 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             terminalView.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
     }
 
-    /** Push both per-page settings (margins + transparency) to one page's TerminalView. */
+    /**
+     * Push the stretched-glyph-grid setting to every page. The value is owned here so a page
+     * created later starts with the current mode instead of flashing the natural layout first.
+     */
+    public void setStretchGlyphGrid(boolean stretch) {
+        mStretchGlyphGrid = stretch;
+        forEachPageTerminalView(this::applyTerminalStretchGlyphGrid);
+    }
+
+    private void applyTerminalStretchGlyphGrid(@androidx.annotation.Nullable TerminalView terminalView) {
+        if (terminalView != null) terminalView.setStretchGlyphGrid(mStretchGlyphGrid);
+    }
+
+    /** Push every per-page setting (margins, transparency, grid stretch) to one TerminalView. */
     private void applyPerPageConfig(@androidx.annotation.Nullable TerminalView terminalView) {
         applyTerminalMargins(terminalView);
         applyTerminalTransparency(terminalView);
+        applyTerminalStretchGlyphGrid(terminalView);
     }
 
     /**

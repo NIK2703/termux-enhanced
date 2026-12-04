@@ -4296,7 +4296,7 @@ public final class SessionOverviewController {
                     transition.frame = new TerminalFrameSource(activeSession, mRasterizer,
                             terminalContent.width(), terminalContent.height(),
                             terminalTextSizeDp(), previewDensity(), previewTypeface(),
-                            previewBackgroundTransparency(),
+                            previewBackgroundTransparency(), stretchGlyphGridEnabled(),
                             () -> scrollTopRow(activeSession));
                     transition.session = activeSession;
                     transition.terminalSource = windowRectOf(terminal, terminalContent);
@@ -5630,7 +5630,7 @@ public final class SessionOverviewController {
             frame = new TerminalFrameSource(card.session, mRasterizer,
                     terminalTarget.width(), terminalTarget.height(),
                     previewTextSizeDp(), previewDensity(), previewTypeface(),
-                    previewBackgroundTransparency(),
+                    previewBackgroundTransparency(), false,
                     () -> scrollTopRow(card.session));
         } catch (RuntimeException ignored) {
             return null;
@@ -8250,6 +8250,7 @@ public final class SessionOverviewController {
         }
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(previewTextSizeDp(), previewDensity());
+            transition.frame.setStretchToFill(false);
         }
     }
 
@@ -8258,7 +8259,14 @@ public final class SessionOverviewController {
         applyGridToSession(transition.terminalGrid, transition.session);
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
+            transition.frame.setStretchToFill(stretchGlyphGridEnabled());
         }
+    }
+
+    /** Whether the live terminal fills its whole view with the glyph grid. */
+    private boolean stretchGlyphGridEnabled() {
+        final TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        return prefs != null && prefs.isTerminalStretchGlyphGridEnabled();
     }
 
     private void applyGridToSession(@Nullable ViewportGrid grid,

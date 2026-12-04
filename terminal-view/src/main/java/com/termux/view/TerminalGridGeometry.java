@@ -5,10 +5,14 @@ import android.graphics.Rect;
 /**
  * Pixel geometry of the glyph grid painted inside a {@link TerminalView}.
  *
- * <p>A terminal view is usually larger than its glyph grid: the leftover width is split into
- * equal side margins and the leftover height stays below the bottom row. Those bands are filled
- * with the terminal background, but they are not part of the terminal itself. Anything that
- * animates the terminal into or out of a thumbnail must use this grid rectangle, otherwise the
+ * <p>The view can stretch the glyph grid across its whole area when the user enables the option.
+ * The grid then has two coordinate spaces: the renderer's natural metrics (font advance and line
+ * spacing) and the visual metrics used by the view, touch handling, selection and damage.
+ * {@link FillGeometry} converts one into the other.</p>
+ *
+ * <p>With the option off, the view keeps the historical natural layout: the leftover width is
+ * split into side margins and the leftover height stays below the bottom row. Anything that
+ * animates the terminal into or out of a thumbnail must use {@link #visibleBounds}, otherwise the
  * thumbnail and the flying snapshot disagree about their aspect ratio and the terminal jumps when
  * one replaces the other.</p>
  */
@@ -21,18 +25,77 @@ public final class TerminalGridGeometry {
     private TerminalGridGeometry() {}
 
     /**
+     * Visual grid metrics for stretching the natural grid over the whole view.
+     *
+     * <p>{@link #scaleX} and {@link #scaleY} are the factors the renderer applies to its natural
+     * cell grid. The visual cell size is exactly {@code viewWidth / columns} by
+     * {@code viewHeight / rows}, so the grid has no margins.</p>
+     */
+    static final class FillGeometry {
+        final float cellWidth;
+        final float rowHeight;
+        final float scaleX;
+        final float scaleY;
+
+        private FillGeometry(float cellWidth, float rowHeight, float scaleX, float scaleY) {
+            this.cellWidth = cellWidth;
+            this.rowHeight = rowHeight;
+            this.scaleX = scaleX;
+            this.scaleY = scaleY;
+        }
+    }
+
+    /**
+     * Compute the visual metrics that fill {@code viewWidth x viewHeight} with an integer grid.
+     *
+     * <p>Returns {@code null} for any degenerate input, so callers can keep the natural layout
+     * instead of dividing by zero or producing a non-finite canvas transform.</p>
+     */
+    static FillGeometry fill(int viewWidth, int viewHeight, int columns, int rows,
+                             float naturalCellWidth, float naturalRowHeight) {
+        if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
+                || !(naturalCellWidth > 0f) || !Float.isFinite(naturalCellWidth)
+                || !(naturalRowHeight > 0f) || !Float.isFinite(naturalRowHeight)) {
+            return null;
+        }
+        final float cellWidth = viewWidth / (float) columns;
+        final float rowHeight = viewHeight / (float) rows;
+        final float scaleX = cellWidth / naturalCellWidth;
+        final float scaleY = rowHeight / naturalRowHeight;
+        if (!(cellWidth > 0f) || !Float.isFinite(cellWidth)
+                || !(rowHeight > 0f) || !Float.isFinite(rowHeight)
+                || !(scaleX > 0f) || !Float.isFinite(scaleX)
+                || !(scaleY > 0f) || !Float.isFinite(scaleY)) {
+            return null;
+        }
+        return new FillGeometry(cellWidth, rowHeight, scaleX, scaleY);
+    }
+
+    /**
+     * One visual cell or row boundary, rounded to a whole pixel.
+     *
+     * <p>All boundaries are derived from the same origin and pitch, so neighbouring cells share
+     * the exact same pixel edge. Drawing each cell's background from its own rounded left/top and
+     * right/bottom would round the shared edge twice and can leave a one-pixel seam between them.</p>
+     */
+    static int visualBoundary(float origin, float pitch, int index) {
+        return Math.round(origin + index * pitch);
+    }
+
+    /**
      * Compute the visible part of the glyph grid in view coordinates.
      *
-     * <p>The grid is top-pinned and horizontally centered. {@code gridTop} includes any elastic
-     * over-drag, so the result is clipped to the view just like the pixels the view can actually
-     * paint.</p>
+     * <p>{@code gridLeft}/{@code gridTop} are the visual origin of the grid, and
+     * {@code fontWidth}/{@code lineSpacing} are its visual cell size. {@code gridTop} includes
+     * any elastic over-drag, so the result is clipped to the view just like the pixels the view
+     * can actually paint.</p>
      *
      * @param viewWidth   terminal view width in pixels
      * @param viewHeight  terminal view height in pixels
      * @param columns     emulator column count
      * @param rows        emulator row count
-     * @param fontWidth   glyph cell width in pixels
-     * @param lineSpacing row pitch in pixels
+     * @param fontWidth   visual glyph cell width in pixels
+     * @param lineSpacing visual row pitch in pixels
      * @param gridLeft    left edge of the grid in view coordinates
      * @param gridTop     top edge of the grid in view coordinates
      * @param out         receives the bounds; set empty when there is no drawable grid
@@ -40,19 +103,20 @@ public final class TerminalGridGeometry {
      */
     public static boolean visibleBounds(int viewWidth, int viewHeight,
                                         int columns, int rows,
-                                        float fontWidth, int lineSpacing,
+                                        float fontWidth, float lineSpacing,
                                         float gridLeft, float gridTop,
                                         Rect out) {
         out.setEmpty();
         if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
-                || fontWidth <= 0f || lineSpacing <= 0) {
+                || !(fontWidth > 0f) || !Float.isFinite(fontWidth)
+                || !(lineSpacing > 0f) || !Float.isFinite(lineSpacing)) {
             return false;
         }
 
         final int left = Math.round(gridLeft);
         final int top = Math.round(gridTop);
         final int right = Math.round(gridLeft + columns * fontWidth);
-        final int bottom = top + rows * lineSpacing;
+        final int bottom = Math.round(gridTop + rows * lineSpacing);
         out.set(left, top, right, bottom);
         return out.intersect(0, 0, viewWidth, viewHeight);
     }
