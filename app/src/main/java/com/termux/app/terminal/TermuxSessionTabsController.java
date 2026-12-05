@@ -49,6 +49,10 @@ import java.util.List;
 
 public class TermuxSessionTabsController {
 
+    /** Stateless curve shared by every strip animation; safe to reuse across animators. */
+    private static final AccelerateDecelerateInterpolator ACCELERATE_DECELERATE =
+            new AccelerateDecelerateInterpolator();
+
     private final TermuxActivity mActivity;
     private final LinearLayout mTabsContainer;
     private final HorizontalScrollView mTabsScroll;
@@ -1052,7 +1056,7 @@ public class TermuxSessionTabsController {
         android.animation.ValueAnimator anim =
                 android.animation.ValueAnimator.ofInt(0, targetWidth);
         anim.setDuration(TAB_OPEN_DURATION_MS);
-        anim.setInterpolator(new AccelerateDecelerateInterpolator());
+        anim.setInterpolator(ACCELERATE_DECELERATE);
         anim.addUpdateListener(animation -> {
             if (tabView.getParent() != mTabsContainer) return;
             lp.width = (Integer) animation.getAnimatedValue();
@@ -1182,7 +1186,7 @@ public class TermuxSessionTabsController {
         transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING);
         transition.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
         transition.setInterpolator(LayoutTransition.CHANGING,
-                new AccelerateDecelerateInterpolator());
+                ACCELERATE_DECELERATE);
         return transition;
     }
 
@@ -2066,7 +2070,7 @@ public class TermuxSessionTabsController {
         titleView.setTranslationX(startTranslation);
         final ValueAnimator animator = ValueAnimator.ofFloat(startTranslation, 0f);
         animator.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation ->
                 titleView.setTranslationX((float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -2154,7 +2158,7 @@ public class TermuxSessionTabsController {
         }
         final ValueAnimator animator = ValueAnimator.ofFloat(from, to);
         animator.setDuration(TAB_CLOSE_FADE_MS);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation -> {
             final float alpha = (float) animation.getAnimatedValue();
             close.setAlpha(alpha);
@@ -2286,7 +2290,7 @@ public class TermuxSessionTabsController {
     private void runCloseFade(final CloseRun run, @androidx.annotation.NonNull Runnable afterFade) {
         ObjectAnimator fade = ObjectAnimator.ofFloat(run.tabView, View.ALPHA, 1f, 0f);
         fade.setDuration(TabClosePolicy.FADE_MS);
-        fade.setInterpolator(new AccelerateDecelerateInterpolator());
+        fade.setInterpolator(ACCELERATE_DECELERATE);
         fade.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
@@ -2339,7 +2343,7 @@ public class TermuxSessionTabsController {
             // would then have to correct.
             ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
             gap.setDuration(TabClosePolicy.SETTLE_MS);
-            gap.setInterpolator(new AccelerateDecelerateInterpolator());
+            gap.setInterpolator(ACCELERATE_DECELERATE);
             gap.addUpdateListener(animation1 -> {
                 final float progress = (float) animation1.getAnimatedValue();
                 for (int i = 0; i < neighbourCount; i++) {
@@ -2384,7 +2388,7 @@ public class TermuxSessionTabsController {
 
             ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
             collapse.setDuration(TabClosePolicy.SETTLE_MS);
-            collapse.setInterpolator(new AccelerateDecelerateInterpolator());
+            collapse.setInterpolator(ACCELERATE_DECELERATE);
             collapse.addUpdateListener(animation1 -> {
                 if (tabView.getParent() != mTabsContainer) return;
                 lp.width = (int) animation1.getAnimatedValue();
@@ -3777,7 +3781,7 @@ public class TermuxSessionTabsController {
         }
         final ValueAnimator animator = ValueAnimator.ofFloat(from, target);
         animator.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation ->
                 applyTabBackgroundRatio(view, (float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {

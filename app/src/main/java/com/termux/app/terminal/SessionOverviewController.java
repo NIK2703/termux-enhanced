@@ -30,7 +30,6 @@ import android.view.ViewPropertyAnimator;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.animation.PathInterpolator;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -331,6 +330,10 @@ public final class SessionOverviewController {
 
     /** Same tick as the overview-opening gesture, defined once in {@link TabPanelLayout}. */
     private static final int HOVER_FEEDBACK = TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK;
+
+    /** Stateless ease-in-out shared by every overview flight animator. */
+    private static final PathInterpolator FLIGHT_INTERPOLATOR =
+            new PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
     private boolean mShowing;
     /**
@@ -1053,7 +1056,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAddTabFlightAnimator = animator;
         animator.setDuration(SessionOverviewAddTabMath.FLIGHT_DURATION_MS);
-        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        animator.setInterpolator(FLIGHT_INTERPOLATOR);
         animator.addUpdateListener(animation ->
                 applyAddTabFlightProgress((float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -2037,7 +2040,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mTabAddButtonFlightAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        animator.setInterpolator(FLIGHT_INTERPOLATOR);
         animator.addUpdateListener(animation ->
                 applyTabAddButtonFlightProgress((float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -5285,7 +5288,7 @@ public final class SessionOverviewController {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        animator.setInterpolator(FLIGHT_INTERPOLATOR);
         animator.addUpdateListener(animation ->
                 applyTransitionProgress(transition,
                         (float) animation.getAnimatedValue()));
@@ -6239,7 +6242,7 @@ public final class SessionOverviewController {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        animator.setInterpolator(FLIGHT_INTERPOLATOR);
         animator.addUpdateListener(animation ->
                 applyClosingProgress(transition,
                         (float) animation.getAnimatedValue()));
@@ -7243,7 +7246,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAddButtonHoverAnimator = animator;
         animator.setDuration(FloatingShadow.OVERVIEW_SHADOW_ANIM_MS);
-        animator.setInterpolator(new DecelerateInterpolator());
+        animator.setInterpolator(SessionOverviewCardView.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float f = (float) animation.getAnimatedValue();
             button.setTranslationZ(fromZ + (targetZ - fromZ) * f);
@@ -8151,6 +8154,9 @@ public final class SessionOverviewController {
      */
     private void requestCardPreview(@NonNull Card card) {
         if (!mShowing || mActivityStopped || mGrid == null) return;
+        // Cheap check first: scrolling visits every visible card on every frame, and almost all
+        // of them are clean. The O(n) membership scan below is only worth it for a dirty card.
+        if (!card.previewDirty) return;
         if (!mCards.contains(card) || card.closing) return;
         // The add morph borrows this card's bitmap for its direct preview copy. A swap would
         // replace the pixels the ghost is still drawing; wait until the flight has landed.

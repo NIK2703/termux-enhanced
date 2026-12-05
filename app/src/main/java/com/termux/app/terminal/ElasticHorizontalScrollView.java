@@ -53,6 +53,10 @@ import com.termux.view.ElasticOverdrag;
  */
 public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
+    /** Stateless curve shared by the centring and handoff animations. */
+    private static final AccelerateDecelerateInterpolator ACCELERATE_DECELERATE =
+            new AccelerateDecelerateInterpolator();
+
     /** The first (left) end of the list: the content is pulled to the RIGHT, so translationX > 0. */
     private static final int DIRECTION_LEFT = -1;
 
@@ -907,7 +911,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
         ValueAnimator animator = ValueAnimator.ofFloat(mHandoffTranslationPx, 0f);
         animator.setDuration(CENTER_REFLOW_DURATION_MS);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation -> {
             mHandoffTranslationPx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
@@ -973,7 +977,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mCenterTargetPx = target;
         ValueAnimator animator = ValueAnimator.ofFloat(mCenterTranslationPx, target);
         animator.setDuration(CENTER_REFLOW_DURATION_MS);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation -> {
             mCenterTranslationPx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
