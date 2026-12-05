@@ -307,6 +307,9 @@ public final class TerminalView extends View {
     /** True when the current fling ends exactly at an edge (then no tail-cut, land precisely). */
     private boolean mFlingEndsAtEdge;
 
+    /** Integer lower bound of the current fling's pixel axis, or 0 when no fling is running. */
+    private int mFlingMinPx;
+
     /** True once the edge glow absorbed the fling impact (prevents repeated absorbs). */
     private boolean mFlingAbsorbedAtEdge;
 
@@ -1463,6 +1466,7 @@ public final class TerminalView extends View {
         mFlingLastRowPx = 0;
         mFlingAnchorShiftPx = 0;
         mFlingEndsAtEdge = false;
+        mFlingMinPx = 0;
         mFlingAbsorbedAtEdge = false;
         recycleFlingEvent();
     }
@@ -1588,11 +1592,12 @@ public final class TerminalView extends View {
                 newFlingEvent.recycle();
                 return true;
             }
-            startPx = Math.round(Math.min(0, Math.max(-transcriptRows, mTopRow)) * rowHeight);
-            minPx = Math.round(-transcriptRows * rowHeight);
+            startPx = flingPxForRow(Math.min(0, Math.max(-transcriptRows, mTopRow)), rowHeight);
+            minPx = flingPxForRow(-transcriptRows, rowHeight);
             maxPx = 0;
         }
         mFlingDeltaMode = appScrolled;
+        mFlingMinPx = minPx;
         mFlingLastRowPx = pxToRows(startPx, rowHeight);
         mFlingAnchorShiftPx = 0;
         mFlingRawVelocity = rawVelocity;
@@ -1631,7 +1636,13 @@ public final class TerminalView extends View {
         // Content axis, not the raw scroller axis: every row of output that arrived since the
         // gesture started is folded in here (and into mTopRow), so the row target follows the text.
         final float posPx = currPx + mFlingAnchorShiftPx;
-        int newRow = pxToRows(posPx, rowHeight);
+        int newRow;
+        if (mFlingDeltaMode) {
+            newRow = pxToRows(posPx, rowHeight);
+        } else {
+            final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
+            newRow = flingRowAt(currPx, posPx, rowHeight, mFlingMinPx, -transcriptRows);
+        }
 
         int diff;
         if (mFlingDeltaMode) {
@@ -1701,6 +1712,38 @@ public final class TerminalView extends View {
      */
     private static int pxToRows(float px, float rowHeight) {
         return rowHeight > 0f ? (int) (px / rowHeight) : 0;
+    }
+
+    /**
+     * Pixel position of a row address on the fling axis.
+     *
+     * <p>Floor, not round. With the stretched grid the row pitch is fractional, so rounding can
+     * put the position up to half a pixel above the row it belongs to; truncation toward zero in
+     * {@link #pxToRows} would then report the next row towards the live bottom. At the top of
+     * history the same rounding also makes the bound shallower than the real edge.</p>
+     */
+    static int flingPxForRow(int row, float rowHeight) {
+        if (!(rowHeight > 0f) || !isFinite(rowHeight)) return 0;
+        return (int) Math.floor((double) row * rowHeight);
+    }
+
+    /**
+     * Row address for one fling frame.
+     *
+     * <p>The scroller runs on integer pixels while the stretched grid's pitch is fractional, so
+     * its bound can sit a fraction of a row above the mathematical edge. Dividing that integer by
+     * the pitch then lands just short of an integer row and truncation reports the row before the
+     * top. The fling stops there and the elastic over-drag never sees an impact. When the
+     * scroller is exactly on the top bound the content is on that edge by definition, so return
+     * the edge row instead of trusting the quotient.</p>
+     *
+     * <p>The live bottom needs no equivalent branch: its bound is exactly 0, and
+     * {@link #pxToRows} maps 0 to row 0.</p>
+     */
+    static int flingRowAt(int scrollerPx, float contentPx, float rowHeight,
+                          int minScrollerPx, int minRow) {
+        if (scrollerPx <= minScrollerPx) return minRow;
+        return pxToRows(contentPx, rowHeight);
     }
 
     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
