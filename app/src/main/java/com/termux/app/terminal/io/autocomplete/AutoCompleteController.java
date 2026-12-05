@@ -26,6 +26,7 @@ import java.util.HashSet;
 
 import com.termux.R;
 import com.termux.app.TermuxActivityUtils;
+import com.termux.app.terminal.SwipeDeleteMath;
 import com.termux.app.terminal.TermuxColorSchemeManager;
 import com.termux.app.terminal.TextFade;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
@@ -1104,7 +1105,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                     final float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
                     v.setTranslationX(translation);
                     final boolean nowArmed =
-                            -translation >= suggestionDeleteThreshold(v.getWidth());
+                            -translation >= SwipeDeleteMath.threshold(mContext, v.getWidth());
                     if (nowArmed != deleteArmed[0]) {
                         deleteArmed[0] = nowArmed;
                         if (nowArmed) {
@@ -1133,7 +1134,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                     final boolean remove = action == MotionEvent.ACTION_UP
                             && gestureTag[0] != null && gestureTag[0].equals(current)
                             && -v.getTranslationX()
-                            >= suggestionDeleteThreshold(v.getWidth());
+                            >= SwipeDeleteMath.threshold(mContext, v.getWidth());
                     if (remove && deleteSuggestion(touchCandidate)) {
                         // Keep the finishing row out of the next rebuild; otherwise it
                         // could be rebound to another candidate before its 140 ms
@@ -1165,13 +1166,6 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         });
         rebindSuggestionTextViewInternal(tv, suggestion, input, candidate, useCachedPrefix);
         return tv;
-    }
-
-    /** Same threshold as the input-history row: 56 dp or 30% of the row width. */
-    private int suggestionDeleteThreshold(int rowWidth) {
-        return Math.max(TermuxActivityUtils.dpToPx(mContext,
-                        mContext.getResources().getDimensionPixelSize(R.dimen.swipe_delete_threshold)),
-                Math.round(rowWidth * TermuxAppConstants.SwipeDelete.THRESHOLD_WIDTH_FRACTION));
     }
 
     /** Drop the finished delete row and refresh the popup from the shrunken index. */

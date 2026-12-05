@@ -637,7 +637,7 @@ public final class TermuxActivityPopupController {
                     }
                     float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
                     v.setTranslationX(translation);
-                    boolean nowArmed = -translation >= historyDeleteThreshold(v.getWidth());
+                    boolean nowArmed = -translation >= SwipeDeleteMath.threshold(mContext, v.getWidth());
                     if (nowArmed != armed[0]) {
                         armed[0] = nowArmed;
                         if (nowArmed) {
@@ -655,7 +655,7 @@ public final class TermuxActivityPopupController {
                     v.setBackgroundColor(normal);
                     if (!engaged[0]) return false;
                     boolean remove = action == MotionEvent.ACTION_UP
-                            && -v.getTranslationX() >= historyDeleteThreshold(v.getWidth());
+                            && -v.getTranslationX() >= SwipeDeleteMath.threshold(mContext, v.getWidth());
                     if (remove) {
                         v.setOnTouchListener(null);
                         v.setOnClickListener(null);
@@ -705,12 +705,6 @@ public final class TermuxActivityPopupController {
             dismissMessageHistoryPopup();
             activateHistorySelection(selected);
         });
-    }
-
-    private int historyDeleteThreshold(int rowWidth) {
-        return Math.max(TermuxActivityUtils.dpToPx(mContext,
-                        mContext.getResources().getDimensionPixelSize(R.dimen.swipe_delete_threshold)),
-                Math.round(rowWidth * TermuxAppConstants.SwipeDelete.THRESHOLD_WIDTH_FRACTION));
     }
 
     private void animateHistoryRowAway(@NonNull View row, @NonNull String message) {
