@@ -865,7 +865,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * inverts a NaN matrix, turning every touch coordinate into NaN).
      */
     private void setTranslation(float px, float widthPx) {
-        px = PagerOverscrollController.coerceTranslation(px, widthPx);
+        px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // An unchanged displacement must not dirty the RenderNode. Every settle/reset ends here,
         // and most of them are writing a 0 that is already there.
         if (px == mTranslationPx) return;
@@ -1037,17 +1037,17 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     /** {@link #damp(float)} against an extent the caller already has — see {@link #apply()}. */
     private float damp(float rawPx, float widthPx) {
-        return PagerOverscrollController.dampStatic(rawPx, widthPx);
+        return ElasticOverscrollMath.damp(rawPx, widthPx);
     }
 
     /** Inverse of {@link #damp(float)}: the raw travel that produces {@code dampedPx}. */
     private float inverseDamp(float dampedPx) {
-        return PagerOverscrollController.inverseDampStatic(dampedPx, extentPx());
+        return ElasticOverscrollMath.inverseDamp(dampedPx, extentPx());
     }
 
     /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
     private float clampRaw(float rawPx) {
-        return PagerOverscrollController.clampRawStatic(rawPx, extentPx());
+        return ElasticOverscrollMath.clampRaw(rawPx, extentPx());
     }
 
     // ── the "never displaced while idle" invariant ─────────────────────────────────────────

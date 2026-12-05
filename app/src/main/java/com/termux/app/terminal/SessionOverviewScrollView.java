@@ -706,7 +706,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * pull cap; the shrink settle is applied on top in {@link #applyContentTranslation()}.
      */
     private void setTranslation(float px, float heightPx) {
-        px = PagerOverscrollController.coerceTranslation(px, heightPx);
+        px = ElasticOverscrollMath.coerceTranslation(px, heightPx);
         mTranslationPx = px;
         applyContentTranslation();
     }
@@ -754,17 +754,17 @@ public class SessionOverviewScrollView extends ScrollView {
 
     /** {@link #damp(float)} against an extent the caller already has — see {@link #apply()}. */
     private float damp(float rawPx, float heightPx) {
-        return PagerOverscrollController.dampStatic(rawPx, heightPx);
+        return ElasticOverscrollMath.damp(rawPx, heightPx);
     }
 
     /** Inverse of {@link #damp(float)}: the raw travel that produces {@code dampedPx}. */
     private float inverseDamp(float dampedPx) {
-        return PagerOverscrollController.inverseDampStatic(dampedPx, extentPx());
+        return ElasticOverscrollMath.inverseDamp(dampedPx, extentPx());
     }
 
     /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
     private float clampRaw(float rawPx) {
-        return PagerOverscrollController.clampRawStatic(rawPx, extentPx());
+        return ElasticOverscrollMath.clampRaw(rawPx, extentPx());
     }
 
     /** Stop the programmatic-scroll animator without touching the offset it has reached. */
