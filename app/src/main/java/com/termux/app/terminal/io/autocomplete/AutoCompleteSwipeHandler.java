@@ -21,7 +21,9 @@ import java.util.function.Supplier;
  * previously-added words. The selection is highlighted while the finger is down
  * and collapsed (committed) on release. A pure tap never engages the swipe and
  * falls through to the row's {@code OnClickListener} (tap-to-insert), because
- * {@link #onTouch} returns {@code false} until the slop is crossed.
+ * {@link #onTouch} returns {@code false} until the slop is crossed. A small
+ * sideways wobble that crosses the slop but never inserts a word is still treated
+ * as a tap when the finger is lifted.
  *
  * <p>The input-history popup reuses it for right-only word restores, leaving its
  * left-swipe delete untouched.
@@ -48,6 +50,8 @@ final class AutoCompleteSwipeHandler {
     private int mSwipeAnchorStart;
     /** Number of words currently appended to the selection. */
     private int mSwipeWordsAdded;
+    /** True once this gesture has inserted at least one word, even if later removed. */
+    private boolean mSwipeWordTriggered;
     /** Horizontal pixels of finger travel that add/remove one word. */
     private int mSwipeUnitWidthPx;
     /** Suggestion string the current gesture started on (matched by tag, not index). */
@@ -143,6 +147,7 @@ final class AutoCompleteSwipeHandler {
                 mSwipeStartY = event.getRawY();
                 mSwipeEngaged = false;
                 mSwipeWordsAdded = 0;
+                mSwipeWordTriggered = false;
 
                 if (mSwipeTouchSlop < 0) {
                     mSwipeTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
@@ -225,6 +230,10 @@ final class AutoCompleteSwipeHandler {
                 int target = (int) (dx / mSwipeUnitWidthPx);
                 if (target < 0) target = 0;
                 if (target > mSwipeWords.length) target = mSwipeWords.length;
+                // Remember that the swipe was meaningful even if the user later
+                // drags back to zero: only a gesture that never reached a word is
+                // allowed to fall back to a tap on release.
+                if (target > 0) mSwipeWordTriggered = true;
                 if (target != mSwipeWordsAdded) {
                     applyWordSelection(target);
                     mSwipeWordsAdded = target;
@@ -236,7 +245,11 @@ final class AutoCompleteSwipeHandler {
                 boolean wasEngaged = mSwipeEngaged;
                 final int wordsAdded = mSwipeWordsAdded;
                 final Runnable wordCommitCallback = mSwipeWordCommitCallback;
-                if (wasEngaged) {
+                // A gesture that only wobbled past the slop never reached the first
+                // word threshold. Treat its release as a tap instead of swallowing
+                // the row click merely because the swipe technically engaged.
+                final boolean tapFallback = wasEngaged && !mSwipeWordTriggered;
+                if (wasEngaged && !tapFallback) {
                     // Finger lifted intentionally: collapse the selection to its
                     // end = commit the appended words.
                     int end = inputField.getSelectionEnd();
@@ -255,6 +268,13 @@ final class AutoCompleteSwipeHandler {
                         }
                         mRefreshCallback.run();
                     });
+                }
+                if (tapFallback) {
+                    // The engaged gesture consumed the touch stream, so the View will
+                    // not run its own click on UP. Replay the click after touch
+                    // dispatch ends; calling it inline would re-enter the popup
+                    // rebuild from onTouch.
+                    v.post(v::performClick);
                 }
                 // If engaged we consumed the gesture (suppress the click); otherwise
                 // return false so a pure tap still triggers tap-to-insert.
@@ -406,6 +426,7 @@ final class AutoCompleteSwipeHandler {
             mSwipePrefix = null;
             mSwipeSuggestion = null;
             mSwipeWordsAdded = 0;
+            mSwipeWordTriggered = false;
             mSwipeNeedsLeadingSpace = false;
             mSwipeRightOnly = false;
             mSwipeWordCommitCallback = null;

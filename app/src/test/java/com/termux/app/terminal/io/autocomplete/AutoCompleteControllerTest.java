@@ -13,6 +13,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -706,6 +707,31 @@ public class AutoCompleteControllerTest {
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
         assertTrue("the deleted row is removed after its slide-out",
                 holder.getParent() == null);
+    }
+
+    @Test
+    public void microRightWobbleWithoutAWordStillTapsTheSuggestion() {
+        history.addToMessageHistory("git commit -m", HOME);
+        type("git c");
+        assertEquals(1, suggestions().size());
+
+        TextView row = controller.buildSuggestionTextView(suggestions().get(0), "git c");
+        // Attach the row so the handler's posted click is delivered by the main looper.
+        ((Activity) row.getContext()).setContentView(row);
+        int slop = ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
+        float wordWidth = 24f * row.getResources().getDisplayMetrics().density;
+        assertTrue("the first word must be farther than the slop", wordWidth > slop);
+        float dx = slop + (wordWidth - slop) / 2f;
+
+        final long now = SystemClock.uptimeMillis();
+        dispatchTouch(row, MotionEvent.ACTION_DOWN, 500f, now);
+        dispatchTouch(row, MotionEvent.ACTION_MOVE, 500f + dx, now + 10);
+        assertEquals("the wobble must not insert a word", "git c", input.getText().toString());
+
+        dispatchTouch(row, MotionEvent.ACTION_UP, 500f + dx, now + 20);
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        assertEquals("git commit -m", input.getText().toString());
     }
 
     private SuggestionRowHolder measuredSuggestionRow(String suggestion, int width) {
