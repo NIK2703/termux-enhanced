@@ -629,7 +629,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
         if (consumedPx > 0) {
             // In range: one frame's travel over that frame's own duration is a real speed.
-            if (dtSeconds > 0f && isFinite(dtSeconds)) {
+            if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
                 mFlingArrivalPxPerSec = requestedPx / dtSeconds;
             }
             bleedIntoScroll(consumedPx);
@@ -769,7 +769,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * {@link #DIRECTION_RIGHT} (content moves left).
      */
     private void onEdgePull(int direction, float deltaPx) {
-        if (!(deltaPx > 0f) || !isFinite(deltaPx)) return;
+        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
         mOverscroll.cancelAnimators();
         // A new pull first pays off whatever the opposite end still holds, so "at most one end
         // is ever displaced" holds by construction (the bleed below would get there anyway).
@@ -806,7 +806,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * {@code velocityPxPerSec} is always positive.
      */
     private void onEdgeAbsorb(int direction, float velocityPxPerSec) {
-        if (!(velocityPxPerSec > 0f) || !isFinite(velocityPxPerSec)) {
+        if (!(velocityPxPerSec > 0f) || !FiniteMath.isFinite(velocityPxPerSec)) {
             onEdgeRelease();
             return;
         }
@@ -893,7 +893,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * offset twice when another discontinuity arrives while the first is settling.</p>
      */
     private void bridgeVisualGap(float handoffPx) {
-        if (!isFinite(handoffPx)) return;
+        if (!FiniteMath.isFinite(handoffPx)) return;
         // A sub-pixel handoff with no offset already in flight is not visible. If one is in
         // flight, replace it even when the new absolute value is small: the captured old anchor
         // already contains that offset, so leaving it in place would double the displacement.
@@ -1044,10 +1044,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
     private float clampRaw(float rawPx) {
         return PagerOverscrollController.clampRawStatic(rawPx, extentPx());
-    }
-
-    private static boolean isFinite(float v) {
-        return PagerOverscrollController.isFinite(v);
     }
 
     // ── the "never displaced while idle" invariant ─────────────────────────────────────────

@@ -91,7 +91,7 @@ final class ElasticOverscrollAnimator {
         animator.setInterpolator(ElasticOverdrag.LINEAR);
         animator.addUpdateListener(animation -> {
             float progress = (Float) animation.getAnimatedValue();
-            if (!isFinite(progress)) return;
+            if (!FiniteMath.isFinite(progress)) return;
             mHost.setRaw(firstEdge, mHost.clampRaw(baseRaw + impact.travelAt(progress)));
             mHost.applyDisplacement();
         });
@@ -109,7 +109,7 @@ final class ElasticOverscrollAnimator {
     /** Spring the current displacement back to the boundary. */
     void startSpring(float from) {
         cancelAnimators();
-        if (!isFinite(from) || from == 0f) {
+        if (!FiniteMath.isFinite(from) || from == 0f) {
             // Nothing sane to animate from: drop the displacement instead of animating NaN.
             mHost.clearRaw();
             mHost.setTranslation(0f);
@@ -167,9 +167,5 @@ final class ElasticOverscrollAnimator {
             if (translation > 0f) mHost.setRaw(true, mHost.inverseDamp(translation));
             else mHost.setRaw(false, mHost.inverseDamp(-translation));
         }
-    }
-
-    private static boolean isFinite(float value) {
-        return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 }

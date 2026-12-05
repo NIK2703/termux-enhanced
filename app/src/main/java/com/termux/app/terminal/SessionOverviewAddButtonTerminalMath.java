@@ -100,8 +100,8 @@ public final class SessionOverviewAddButtonTerminalMath {
                                   float pivotX, float pivotY,
                                   float scaleX, float scaleY) {
         if (out.length < 4) throw new IllegalArgumentException("out needs four elements");
-        final float sx = Float.isFinite(scaleX) ? scaleX : 1f;
-        final float sy = Float.isFinite(scaleY) ? scaleY : 1f;
+        final float sx = FiniteMath.isFinite(scaleX) ? scaleX : 1f;
+        final float sy = FiniteMath.isFinite(scaleY) ? scaleY : 1f;
         final float left = layoutLeft + pivotX - pivotX * sx;
         final float top = layoutTop + pivotY - pivotY * sy;
         final float right = left + width * sx;
@@ -126,7 +126,7 @@ public final class SessionOverviewAddButtonTerminalMath {
                                           float padding, float scale) {
         final float content = Math.min(width, height) - Math.max(0f, padding);
         if (content <= 0f) return 1f;
-        final float s = Float.isFinite(scale) ? Math.abs(scale) : 1f;
+        final float s = FiniteMath.isFinite(scale) ? Math.abs(scale) : 1f;
         return Math.max(1f, content * s);
     }
 }

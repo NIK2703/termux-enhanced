@@ -235,7 +235,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * visually where it was and eases to zero. It is deliberately not animated here.</p>
      */
     public void setProgrammaticScrollOffsetPx(float px) {
-        final float value = isFinite(px) ? px : 0f;
+        final float value = FiniteMath.isFinite(px) ? px : 0f;
         if (mProgrammaticOffsetPx == value) return;
         mProgrammaticOffsetPx = value;
         applyContentTranslation();
@@ -503,7 +503,7 @@ public class SessionOverviewScrollView extends ScrollView {
 
         if (consumedPx > 0) {
             // In range: one frame's travel over that frame's own duration is a real speed.
-            if (dtSeconds > 0f && isFinite(dtSeconds)) {
+            if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
                 mFlingArrivalPxPerSec = requestedPx / dtSeconds;
             }
             bleedIntoScroll(consumedPx);
@@ -626,7 +626,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * {@link #DIRECTION_BOTTOM} (content moves up).
      */
     private void onEdgePull(int direction, float deltaPx) {
-        if (!(deltaPx > 0f) || !isFinite(deltaPx)) return;
+        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
         mOverscroll.cancelAnimators();
         // A new pull first pays off whatever the opposite end still holds, so "at most one end
         // is ever displaced" holds by construction.
@@ -660,7 +660,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * tab strip and pager, so a given gesture thresholds and caps identically on every surface.
      */
     private void onEdgeAbsorb(int direction, float velocityPxPerSec) {
-        if (!(velocityPxPerSec > 0f) || !isFinite(velocityPxPerSec)) {
+        if (!(velocityPxPerSec > 0f) || !FiniteMath.isFinite(velocityPxPerSec)) {
             onEdgeRelease();
             return;
         }
@@ -718,7 +718,7 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     private void applyContentTranslation() {
         float px = mTranslationPx + mScrollSettlePx + mProgrammaticOffsetPx;
-        if (!isFinite(px)) {
+        if (!FiniteMath.isFinite(px)) {
             // Every input is individually finite; this is belt and braces against a bad animator
             // sample poisoning the view's transform.
             mTranslationPx = 0f;
@@ -765,10 +765,6 @@ public class SessionOverviewScrollView extends ScrollView {
     /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
     private float clampRaw(float rawPx) {
         return PagerOverscrollController.clampRawStatic(rawPx, extentPx());
-    }
-
-    private static boolean isFinite(float v) {
-        return PagerOverscrollController.isFinite(v);
     }
 
     /** Stop the programmatic-scroll animator without touching the offset it has reached. */

@@ -24,7 +24,7 @@ public final class SessionOverviewSwipeMath {
      */
     public static boolean shouldDismiss(float dx, float velocityX, int width,
                                         int minFlingVelocity) {
-        if (!isFinite(dx) || !isFinite(velocityX) || width <= 0) return false;
+        if (!FiniteMath.isFinite(dx) || !FiniteMath.isFinite(velocityX) || width <= 0) return false;
         if (isPastDismissThreshold(dx, width)) return true;
         if (dx == 0f) return false;
         return Math.abs(velocityX) > minFlingVelocity
@@ -36,12 +36,12 @@ public final class SessionOverviewSwipeMath {
      * The card uses this to fire one haptic tick as the finger enters the dismiss zone.
      */
     public static boolean isPastDismissThreshold(float dx, int width) {
-        return isFinite(dx) && width > 0 && Math.abs(dx) >= width * DISMISS_FRACTION;
+        return FiniteMath.isFinite(dx) && width > 0 && Math.abs(dx) >= width * DISMISS_FRACTION;
     }
 
     /** Opacity of the card while it is dragged horizontally. */
     public static float dragAlpha(float dx, int width) {
-        if (!isFinite(dx) || width <= 0) return 1f;
+        if (!FiniteMath.isFinite(dx) || width <= 0) return 1f;
         final float fraction = Math.min(1f, Math.abs(dx) / width);
         return 1f - fraction * MAX_DRAG_ALPHA;
     }
@@ -49,9 +49,5 @@ public final class SessionOverviewSwipeMath {
     /** The side the card leaves toward: -1 for left, +1 for right. */
     public static int dismissDirection(float dx) {
         return dx < 0f ? -1 : 1;
-    }
-
-    private static boolean isFinite(float value) {
-        return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 }

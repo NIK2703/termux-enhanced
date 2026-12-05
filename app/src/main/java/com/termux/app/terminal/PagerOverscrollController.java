@@ -160,7 +160,7 @@ public final class PagerOverscrollController {
     private void onEdgePull(int direction, float deltaPx) {
         if (!mEnabled) return;
         // Rejects NaN as well: NaN > 0f is false.
-        if (!(deltaPx > 0f) || !isFinite(deltaPx)) return;
+        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
         mOverscroll.cancelAnimators();
         // The finger is only on one side at a time, so a new pull pays off whatever the opposite
         // side still holds. This is what makes the single-page case work: the return drag arrives
@@ -321,18 +321,13 @@ public final class PagerOverscrollController {
 
     /** Positive, finite raw accumulator, capped at the saturation travel. */
     static float clampRawStatic(float rawPx, float extentPx) {
-        if (!(rawPx > 0f) || !isFinite(rawPx)) return 0f;
+        if (!(rawPx > 0f) || !FiniteMath.isFinite(rawPx)) return 0f;
         return ElasticOverdrag.clampRaw(rawPx, extentPx);
-    }
-
-    /** Finite check shared with {@link ElasticHorizontalScrollView}. */
-    static boolean isFinite(float v) {
-        return !Float.isNaN(v) && !Float.isInfinite(v);
     }
 
     /** Clamp a raw displacement into the finite [-maxPull, +maxPull] band for {@code widthPx}. */
     static float coerceDisplacement(float px, float widthPx) {
-        if (!isFinite(px)) px = 0f;
+        if (!FiniteMath.isFinite(px)) px = 0f;
         float max = ElasticOverdrag.maxPull(widthPx);
         return Math.max(-max, Math.min(max, px));
     }
