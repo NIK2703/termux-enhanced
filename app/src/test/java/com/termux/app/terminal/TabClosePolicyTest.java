@@ -71,8 +71,7 @@ public class TabClosePolicyTest {
     @Test
     public void bothModesShareFadeAndSettlePhases() {
         Assert.assertEquals(100L, TabClosePolicy.FADE_MS);
-        Assert.assertEquals(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS,
-                TabClosePolicy.SETTLE_MS);
-        Assert.assertEquals(320L, TabClosePolicy.FADE_MS + TabClosePolicy.SETTLE_MS);
+        Assert.assertEquals(320L, TabClosePolicy.FADE_MS
+                + TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
     }
 }
