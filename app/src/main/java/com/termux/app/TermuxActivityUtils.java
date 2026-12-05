@@ -240,9 +240,17 @@ public final class TermuxActivityUtils {
     }
 
     /**
-     * Convert dp to pixels.
+     * Convert dp to pixels, rounded to the nearest pixel.
      */
     public static int dpToPx(@NonNull Context context, int dp) {
+        return dpToPx(context, (float) dp);
+    }
+
+    /**
+     * Convert dp to pixels, rounded to the nearest pixel. The float overload is for values that
+     * are not whole dp, such as the 37.5 dp default toolbar height.
+     */
+    public static int dpToPx(@NonNull Context context, float dp) {
         return Math.round(dp * context.getResources().getDisplayMetrics().density);
     }
 }

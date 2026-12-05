@@ -36,7 +36,10 @@ public final class TermuxAppConstants {
     /** Session-overview hover/drag and transition constants. */
     public static final class Overview {
         public static final long FLING_IDLE_MS = 96L;
+        /** Overview card drag settle and structural card-only motion. */
         public static final long SETTLE_DURATION_MS = 160L;
+        /** Scrolling overview motion: the structural scroll and the programmatic reveal scroll. */
+        public static final long SCROLL_DURATION_MS = 250L;
 
         /** Shared states of an overview/tab drag gesture. */
         public static final int STATE_IDLE = 0;

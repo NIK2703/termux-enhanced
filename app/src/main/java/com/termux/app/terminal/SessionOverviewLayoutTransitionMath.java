@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.app.TermuxAppConstants;
+
 /**
  * Pure arithmetic for the one structural layout transition.
  *
@@ -8,15 +10,12 @@ package com.termux.app.terminal;
  */
 public final class SessionOverviewLayoutTransitionMath {
 
-    /** Cards only: same duration and curve as the existing 160 ms card appearance. */
-    public static final long CARD_ONLY_DURATION_MS = 160L;
-    /** Any movement that also scrolls: one shared 250 ms curve for cards and scroll. */
-    public static final long SCROLL_DURATION_MS = 250L;
-
     private SessionOverviewLayoutTransitionMath() {}
 
+    /** Cards only move on the standard card curve; a scrolling transition uses the scroll curve. */
     public static long durationMs(boolean hasScroll) {
-        return hasScroll ? SCROLL_DURATION_MS : CARD_ONLY_DURATION_MS;
+        return hasScroll ? TermuxAppConstants.Overview.SCROLL_DURATION_MS
+                : TermuxAppConstants.Overview.SETTLE_DURATION_MS;
     }
 
     /** Value remaining when the transition is at {@code progress} (0 = start, 1 = end). */

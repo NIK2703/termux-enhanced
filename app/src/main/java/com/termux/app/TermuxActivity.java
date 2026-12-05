@@ -2577,7 +2577,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Convert dp to pixels using the current display density. */
     private int dpToPx(int dp) {
-        return Math.round(dp * getResources().getDisplayMetrics().density);
+        return TermuxActivityUtils.dpToPx(this, dp);
     }
 
     private void setMargins() {
@@ -2794,7 +2794,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mTermuxTerminalViewClient, mTermuxTerminalSessionActivityClient);
 
         // Set default height for toolbar items (37.5dp as in original layout)
-        mTerminalToolbarDefaultHeight = (int) (37.5f * getResources().getDisplayMetrics().density);
+        mTerminalToolbarDefaultHeight = TermuxActivityUtils.dpToPx(this, 37.5f);
 
         // Setup ExtraKeysView
         ExtraKeysView extraKeysView = findViewById(R.id.terminal_toolbar_extra_keys);

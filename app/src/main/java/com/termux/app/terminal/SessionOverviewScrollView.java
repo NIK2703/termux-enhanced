@@ -78,9 +78,6 @@ public class SessionOverviewScrollView extends ScrollView {
     private static final long FLING_IDLE_NANOS =
             TermuxAppConstants.Overview.FLING_IDLE_MS * 1_000_000L;
 
-    /** How long a programmatic reveal scroll takes. */
-    private static final long SCROLL_SETTLE_DURATION_MS = 250L;
-
     /** Decelerating curve shared by programmatic reveal scrolls; stateless. */
     private static final PathInterpolator SCROLL_SETTLE_INTERPOLATOR =
             new PathInterpolator(0f, 0f, 0.2f, 1f);
@@ -315,7 +312,7 @@ public class SessionOverviewScrollView extends ScrollView {
         applyContentTranslation();
 
         final ValueAnimator animator = ValueAnimator.ofFloat(mScrollSettlePx, 0f);
-        animator.setDuration(SCROLL_SETTLE_DURATION_MS);
+        animator.setDuration(TermuxAppConstants.Overview.SCROLL_DURATION_MS);
         animator.setInterpolator(SCROLL_SETTLE_INTERPOLATOR);
         animator.addUpdateListener(animation -> {
             if (mScrollSettle != animation) return;

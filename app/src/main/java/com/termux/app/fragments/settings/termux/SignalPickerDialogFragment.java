@@ -31,6 +31,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
+import com.termux.app.TermuxActivityUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,7 +166,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         View view = getLayoutInflater().inflate(R.layout.extra_keys_signal_grid, null);
         mChipsContainer = view.findViewById(R.id.chips_container);
         RecyclerView grid = view.findViewById(R.id.signal_grid);
-        final int gridGap = dpToPx(context, 8);
+        final int gridGap = TermuxActivityUtils.dpToPx(context, 8);
         grid.setLayoutManager(new GridLayoutManager(context, SIGNAL_GRID_COLUMNS));
         grid.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override
@@ -272,7 +273,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         Dialog dialog = getDialog();
         if (dialog == null || dialog.getWindow() == null) return;
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
-        int width = Math.min((int) (screenWidth * 0.90f), dpToPx(requireContext(), 600));
+        int width = Math.min((int) (screenWidth * 0.90f), TermuxActivityUtils.dpToPx(requireContext(), 600));
         dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
@@ -314,9 +315,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
     private void addGroupedChips(int start, int end) {
         Context context = mChipsContainer.getContext();
-        int dp4 = dpToPx(context, 4);
-        int dp2 = dpToPx(context, 2);
-        int dp1 = dpToPx(context, 1);
+        int dp4 = TermuxActivityUtils.dpToPx(context, 4);
+        int dp2 = TermuxActivityUtils.dpToPx(context, 2);
+        int dp1 = TermuxActivityUtils.dpToPx(context, 1);
 
         LinearLayout groupLayout = new LinearLayout(context);
         groupLayout.setOrientation(LinearLayout.HORIZONTAL);
@@ -362,7 +363,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
     private void addStandaloneChip(int index) {
         Context context = mChipsContainer.getContext();
-        int dp4 = dpToPx(context, 4);
+        int dp4 = TermuxActivityUtils.dpToPx(context, 4);
 
         Chip chip = createStyledChip(getDisplayForToken(mSelected.get(index)), v -> {
             mSelected.remove(index);
@@ -453,10 +454,6 @@ public class SignalPickerDialogFragment extends DialogFragment {
         }
         return true;
     }
-    private static int dpToPx(Context context, float dp) {
-        return (int) (dp * context.getResources().getDisplayMetrics().density);
-    }
-
     private String getDisplayForToken(String token) {
         if (BindingTokenizer.isDelay(token)) {
             return getString(R.string.extra_keys_editor_delay_format, BindingTokenizer.parseDelayMs(token));
@@ -482,16 +479,16 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
         chip.setCloseIconVisible(true);
         chip.setCloseIconResource(R.drawable.ic_close);
-        chip.setCloseIconSize(dpToPx(context, 16));
+        chip.setCloseIconSize(TermuxActivityUtils.dpToPx(context, 16));
         chip.setCloseIconTint(ColorStateList.valueOf(
             chip.getTextColors().getDefaultColor()
         ));
-        chip.setCloseIconStartPadding(dpToPx(context, 2));
-        chip.setCloseIconEndPadding(dpToPx(context, 2));
+        chip.setCloseIconStartPadding(TermuxActivityUtils.dpToPx(context, 2));
+        chip.setCloseIconEndPadding(TermuxActivityUtils.dpToPx(context, 2));
         chip.setCloseIconContentDescription(getString(R.string.extra_keys_editor_remove_signal, signal));
         chip.setOnCloseIconClickListener(removeListener);
 
-        float cornerRadius = dpToPx(context, 6);
+        float cornerRadius = TermuxActivityUtils.dpToPx(context, 6);
         chip.setShapeAppearanceModel(
             chip.getShapeAppearanceModel().toBuilder()
                 .setAllCornerSizes(cornerRadius)
