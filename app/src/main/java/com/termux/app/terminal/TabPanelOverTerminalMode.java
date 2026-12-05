@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.app.TermuxAppConstants;
+import static com.termux.app.TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL;
 
 /**
  * The three-state preference that decides when the session tab strip floats over the terminal.
@@ -20,8 +20,6 @@ public final class TabPanelOverTerminalMode {
     public static final String LANDSCAPE = "landscape";
     public static final String ON = "on";
     public static final String DEFAULT = OFF;
-
-    private static final String KEY = TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL;
 
     private TabPanelOverTerminalMode() {}
 
@@ -38,16 +36,16 @@ public final class TabPanelOverTerminalMode {
 
         final String stored;
         try {
-            stored = preferences.getString(KEY, null);
+            stored = preferences.getString(TAB_PANEL_OVER_TERMINAL, null);
         } catch (ClassCastException legacyBoolean) {
             final boolean enabled;
             try {
-                enabled = preferences.getBoolean(KEY, false);
+                enabled = preferences.getBoolean(TAB_PANEL_OVER_TERMINAL, false);
             } catch (ClassCastException unsupported) {
                 return DEFAULT;
             }
             final String migrated = enabled ? ON : OFF;
-            preferences.edit().putString(KEY, migrated).apply();
+            preferences.edit().putString(TAB_PANEL_OVER_TERMINAL, migrated).apply();
             return migrated;
         }
         return normalize(stored);
@@ -60,7 +58,7 @@ public final class TabPanelOverTerminalMode {
 
     public static void write(@Nullable SharedPreferences preferences, @Nullable String mode) {
         if (preferences == null) return;
-        preferences.edit().putString(KEY, normalize(mode)).apply();
+        preferences.edit().putString(TAB_PANEL_OVER_TERMINAL, normalize(mode)).apply();
     }
 
     private static String normalize(@Nullable String mode) {

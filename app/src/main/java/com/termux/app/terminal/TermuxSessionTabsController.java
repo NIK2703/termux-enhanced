@@ -2342,7 +2342,7 @@ public class TermuxSessionTabsController {
             // its title has one animation instead of a gap-start shift that the pager landing
             // would then have to correct.
             ValueAnimator gap = ValueAnimator.ofFloat(0f, 1f);
-            gap.setDuration(TabClosePolicy.SETTLE_MS);
+            gap.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
             gap.setInterpolator(ACCELERATE_DECELERATE);
             gap.addUpdateListener(animation1 -> {
                 final float progress = (float) animation1.getAnimatedValue();
@@ -2387,7 +2387,7 @@ public class TermuxSessionTabsController {
             }
 
             ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
-            collapse.setDuration(TabClosePolicy.SETTLE_MS);
+            collapse.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
             collapse.setInterpolator(ACCELERATE_DECELERATE);
             collapse.addUpdateListener(animation1 -> {
                 if (tabView.getParent() != mTabsContainer) return;

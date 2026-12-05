@@ -1,7 +1,5 @@
 package com.termux.app.terminal;
 
-import com.termux.app.TermuxAppConstants;
-
 /**
  * Pure policy for the tab-close lifecycle. The controller owns the Android views and animators;
  * this class owns the decisions that can be checked without a device or a layout pass.
@@ -27,7 +25,6 @@ final class TabClosePolicy {
     }
 
     static final long FADE_MS = 100L;
-    static final long SETTLE_MS = TermuxAppConstants.TabStrip.REFLOW_DURATION_MS;
 
     private TabClosePolicy() {}
 
