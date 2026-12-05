@@ -136,7 +136,7 @@ public class SessionOverviewCardLayoutTest {
     }
 
     @Test
-    public void outlineIsInsetInsideTheRoundedCornerWithTheFloatingStroke() {
+    public void outlineIsDrawnOutsideTheRoundedPreviewWithTheFloatingStroke() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         SessionOverviewCardView card = (SessionOverviewCardView) LayoutInflater.from(activity)
                 .inflate(R.layout.item_session_overview_card, null, false);
@@ -145,22 +145,30 @@ public class SessionOverviewCardLayoutTest {
         final int color = 0x80123456;
 
         card.setBorder(2, color, 12f);
+        // The view reserves a two-pixel ring around the preview, so the stroke is drawn wholly
+        // inside its bounds and can no longer be clipped by the card transform.
+        Assert.assertEquals(2, card.getPaddingLeft());
+        Assert.assertEquals(2, card.getPaddingTop());
+        Assert.assertEquals(2, card.getPaddingRight());
+        Assert.assertEquals(2, card.getPaddingBottom());
         card.dispatchDraw(canvas);
 
         Assert.assertEquals(1, canvas.roundRectDraws);
-        // A 2px stroke is inset by half its width so the outline stays inside the clip.
+        // The stroke is centred on the ring edge, one half-width inside the view bounds. Its
+        // inner edge is exactly at the padded preview edge, so no part covers terminal content.
         Assert.assertEquals(1f, canvas.left, 0f);
         Assert.assertEquals(1f, canvas.top, 0f);
         Assert.assertEquals(99f, canvas.right, 0f);
         Assert.assertEquals(79f, canvas.bottom, 0f);
-        Assert.assertEquals(11f, canvas.radius, 0f);
+        Assert.assertEquals(13f, canvas.radius, 0f);
         Assert.assertEquals(color, canvas.paint.getColor());
         Assert.assertEquals(2f, canvas.paint.getStrokeWidth(), 0f);
         Assert.assertEquals(Paint.Style.STROKE, canvas.paint.getStyle());
 
         card.setBorderSuppressed(true);
-        card.dispatchDraw(canvas);
-        Assert.assertEquals(1, canvas.roundRectDraws);
+        final RecordingCanvas suppressedCanvas = new RecordingCanvas();
+        card.dispatchDraw(suppressedCanvas);
+        Assert.assertEquals(0, suppressedCanvas.roundRectDraws);
     }
 
     private static final class RecordingCanvas extends Canvas {

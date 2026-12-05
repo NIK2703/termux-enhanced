@@ -283,6 +283,7 @@
     <string name="appearance_category_title">Aparência</string>
     <string name="tabs_category_title">Abas</string>
     <string name="session_overview_preview_throttle_title">Taxa máxima de atualização do terminal no modo de visão geral</string>
+    <string name="session_overview_active_terminal_highlight_title">Destacar o terminal ativo no modo de visão geral</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">Inativo</string>
     <string name="window_category_title">Janela</string>

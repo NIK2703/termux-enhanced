@@ -294,6 +294,7 @@
     <string name="window_category_title">視窗</string>
     <string name="tabs_category_title">分頁</string>
     <string name="session_overview_preview_throttle_title">總覽模式下終端機的最大重新整理頻率</string>
+    <string name="session_overview_active_terminal_highlight_title">在總覽模式中突顯使用中的終端機</string>
     <string name="session_overview_preview_throttle_unit">幀/秒</string>
     <string name="session_overview_preview_throttle_off_value">關閉</string>
     <string name="input_panel_title">輸入面板</string>

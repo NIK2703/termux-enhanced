@@ -137,6 +137,28 @@ public class SessionOverviewTransitionMathTest {
     }
 
     @Test
+    public void flightOutlineFadesInOnOpeningAndOutOnClosing() {
+        Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.frameOutlineAlpha(0f), EPS);
+        Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.frameOutlineAlpha(0.5f), EPS);
+        Assert.assertEquals(1f,
+                SessionOverviewTransitionMath.frameOutlineAlpha(1f), EPS);
+        Assert.assertEquals(1f,
+                SessionOverviewTransitionMath.closingFrameOutlineAlpha(0f), EPS);
+        Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.closingFrameOutlineAlpha(0.5f), EPS);
+        Assert.assertEquals(0f,
+                SessionOverviewTransitionMath.closingFrameOutlineAlpha(1f), EPS);
+        for (int step = 0; step <= 100; step++) {
+            final float p = step / 100f;
+            Assert.assertEquals(
+                    SessionOverviewTransitionMath.frameOutlineAlpha(1f - p),
+                    SessionOverviewTransitionMath.closingFrameOutlineAlpha(p), EPS);
+        }
+    }
+
+    @Test
     public void fadeInHandlesDegenerateStarts() {
         Assert.assertEquals(0.5f, SessionOverviewTransitionMath.fadeIn(0.5f, -1f), EPS);
         Assert.assertEquals(0f, SessionOverviewTransitionMath.fadeIn(0.5f, 1f), EPS);

@@ -25,9 +25,8 @@
     <dimen name="session_overview_outer_gap">16dp</dimen>
     <!-- Card outline width is independent of the thin text-input stroke: the thumbnail edge
          sits over arbitrary terminal content and needs a little more weight to stay visible.
-         The active terminal's card gets a wider outline in its selected tab's colour. -->
+         The active terminal keeps this width but tints towards the scheme's text colour. -->
     <dimen name="session_overview_card_stroke">1dp</dimen>
-    <dimen name="session_overview_card_stroke_active">2dp</dimen>
     <!-- The card's clip radius is the strip tab's effective radius plus this small allowance.
          The pill keeps a uniform inset from the card's top and side edges, so its corner sits
          inside the card corner; adding the allowance keeps the two silhouettes reading as one
@@ -50,8 +49,8 @@
     <!-- Tab margin + the tab's horizontal padding: the close icon sits 8dp inside the pill. -->
     <dimen name="session_overview_tab_close_inset">12dp</dimen>
     <!-- The thumbnail has no shadow. Its outline uses session_overview_card_stroke and the
-         floating controls' runtime stroke colour, except for the active terminal, whose wider
-         outline follows its selected tab's colour. -->
+         floating controls' runtime stroke colour, except for the active terminal, whose outline
+         tints towards the current scheme's text colour. -->
 
     <!-- Text input panel (matches vertical scrollbar thumb) -->
     <dimen name="terminal_text_input_corner_radius">11dp</dimen>

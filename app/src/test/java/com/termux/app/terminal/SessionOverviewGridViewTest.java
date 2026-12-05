@@ -1,6 +1,7 @@
 package com.termux.app.terminal;
 
 import android.app.Activity;
+import android.view.LayoutInflater;
 import android.view.View;
 
 import com.termux.R;
@@ -64,6 +65,40 @@ public class SessionOverviewGridViewTest {
                 Assert.assertEquals(contentAspect,
                         card.getWidth() / (double) card.getHeight(), 0.05);
             }
+        }
+    }
+
+    @Test
+    public void strokeRingKeepsThePreviewAtTheSlotSize() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        SessionOverviewGridView grid = new SessionOverviewGridView(activity);
+        final int stroke = 2;
+        for (int i = 0; i < 4; i++) {
+            SessionOverviewCardView card =
+                    (SessionOverviewCardView) LayoutInflater.from(activity)
+                            .inflate(R.layout.item_session_overview_card, grid, false);
+            card.setBorder(stroke, 0x80123456, 12f);
+            grid.addView(card);
+        }
+        grid.setViewportHeight(HEIGHT);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, WIDTH, grid.getMeasuredHeight());
+
+        final SessionOverviewGridMath.Layout layout = grid.getGridLayout();
+        Assert.assertNotNull(layout);
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            final SessionOverviewCardView card =
+                    (SessionOverviewCardView) grid.getChildAt(i);
+            final View preview = card.findViewById(R.id.session_overview_preview);
+            // The child grows by the reserved stroke ring, while the padded preview keeps the
+            // exact slot size and stays centred under the card's transform.
+            Assert.assertEquals(layout.cardWidth + stroke * 2, card.getWidth());
+            Assert.assertEquals(layout.cardHeight + stroke * 2, card.getHeight());
+            Assert.assertEquals(layout.cardWidth, preview.getWidth());
+            Assert.assertEquals(layout.cardHeight, preview.getHeight());
+            Assert.assertEquals(card.getLeft() + stroke, preview.getLeft());
+            Assert.assertEquals(card.getTop() + stroke, preview.getTop());
         }
     }
 

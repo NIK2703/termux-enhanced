@@ -279,6 +279,7 @@
     <string name="window_category_title">창</string>
     <string name="tabs_category_title">탭</string>
     <string name="session_overview_preview_throttle_title">개요 모드에서 터미널의 최대 새로고침 빈도</string>
+    <string name="session_overview_active_terminal_highlight_title">개요 모드에서 활성 터미널 강조</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">끔</string>
     <string name="input_panel_title">입력 패널</string>

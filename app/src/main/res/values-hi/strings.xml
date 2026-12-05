@@ -276,6 +276,7 @@
     <string name="extra_keys_text_all_caps_title">लेबल बड़े अक्षरों में</string>
     <string name="tabs_category_title">टैब</string>
     <string name="session_overview_preview_throttle_title">अवलोकन मोड में टर्मिनल की अधिकतम रीफ़्रेश दर</string>
+    <string name="session_overview_active_terminal_highlight_title">अवलोकन मोड में सक्रिय टर्मिनल को हाइलाइट करें</string>
     <string name="session_overview_preview_throttle_unit">फ़्रेम/सेकंड</string>
     <string name="session_overview_preview_throttle_off_value">बंद</string>
     <string name="input_panel_title">इनपुट पैनल</string>

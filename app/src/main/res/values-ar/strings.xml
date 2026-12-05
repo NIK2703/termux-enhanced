@@ -294,6 +294,7 @@
     <string name="plugin_logging_category_title">التسجيل</string>
     <string name="tabs_category_title">علامات التبويب</string>
     <string name="session_overview_preview_throttle_title">أقصى معدل تحديث للطرفية في وضع النظرة العامة</string>
+    <string name="session_overview_active_terminal_highlight_title">إبراز الطرفية النشطة في وضع النظرة العامة</string>
     <string name="session_overview_preview_throttle_unit">إطار/ث</string>
     <string name="session_overview_preview_throttle_off_value">معطّل</string>
     <string name="window_category_title">نافذة</string>

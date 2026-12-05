@@ -262,6 +262,12 @@ public class SessionOverviewGridView extends ViewGroup {
         return centers;
     }
 
+    /** Stroke ring a card reserves around its preview, or zero for an ordinary child. */
+    private static int borderInsetOf(@NonNull View child) {
+        return child instanceof SessionOverviewCardView
+                ? ((SessionOverviewCardView) child).getBorderInset() : 0;
+    }
+
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         final int measuredWidth = resolveSize(MeasureSpec.getSize(widthMeasureSpec), widthMeasureSpec);
@@ -292,12 +298,14 @@ public class SessionOverviewGridView extends ViewGroup {
         mLayout = computeLayout(getChildCount(), availableWidth, availableHeight,
                 visibleAvailableHeight);
 
-        final int childWidthSpec = MeasureSpec.makeMeasureSpec(
-                Math.max(0, mLayout.cardWidth), MeasureSpec.EXACTLY);
-        final int childHeightSpec = MeasureSpec.makeMeasureSpec(
-                Math.max(0, mLayout.cardHeight), MeasureSpec.EXACTLY);
         for (int i = 0; i < getChildCount(); i++) {
-            getChildAt(i).measure(childWidthSpec, childHeightSpec);
+            final View child = getChildAt(i);
+            final int inset = borderInsetOf(child);
+            final int childWidthSpec = MeasureSpec.makeMeasureSpec(
+                    Math.max(0, mLayout.cardWidth + inset * 2), MeasureSpec.EXACTLY);
+            final int childHeightSpec = MeasureSpec.makeMeasureSpec(
+                    Math.max(0, mLayout.cardHeight + inset * 2), MeasureSpec.EXACTLY);
+            child.measure(childWidthSpec, childHeightSpec);
         }
 
         final int contentHeight = mLayout.gridHeight + getPaddingTop() + getPaddingBottom();
@@ -323,10 +331,14 @@ public class SessionOverviewGridView extends ViewGroup {
             final SessionOverviewGridMath.Slot slot = layout.slot(i);
             final View child = getChildAt(i);
             if (slot == null || child == null) continue;
-            final int childLeft = getPaddingLeft() + layout.visualLeft(i, rtl);
-            final int childTop = getPaddingTop() + slot.top;
+            // Expand the child symmetrically around its preview slot. The card's padding keeps
+            // the preview at the unexpanded size, so only the reserved stroke ring grows.
+            final int inset = borderInsetOf(child);
+            final int childLeft = getPaddingLeft() + layout.visualLeft(i, rtl) - inset;
+            final int childTop = getPaddingTop() + slot.top - inset;
             child.layout(childLeft, childTop,
-                    childLeft + layout.cardWidth, childTop + layout.cardHeight);
+                    childLeft + layout.cardWidth + inset * 2,
+                    childTop + layout.cardHeight + inset * 2);
         }
 
         if (layout.cardWidth != mLastCardWidth || layout.cardHeight != mLastCardHeight

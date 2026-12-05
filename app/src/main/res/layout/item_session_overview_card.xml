@@ -7,8 +7,9 @@
     android:outlineProvider="bounds">
 
     <!-- The root casts no shadow. SessionOverviewCardView draws the resting card outline in the
-         floating controls' stroke colour, while the active terminal gets a wider outline in its
-         selected tab's colour; its preview and compact tab remain chrome-free. -->
+         floating controls' stroke colour, while the active terminal's outline blends towards the
+         current scheme's text colour by the configured highlight; its preview and compact tab
+         remain chrome-free. -->
 
     <!-- CENTER draws the preview at its exact bitmap size. The bitmap has an integer column
          pitch (columns*cellWidth wide); a smaller grid is centred without any scaling, so every

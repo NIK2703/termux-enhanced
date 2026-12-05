@@ -915,6 +915,24 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
+     * How strongly the selected session's overview card outline is tinted towards the scheme's
+     * text colour. {@code 0} matches the other cards; {@code 100} is the full highlight.
+     */
+    public int getSessionOverviewActiveTerminalHighlight() {
+        return DataUtils.clamp(
+            getInt(TERMUX_APP.KEY_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT,
+                TERMUX_APP.DEFAULT_VALUE_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT),
+            TERMUX_APP.MIN_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT,
+            TERMUX_APP.MAX_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+    }
+
+    public void setSessionOverviewActiveTerminalHighlight(int value) {
+        setIntClamped(TERMUX_APP.KEY_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT, value,
+            TERMUX_APP.MIN_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT,
+            TERMUX_APP.MAX_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+    }
+
+    /**
      * Get the terminal margin for one side. For a left/right side, if the new per-side
      * key is unset, falls back to the legacy "terminal-margin-horizontal" value; for a
      * top/bottom side, to the legacy "terminal-margin-vertical" value.

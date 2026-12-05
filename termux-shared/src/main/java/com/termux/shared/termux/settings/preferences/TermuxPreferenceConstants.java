@@ -486,6 +486,16 @@ public final class TermuxPreferenceConstants {
         public static final int MIN_SESSION_OVERVIEW_PREVIEW_FPS = 0;
         public static final int MAX_SESSION_OVERVIEW_PREVIEW_FPS = 20;
 
+        /**
+         * How strongly the selected session's overview card outline is tinted towards the
+         * scheme's text colour. {@code 0} uses the same outline as every other card; {@code 100}
+         * gives the active card the full highlight colour.
+         */
+        public static final String KEY_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT = "session-overview-active-terminal-highlight";
+        public static final int DEFAULT_VALUE_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT = 50;
+        public static final int MIN_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT = 0;
+        public static final int MAX_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT = 100;
+
         public static final String KEY_TERMINAL_CURSOR_STYLE = "terminal-cursor-style";
         public static final int DEFAULT_VALUE_TERMINAL_CURSOR_STYLE = TermuxPropertyConstants.DEFAULT_IVALUE_TERMINAL_CURSOR_STYLE;
 

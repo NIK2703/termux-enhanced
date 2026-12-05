@@ -62,6 +62,8 @@ public class SessionOverviewCardView extends FrameLayout {
     private int mBorderColor;
     private float mBorderAlpha = 1f;
     private boolean mBorderSuppressed;
+    /** Ring reserved around the preview so the stroke never leaves the view bounds. */
+    private int mBorderInset;
 
     @Nullable
     private OnSwipeDismissListener mSwipeDismissListener;
@@ -117,7 +119,7 @@ public class SessionOverviewCardView extends FrameLayout {
     }
 
     /**
-     * Set the outline drawn inside the card's rounded corners. The controller supplies the
+     * Set the outline drawn around the outside of the card's preview. The controller supplies the
      * overview card stroke width and the floating controls' colour.
      */
     public void setBorder(int widthPx, int color, float radiusPx) {
@@ -126,7 +128,20 @@ public class SessionOverviewCardView extends FrameLayout {
         mBorderColor = color;
         mBorderPaint.setStrokeWidth(mBorderWidth);
         updateBorderPaintColor();
+        // Reserve the stroke ring inside the view. The grid expands the card slot by this inset
+        // while the preview keeps its original size, so the stroke can scale and translate with
+        // the card without ever being clipped at its bounds.
+        final int inset = Math.round(mBorderWidth);
+        if (mBorderInset != inset) {
+            mBorderInset = inset;
+            super.setPadding(inset, inset, inset, inset);
+        }
         invalidate();
+    }
+
+    /** Width of the stroke ring the grid must add around the preview slot. */
+    int getBorderInset() {
+        return mBorderInset;
     }
 
     /** Continue alpha of the outline, driven by the overview opening/closing flights. */
@@ -158,11 +173,12 @@ public class SessionOverviewCardView extends FrameLayout {
                 || getWidth() <= mBorderWidth || getHeight() <= mBorderWidth) {
             return;
         }
-        // Keep the stroke fully inside the rounded outline. The root is clipped to that outline,
-        // so a stroke centred on the edge would lose half of its width.
-        final float inset = mBorderWidth / 2f;
-        final float radius = Math.max(0f, mBorderRadius - inset);
-        canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
+        // The stroke is centred on the outer edge of the reserved ring, so its whole width stays
+        // inside the view. The preview starts one full stroke-width further in, which leaves the
+        // stroke entirely outside the preview while scale and translation can no longer clip it.
+        final float outset = mBorderWidth / 2f;
+        final float radius = mBorderRadius + outset;
+        canvas.drawRoundRect(outset, outset, getWidth() - outset, getHeight() - outset,
                 radius, radius, mBorderPaint);
     }
 

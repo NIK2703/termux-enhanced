@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
@@ -28,8 +29,10 @@ import androidx.annotation.Nullable;
  * this view stretches it into the card rectangle, so the combined mapping is identical at the
  * card endpoint and becomes the live terminal mapping at the terminal endpoint.</p>
  *
- * <p>The view clips its own drawing rectangle because the ghost layer deliberately does not clip
- * its children; the rounded outline remains an additional clip for the card corners.</p>
+ * <p>The view clips its own drawing rectangle and relies on its rounded outline for the card
+ * corners, because the ghost layer deliberately does not clip its children. A frame that must
+ * paint the card stroke outside its bounds disables both view-level clips and clips only the image
+ * to the rounded shape before drawing the stroke past the preview edge.</p>
  */
 public final class TopCropImageView extends ImageView {
 
@@ -47,6 +50,13 @@ public final class TopCropImageView extends ImageView {
     private float mBorderRadius;
     private int mBorderColor;
     private float mBorderAlpha;
+    /**
+     * Paint the flight stroke around the outside of this view, matching a resting card whose
+     * stroke ring grows past the preview. The image is clipped manually instead.
+     */
+    private boolean mOutsideBorder;
+    /** Reused rounded clip for the image when the view outline no longer clips it. */
+    private final Path mImageClipPath = new Path();
 
     public TopCropImageView(Context context) {
         this(context, null);
@@ -174,9 +184,18 @@ public final class TopCropImageView extends ImageView {
     }
 
     /**
-     * Draw the same rounded stroke as a resting overview card on the flying frame. The flight
-     * owns this outline so it can fade it independently of the card hidden underneath it.
+     * Draw this frame's stroke outside its bounds, like a resting card whose reserved ring puts
+     * the stroke past the preview edge. The rounded image clip moves into {@link #onDraw}, so
+     * the view outline and clip bounds must stop trimming the outer half of the stroke.
      */
+    void enableOutsideBorder() {
+        if (mOutsideBorder) return;
+        mOutsideBorder = true;
+        setSkipClipBounds(true);
+        setClipToOutline(false);
+        invalidate();
+    }
+
     void setFlightBorder(float width, int color, float radius, float alpha) {
         width = Math.max(0f, width);
         radius = Math.max(0f, radius);
@@ -196,12 +215,37 @@ public final class TopCropImageView extends ImageView {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
+        final int width = getWidth();
+        final int height = getHeight();
+        if (mOutsideBorder) {
+            // The view outline no longer clips this child. Keep the image itself rounded with
+            // the same radius the resting preview uses, then draw the stroke past the bounds.
+            if (width > 0 && height > 0) {
+                mImageClipPath.reset();
+                mImageClipPath.addRoundRect(0f, 0f, width, height,
+                        Math.max(0f, mBorderRadius), Math.max(0f, mBorderRadius),
+                        Path.Direction.CW);
+                final int save = canvas.save();
+                canvas.clipPath(mImageClipPath);
+                super.onDraw(canvas);
+                canvas.restoreToCount(save);
+            }
+        } else {
+            super.onDraw(canvas);
+        }
         if (mBorderWidth <= 0f || mBorderAlpha <= 0f
-                || getWidth() <= mBorderWidth || getHeight() <= mBorderWidth) return;
+                || width <= mBorderWidth || height <= mBorderWidth) return;
         final float inset = mBorderWidth / 2f;
-        final float radius = Math.max(0f, mBorderRadius - inset);
-        canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
-                radius, radius, mBorderPaint);
+        if (mOutsideBorder) {
+            // Same geometry as SessionOverviewCardView: the stroke starts at the preview edge
+            // and its outer edge is one full stroke width beyond it.
+            final float radius = Math.max(0f, mBorderRadius + inset);
+            canvas.drawRoundRect(-inset, -inset, width + inset, height + inset,
+                    radius, radius, mBorderPaint);
+        } else {
+            final float radius = Math.max(0f, mBorderRadius - inset);
+            canvas.drawRoundRect(inset, inset, width - inset, height - inset,
+                    radius, radius, mBorderPaint);
+        }
     }
 }

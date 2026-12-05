@@ -69,6 +69,16 @@
             app:valueUnit="px"
             app:iconSpaceReserved="false" />
 
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="session-overview-active-terminal-highlight"
+            app:title="@string/session_overview_active_terminal_highlight_title"
+            app:min="0"
+            android:max="100"
+            app:defaultValue="50"
+            app:showSeekBarValue="true"
+            app:valueUnit="%"
+            app:iconSpaceReserved="false" />
+
     </PreferenceCategory>
 
     <PreferenceCategory app:key="tabs" app:title="@string/tabs_category_title" app:iconSpaceReserved="false">

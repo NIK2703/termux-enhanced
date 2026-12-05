@@ -276,6 +276,7 @@
 <string name="plugin_logging_category_title">ログ記録</string>
 <string name="tabs_category_title">タブ</string>
 <string name="session_overview_preview_throttle_title">概要モード時のターミナルの更新頻度の上限</string>
+<string name="session_overview_active_terminal_highlight_title">概要モードでアクティブなターミナルを強調表示</string>
 <string name="session_overview_preview_throttle_unit">fps</string>
 <string name="session_overview_preview_throttle_off_value">オフ</string>
 <string name="window_category_title">ウィンドウ</string>

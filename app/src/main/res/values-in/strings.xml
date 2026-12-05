@@ -256,6 +256,7 @@
 <string name="plugin_logging_category_title">Pencatatan log</string>
 <string name="tabs_category_title">Tab</string>
 <string name="session_overview_preview_throttle_title">Laju penyegaran maksimum terminal dalam mode ringkasan</string>
+<string name="session_overview_active_terminal_highlight_title">Sorot terminal aktif dalam mode ringkasan</string>
 <string name="session_overview_preview_throttle_unit">fps</string>
 <string name="session_overview_preview_throttle_off_value">MATI</string>
 <string name="input_preferences_summary">Tombol tambahan, panel input, keyboard, pintasan, tombol sistem</string>

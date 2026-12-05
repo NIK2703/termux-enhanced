@@ -275,6 +275,7 @@
     <string name="window_category_title">Ventana</string>
     <string name="tabs_category_title">Pestañas</string>
     <string name="session_overview_preview_throttle_title">Frecuencia máxima de actualización del terminal en el modo de vista general</string>
+    <string name="session_overview_active_terminal_highlight_title">Resaltar el terminal activo en el modo de vista general</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">Apagado</string>
     <string name="input_panel_title">Panel de entrada</string>

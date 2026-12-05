@@ -189,6 +189,23 @@ public final class SessionOverviewTransitionMath {
     }
 
     /**
+     * Outline alpha while the flying terminal frame owns the active card's visual. The outline
+     * fades in over the last half of the opening flight; the resting card's own outline stays
+     * hidden for the whole flight so the same translucent stroke is never painted twice.
+     */
+    public static float frameOutlineAlpha(float progress) {
+        return fadeIn(progress, 0.5f);
+    }
+
+    /**
+     * Exit flight is the time reverse of the opening, so the outline fades out over the first
+     * half.
+     */
+    public static float closingFrameOutlineAlpha(float progress) {
+        return frameOutlineAlpha(1f - clamp01(progress));
+    }
+
+    /**
      * Expanding terminal frame opacity for the closing flight.
      *
      * <p>The frame is fully opaque on the first frame: the selected thumbnail starts growing

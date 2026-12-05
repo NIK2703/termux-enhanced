@@ -153,6 +153,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         // --- Terminal appearance (moved from Terminal screen) ---
         configureTerminalAppearancePreferences(prefs);
         configureSessionOverviewPreviewThrottle(prefs);
+        configureSessionOverviewActiveTerminalHighlight(prefs);
 
         // --- Tabs ---
         configureTabListPrefWithBroadcast(TermuxAppConstants.Preferences.TAB_PANEL_POSITION, "top", TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED);
@@ -167,7 +168,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         configureDirectoryHistoryMaxPreference();
     }
 
-    // Terminal refresh rate in overview
+    // Session-overview preferences
 
     private void configureSessionOverviewPreviewThrottle(@Nullable TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref = findPreference(
@@ -190,6 +191,34 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             final int newFps = SessionOverviewPreviewThrottle.clampFps((Integer) newValue);
             if (prefs != null) prefs.setSessionOverviewPreviewFps(newFps);
+            return true;
+        });
+    }
+
+    /**
+     * Outline highlight strength for the selected session's overview card. Read when the
+     * overview is shown, so saving the value does not require an activity recreate.
+     */
+    private void configureSessionOverviewActiveTerminalHighlight(
+        @Nullable TermuxAppSharedPreferences prefs) {
+        final SeekBarPreference pref = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+        if (pref == null) return;
+
+        pref.setPersistent(false);
+        pref.setMin(TermuxPreferenceConstants.TERMUX_APP
+            .MIN_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+        pref.setMax(TermuxPreferenceConstants.TERMUX_APP
+            .MAX_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+        pref.setValue(prefs != null
+            ? prefs.getSessionOverviewActiveTerminalHighlight()
+            : TermuxPreferenceConstants.TERMUX_APP
+                .DEFAULT_VALUE_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
+
+        pref.setOnPreferenceChangeListener((preference, newValue) -> {
+            if (prefs != null) {
+                prefs.setSessionOverviewActiveTerminalHighlight((Integer) newValue);
+            }
             return true;
         });
     }

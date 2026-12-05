@@ -294,6 +294,7 @@
     <string name="window_category_title">窗口</string>
     <string name="tabs_category_title">标签页</string>
     <string name="session_overview_preview_throttle_title">概览模式下终端的最大刷新率</string>
+    <string name="session_overview_active_terminal_highlight_title">在概览模式中突出显示活动终端</string>
     <string name="session_overview_preview_throttle_unit">帧/秒</string>
     <string name="session_overview_preview_throttle_off_value">关闭</string>
     <string name="input_panel_title">输入面板</string>

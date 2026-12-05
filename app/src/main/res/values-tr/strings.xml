@@ -281,6 +281,7 @@
 <string name="window_category_title">Pencere</string>
 <string name="tabs_category_title">Sekmeler</string>
     <string name="session_overview_preview_throttle_title">Genel bakış modunda en yüksek terminal yenileme hızı</string>
+    <string name="session_overview_active_terminal_highlight_title">Genel bakış modunda etkin terminali vurgula</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">KAPALI</string>
     <string name="action_failsafe_mode">Güvenli mod</string>

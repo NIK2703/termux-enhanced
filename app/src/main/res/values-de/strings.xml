@@ -533,6 +533,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="terminal_category_title">Terminal</string>
     <string name="tabs_category_title">Tabs</string>
     <string name="session_overview_preview_throttle_title">Maximale Terminal-Aktualisierungsrate im Übersichtsmodus</string>
+    <string name="session_overview_active_terminal_highlight_title">Aktives Terminal im Übersichtsmodus hervorheben</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">AUS</string>
     <string name="session_default_title">Terminal</string>

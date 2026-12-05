@@ -273,6 +273,7 @@
     <string name="extra_keys_text_all_caps_title">Libellés en majuscules</string>
     <string name="tabs_category_title">Onglets</string>
     <string name="session_overview_preview_throttle_title">Fréquence de rafraîchissement maximale du terminal en mode aperçu</string>
+    <string name="session_overview_active_terminal_highlight_title">Mettre en évidence le terminal actif en mode aperçu</string>
     <string name="session_overview_preview_throttle_unit">i/s</string>
     <string name="session_overview_preview_throttle_off_value">Inactif</string>
     <string name="input_panel_title">Panneau de saisie</string>
