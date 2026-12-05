@@ -119,6 +119,20 @@ public final class TerminalRow {
     }
 
     /**
+     * Ensure {@link #mText} can hold at least {@code required} chars, growing by a whole row so a
+     * burst of combining marks or wide characters does not reallocate on every write.
+     *
+     * @return the current text buffer; callers that keep a local alias must take it from here.
+     */
+    private char[] ensureTextCapacity(int required) {
+        if (required <= mText.length) return mText;
+        final char[] grown = new char[Math.max(required, mText.length + mColumns)];
+        System.arraycopy(mText, 0, grown, 0, mText.length);
+        mText = grown;
+        return grown;
+    }
+
+    /**
      * Copy a row for a {@link TerminalRenderSnapshot}.
      *
      * <p>The copy keeps every field the renderer reads, including the maintained blank/uniform and
@@ -410,13 +424,8 @@ public final class TerminalRow {
         noteStyleWritten(columnToSet);
         mHasNonOneWidthOrSurrogateChars = true;
 
-        char[] text = mText;
-        if (newSpaceUsed > text.length) {
-            char[] newText = new char[text.length + Math.max(mColumns, newSpaceUsed - text.length)];
-            System.arraycopy(text, 0, newText, 0, oldStart);
-            System.arraycopy(text, oldEnd, newText, oldStart + replacementLength, mSpaceUsed - oldEnd);
-            text = mText = newText;
-        } else if (oldStart + replacementLength != oldEnd) {
+        final char[] text = ensureTextCapacity(newSpaceUsed);
+        if (oldStart + replacementLength != oldEnd) {
             System.arraycopy(text, oldEnd, text, oldStart + replacementLength, mSpaceUsed - oldEnd);
         }
         System.arraycopy(chars, start, text, oldStart, clusterLength);
@@ -456,11 +465,7 @@ public final class TerminalRow {
         }
 
         final int end = columnToSet + length;
-        if (end > mText.length) {
-            final char[] grown = new char[Math.max(end, mText.length + mColumns)];
-            System.arraycopy(mText, 0, grown, 0, mText.length);
-            mText = grown;
-        }
+        ensureTextCapacity(end);
         final boolean wasBlankAndUniform = mBlankAndUniform;
         final long uniformStyle = mStyle[0];
         // A blank uniform row already has this style in every cell. If the run uses that same
@@ -577,14 +582,8 @@ public final class TerminalRow {
         if (javaCharDifference > 0) {
             // Shift the rest of the line right.
             int oldCharactersAfterColumn = mSpaceUsed - oldNextColumnIndex;
-            if (mSpaceUsed + javaCharDifference > text.length) {
-                char[] newText = new char[text.length + mColumns];
-                System.arraycopy(text, 0, newText, 0, oldNextColumnIndex);
-                System.arraycopy(text, oldNextColumnIndex, newText, newNextColumnIndex, oldCharactersAfterColumn);
-                mText = text = newText;
-            } else {
-                System.arraycopy(text, oldNextColumnIndex, text, newNextColumnIndex, oldCharactersAfterColumn);
-            }
+            text = ensureTextCapacity(mSpaceUsed + javaCharDifference);
+            System.arraycopy(text, oldNextColumnIndex, text, newNextColumnIndex, oldCharactersAfterColumn);
             // A1: char indices shifted → the memoized column→index map is no longer valid.
             mCachedColumn = -1;
         } else if (javaCharDifference < 0) {
@@ -614,16 +613,9 @@ public final class TerminalRow {
                 // one column (⌚ followed by VS15 used to become seven columns
                 // wide on an eight-column row).
                 final int freedColumns = oldCodePointDisplayWidth - newClusterWidth;
-                if (mSpaceUsed + freedColumns > text.length) {
-                    char[] newText = new char[text.length + Math.max(mColumns, freedColumns)];
-                    System.arraycopy(text, 0, newText, 0, newNextColumnIndex);
-                    System.arraycopy(text, newNextColumnIndex, newText,
-                        newNextColumnIndex + freedColumns, mSpaceUsed - newNextColumnIndex);
-                    mText = text = newText;
-                } else {
-                    System.arraycopy(text, newNextColumnIndex, text,
-                        newNextColumnIndex + freedColumns, mSpaceUsed - newNextColumnIndex);
-                }
+                text = ensureTextCapacity(mSpaceUsed + freedColumns);
+                System.arraycopy(text, newNextColumnIndex, text,
+                    newNextColumnIndex + freedColumns, mSpaceUsed - newNextColumnIndex);
                 Arrays.fill(text, newNextColumnIndex, newNextColumnIndex + freedColumns, ' ');
                 mCachedColumn = -1;
                 mSpaceUsed += freedColumns;
@@ -632,14 +624,8 @@ public final class TerminalRow {
 
         if (oldCodePointDisplayWidth == 2 && newCodePointDisplayWidth == 1) {
             // Replace second half of wide char with a space. Which mean that we actually add a ' ' java character.
-            if (mSpaceUsed + 1 > text.length) {
-                char[] newText = new char[text.length + mColumns];
-                System.arraycopy(text, 0, newText, 0, newNextColumnIndex);
-                System.arraycopy(text, newNextColumnIndex, newText, newNextColumnIndex + 1, mSpaceUsed - newNextColumnIndex);
-                mText = text = newText;
-            } else {
-                System.arraycopy(text, newNextColumnIndex, text, newNextColumnIndex + 1, mSpaceUsed - newNextColumnIndex);
-            }
+            text = ensureTextCapacity(mSpaceUsed + 1);
+            System.arraycopy(text, newNextColumnIndex, text, newNextColumnIndex + 1, mSpaceUsed - newNextColumnIndex);
             text[newNextColumnIndex] = ' ';
             // A1: char indices shifted → invalidate the memoized column→index map.
             mCachedColumn = -1;
