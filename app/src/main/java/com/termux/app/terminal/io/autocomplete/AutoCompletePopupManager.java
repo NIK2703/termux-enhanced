@@ -11,7 +11,6 @@ import android.text.Layout;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewOutlineProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
@@ -614,11 +613,11 @@ final class AutoCompletePopupManager {
      */
     private static final class SwipeDownScrollView extends ScrollView {
 
-        /** A deliberate dismissal is at least this far, even on a low-density screen. */
-        private static final int MIN_DISMISS_DP = 24;
+        /** Downward travel that turns the gesture into a popup dismissal. */
+        private static final int DISMISS_THRESHOLD_DP = 16;
 
         @NonNull private final Runnable mOnSwipeDown;
-        /** Minimum downward travel, scaled to the device's touch slop. */
+        /** Cached dismiss threshold in pixels. */
         private final int mThresholdPx;
 
         private float mDownX;
@@ -629,11 +628,7 @@ final class AutoCompletePopupManager {
         SwipeDownScrollView(@NonNull Context context, @NonNull Runnable onSwipeDown) {
             super(context);
             mOnSwipeDown = onSwipeDown;
-            // 2x slop is the usual drag threshold, but on normal-density screens it is
-            // only ~16dp — close enough to a tap wobble to hide the panel by accident.
-            // Never dismiss on less than 24dp; keep scaling up with accessibility slop.
-            mThresholdPx = Math.max(ViewConfiguration.get(context).getScaledTouchSlop() * 2,
-                    TermuxActivityUtils.dpToPx(context, MIN_DISMISS_DP));
+            mThresholdPx = TermuxActivityUtils.dpToPx(context, DISMISS_THRESHOLD_DP);
         }
 
         /** Returns true once the downward gesture has been taken over. */
@@ -663,15 +658,17 @@ final class AutoCompletePopupManager {
         }
 
         /**
-         * True while a downward drag at the top of the content has not reached the
-         * dismiss threshold. The list cannot scroll in that direction, so letting
-         * ScrollView intercept would only cancel the row's click. Keep the stream
-         * with the row until the drag becomes a real dismiss gesture, so a tap
-         * with a small downward wobble still inserts the suggestion.
+         * True while a downward drag has not reached the dismiss threshold, and
+         * must therefore stay with the row. Below the threshold the gesture is a
+         * tap candidate even in a scrolled list, so ScrollView must not intercept
+         * it and cancel the click. Above the threshold a scrolled list belongs to
+         * ScrollView; at the top, a non-vertical drag still stays with the row.
          */
         private boolean isUndecidedDownwardWobble(@NonNull MotionEvent ev) {
             if (ev.getActionMasked() != MotionEvent.ACTION_MOVE || !mTracking) return false;
-            return ev.getY() > mDownY && getScrollY() <= 0;
+            final float dy = ev.getY() - mDownY;
+            if (dy <= 0) return false;
+            return dy <= mThresholdPx || getScrollY() <= 0;
         }
 
         @Override
