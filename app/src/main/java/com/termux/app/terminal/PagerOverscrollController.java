@@ -1,8 +1,5 @@
 package com.termux.app.terminal;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.view.View;
@@ -71,12 +68,9 @@ public final class PagerOverscrollController {
      *  Positive = the page sits to the right of the boundary (first page pulled right). */
     private float mTranslationPx;
 
-    @Nullable
-    private ValueAnimator mSpring;
-
-    /** The fly-out of a fling impact (the band being stretched); null unless one is running. */
-    @Nullable
-    private ValueAnimator mImpact;
+    /** Fly-out and spring-back animators shared with the other elastic surfaces. */
+    private final ElasticOverscrollAnimator mOverscroll =
+            new ElasticOverscrollAnimator(new AnimatorHost());
 
     private boolean mEnabled = true;
 
@@ -136,7 +130,7 @@ public final class PagerOverscrollController {
 
     /** Drop any held displacement right now, without animating. */
     public void reset() {
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         mRecyclerView.removeCallbacks(mSettleRunnable);
         mLeftRawPx = 0f;
         mRightRawPx = 0f;
@@ -167,7 +161,7 @@ public final class PagerOverscrollController {
         if (!mEnabled) return;
         // Rejects NaN as well: NaN > 0f is false.
         if (!(deltaPx > 0f) || !isFinite(deltaPx)) return;
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         // The finger is only on one side at a time, so a new pull pays off whatever the opposite
         // side still holds. This is what makes the single-page case work: the return drag arrives
         // as an unconsumed delta on the OPPOSITE edge, i.e. as a pull on the other side.
@@ -192,7 +186,7 @@ public final class PagerOverscrollController {
         }
         mLeftRawPx = 0f;
         mRightRawPx = 0f;
-        startSpring(mTranslationPx);
+        mOverscroll.startSpring(mTranslationPx);
     }
 
     /**
@@ -211,50 +205,14 @@ public final class PagerOverscrollController {
             onEdgeRelease();
             return;
         }
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         // Same conversion as the terminal's вЂ” both surfaces threshold/cap a gesture identically on
         // any density вЂ” and it plays out in TIME: the impulse stretches the band sample by sample at
         // the speed it arrived with, rather than teleporting the page to the peak.
         final ElasticOverdrag.Impact impact =
                 ElasticOverdrag.impact(velocity, extentPx(), 0f, density());
         final float base = (direction == DIRECTION_LEFT) ? mLeftRawPx : mRightRawPx;
-        startImpact(direction, base, impact);
-    }
-
-    /**
-     * Play the fly-out half of an impact (the band being stretched). The samples are raw travel
-     * integrated in displacement and converted back, so a harder flick flies out faster as well as
-     * further; the last sample hands the stretch to {@link #onEdgeRelease()} so the return starts
-     * from wherever the fly-out got to.
-     */
-    private void startImpact(int direction, float baseRaw, @Nullable ElasticOverdrag.Impact impact) {
-        cancelAnimators();
-        if (impact == null || impact.durationMs <= 0L || !(impact.peakTravelPx() > 0f)) {
-            onEdgeRelease();
-            return;
-        }
-        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(impact.durationMs);
-        // Linear: the samples ARE the timing. Shared instance вЂ” a stateless interpolator is not
-        // worth allocating per fling.
-        animator.setInterpolator(ElasticOverdrag.LINEAR);
-        animator.addUpdateListener(animation -> {
-            float progress = (Float) animation.getAnimatedValue();
-            if (!isFinite(progress)) return;
-            float raw = clampRaw(baseRaw + impact.travelAt(progress));
-            if (direction == DIRECTION_LEFT) mLeftRawPx = raw;
-            else mRightRawPx = raw;
-            apply();
-        });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mImpact = null;
-                onEdgeRelease();
-            }
-        });
-        mImpact = animator;
-        animator.start();
+        mOverscroll.startImpact(direction == DIRECTION_LEFT, base, impact);
     }
 
     /**
@@ -265,7 +223,7 @@ public final class PagerOverscrollController {
      */
     private void bleedIntoScroll(float dx) {
         if (mTranslationPx == 0f) return;
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         // Only the MAGNITUDE of the scroll matters: the bleed can only pull the displacement
         // back toward the boundary, never push it further out.
         //
@@ -396,7 +354,7 @@ public final class PagerOverscrollController {
      * animators without writing the final 0, so this is the only safety net.
      *
      * <p>The leftover is <em>animated</em>, not zeroed: writing a clean 0 would snap up to the
-     * full cap, the very thing this class must not do. {@link #startSpring(float)} keeps the
+     * full cap, the very thing this class must not do. {@link ElasticOverscrollAnimator#startSpring(float)} keeps the
      * invariant absolute while arriving smoothly: worst case a missing animation, never a
      * broken pager.
      */
@@ -406,82 +364,72 @@ public final class PagerOverscrollController {
     }
 
     private void settleNow() {
-        if (!mEnabled || mSpring != null || mImpact != null) return;
+        if (!mEnabled || mOverscroll.isAnimating()) return;
         if (mTranslationPx != 0f) {
             // Displaced with no animator: the return was cancelled mid-flight (the bleed cancels
             // animators on every scroll frame). Hand the leftover to the spring instead of zeroing
-            // it: an instant reset would snap up to the full cap. startSpring() ends at a clean 0.
+            // it: an instant reset would snap up to the full cap. the shared spring ends at a clean 0.
             mLeftRawPx = 0f;
             mRightRawPx = 0f;
-            startSpring(mTranslationPx);
+            mOverscroll.startSpring(mTranslationPx);
             return;
         }
         // A raw accumulator alone can never be on screen (non-zero raw always damps non-zero).
         if (mLeftRawPx != 0f || mRightRawPx != 0f) reset();
     }
 
-    // ---- spring back ----
+    /** Adapter from the shared animator to this controller's accumulators. */
+    private final class AnimatorHost implements ElasticOverscrollAnimator.Host {
+        @Override
+        public float maxPullPx() {
+            return PagerOverscrollController.this.maxPullPx();
+        }
 
-    private void startSpring(float from) {
-        cancelAnimators();
-        if (!isFinite(from) || from == 0f) {
-            // Nothing sane to animate from: drop the displacement instead of animating NaN.
+        @Override
+        public float clampRaw(float rawPx) {
+            return PagerOverscrollController.this.clampRaw(rawPx);
+        }
+
+        @Override
+        public float inverseDamp(float dampedPx) {
+            return PagerOverscrollController.this.inverseDamp(dampedPx);
+        }
+
+        @Override
+        public float translationPx() {
+            return mTranslationPx;
+        }
+
+        @Override
+        public void setTranslation(float px) {
+            PagerOverscrollController.this.setTranslation(px);
+        }
+
+        @Override
+        public void applyDisplacement() {
+            apply();
+        }
+
+        @Override
+        public void setRaw(boolean firstEdge, float rawPx) {
+            if (firstEdge) mLeftRawPx = rawPx;
+            else mRightRawPx = rawPx;
+        }
+
+        @Override
+        public boolean hasRaw() {
+            return mLeftRawPx != 0f || mRightRawPx != 0f;
+        }
+
+        @Override
+        public void clearRaw() {
             mLeftRawPx = 0f;
             mRightRawPx = 0f;
-            setTranslation(0f);
-            return;
         }
-        float max = maxPullPx();
-        from = Math.max(-max, Math.min(max, from));
-        ValueAnimator animator = ValueAnimator.ofFloat(from, 0f);
-        animator.setDuration(ElasticOverdrag.SPRING_DURATION_MS);
-        animator.setInterpolator(ElasticOverdrag.SPRING);
-        animator.addUpdateListener(animation ->
-                setTranslation((Float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mSpring = null;
-                mLeftRawPx = 0f;
-                mRightRawPx = 0f;
-                setTranslation(0f);
-            }
-        });
-        mSpring = animator;
-        animator.start();
-    }
 
-    /** Stop both the fly-out and the return, leaving the displacement exactly where it is. */
-    private void cancelAnimators() {
-        cancelImpact();
-        cancelSpring();
-    }
-
-    private void cancelImpact() {
-        ValueAnimator impact = mImpact;
-        mImpact = null;
-        if (impact == null) return;
-        // Unhook before cancelling: cancel() fires onAnimationEnd too, which would release into
-        // the spring and fight whatever is taking over.
-        impact.removeAllUpdateListeners();
-        impact.removeAllListeners();
-        impact.cancel();
-    }
-
-    private void cancelSpring() {
-        ValueAnimator spring = mSpring;
-        mSpring = null;
-        if (spring == null) return;
-        // Unhook before cancelling: cancel() fires onAnimationEnd too, which would snap the page
-        // to the boundary mid-gesture.
-        spring.removeAllUpdateListeners();
-        spring.removeAllListeners();
-        spring.cancel();
-        // The spring drove translationX directly, so the accumulators are stale вЂ” re-seed them so
-        // a pull interrupting the bounce continues from the position on screen.
-        if (mLeftRawPx == 0f && mRightRawPx == 0f && mTranslationPx != 0f) {
-            if (mTranslationPx > 0f) mLeftRawPx = inverseDamp(mTranslationPx);
-            else mRightRawPx = inverseDamp(-mTranslationPx);
+        @Override
+        public void onImpactFinished() {
+            onEdgeRelease();
         }
     }
 

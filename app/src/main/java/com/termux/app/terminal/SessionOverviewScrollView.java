@@ -128,12 +128,9 @@ public class SessionOverviewScrollView extends ScrollView {
     @Nullable
     private ValueAnimator mScrollSettle;
 
-    @Nullable
-    private ValueAnimator mSpring;
-
-    /** The fly-out of a fling impact (the band being stretched); null unless one is running. */
-    @Nullable
-    private ValueAnimator mImpact;
+    /** Fly-out and spring-back animators shared with the other elastic surfaces. */
+    private final ElasticOverscrollAnimator mOverscroll =
+            new ElasticOverscrollAnimator(new AnimatorHost());
 
     // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
     // One flag per hole in "a fling ran into the end of the list":
@@ -605,7 +602,7 @@ public class SessionOverviewScrollView extends ScrollView {
         if (getScrollY() != before && mTranslationPx != 0f) {
             mTopRawPx = 0f;
             mBottomRawPx = 0f;
-            startSpring(mTranslationPx);
+            mOverscroll.startSpring(mTranslationPx);
         }
     }
 
@@ -633,7 +630,7 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     private void onEdgePull(int direction, float deltaPx) {
         if (!(deltaPx > 0f) || !isFinite(deltaPx)) return;
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         // A new pull first pays off whatever the opposite end still holds, so "at most one end
         // is ever displaced" holds by construction.
         if (direction == DIRECTION_TOP) {
@@ -657,7 +654,7 @@ public class SessionOverviewScrollView extends ScrollView {
         }
         mTopRawPx = 0f;
         mBottomRawPx = 0f;
-        startSpring(mTranslationPx);
+        mOverscroll.startSpring(mTranslationPx);
     }
 
     /**
@@ -670,48 +667,11 @@ public class SessionOverviewScrollView extends ScrollView {
             onEdgeRelease();
             return;
         }
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         final ElasticOverdrag.Impact impact =
                 ElasticOverdrag.impact(velocityPxPerSec, extentPx(), 0f, density());
         final float base = (direction == DIRECTION_TOP) ? mTopRawPx : mBottomRawPx;
-        startImpact(direction, base, impact);
-    }
-
-    /**
-     * Play the fly-out half of an impact: the band being stretched by the impulse. Samples are
-     * raw travel integrated in displacement, so the content follows the band being loaded and
-     * starts at the impulse's own speed. The last sample hands the stretch to
-     * {@link #onEdgeRelease()}.
-     */
-    private void startImpact(int direction, float baseRaw,
-                             @Nullable ElasticOverdrag.Impact impact) {
-        cancelAnimators();
-        if (impact == null || impact.durationMs <= 0L || !(impact.peakTravelPx() > 0f)) {
-            onEdgeRelease();
-            return;
-        }
-        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(impact.durationMs);
-        // Linear: the samples ARE the timing. Shared instance — allocating one per fling for an
-        // interpolator that is, by definition, stateless is pointless.
-        animator.setInterpolator(ElasticOverdrag.LINEAR);
-        animator.addUpdateListener(animation -> {
-            float progress = (Float) animation.getAnimatedValue();
-            if (!isFinite(progress)) return;
-            float raw = clampRaw(baseRaw + impact.travelAt(progress));
-            if (direction == DIRECTION_TOP) mTopRawPx = raw;
-            else mBottomRawPx = raw;
-            apply();
-        });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mImpact = null;
-                onEdgeRelease();
-            }
-        });
-        mImpact = animator;
-        animator.start();
+        mOverscroll.startImpact(direction == DIRECTION_TOP, base, impact);
     }
 
     /**
@@ -722,7 +682,7 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     private void bleedIntoScroll(float giveBackPx) {
         if (mTranslationPx == 0f) return;
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         // Only the side that currently holds the displacement can be giving anything back.
         if (mTranslationPx > 0f) mTopRawPx = clampRaw(mTopRawPx - giveBackPx);
         else mBottomRawPx = clampRaw(mBottomRawPx - giveBackPx);
@@ -846,7 +806,7 @@ public class SessionOverviewScrollView extends ScrollView {
         mSettleCheckPending = false;
         final boolean flingStillRunning = mFlingFrameSeen;
         mFlingFrameSeen = false;
-        if (mSpring != null || mImpact != null) return;
+        if (mOverscroll.isAnimating()) return;
         if (flingStillRunning) {
             // A fling frame arrived since the last check, so the scroll is still in flight and
             // may still be holding the displacement. Look again next frame instead of deciding.
@@ -858,7 +818,7 @@ public class SessionOverviewScrollView extends ScrollView {
             // to the spring instead of zeroing it — an instant reset would snap up to the cap.
             mTopRawPx = 0f;
             mBottomRawPx = 0f;
-            startSpring(mTranslationPx);
+            mOverscroll.startSpring(mTranslationPx);
             return;
         }
         // A raw accumulator on its own can never be on screen (a non-zero raw always damps to a
@@ -868,38 +828,9 @@ public class SessionOverviewScrollView extends ScrollView {
 
     // ── spring back ────────────────────────────────────────────────────────────────────────
 
-    private void startSpring(float from) {
-        cancelAnimators();
-        if (!isFinite(from) || from == 0f) {
-            // Nothing sane to animate from: drop the displacement instead of animating NaN.
-            mTopRawPx = 0f;
-            mBottomRawPx = 0f;
-            setTranslation(0f);
-            return;
-        }
-        float max = maxPullPx();
-        from = Math.max(-max, Math.min(max, from));
-        ValueAnimator animator = ValueAnimator.ofFloat(from, 0f);
-        animator.setDuration(ElasticOverdrag.SPRING_DURATION_MS);
-        animator.setInterpolator(ElasticOverdrag.SPRING);
-        animator.addUpdateListener(animation ->
-                setTranslation((Float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mSpring = null;
-                mTopRawPx = 0f;
-                mBottomRawPx = 0f;
-                setTranslation(0f);
-            }
-        });
-        mSpring = animator;
-        animator.start();
-    }
-
     /** Drop any held displacement right now, without animating. */
     private void reset() {
-        cancelAnimators();
+        mOverscroll.cancelAnimators();
         mSettleCheckPending = false;
         removeCallbacks(mSettleRunnable);
         removeCallbacks(mFlingDisarm);
@@ -909,37 +840,58 @@ public class SessionOverviewScrollView extends ScrollView {
         setTranslation(0f);
     }
 
-    /** Stop both the fly-out and the return, leaving the displacement exactly where it is. */
-    private void cancelAnimators() {
-        cancelImpact();
-        cancelSpring();
-    }
+    /** Adapter from the shared animator to this grid's accumulators. */
+    private final class AnimatorHost implements ElasticOverscrollAnimator.Host {
+        @Override
+        public float maxPullPx() {
+            return SessionOverviewScrollView.this.maxPullPx();
+        }
 
-    private void cancelImpact() {
-        ValueAnimator impact = mImpact;
-        mImpact = null;
-        if (impact == null) return;
-        // Same reasoning as the spring: cancel() would deliver onAnimationEnd, which releases
-        // into the spring and would fight whatever is taking over.
-        impact.removeAllUpdateListeners();
-        impact.removeAllListeners();
-        impact.cancel();
-    }
+        @Override
+        public float clampRaw(float rawPx) {
+            return SessionOverviewScrollView.this.clampRaw(rawPx);
+        }
 
-    private void cancelSpring() {
-        ValueAnimator spring = mSpring;
-        mSpring = null;
-        if (spring == null) return;
-        // Unhook before cancelling: cancel() fires onAnimationEnd too, which would snap the
-        // content to the boundary mid-gesture.
-        spring.removeAllUpdateListeners();
-        spring.removeAllListeners();
-        spring.cancel();
-        // The spring drove translationY directly, so the accumulators are stale — re-seed them
-        // so a pull that interrupts the bounce continues from the position on screen.
-        if (mTopRawPx == 0f && mBottomRawPx == 0f && mTranslationPx != 0f) {
-            if (mTranslationPx > 0f) mTopRawPx = inverseDamp(mTranslationPx);
-            else mBottomRawPx = inverseDamp(-mTranslationPx);
+        @Override
+        public float inverseDamp(float dampedPx) {
+            return SessionOverviewScrollView.this.inverseDamp(dampedPx);
+        }
+
+        @Override
+        public float translationPx() {
+            return mTranslationPx;
+        }
+
+        @Override
+        public void setTranslation(float px) {
+            SessionOverviewScrollView.this.setTranslation(px);
+        }
+
+        @Override
+        public void applyDisplacement() {
+            apply();
+        }
+
+        @Override
+        public void setRaw(boolean firstEdge, float rawPx) {
+            if (firstEdge) mTopRawPx = rawPx;
+            else mBottomRawPx = rawPx;
+        }
+
+        @Override
+        public boolean hasRaw() {
+            return mTopRawPx != 0f || mBottomRawPx != 0f;
+        }
+
+        @Override
+        public void clearRaw() {
+            mTopRawPx = 0f;
+            mBottomRawPx = 0f;
+        }
+
+        @Override
+        public void onImpactFinished() {
+            onEdgeRelease();
         }
     }
 }
