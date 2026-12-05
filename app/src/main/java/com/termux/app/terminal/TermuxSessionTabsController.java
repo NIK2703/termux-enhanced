@@ -2486,8 +2486,7 @@ public class TermuxSessionTabsController {
         if (client != null) {
             // animate=false gives the same immediate pager landing and tab selection as a tap,
             // but scrollTabStrip=false leaves strip positioning to the close transaction.
-            client.setCurrentSession(heir, false, false, false,
-                    SessionPagerManager.LandingReason.CLOSE_HEIR, false);
+            client.setCurrentSession(heir, false, false, false, false);
         }
     }
 

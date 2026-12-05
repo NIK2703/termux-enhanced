@@ -539,18 +539,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
                                   boolean immediateTabScroll) {
-        setCurrentSession(session, showToast, animate, immediateTabScroll,
-                SessionPagerManager.LandingReason.TAB_TAP);
-    }
-
-    /**
-     * As {@link #setCurrentSession(TerminalSession, boolean, boolean, boolean)}, with an explicit
-     * landing reason for the close/overview callers. The tab strip is centred by default.
-     */
-    public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
-                                  boolean immediateTabScroll,
-                                  @androidx.annotation.NonNull SessionPagerManager.LandingReason reason) {
-        setCurrentSession(session, showToast, animate, immediateTabScroll, reason, true);
+        setCurrentSession(session, showToast, animate, immediateTabScroll, true);
     }
 
     /**
@@ -559,9 +548,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * a centre scroll started at click time would race that animation.
      */
     public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
-                                  boolean immediateTabScroll,
-                                  @androidx.annotation.NonNull SessionPagerManager.LandingReason reason,
-                                  boolean scrollTabStrip) {
+                                  boolean immediateTabScroll, boolean scrollTabStrip) {
         if (session == null) return;
 
         // Switching sessions invalidates any in-flight shell-completion context
@@ -588,7 +575,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // One landing owns the pager move, the active index, the tab highlight and the
         // per-session bookkeeping. This includes the "already on this page" case, where
         // ViewPager2 would otherwise silently skip its callback.
-        int landed = pagerManager.landOnSession(session, index, animate, reason);
+        int landed = pagerManager.landOnSession(session, index, animate);
         if (landed < 0) return;
 
         // Tab click (animate == false): no intermediate onPageScrolled events, so centre the

@@ -3335,8 +3335,7 @@ public final class SessionOverviewController {
             // Do not let the ordinary instant-switch path start a second, visible centring
             // animation after the terminal has finished expanding.
             mActivity.getTermuxTerminalSessionClient()
-                    .setCurrentSession(session, false, false, true,
-                            SessionPagerManager.LandingReason.OVERVIEW);
+                    .setCurrentSession(session, false, false, true, true);
         }
     }
 
