@@ -197,7 +197,7 @@ public final class ElasticOverdrag {
      */
     public static float maxPull(float extentPx, float unitPx) {
         float m = Math.max(1f, extentPx) * MAX_FRACTION;
-        if (isFinite(unitPx) && unitPx > 0f) {
+        if (FiniteMath.isFinite(unitPx) && unitPx > 0f) {
             m = Math.max(1f, (float) Math.round(m / unitPx)) * unitPx;
         }
         return m;
@@ -224,7 +224,7 @@ public final class ElasticOverdrag {
      * @return the displacement in px, same sign as {@code rawPx}.
      */
     public static float damp(float rawPx, float extentPx, float unitPx) {
-        if (!isFinite(rawPx)) return 0f;
+        if (!FiniteMath.isFinite(rawPx)) return 0f;
         float a = Math.abs(rawPx);
         if (!(a > 0f)) return 0f;              // also rejects ±0 and NaN
         // One maxPull(): saturationTravel() would evaluate it a second time.
@@ -248,7 +248,7 @@ public final class ElasticOverdrag {
      * {@code damp(undamp(y)) == y} exactly, so nothing is lost in the round trip.
      */
     public static float undamp(float dampedPx, float extentPx, float unitPx) {
-        if (!isFinite(dampedPx)) return 0f;
+        if (!FiniteMath.isFinite(dampedPx)) return 0f;
         float a = Math.abs(dampedPx);
         if (!(a > 0f)) return 0f;
         final float m = maxPull(extentPx, unitPx);
@@ -270,7 +270,7 @@ public final class ElasticOverdrag {
      * the return free of a dead zone (nothing to pay back past L).
      */
     public static float clampRaw(float rawPx, float extentPx, float unitPx) {
-        if (!isFinite(rawPx)) return 0f;
+        if (!FiniteMath.isFinite(rawPx)) return 0f;
         final float l = maxPull(extentPx, unitPx) * SATURATION_RATIO;
         return Math.max(-l, Math.min(l, rawPx));
     }
@@ -289,7 +289,7 @@ public final class ElasticOverdrag {
      * @return the impulse speed in dp/s, clamped to {@code [0, MAX_ABSORB_VELOCITY_DP]}.
      */
     public static float absorbVelocity(float velocityPxPerSecond, float density) {
-        if (!isFinite(velocityPxPerSecond) || !isFinite(density) || !(density > 0f)) return 0f;
+        if (!FiniteMath.isFinite(velocityPxPerSecond) || !FiniteMath.isFinite(density) || !(density > 0f)) return 0f;
         float v = Math.abs(velocityPxPerSecond) / density;
         v = Math.min(v, MAX_ABSORB_VELOCITY_DP);
         v = Math.max(0f, v - MIN_ABSORB_VELOCITY_DP);
@@ -332,7 +332,7 @@ public final class ElasticOverdrag {
 
         /** Raw travel at {@code progress ∈ [0,1]}, linearly interpolated between samples. */
         public float travelAt(float progress) {
-            if (!isFinite(progress) || progress <= 0f) return 0f;
+            if (!FiniteMath.isFinite(progress) || progress <= 0f) return 0f;
             if (progress >= 1f) return travelPx[count - 1];
             final float pos = progress * (count - 1);
             final int i = (int) pos;
@@ -435,7 +435,4 @@ public final class ElasticOverdrag {
      */
     public static final Interpolator LINEAR = new LinearInterpolator();
 
-    static boolean isFinite(float v) {
-        return !Float.isNaN(v) && !Float.isInfinite(v);
-    }
 }

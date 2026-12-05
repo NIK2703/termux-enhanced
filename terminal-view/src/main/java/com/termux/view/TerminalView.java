@@ -1703,7 +1703,7 @@ public final class TerminalView extends View {
      * history the same rounding also makes the bound shallower than the real edge.</p>
      */
     static int flingPxForRow(int row, float rowHeight) {
-        if (!(rowHeight > 0f) || !isFinite(rowHeight)) return 0;
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)) return 0;
         return (int) Math.floor((double) row * rowHeight);
     }
 
@@ -1830,7 +1830,7 @@ public final class TerminalView extends View {
     }
 
     private void setOverdragRaw(float rawPx) {
-        if (!isFinite(rawPx)) rawPx = 0f;
+        if (!FiniteMath.isFinite(rawPx)) rawPx = 0f;
         rawPx = ElasticOverdrag.clampRaw(rawPx, getHeight(), overdragUnitPx());
         mOverdragRawPx = rawPx;
         final int px = Math.round(dampedOverdrag(rawPx));
@@ -1872,7 +1872,7 @@ public final class TerminalView extends View {
      *         took all of it.
      */
     private float applyOverdrag(float dy) {
-        if (!canOverdrag() || !isFinite(dy)) return dy;
+        if (!canOverdrag() || !FiniteMath.isFinite(dy)) return dy;
         // Axis of the pull: p > 0 = past the TOP of history, p < 0 = past the live BOTTOM.
         // distanceY is "distance scrolled", i.e. the negated finger movement, hence the sign flip.
         final float p = -dy;
@@ -1932,7 +1932,7 @@ public final class TerminalView extends View {
      * @param velocity impact speed in px/s (magnitude; it is a norm, always {@code >= 0}).
      */
     private void absorbIntoOverdrag(int edgeSign, float velocity) {
-        if (!canOverdrag() || !isFinite(velocity)) return;
+        if (!canOverdrag() || !FiniteMath.isFinite(velocity)) return;
         // Thresholding, capping and the px/s -> dp/s conversion all happen inside the shared
         // model, so this surface answers a given gesture exactly as the session pager does, on
         // any screen density.
@@ -1972,7 +1972,7 @@ public final class TerminalView extends View {
         animator.setInterpolator(ElasticOverdrag.LINEAR);
         animator.addUpdateListener(animation -> {
             float progress = (Float) animation.getAnimatedValue();
-            if (isFinite(progress)) setOverdragRaw(baseRaw + edgeSign * impact.travelAt(progress));
+            if (FiniteMath.isFinite(progress)) setOverdragRaw(baseRaw + edgeSign * impact.travelAt(progress));
         });
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -2013,7 +2013,7 @@ public final class TerminalView extends View {
 
     private void startOverdragSpring(float fromRaw) {
         cancelOverdragAnimators();
-        if (!isFinite(fromRaw) || fromRaw == 0f) {
+        if (!FiniteMath.isFinite(fromRaw) || fromRaw == 0f) {
             setOverdragRaw(0f);
             return;
         }
@@ -2022,7 +2022,7 @@ public final class TerminalView extends View {
         animator.setInterpolator(ElasticOverdrag.SPRING);
         animator.addUpdateListener(animation -> {
             float value = (Float) animation.getAnimatedValue();
-            if (isFinite(value)) setOverdragRaw(value);
+            if (FiniteMath.isFinite(value)) setOverdragRaw(value);
         });
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -2089,9 +2089,6 @@ public final class TerminalView extends View {
     /** The spring-back curve itself lives in {@link ElasticOverdrag#SPRING} — shared with the
      *  session pager, so both surfaces return to their boundary in exactly the same way. */
 
-    private static boolean isFinite(float v) {
-        return ElasticOverdrag.isFinite(v);
-    }
 
     // ── Interactive scrollbar helpers ──
 
