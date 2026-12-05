@@ -719,7 +719,7 @@ public final class TerminalRenderer {
      * single conversion point for the dp path.</p>
      */
     static int pxFromDp(int textSizeDp, float density) {
-        if (!(density > 0f) || !Float.isFinite(density)) return Math.max(1, textSizeDp);
+        if (!(density > 0f) || !FiniteMath.isFinite(density)) return Math.max(1, textSizeDp);
         return Math.max(1, Math.round(textSizeDp * density));
     }
 
@@ -789,7 +789,7 @@ public final class TerminalRenderer {
     static float visualLetterSpacing(float cellWidth, float fontWidth, float textSizePx) {
         if (!(cellWidth > 0f) || !(fontWidth > 0f) || !(textSizePx > 0f)) return 0f;
         final float spacing = (cellWidth - fontWidth) / textSizePx;
-        return Float.isFinite(spacing) ? spacing : 0f;
+        return FiniteMath.isFinite(spacing) ? spacing : 0f;
     }
 
     /** Baseline that centres the natural line box in a visual row. */
@@ -1088,8 +1088,8 @@ public final class TerminalRenderer {
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid) {
-        if (!(contentScaleX > 0f) || !Float.isFinite(contentScaleX)) contentScaleX = 1f;
-        if (!(contentScaleY > 0f) || !Float.isFinite(contentScaleY)) contentScaleY = 1f;
+        if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) contentScaleX = 1f;
+        if (!(contentScaleY > 0f) || !FiniteMath.isFinite(contentScaleY)) contentScaleY = 1f;
         mVisualGrid = visualGrid;
         // B4: bring the Paint back to the baseline style *and* record that in the cache. The Paint is
         // a field shared by every frame, so a frame whose last drawn run was italic/bold/underline/
@@ -2262,8 +2262,8 @@ public final class TerminalRenderer {
         for (int row = 0; row <= rows; row++) {
             mVisualRowBoundaries[row] = Math.round(gridTop + row * rowHeight);
         }
-        mVisualMinifontMetricsValid = cellWidth > 0f && Float.isFinite(cellWidth)
-            && rowHeight > 0f && Float.isFinite(rowHeight);
+        mVisualMinifontMetricsValid = cellWidth > 0f && FiniteMath.isFinite(cellWidth)
+            && rowHeight > 0f && FiniteMath.isFinite(rowHeight);
     }
 
     /** Left edge of a cell in the stretched grid, shared by every background that touches it. */

@@ -94,12 +94,12 @@ final class TerminalMetrics {
 
     /** Font advance in dp. Falls back to the pixel value for legacy px renderers. */
     float fontWidthDp() {
-        return density > 0f && Float.isFinite(density) ? fontWidthPx / density : fontWidthPx;
+        return density > 0f && FiniteMath.isFinite(density) ? fontWidthPx / density : fontWidthPx;
     }
 
     /** Row pitch in dp. Falls back to the pixel value for legacy px renderers. */
     float lineSpacingDp() {
-        return density > 0f && Float.isFinite(density)
+        return density > 0f && FiniteMath.isFinite(density)
                 ? lineSpacingPx / density : lineSpacingPx;
     }
 
@@ -110,7 +110,7 @@ final class TerminalMetrics {
 
     /** Ceiled ascent in dp. Falls back to the pixel value for legacy px renderers. */
     float ascentDp() {
-        return density > 0f && Float.isFinite(density)
+        return density > 0f && FiniteMath.isFinite(density)
                 ? ascentPx() / density : ascentPx();
     }
 }

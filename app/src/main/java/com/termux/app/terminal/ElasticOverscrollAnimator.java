@@ -7,6 +7,7 @@ import android.animation.ValueAnimator;
 import androidx.annotation.Nullable;
 
 import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
 
 /**
  * The fly-out and spring-back animators shared by every elastic over-drag surface.

@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
 
 /**
  * Elastic ("rubber band") over-drag for the horizontal session pager.

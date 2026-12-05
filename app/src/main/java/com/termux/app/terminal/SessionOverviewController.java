@@ -8163,10 +8163,9 @@ public final class SessionOverviewController {
         if (card == mAddTabFlightCard) return;
         if (mPendingClosingCard != null || mClosingTransition != null) return;
         if (card.previewInFlight) {
-            if (card.previewDirty) card.previewPending = true;
+            card.previewPending = true;
             return;
         }
-        if (!card.previewDirty) return;
         if (!isCardPreviewVisibleNow(card)) return;
 
         final TerminalEmulator emulator = card.session.getEmulator();

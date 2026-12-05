@@ -1,7 +1,5 @@
 package com.termux.app.terminal;
 
-import com.termux.app.TermuxAppConstants;
-
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -15,7 +13,9 @@ import android.widget.ScrollView;
 
 import androidx.annotation.Nullable;
 
+import com.termux.app.TermuxAppConstants;
 import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
 
 /**
  * Scroll view for the overview grid.

@@ -4,6 +4,8 @@ import android.graphics.RectF;
 
 import androidx.annotation.NonNull;
 
+import com.termux.view.FiniteMath;
+
 /**
  * Pure timing and geometry for the gesture that releases over the overview "+" button and morphs
  * that button into the newly opened terminal.

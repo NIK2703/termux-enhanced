@@ -1,6 +1,7 @@
 package com.termux.app.terminal;
 
 import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
 
 /**
  * Rubber-band arithmetic shared by the horizontal strip, the session pager and the overview grid.

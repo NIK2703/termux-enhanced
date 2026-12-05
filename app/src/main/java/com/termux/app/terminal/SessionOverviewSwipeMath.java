@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.view.FiniteMath;
+
 /**
  * Pure decisions for the overview's horizontal swipe-to-close gesture.
  *

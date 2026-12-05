@@ -75,18 +75,18 @@ public final class TerminalGridGeometry {
     static FillGeometry fill(int viewWidth, int viewHeight, int columns, int rows,
                              float naturalCellWidth, float naturalRowHeight) {
         if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
-                || !(naturalCellWidth > 0f) || !Float.isFinite(naturalCellWidth)
-                || !(naturalRowHeight > 0f) || !Float.isFinite(naturalRowHeight)) {
+                || !(naturalCellWidth > 0f) || !FiniteMath.isFinite(naturalCellWidth)
+                || !(naturalRowHeight > 0f) || !FiniteMath.isFinite(naturalRowHeight)) {
             return null;
         }
         final float cellWidth = viewWidth / (float) columns;
         final float rowHeight = viewHeight / (float) rows;
         final float scaleX = cellWidth / naturalCellWidth;
         final float scaleY = rowHeight / naturalRowHeight;
-        if (!(cellWidth > 0f) || !Float.isFinite(cellWidth)
-                || !(rowHeight > 0f) || !Float.isFinite(rowHeight)
-                || !(scaleX > 0f) || !Float.isFinite(scaleX)
-                || !(scaleY > 0f) || !Float.isFinite(scaleY)) {
+        if (!(cellWidth > 0f) || !FiniteMath.isFinite(cellWidth)
+                || !(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)
+                || !(scaleX > 0f) || !FiniteMath.isFinite(scaleX)
+                || !(scaleY > 0f) || !FiniteMath.isFinite(scaleY)) {
             return null;
         }
         return new FillGeometry(cellWidth, rowHeight, scaleX, scaleY);
@@ -129,8 +129,8 @@ public final class TerminalGridGeometry {
                                         Rect out) {
         out.setEmpty();
         if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
-                || !(fontWidth > 0f) || !Float.isFinite(fontWidth)
-                || !(lineSpacing > 0f) || !Float.isFinite(lineSpacing)) {
+                || !(fontWidth > 0f) || !FiniteMath.isFinite(fontWidth)
+                || !(lineSpacing > 0f) || !FiniteMath.isFinite(lineSpacing)) {
             return false;
         }
 

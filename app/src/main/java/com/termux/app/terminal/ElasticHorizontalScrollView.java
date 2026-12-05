@@ -1,7 +1,5 @@
 package com.termux.app.terminal;
 
-import com.termux.app.TermuxAppConstants;
-
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -14,7 +12,9 @@ import android.widget.HorizontalScrollView;
 
 import androidx.annotation.Nullable;
 
+import com.termux.app.TermuxAppConstants;
 import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
 
 /**
  * The session tab strip, with the same elastic ("rubber band") over-drag the terminal pager has.
