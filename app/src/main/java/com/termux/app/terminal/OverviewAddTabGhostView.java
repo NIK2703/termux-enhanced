@@ -75,8 +75,8 @@ public final class OverviewAddTabGhostView extends FrameLayout {
         mRect.set(left, top, right, bottom);
         mRadius = Math.max(0f, radius);
         mFillColor = fillColor;
-        mPlusAlpha = clamp01(plusAlpha);
-        mContentAlpha = clamp01(contentAlpha);
+        mPlusAlpha = SessionOverviewTransitionMath.clamp01(plusAlpha);
+        mContentAlpha = SessionOverviewTransitionMath.clamp01(contentAlpha);
         // The shadow outline has to follow the morphing shape, not the full-screen view bounds.
         invalidateOutline();
         invalidate();
@@ -129,7 +129,7 @@ public final class OverviewAddTabGhostView extends FrameLayout {
 
     /** Fade the button shadow out as the card takes over. */
     public void setShadowAlpha(float alpha) {
-        applyShadow(clamp01(alpha));
+        applyShadow(SessionOverviewTransitionMath.clamp01(alpha));
     }
 
     private void applyShadow(float alpha) {
@@ -222,12 +222,5 @@ public final class OverviewAddTabGhostView extends FrameLayout {
                 mRect.left + inset, mRect.top + inset,
                 mRect.right - inset, mRect.bottom - inset,
                 strokeRadius, strokeRadius, mStrokePaint);
-    }
-
-    private static float clamp01(float value) {
-        if (Float.isNaN(value)) return 0f;
-        if (value <= 0f) return 0f;
-        if (value >= 1f) return 1f;
-        return value;
     }
 }

@@ -114,8 +114,7 @@ public final class SessionOverviewAddButtonTerminalMath {
 
     /** Radius of the circular button source. */
     public static float sourceRadius(float width, float height) {
-        if (width <= 0f || height <= 0f) return 0f;
-        return Math.min(width, height) / 2f;
+        return SessionOverviewAddTabMath.sourceRadius(width, height);
     }
 
     /**

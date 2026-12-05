@@ -195,7 +195,7 @@ final class SessionOverviewLayoutTransitionController {
             mTargetScrollY = mScrollView.getScrollY();
         } else {
             final int maxScroll = Math.max(0, mGrid.getHeight() - mScrollView.getHeight());
-            mTargetScrollY = SessionOverviewLayoutTransitionMath.clamp(
+            mTargetScrollY = SessionOverviewTransitionMath.clamp(
                     mTargetScrollY, 0, maxScroll);
             if (mScrollView.getScrollY() != mTargetScrollY) {
                 mScrollView.scrollTo(0, mTargetScrollY);

@@ -33,6 +33,7 @@ import androidx.annotation.Nullable;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.io.autocomplete.HistoryPopupAutoScroll;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
@@ -953,33 +954,20 @@ public final class TermuxActivityPopupController {
         mHistoryScroll.getLocationOnScreen(loc);
         int top = loc[1];
         int bottom = loc[1] + mHistoryScroll.getHeight();
-        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);      // edge-sensitive zone
-        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);   // max px scrolled per 16ms reference interval
+        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);
+        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);
+
+        if (!HistoryPopupAutoScroll.inEdgeBand(mHistoryFingerY, top, bottom, band)) {
+            mHistoryAutoScrolling = false;   // left the band; stop the loop
+            return;
+        }
 
         // Time-based step: scale by actual frame time so scroll speed is
         // consistent across 60/90/120 Hz displays (Choreographer / postOnAnimation).
         long now = SystemClock.uptimeMillis();
-        float frameRatio;
-        if (mHistoryLastScrollTimeMs == 0) {
-            frameRatio = 1f;   // first tick
-        } else {
-            long dt = Math.min(now - mHistoryLastScrollTimeMs, TermuxAppConstants.HistoryPopup.FRAME_CAP_MS); // cap at 3× reference
-            frameRatio = dt / TermuxAppConstants.HistoryPopup.FRAME_REFERENCE_MS;
-        }
+        int step = HistoryPopupAutoScroll.step(now, mHistoryLastScrollTimeMs, mHistoryFingerY,
+                top, bottom, band, maxStep);
         mHistoryLastScrollTimeMs = now;
-
-        float rawY = mHistoryFingerY;
-        int step;
-        if (rawY < top + band) {
-            float t = Math.min(1f, (top + band - rawY) / band);
-            step = -Math.round(maxStep * t * frameRatio);
-        } else if (rawY > bottom - band) {
-            float t = Math.min(1f, (rawY - (bottom - band)) / band);
-            step = Math.round(maxStep * t * frameRatio);
-        } else {
-            mHistoryAutoScrolling = false;   // left the band; stop the loop
-            return;
-        }
 
         mHistoryScroll.scrollBy(0, step);
 

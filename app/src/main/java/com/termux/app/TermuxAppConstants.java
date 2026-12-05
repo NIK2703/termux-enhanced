@@ -137,8 +137,6 @@ public final class TermuxAppConstants {
     public static final class HistoryPopup {
         public static final float SHADOW_ALPHA = 0.65f;
         public static final float CONTENT_ALPHA = 0.9f;
-        public static final long FRAME_CAP_MS = 48L;
-        public static final float FRAME_REFERENCE_MS = 16f;
 
         private HistoryPopup() {}
     }

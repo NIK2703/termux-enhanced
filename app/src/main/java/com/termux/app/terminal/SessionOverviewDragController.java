@@ -418,8 +418,7 @@ final class SessionOverviewDragController {
         final float pointerY = mLastRawY - mScrollLocation[1];
 
         final long now = SystemClock.uptimeMillis();
-        final float frameRatio = SessionOverviewReorderMath.frameRatio(
-                now, mAutoScrollLastTimeMs);
+        final float frameRatio = FrameTiming.ratio(now, mAutoScrollLastTimeMs);
         mAutoScrollLastTimeMs = now;
 
         final int step = SessionOverviewReorderMath.autoScrollStep(

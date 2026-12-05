@@ -36,10 +36,10 @@ public class SessionOverviewLayoutTransitionMathTest {
 
     @Test
     public void clampHandlesEmptyAndInvertedRanges() {
-        Assert.assertEquals(5, SessionOverviewLayoutTransitionMath.clamp(5, 0, 10));
-        Assert.assertEquals(0, SessionOverviewLayoutTransitionMath.clamp(-1, 0, 10));
-        Assert.assertEquals(10, SessionOverviewLayoutTransitionMath.clamp(11, 0, 10));
-        Assert.assertEquals(0, SessionOverviewLayoutTransitionMath.clamp(5, 0, -1));
+        Assert.assertEquals(5, SessionOverviewTransitionMath.clamp(5, 0, 10));
+        Assert.assertEquals(0, SessionOverviewTransitionMath.clamp(-1, 0, 10));
+        Assert.assertEquals(10, SessionOverviewTransitionMath.clamp(11, 0, 10));
+        Assert.assertEquals(0, SessionOverviewTransitionMath.clamp(5, 0, -1));
     }
 
     @Test

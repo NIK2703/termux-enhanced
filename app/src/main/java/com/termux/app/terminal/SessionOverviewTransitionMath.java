@@ -79,6 +79,17 @@ public final class SessionOverviewTransitionMath {
     }
 
     /**
+     * Clamp {@code value} into {@code [min, max]}. An inverted range collapses to {@code min},
+     * matching the behaviour the structural-transition code relied on.
+     */
+    public static int clamp(int value, int min, int max) {
+        if (max < min) return min;
+        if (value < min) return min;
+        if (value > max) return max;
+        return value;
+    }
+
+    /**
      * Whether the tab-strip + supplies the add-button animation instead of the floating pencil.
      *
      * <p>The preference is only half the opening decision: an enabled toggle can still be

@@ -33,13 +33,6 @@ public final class SessionOverviewLayoutTransitionMath {
         return previousOffset + scrollAfter - scrollBefore;
     }
 
-    public static int clamp(int value, int min, int max) {
-        if (max < min) return min;
-        if (value < min) return min;
-        if (value > max) return max;
-        return value;
-    }
-
     /** True when any positional channel still has motion at progress 0. */
     public static boolean hasMotion(float[] translations, float scrollOffset) {
         if (scrollOffset != 0f) return true;

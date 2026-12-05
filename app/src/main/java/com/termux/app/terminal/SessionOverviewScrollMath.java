@@ -31,10 +31,10 @@ final class SessionOverviewScrollMath {
     static int scrollForActiveCard(int preferredScroll, int viewportHeight, int topInset,
                                    int maxScroll, int cardTop, int cardBottom) {
         final int safeMax = Math.max(0, maxScroll);
-        final int preferred = clamp(preferredScroll, 0, safeMax);
+        final int preferred = SessionOverviewTransitionMath.clamp(preferredScroll, 0, safeMax);
         if (viewportHeight <= 0 || cardBottom <= cardTop) return preferred;
 
-        final int inset = clamp(topInset, 0, viewportHeight);
+        final int inset = SessionOverviewTransitionMath.clamp(topInset, 0, viewportHeight);
         // The card's bottom must not be below the viewport; its top must not be above the line
         // where the status-bar strip ends. The active card is fully visible exactly between these
         // two scroll offsets.
@@ -44,10 +44,10 @@ final class SessionOverviewScrollMath {
         if (lowest > highest) {
             // The card is taller than the usable viewport. Nothing can show it whole; keep its
             // top edge at the first usable line rather than cutting it off at both ends.
-            return clamp(highest, 0, safeMax);
+            return SessionOverviewTransitionMath.clamp(highest, 0, safeMax);
         }
-        if (preferred < lowest) return clamp(lowest, 0, safeMax);
-        if (preferred > highest) return clamp(highest, 0, safeMax);
+        if (preferred < lowest) return SessionOverviewTransitionMath.clamp(lowest, 0, safeMax);
+        if (preferred > highest) return SessionOverviewTransitionMath.clamp(highest, 0, safeMax);
         return preferred;
     }
 
@@ -66,15 +66,11 @@ final class SessionOverviewScrollMath {
     static int scrollForAppendedCard(int preferredScroll, int viewportHeight, int topInset,
                                      int maxScroll, int cardTop, int cardBottom, int bottomGap) {
         final int safeMax = Math.max(0, maxScroll);
-        final int preferred = clamp(preferredScroll, 0, safeMax);
+        final int preferred = SessionOverviewTransitionMath.clamp(preferredScroll, 0, safeMax);
         final int target = scrollForActiveCard(preferred, viewportHeight, topInset, safeMax,
                 cardTop, cardBottom);
         if (target <= preferred) return target;
-        return clamp(target + Math.max(0, bottomGap), 0, safeMax);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
+        return SessionOverviewTransitionMath.clamp(target + Math.max(0, bottomGap), 0, safeMax);
     }
 
     /**

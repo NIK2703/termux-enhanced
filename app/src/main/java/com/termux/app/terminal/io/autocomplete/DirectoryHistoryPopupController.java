@@ -446,32 +446,19 @@ public final class DirectoryHistoryPopupController {
         mScroll.getLocationOnScreen(mTmpLoc);
         int top = mTmpLoc[1];
         int bottom = mTmpLoc[1] + mScroll.getHeight();
-        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);      // edge-sensitive zone
-        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);   // max px scrolled per 16ms reference interval
+        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);
+        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);
 
-        // Time-based step so speed is consistent across 60/90/120 Hz displays.
-        long now = SystemClock.uptimeMillis();
-        float frameRatio;
-        if (mLastScrollTimeMs == 0) {
-            frameRatio = 1f;
-        } else {
-            long dt = Math.min(now - mLastScrollTimeMs, TermuxAppConstants.HistoryPopup.FRAME_CAP_MS);
-            frameRatio = dt / TermuxAppConstants.HistoryPopup.FRAME_REFERENCE_MS;
-        }
-        mLastScrollTimeMs = now;
-
-        float rawY = mFingerY;
-        int step;
-        if (rawY < top + band) {
-            float t = Math.min(1f, (top + band - rawY) / band);
-            step = -Math.round(maxStep * t * frameRatio);
-        } else if (rawY > bottom - band) {
-            float t = Math.min(1f, (rawY - (bottom - band)) / band);
-            step = Math.round(maxStep * t * frameRatio);
-        } else {
+        if (!HistoryPopupAutoScroll.inEdgeBand(mFingerY, top, bottom, band)) {
             mAutoScrolling = false;
             return;
         }
+
+        // Time-based step so speed is consistent across 60/90/120 Hz displays.
+        long now = SystemClock.uptimeMillis();
+        int step = HistoryPopupAutoScroll.step(now, mLastScrollTimeMs, mFingerY,
+                top, bottom, band, maxStep);
+        mLastScrollTimeMs = now;
 
         mScroll.scrollBy(0, step);
 
