@@ -312,4 +312,22 @@ public final class TermuxColorSchemeManager {
     private static int mix(int start, int end, float clampedProgress) {
         return Math.round(start + (end - start) * clampedProgress);
     }
+
+    /**
+     * Derive the "active" text colour (pressed button, selected extra key) from a scheme
+     * foreground: rotate the hue a little and brighten it, keeping greys neutral but saturated.
+     */
+    public static int activeTextColor(int foreground) {
+        final float[] hsv = new float[3];
+        Color.colorToHSV(foreground, hsv);
+        if (hsv[1] < 0.1f) {
+            hsv[0] = 180f;
+            hsv[1] = 0.6f;
+            hsv[2] = Math.min(1f, hsv[2] * 1.3f);
+        } else {
+            hsv[0] = (hsv[0] + 30f) % 360f;
+            hsv[2] = Math.min(1f, hsv[2] * 1.2f);
+        }
+        return Color.HSVToColor(hsv);
+    }
 }

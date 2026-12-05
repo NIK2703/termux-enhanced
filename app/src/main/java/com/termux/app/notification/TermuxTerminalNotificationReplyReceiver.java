@@ -18,8 +18,6 @@ import com.termux.R;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
-import com.termux.shared.termux.shell.TermuxShellManager;
-import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 
 /**
@@ -72,7 +70,7 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
         }
         String text = typed.toString();
 
-        TerminalSession session = findSession(sessionHandle);
+        TerminalSession session = TermuxTerminalNotificationDispatcher.findSession(sessionHandle);
         if (session == null || !session.isRunning()) {
             Logger.logWarn(LOG_TAG, "No live session " + sessionHandle + " for reply");
             cancelIfKnown(context, postedId);
@@ -145,18 +143,4 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
         return null;
     }
 
-    /**
-     * Resolve a session handle against the live sessions. A null shell manager means no session ever
-     * started.
-     */
-    @Nullable
-    private static TerminalSession findSession(@NonNull String sessionHandle) {
-        TermuxShellManager shellManager = TermuxShellManager.getShellManager();
-        if (shellManager == null) return null;
-        for (TermuxSession termuxSession : shellManager.mTermuxSessions) {
-            TerminalSession session = termuxSession.getTerminalSession();
-            if (session != null && session.mHandle.equals(sessionHandle)) return session;
-        }
-        return null;
-    }
 }

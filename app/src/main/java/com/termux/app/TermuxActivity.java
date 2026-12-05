@@ -2830,7 +2830,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (csm.getButtonBg() == 0) {
             csm.recompute(getPreferences(), getEffectiveBackgroundTransparency());
         }
-        extraKeysView.setButtonColors(csm.getButtonText(), deriveActiveTextColor(csm.getButtonText()), csm.getButtonBg(), csm.getButtonActiveBg());
+        extraKeysView.setButtonColors(csm.getButtonText(),
+                TermuxColorSchemeManager.activeTextColor(csm.getButtonText()),
+                csm.getButtonBg(), csm.getButtonActiveBg());
 
         // Setup text input
         final EditText editText = getTerminalToolbarTextInput();
@@ -5440,20 +5442,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mDirectoryHistoryCtrl.load();
     }
 
-    private static int deriveActiveTextColor(int foreground) {
-        float[] hsv = new float[3];
-        Color.colorToHSV(foreground, hsv);
-        if (hsv[1] < 0.1f) {
-            hsv[0] = 180f;
-            hsv[1] = 0.6f;
-            hsv[2] = Math.min(1f, hsv[2] * 1.3f);
-        } else {
-            hsv[0] = (hsv[0] + 30f) % 360f;
-            hsv[2] = Math.min(1f, hsv[2] * 1.2f);
-        }
-        return Color.HSVToColor(hsv);
-    }
-
     /**
      * (Re)compute ALL UI colours derived from the terminal colour scheme and panel transparency
      * prefs — panel buttons, text selection highlight, context-popup backgrounds and separators.
@@ -7550,7 +7538,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 applyExtraKeysSpecialButtonMode();
                 mExtraKeysView.setButtonColors(
                     mColorSchemeManager.getButtonText(),
-                    deriveActiveTextColor(mColorSchemeManager.getButtonText()),
+                    TermuxColorSchemeManager.activeTextColor(mColorSchemeManager.getButtonText()),
                     mColorSchemeManager.getButtonBg(),
                     mColorSchemeManager.getButtonActiveBg()
                 );

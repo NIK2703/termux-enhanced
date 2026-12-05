@@ -1686,7 +1686,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         ExtraKeysView extraKeys = mActivity.getExtraKeysView();
         if (extraKeys != null) {
             extraKeys.setBackgroundColor(Color.TRANSPARENT);
-            extraKeys.setButtonColors(buttonText, deriveActiveTextColor(buttonText), buttonBg, buttonActiveBg);
+            extraKeys.setButtonColors(buttonText,
+                    TermuxColorSchemeManager.activeTextColor(buttonText), buttonBg, buttonActiveBg);
         }
 
         applyFloatingControlColors(isSchemeLight);
@@ -2011,20 +2012,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         } catch (Exception e) {
             // Best-effort — silently ignore.
         }
-    }
-
-    private static int deriveActiveTextColor(int foreground) {
-        float[] hsv = new float[3];
-        Color.colorToHSV(foreground, hsv);
-        if (hsv[1] < 0.1f) {
-            hsv[0] = 180f;
-            hsv[1] = 0.6f;
-            hsv[2] = Math.min(1f, hsv[2] * 1.3f);
-        } else {
-            hsv[0] = (hsv[0] + 30f) % 360f;
-            hsv[2] = Math.min(1f, hsv[2] * 1.2f);
-        }
-        return Color.HSVToColor(hsv);
     }
 
 }

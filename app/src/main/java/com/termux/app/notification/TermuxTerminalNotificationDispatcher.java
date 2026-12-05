@@ -22,6 +22,8 @@ import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.notification.TermuxNotificationUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.shell.TermuxShellManager;
+import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalSession;
 
@@ -414,5 +416,20 @@ public final class TermuxTerminalNotificationDispatcher {
     private static boolean areNotificationsEnabled(@NonNull NotificationManager manager) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true;
         return manager.areNotificationsEnabled();
+    }
+
+    /**
+     * Resolve a session handle against the live sessions, which {@link TermuxShellManager} owns and
+     * a {@code BroadcastReceiver} can only reach statically; a null manager means none ever started.
+     */
+    @Nullable
+    static TerminalSession findSession(@NonNull String sessionHandle) {
+        final TermuxShellManager shellManager = TermuxShellManager.getShellManager();
+        if (shellManager == null) return null;
+        for (TermuxSession termuxSession : shellManager.mTermuxSessions) {
+            final TerminalSession session = termuxSession.getTerminalSession();
+            if (session != null && session.mHandle.equals(sessionHandle)) return session;
+        }
+        return null;
     }
 }

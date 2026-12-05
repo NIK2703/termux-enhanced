@@ -5,12 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
-import com.termux.shared.termux.shell.TermuxShellManager;
-import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalSession;
 
@@ -35,7 +32,7 @@ public class TermuxTerminalNotificationReceiver extends BroadcastReceiver {
             return;
         }
 
-        TerminalSession session = findSession(sessionHandle);
+        TerminalSession session = TermuxTerminalNotificationDispatcher.findSession(sessionHandle);
         if (session == null) {
             // The terminal died between posting and tap: no pty left to report to.
             Logger.logDebug(LOG_TAG, "No live session " + sessionHandle + " for activation report");
@@ -48,18 +45,4 @@ public class TermuxTerminalNotificationReceiver extends BroadcastReceiver {
         TermuxTerminalNotificationDispatcher.dismiss(context, sessionHandle, protocolId);
     }
 
-    /**
-     * Resolve a session handle against the live sessions, which {@code TermuxShellManager} owns and
-     * a {@code BroadcastReceiver} can only reach statically; a null manager means none ever started.
-     */
-    @Nullable
-    private static TerminalSession findSession(@NonNull String sessionHandle) {
-        TermuxShellManager shellManager = TermuxShellManager.getShellManager();
-        if (shellManager == null) return null;
-        for (TermuxSession termuxSession : shellManager.mTermuxSessions) {
-            TerminalSession session = termuxSession.getTerminalSession();
-            if (session != null && session.mHandle.equals(sessionHandle)) return session;
-        }
-        return null;
-    }
 }
