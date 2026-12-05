@@ -8039,23 +8039,14 @@ public final class SessionOverviewController {
      * Compose a translucent tint onto an opaque background. The result is then given the compact
      * pill's own 80% alpha, so the pill keeps the tab's colour without hiding the terminal.
      */
-    private static int opaqueOver(int background, int foreground) {
-        final int alpha = Color.alpha(foreground);
-        if (alpha >= 255) return foreground;
-        final int inverse = 255 - alpha;
-        return Color.argb(255,
-                (Color.red(foreground) * alpha + Color.red(background) * inverse) / 255,
-                (Color.green(foreground) * alpha + Color.green(background) * inverse) / 255,
-                (Color.blue(foreground) * alpha + Color.blue(background) * inverse) / 255);
-    }
-
     /**
      * The compact pill's background: the strip tint composited over the scheme background, then
      * made 80% opaque so the terminal stays visible underneath.
      */
     static int overviewTabBackground(int schemeBackground, int tint) {
         return TermuxColorSchemeManager.withAlpha(
-                opaqueOver(schemeBackground, tint), OVERVIEW_TAB_BACKGROUND_ALPHA);
+                TermuxColorSchemeManager.compositeColors(schemeBackground, tint),
+                OVERVIEW_TAB_BACKGROUND_ALPHA);
     }
 
     /** Read the user-facing FPS cap once per overview show/resume and cache its interval. */
