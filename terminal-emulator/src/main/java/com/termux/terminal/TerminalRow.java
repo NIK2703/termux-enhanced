@@ -478,7 +478,11 @@ public final class TerminalRow {
             Arrays.fill(mStyle, columnToSet, end, style);
             noteStyleRangeWritten(end);
         }
-        if (wasBlankAndUniform && (!keepUniformStyle || hasNonSpace)) {
+        // A full-row space run with one new style leaves the row blank and uniform even though
+        // that style differs from the old one: every cell was overwritten and the style fill
+        // covered the whole row. Only a partial overwrite, or any non-space byte, splits it.
+        if (wasBlankAndUniform && (hasNonSpace
+                || (!keepUniformStyle && (columnToSet != 0 || end != mColumns)))) {
             mBlankAndUniform = false;
         }
         if (mSpaceUsed < end) {

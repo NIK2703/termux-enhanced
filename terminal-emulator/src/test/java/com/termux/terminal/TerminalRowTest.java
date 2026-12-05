@@ -490,4 +490,15 @@ public class TerminalRowTest extends TestCase {
 		assertEquals(differentStyle, row.getStyle(2));
 	}
 
+	public void testBulkAsciiSpacesWithNewStyleCoveringWholeRowStayBlankUniform() {
+		row.clear(TextStyle.NORMAL);
+		final long differentStyle = TextStyle.NORMAL + 1;
+		final byte[] spaces = new byte[COLUMNS];
+		Arrays.fill(spaces, (byte) ' ');
+		row.setAsciiRun(0, spaces, 0, COLUMNS, differentStyle);
+		assertTrue(row.isBlankAndUniform());
+		assertEquals(differentStyle, row.getStyle(0));
+		assertEquals(differentStyle, row.getStyle(COLUMNS - 1));
+	}
+
 }

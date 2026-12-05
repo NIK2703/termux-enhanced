@@ -1139,10 +1139,13 @@ public final class TerminalRenderer {
             renderEndRow = Math.min(r1 + 1, endRow);
         }
 
-        // N1: count dirty rows once, before the row loop, because the admission decision has to
+        // N1/E3: count dirty rows once, before the row loop, because the admission decision has to
         // be the same for every row in the frame. The scan only covers the clip that will actually
-        // be drawn; on a full frame that is the whole viewport.
-        final int dirtyVisible = allowRowCache
+        // be drawn; on a full frame that is the whole viewport. The visual grid needs the same
+        // count to detect a scrollbar-only repaint, where no row is dirty but every row in the
+        // clip still has to be redrawn over the old thumb.
+        final boolean needsDirtyScan = allowRowCache || (dirtyRect != null && pixelsValid);
+        final int dirtyVisible = needsDirtyScan
             ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
         final boolean recordDirtyRows = dirtyVisible <= MAX_DIRTY_ROWS_TO_RECORD;
         // N1: the clean-fill budget is separate from the dirty gate. A sparse dirty frame may
@@ -1221,16 +1224,9 @@ public final class TerminalRenderer {
         // below the view bounds). Skipping every row would leave whatever was painted on top of
         // them last frame (the old thumb) on the canvas, and covering the band with the background
         // colour instead would erase the glyphs that live under the thumb — the grid spans the
-        // full view width. The only correct answer is to re-render the rows, so detect the case
-        // up-front and draw them.
-        boolean forceDraw = false;
-        if (dirtyRect != null && pixelsValid) {
-            boolean anyDirty = false;
-            for (int row = renderStartRow; row < renderEndRow; row++) {
-                if (source.isRowDirty(row)) { anyDirty = true; break; }
-            }
-            forceDraw = !anyDirty;
-        }
+        // full view width. The only correct answer is to re-render the rows. The up-front scan
+        // above already answers this, so no second pass over the rows is needed.
+        final boolean forceDraw = dirtyRect != null && pixelsValid && dirtyVisible == 0;
 
         // Vertical extent of the glyph grid in post-translate coordinates, with one line of slack at
         // each end so a glyph that overhangs its cell — every box-drawing and block-element run —
@@ -1277,7 +1273,7 @@ public final class TerminalRenderer {
                     renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
                     selectionY1, selectionY2, selectionX1, selectionX2,
                     reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw,
-                    baseFillPaint, visualGridLeft, visualCellWidth);
+                    baseFillPaint);
             } finally {
                 TerminalTrace.endSection(visualBackgroundTrace);
             }
@@ -1691,6 +1687,8 @@ public final class TerminalRenderer {
                           boolean reverseVideo, int[] palette, int rawBgColor,
                           float heightOffset, boolean drawBackgrounds, boolean drawText,
                           boolean measureText) {
+        // Reset before the blank-row fast path below: that path returns without building runs, and
+        // the visual pre-pass still records this row's (empty) run list from these fields.
         mRunCount = 0;
         mRunHasVectorText = false;
         mRunCursorIndex = -1;
@@ -1749,22 +1747,18 @@ public final class TerminalRenderer {
                     resolveRunColors(uniformStyle, effect, reverseVideo, palette, mColorOut);
                     final int backColor = mColorOut[1];
                     if (drawBackgrounds && backColor != rawBgColor) {
-                        if (mVisualGrid) {
-                            final int top = mVisualPassRowTop;
-                            final int bottom = mVisualPassRowBottom;
-                            final int left = visualColumnX(0);
-                            final int right = visualColumnX(columns);
-                            if (bottom > top && right > left) {
-                                canvas.drawRect(left, top, right, bottom,
-                                    bgFillPaint(backColor));
-                            }
-                        } else {
+                        if (!mVisualGrid) {
                             canvas.drawRect(0f,
                                 heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
                                 columns * mFontWidth, heightOffset, bgFillPaint(backColor));
+                            return 0;
                         }
+                        // Visual grid: fall through to the run builder. The cached run list must
+                        // carry this background, otherwise a cache hit replays zero runs and the
+                        // next full or partial frame drops the colour back to the base fill.
+                    } else {
+                        return 0;
                     }
-                    return 0;
                 }
             }
         }
@@ -1815,10 +1809,8 @@ public final class TerminalRenderer {
         // rows — measured at exactly one pixel, repeating at the row pitch, across every frame
         // in the terminal. Horizontal containment is what the damage model needs; vertical
         // containment is not, and rows legitimately overlap.
-        mRunCount = 0;
-        mRunHasVectorText = false;
-        mRunCursorIndex = -1;
-        mRunCursorCount = 0;
+        // The run state was already reset before the blank-row fast path; reaching this point
+        // means that path did not return, so the fields are still zero.
         // A real encoded style is never negative, so this forces the first column to start a run
         // even for an all-default row. Without it a style word of 0 would leave lastRunStartColumn
         // at -1 and the final addRun() below would emit a bogus run starting one column left.
@@ -2269,8 +2261,7 @@ public final class TerminalRenderer {
                                          int selectionY1, int selectionY2, int selectionX1,
                                          int selectionX2, boolean reverseVideo, int[] palette,
                                          int rawBgColor, Rect dirtyRect, boolean pixelsValid,
-                                         boolean forceDraw, Paint baseFillPaint,
-                                         float visualGridLeft, float visualCellWidth) {
+                                         boolean forceDraw, Paint baseFillPaint) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
         // once avoids a save/setMatrix/restore pair for every row's band, backgrounds and cursor.
         final long paletteHash = paletteHash(palette);
@@ -2286,8 +2277,6 @@ public final class TerminalRenderer {
                 }
 
                 final int visualRowIndex = row - topRow;
-                mVisualPassGridLeft = visualGridLeft;
-                mVisualPassCellWidth = visualCellWidth;
                 mVisualPassRowTop = mVisualRowBoundaries[visualRowIndex];
                 mVisualPassRowBottom = mVisualRowBoundaries[visualRowIndex + 1];
                 if (dirtyRect != null) drawVisualRowBand(canvas, baseFillPaint);
@@ -2311,30 +2300,37 @@ public final class TerminalRenderer {
                     mVisualRowLines[visualRowIndex] = lineObject;
                     if (cachedRuns.hasVectorText) mVisualLastTextRow = row;
                     mVisualRunCacheHits++;
-                    continue;
-                }
-
-                if (cachedRuns == null) cachedRuns = new VisualRunCacheEntry();
-                cachedRuns.ensureCapacity(columns);
-                // B2/B5: renderRow() writes through the builder array. Lend it the entry's
-                // interleaved array for the miss, then swap back so the cache owns the run list.
-                swapRunDataWithCacheEntry(cachedRuns);
-                try {
-                    renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                        cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true, false,
-                        true);
-                } finally {
+                } else {
+                    if (cachedRuns == null) {
+                        cachedRuns = new VisualRunCacheEntry();
+                        mVisualRunCacheRecords++;
+                    }
+                    cachedRuns.ensureCapacity(columns);
+                    // B2/B5: renderRow() writes through the builder array. Lend it the entry's
+                    // interleaved array for the miss, then swap back so the cache owns the run
+                    // list.
                     swapRunDataWithCacheEntry(cachedRuns);
+                    try {
+                        renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                            cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true,
+                            false, true);
+                    } finally {
+                        swapRunDataWithCacheEntry(cachedRuns);
+                    }
+                    mVisualRowEntries[visualRowIndex] = cachedRuns;
+                    mVisualRowLines[visualRowIndex] = lineObject;
+                    if (mRunHasVectorText) mVisualLastTextRow = row;
+                    mVisualRunBuilds += mRunCount;
+                    saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape,
+                        selx1, selx2, reverseVideo, paletteHash);
+                    mVisualRunCache.put(lineObject, cachedRuns);
+                    mVisualRunCacheMisses++;
                 }
-                mVisualRowEntries[visualRowIndex] = cachedRuns;
-                mVisualRowLines[visualRowIndex] = lineObject;
-                if (mRunHasVectorText) mVisualLastTextRow = row;
-                mVisualRunBuilds += mRunCount;
-                saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape,
-                    selx1, selx2, reverseVideo, paletteHash);
-                mVisualRunCache.put(lineObject, cachedRuns);
-                mVisualRunCacheMisses++;
-                mVisualRunCacheRecords++;
+                // E2: this row has now been painted, from the cache or directly. On a partial
+                // frame its dirty bit can be dropped; rows outside the clip keep theirs. The
+                // visual text pass below reads mVisualRowEntries, not the dirty set, so clearing
+                // here cannot make it skip the text it still has to draw.
+                if (dirtyRect != null) source.clearRowDirty(row);
             }
         } finally {
             canvas.restore();
@@ -2668,6 +2664,7 @@ public final class TerminalRenderer {
             final boolean mergeable = runs[base + RUN_BLOCK_FILL] == 0
                 && runs[base + RUN_EMOJI_CLUSTER] == 0
                 && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
+            boolean mergedAsciiOnly = runs[base + RUN_ASCII_ONLY] != 0;
             if (mergeable) {
                 while (end < count && canMergeVisualText(entry, i, end, endChar, endColumn)) {
                     final int endBase = end * RUN_STRIDE;
@@ -2675,6 +2672,7 @@ public final class TerminalRenderer {
                     endColumn = runs[endBase + RUN_START_COLUMN]
                         + runs[endBase + RUN_WIDTH_COLUMNS];
                     measuredWidth += Float.intBitsToFloat(runs[endBase + RUN_MEASURED_WIDTH]);
+                    mergedAsciiOnly &= runs[endBase + RUN_ASCII_ONLY] != 0;
                     end++;
                 }
             }
@@ -2692,10 +2690,6 @@ public final class TerminalRenderer {
             } else {
                 final int startColumn = runs[base + RUN_START_COLUMN];
                 final int startChar = runs[base + RUN_START_CHAR];
-                boolean mergedAsciiOnly = runs[base + RUN_ASCII_ONLY] != 0;
-                for (int merged = i + 1; merged < end; merged++) {
-                    mergedAsciiOnly &= runs[merged * RUN_STRIDE + RUN_ASCII_ONLY] != 0;
-                }
                 drawVisualVectorRun(canvas, text, y, startColumn,
                     endColumn - startColumn, endColumn - startColumn, startChar,
                     endChar - startChar, measuredWidth, effect,
@@ -2969,7 +2963,11 @@ public final class TerminalRenderer {
      */
     static boolean isMismatchScaleUsable(int runWidthColumns, float mes) {
         if (runWidthColumns <= 0 || !(mes > 0f)) return false;   // also rejects NaN
-        final float scale = runWidthColumns / mes;
+        return isScaleUsable(runWidthColumns / mes);
+    }
+
+    /** The one bound check shared by the shaped fit and the measured-width mismatch fit. */
+    private static boolean isScaleUsable(float scale) {
         return scale <= MAX_MISMATCH_SCALE && scale >= MIN_MISMATCH_SCALE;
     }
 
@@ -2988,8 +2986,7 @@ public final class TerminalRenderer {
     static float cellFitScale(float expectedWidth, float shapedWidth) {
         if (!(expectedWidth > 0f) || !(shapedWidth > 0f)) return 1f;
         final float scale = expectedWidth / shapedWidth;
-        if (!(scale > 0f) || Float.isInfinite(scale) || Float.isNaN(scale)) return 1f;
-        return (scale <= MAX_MISMATCH_SCALE && scale >= MIN_MISMATCH_SCALE) ? scale : 1f;
+        return isScaleUsable(scale) ? scale : 1f;
     }
 
     /**
@@ -3023,11 +3020,10 @@ public final class TerminalRenderer {
 
         if (cellFitted || emojiCluster) {
             if (runTextColumns <= 0) return 1f;
-            final float shapedCells = shapedWidth / fontWidth;
-            if (isMismatchScaleUsable(runTextColumns, shapedCells)) {
-                final float expectedWidth = runTextColumns * fontWidth;
-                return Math.abs(shapedWidth - expectedWidth) <= 0.01f
-                    ? 1f : cellFitScale(expectedWidth, shapedWidth);
+            final float expectedWidth = runTextColumns * fontWidth;
+            final float scale = expectedWidth / shapedWidth;
+            if (isScaleUsable(scale)) {
+                return Math.abs(shapedWidth - expectedWidth) <= 0.01f ? 1f : scale;
             }
             // A calibrated explicit-grid paint has no second, less exact measurement to fall
             // back to. An emoji cluster in a font-derived renderer may still use the cached
