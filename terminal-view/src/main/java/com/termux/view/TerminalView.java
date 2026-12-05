@@ -2086,10 +2086,6 @@ public final class TerminalView extends View {
         if (mOverdragRawPx != 0f || mOverdragPx != 0) resetOverdrag();
     }
 
-    /** The spring-back curve itself lives in {@link ElasticOverdrag#SPRING} — shared with the
-     *  session pager, so both surfaces return to their boundary in exactly the same way. */
-
-
     // ── Interactive scrollbar helpers ──
 
     /** Check if a horizontal coordinate falls inside the scrollbar touch region. */
