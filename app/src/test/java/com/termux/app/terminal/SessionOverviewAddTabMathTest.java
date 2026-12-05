@@ -66,10 +66,10 @@ public class SessionOverviewAddTabMathTest {
 
     @Test
     public void sourceRadiusIsHalfMinSide() {
-        Assert.assertEquals(23f, SessionOverviewAddTabMath.sourceRadius(46f, 46f), EPS);
-        Assert.assertEquals(10f, SessionOverviewAddTabMath.sourceRadius(20f, 46f), EPS);
-        Assert.assertEquals(0f, SessionOverviewAddTabMath.sourceRadius(0f, 46f), EPS);
-        Assert.assertEquals(0f, SessionOverviewAddTabMath.sourceRadius(20f, -1f), EPS);
+        Assert.assertEquals(23f, SessionOverviewTransitionMath.sourceRadius(46f, 46f), EPS);
+        Assert.assertEquals(10f, SessionOverviewTransitionMath.sourceRadius(20f, 46f), EPS);
+        Assert.assertEquals(0f, SessionOverviewTransitionMath.sourceRadius(0f, 46f), EPS);
+        Assert.assertEquals(0f, SessionOverviewTransitionMath.sourceRadius(20f, -1f), EPS);
     }
 
     @Test

@@ -921,7 +921,7 @@ public final class SessionOverviewController {
         windowRectOf(button, mAddTabFlightLocation, mAddTabFlightSource);
         if (mAddTabFlightSource.isEmpty()) return false;
         mAddTabFlightSourceRadius =
-                SessionOverviewAddTabMath.sourceRadius(
+                SessionOverviewTransitionMath.sourceRadius(
                         mAddTabFlightSource.width(), mAddTabFlightSource.height());
         // Copy the live button paint, not a theme approximation. The fill and stroke carry the
         // floating-control alpha (50%), and the shadow is the same 4dp/60% pair the button uses.
@@ -1415,7 +1415,7 @@ public final class SessionOverviewController {
         if (visual.isEmpty()) return null;
         return new AddButtonSource(visual, scaleX, scaleY,
                 mAddButton.getAlpha(), mAddButton.getImageAlpha() / 255f,
-                SessionOverviewAddButtonTerminalMath.sourceRadius(
+                SessionOverviewTransitionMath.sourceRadius(
                         visual.width(), visual.height()),
                 strokeWidth,
                 mActivity.getFloatingButtonFill(), mActivity.getFloatingButtonStroke(),

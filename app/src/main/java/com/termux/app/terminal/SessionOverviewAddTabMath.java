@@ -76,11 +76,6 @@ public final class SessionOverviewAddTabMath {
                 startRadius, endRadius, shapeProgress(progress));
     }
 
-    /** Pivot radius for a circular source of the given size. */
-    public static float sourceRadius(float width, float height) {
-        return SessionOverviewTransitionMath.sourceRadius(width, height);
-    }
-
     /** Per-component lerp for a {@link RectF}. */
     public static void lerpRect(@NonNull RectF out, @NonNull RectF start,
                                 @NonNull RectF end, float progress) {

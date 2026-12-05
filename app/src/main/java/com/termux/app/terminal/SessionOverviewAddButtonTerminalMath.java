@@ -112,11 +112,6 @@ public final class SessionOverviewAddButtonTerminalMath {
         out[3] = Math.max(top, bottom);
     }
 
-    /** Radius of the circular button source. */
-    public static float sourceRadius(float width, float height) {
-        return SessionOverviewTransitionMath.sourceRadius(width, height);
-    }
-
     /**
      * Size of the "+" glyph inside the visual button. The view's padding is in layout pixels,
      * while the hover scale applies to the whole content area, so the padding and the content

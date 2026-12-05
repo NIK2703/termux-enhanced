@@ -121,9 +121,9 @@ public class SessionOverviewAddButtonTerminalMathTest {
     @Test
     public void sourceRadiusAndScaledContentAreSafe() {
         Assert.assertEquals(10f,
-                SessionOverviewAddButtonTerminalMath.sourceRadius(20f, 40f), EPS);
+                SessionOverviewTransitionMath.sourceRadius(20f, 40f), EPS);
         Assert.assertEquals(0f,
-                SessionOverviewAddButtonTerminalMath.sourceRadius(0f, 40f), EPS);
+                SessionOverviewTransitionMath.sourceRadius(0f, 40f), EPS);
         Assert.assertEquals(30f,
                 SessionOverviewAddButtonTerminalMath.scaledContentSize(
                         46f, 46f, 16f, 1f), EPS);
