@@ -138,6 +138,40 @@
         app:title="@string/terminal_category_title"
         app:iconSpaceReserved="false">
 
+        <Preference
+            app:key="terminal-transcript-rows"
+            app:title="@string/terminal_transcript_rows_title"
+            app:summary="@string/terminal_transcript_rows_summary"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            app:key="scroll-on-new-output"
+            app:title="@string/scroll_on_new_output_title"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
+        <ListPreference
+            app:key="terminal-cursor-style"
+            app:defaultValue="block"
+            android:persistent="false"
+            app:title="@string/terminal_cursor_style_title"
+            app:useSimpleSummaryProvider="true"
+            app:entries="@array/terminal_cursor_style_entries"
+            app:entryValues="@array/terminal_cursor_style_values"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            app:key="terminal-cursor-blink-enabled"
+            app:title="@string/terminal_cursor_blink_enabled_title"
+            app:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            app:key="terminal-cursor-blink-rate"
+            app:title="@string/terminal_cursor_blink_rate_title"
+            app:summary="@string/terminal_cursor_blink_rate_summary"
+            app:iconSpaceReserved="false" />
+
         <!-- Base terminal font size, in density-independent pixels — the size used in portrait and
              the fallback in landscape when no landscape size is set. The pinch-to-zoom gesture
              writes this preference only when that landscape override is off, so both entry points
@@ -228,40 +262,6 @@
             app:defaultValue="0"
             app:showSeekBarValue="true"
             app:valueUnit="dp"
-            app:iconSpaceReserved="false" />
-
-        <Preference
-            app:key="terminal-transcript-rows"
-            app:title="@string/terminal_transcript_rows_title"
-            app:summary="@string/terminal_transcript_rows_summary"
-            app:iconSpaceReserved="false" />
-
-        <SwitchPreferenceCompat
-            app:key="scroll-on-new-output"
-            app:title="@string/scroll_on_new_output_title"
-            android:persistent="false"
-            app:iconSpaceReserved="false" />
-
-        <ListPreference
-            app:key="terminal-cursor-style"
-            app:defaultValue="block"
-            android:persistent="false"
-            app:title="@string/terminal_cursor_style_title"
-            app:useSimpleSummaryProvider="true"
-            app:entries="@array/terminal_cursor_style_entries"
-            app:entryValues="@array/terminal_cursor_style_values"
-            app:iconSpaceReserved="false" />
-
-        <SwitchPreferenceCompat
-            app:key="terminal-cursor-blink-enabled"
-            app:title="@string/terminal_cursor_blink_enabled_title"
-            app:defaultValue="false"
-            app:iconSpaceReserved="false" />
-
-        <Preference
-            app:key="terminal-cursor-blink-rate"
-            app:title="@string/terminal_cursor_blink_rate_title"
-            app:summary="@string/terminal_cursor_blink_rate_summary"
             app:iconSpaceReserved="false" />
 
         <!-- 0 is off; 1..20 are FPS. UnitSeekBarPreference renders the label as "N fps" or "OFF". -->
