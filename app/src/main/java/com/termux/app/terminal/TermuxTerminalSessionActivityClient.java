@@ -1701,7 +1701,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // buttonActiveBg is only a faint (default ~12% alpha) tint, so compose a
             // stronger overlay of the active colour onto the terminal background and
             // present it at high opacity so the idle -> active change is unmistakable.
-            int activeFill = withAlpha(
+            int activeFill = TermuxColorSchemeManager.withAlpha(
                     TermuxColorSchemeManager.compositeColors(
                             mActivity.getColorSchemeManager().getSchemeBackground(),
                             ColorSchemeUtils.getButtonActiveBackground(isSchemeLight, 55)),
@@ -2011,11 +2011,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         } catch (Exception e) {
             // Best-effort — silently ignore.
         }
-    }
-
-    /** Apply {@code alpha} (0–255) to the RGB of {@code color}. */
-    private static int withAlpha(int color, int alpha) {
-        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }
 
     private static int deriveActiveTextColor(int foreground) {

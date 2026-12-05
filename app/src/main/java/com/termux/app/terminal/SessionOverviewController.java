@@ -7826,7 +7826,8 @@ public final class SessionOverviewController {
      */
     private int cardBorderColor(@NonNull Card card) {
         if (!card.selected || mActiveTerminalHighlight <= 0f) return mCardStrokeColor;
-        final int highlighted = withAlpha(mActivity.getColorSchemeManager().getButtonText(),
+        final int highlighted = TermuxColorSchemeManager.withAlpha(
+                mActivity.getColorSchemeManager().getButtonText(),
                 Color.alpha(mCardStrokeColor));
         return SessionOverviewTransitionMath.blendColor(
                 mCardStrokeColor, highlighted, mActiveTerminalHighlight);
@@ -8048,17 +8049,13 @@ public final class SessionOverviewController {
                 (Color.blue(foreground) * alpha + Color.blue(background) * inverse) / 255);
     }
 
-    /** Replaces a colour's alpha while keeping its RGB. */
-    private static int withAlpha(int color, int alpha) {
-        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
-    }
-
     /**
      * The compact pill's background: the strip tint composited over the scheme background, then
      * made 80% opaque so the terminal stays visible underneath.
      */
     static int overviewTabBackground(int schemeBackground, int tint) {
-        return withAlpha(opaqueOver(schemeBackground, tint), OVERVIEW_TAB_BACKGROUND_ALPHA);
+        return TermuxColorSchemeManager.withAlpha(
+                opaqueOver(schemeBackground, tint), OVERVIEW_TAB_BACKGROUND_ALPHA);
     }
 
     /** Read the user-facing FPS cap once per overview show/resume and cache its interval. */
@@ -8349,7 +8346,7 @@ public final class SessionOverviewController {
      */
     private int overviewBackdropColor(int color) {
         if (!mActivity.isWallpaperVisibleBehindTerminal()) return color;
-        return withAlpha(color, Math.round(255f * mOverviewBackdropAlpha));
+        return TermuxColorSchemeManager.withAlpha(color, Math.round(255f * mOverviewBackdropAlpha));
     }
 
     /** Refresh the cached backdrop alpha from the live terminal transparency. */

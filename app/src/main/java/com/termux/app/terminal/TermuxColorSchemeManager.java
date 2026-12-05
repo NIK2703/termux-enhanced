@@ -228,8 +228,8 @@ public final class TermuxColorSchemeManager {
             || panelFill != mFloatingPanelFill || panelStroke != mFloatingPanelStroke;
     }
 
-    /** Apply {@code alpha} (0–255) to the RGB of {@code color}, keeping the scheme hue. */
-    private static int withAlpha(int color, int alpha) {
+    /** Apply {@code alpha} (0–255) to the RGB of {@code color}, keeping its hue. */
+    public static int withAlpha(int color, int alpha) {
         return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }
 
