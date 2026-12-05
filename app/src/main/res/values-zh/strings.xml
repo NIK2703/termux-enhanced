@@ -408,7 +408,7 @@
     <string name="bell_character_ignore">忽略</string>
 
     <string name="terminal_stretch_glyph_grid_title">拉伸终端字形网格</string>
-    <string name="terminal_stretch_glyph_grid_summary">移除终端绘制区域内的内边距。</string>
+    <string name="terminal_stretch_glyph_grid_summary">移除终端绘制区域的内边距。</string>
 
     <string name="terminal_margin_left_title">左边距</string>
     <string name="terminal_margin_top_title">上边距</string>

@@ -408,7 +408,7 @@
     <string name="bell_character_ignore">忽略</string>
 
     <string name="terminal_stretch_glyph_grid_title">拉伸終端機字形網格</string>
-    <string name="terminal_stretch_glyph_grid_summary">移除終端機繪製區域內的內邊距。</string>
+    <string name="terminal_stretch_glyph_grid_summary">移除終端機繪製區域的內邊距。</string>
 
     <string name="terminal_margin_left_title">左邊距</string>
     <string name="terminal_margin_top_title">上邊距</string>
