@@ -73,6 +73,8 @@ public final class TerminalTrace {
     public static final String COUNTER_RENDER_TEXT_RUNS_SKIPPED = "";
     public static final String COUNTER_RENDER_TEXT_RUNS_DRAWN = "";
     public static final String COUNTER_RENDER_TEXT_RUNS_MERGED = "";
+    public static final String COUNTER_RENDER_TEXT_PICTURE_HITS = "";
+    public static final String COUNTER_RENDER_TEXT_PICTURE_RECORDS = "";
     public static final String COUNTER_RENDER_MINIFONT_STATE_BEGINS = "";
     public static final String COUNTER_RENDER_MINIFONT_STATE_REUSES = "";
     public static final String COUNTER_RENDER_VISUAL_RUN_CACHE_HITS = "";

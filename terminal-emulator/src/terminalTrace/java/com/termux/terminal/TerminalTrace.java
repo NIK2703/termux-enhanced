@@ -79,6 +79,9 @@ public final class TerminalTrace {
     public static final String COUNTER_RENDER_TEXT_RUNS_SKIPPED = "termux.render.textRunsSkipped";
     public static final String COUNTER_RENDER_TEXT_RUNS_DRAWN = "termux.render.textRunsDrawn";
     public static final String COUNTER_RENDER_TEXT_RUNS_MERGED = "termux.render.textRunsMerged";
+    public static final String COUNTER_RENDER_TEXT_PICTURE_HITS = "termux.render.textPictureHits";
+    public static final String COUNTER_RENDER_TEXT_PICTURE_RECORDS =
+        "termux.render.textPictureRecords";
     public static final String COUNTER_RENDER_MINIFONT_STATE_BEGINS =
         "termux.render.minifontStateBegins";
     public static final String COUNTER_RENDER_MINIFONT_STATE_REUSES =

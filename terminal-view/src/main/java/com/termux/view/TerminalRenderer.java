@@ -340,6 +340,15 @@ public final class TerminalRenderer {
     private int mVisualTextRunsDrawn;
     private int mVisualTextRunsMerged;
     /**
+     * P1: rows whose ordinary vector text has been recorded into a row-local {@link Picture}.
+     * An entry first draws directly, records on its second text pass, and replays from then on.
+     * The delay keeps one-shot rows from paying the record cost and mirrors the run cache's
+     * tolerance for rows that only become stable after the first frame.
+     */
+    private int mVisualTextPictureHits;
+    private int mVisualTextPictureRecords;
+    private boolean mTextPictureCacheEnabled = true;
+    /**
      * B3: last drawn row that will paint vector text, computed by the background pre-pass. Rows
      * at or below it keep the immediate text-then-minifont order; rows below it can be batched.
      */
@@ -509,6 +518,13 @@ public final class TerminalRenderer {
         float fontWidth;
         Typeface typeface;
         boolean cellFitted;
+
+        /** Natural-coordinate display list for this row's ordinary vector text; null until armed. */
+        Picture textPicture;
+        /** Number of text passes that saw this entry; the second pass records the picture. */
+        int textPictureUses;
+        /** False when a run needs a transform or xfermode that the text picture cannot replay. */
+        boolean textPictureEligible;
 
         int[] data;
 
@@ -905,7 +921,28 @@ public final class TerminalRenderer {
 
     /** Instrumented-test hook for the P2b ASCII drawText/drawTextRun parity comparison. */
     void setAsciiDrawTextForTest(boolean enabled) {
+        if (mAsciiDrawText == enabled) return;
         mAsciiDrawText = enabled;
+        // A text picture records the API choice made when it was filled. Drop every cached
+        // display list when the test switches between drawText and drawTextRun.
+        clearRowCache();
+    }
+
+    /** Instrumented-test hook for the P1 text-picture parity and A/B comparison. */
+    void setTextPictureCacheForTest(boolean enabled) {
+        if (mTextPictureCacheEnabled == enabled) return;
+        mTextPictureCacheEnabled = enabled;
+        clearRowCache();
+    }
+
+    /** Last frame's text-picture replays, used by the instrumented test to prove the path ran. */
+    int getTextPictureHitsForTest() {
+        return mVisualTextPictureHits;
+    }
+
+    /** Last frame's text-picture recordings, used by the instrumented test. */
+    int getTextPictureRecordsForTest() {
+        return mVisualTextPictureRecords;
     }
 
     public void setBackgroundTransparencyPercent(int percent) {
@@ -1201,6 +1238,8 @@ public final class TerminalRenderer {
             mVisualTextRunsSkipped = 0;
             mVisualTextRunsDrawn = 0;
             mVisualTextRunsMerged = 0;
+            mVisualTextPictureHits = 0;
+            mVisualTextPictureRecords = 0;
             mVisualRunCacheHits = 0;
             mVisualRunCacheMisses = 0;
             mVisualRunCacheRecords = 0;
@@ -1490,6 +1529,10 @@ public final class TerminalRenderer {
                         mVisualTextRunsDrawn);
                 TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_TEXT_RUNS_MERGED,
                         mVisualTextRunsMerged);
+                TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_TEXT_PICTURE_HITS,
+                        mVisualTextPictureHits);
+                TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_TEXT_PICTURE_RECORDS,
+                        mVisualTextPictureRecords);
                 TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_MINIFONT_STATE_BEGINS,
                         mVisualMinifontStateBegins);
                 TerminalTrace.counter(TerminalTrace.COUNTER_RENDER_MINIFONT_STATE_REUSES,
@@ -2553,6 +2596,33 @@ public final class TerminalRenderer {
         entry.count = mRunCount;
         entry.version = line.getContentVersion();
         entry.hasVectorText = mRunHasVectorText;
+        // A miss may reuse an entry whose run array is about to be refilled. The old display
+        // list describes the old text, so it must be dropped before anything can replay it.
+        entry.textPicture = null;
+        entry.textPictureUses = 0;
+        entry.textPictureEligible = false;
+        if (mRunHasVectorText) {
+            boolean eligible = true;
+            for (int i = 0; i < mRunCount; i++) {
+                final int base = i * RUN_STRIDE;
+                if (mRunData[base + RUN_CHAR_COUNT] <= 0
+                        || (mRunData[base + RUN_EFFECT]
+                            & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0
+                        || mRunData[base + RUN_MINIFONT] != 0) {
+                    continue;
+                }
+                // Keep transformed and xfermode runs out of the text picture. They are rare,
+                // and replaying them through a nested Picture would make the pixel contract
+                // depend on how the paint's temporary state is captured.
+                if (mRunData[base + RUN_BLOCK_FILL] != 0
+                        || mRunData[base + RUN_EMOJI_CLUSTER] != 0
+                        || mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0) {
+                    eligible = false;
+                    break;
+                }
+            }
+            entry.textPictureEligible = eligible;
+        }
         entry.cursorRunIndex = mRunCursorIndex;
         entry.cursorRunCount = mRunCursorCount;
         entry.columns = columns;
@@ -2615,6 +2685,104 @@ public final class TerminalRenderer {
     }
 
     /**
+     * P1: replay an eligible row's ordinary vector text from a natural-coordinate display list.
+     *
+     * <p>The first text pass draws directly. If the same run cache entry is still valid on the
+     * next pass, that pass records the text into a {@link Picture} while still collecting
+     * minifont spans, and every later pass only scans the runs for minifonts and replays the
+     * picture. Delaying the record keeps one-shot rows from paying for a display list they never
+     * use. Rows with transformed runs or block-fill xfermodes stay on the direct path, where the
+     * existing paint and matrix behaviour is already proven.</p>
+     */
+    private int drawStoredVisualRuns(Canvas canvas, char[] text, float y,
+                                     VisualRunCacheEntry entry) {
+        if (!mTextPictureCacheEnabled || !entry.textPictureEligible) {
+            return drawStoredVisualRunsDirect(canvas, text, y, entry);
+        }
+        if (entry.textPicture != null) {
+            scanStoredVisualMinifonts(entry, text);
+            drawStoredVisualTextPicture(canvas, y, entry.textPicture);
+            mVisualTextPictureHits++;
+            return entry.count;
+        }
+        if (entry.textPictureUses++ == 0) {
+            return drawStoredVisualRunsDirect(canvas, text, y, entry);
+        }
+        entry.textPicture = recordStoredVisualTextPicture(entry, text);
+        drawStoredVisualTextPicture(canvas, y, entry.textPicture);
+        mVisualTextPictureRecords++;
+        return entry.count;
+    }
+
+    /**
+     * Record ordinary vector text into a row-local picture. The recording canvas is shifted down
+     * by one line, exactly like the natural row cache, so the picture has a full line of vertical
+     * overhang above the row. The replay side removes that shift.
+     */
+    private Picture recordStoredVisualTextPicture(VisualRunCacheEntry entry, char[] text) {
+        final float lineSpacing = mRenderLineSpacing;
+        final float gridRight = Math.max(1f, entry.columns * mFontWidth);
+        // Leave room for the last glyph's overhang. The frame clip still owns the visible edge,
+        // so this cull rectangle never changes what is painted on screen.
+        final int width = Math.max(1, (int) Math.ceil(gridRight + 4f * mFontWidth));
+        final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
+        final Picture picture = new Picture();
+        final Canvas pictureCanvas = picture.beginRecording(width, height);
+        try {
+            pictureCanvas.clipRect(0f, 0f, width, 3f * lineSpacing);
+            pictureCanvas.translate(0f, lineSpacing);
+            drawStoredVisualRunsDirect(pictureCanvas, text, 0f, entry);
+        } finally {
+            picture.endRecording();
+        }
+        return picture;
+    }
+
+    private void drawStoredVisualTextPicture(Canvas canvas, float y, Picture picture) {
+        canvas.save();
+        canvas.translate(0f, y - mRenderLineSpacing);
+        canvas.drawPicture(picture);
+        canvas.restore();
+    }
+
+    /**
+     * Replay path for a row whose text is already in a picture. The display list contains no
+     * minifont draws, so the run list must still be visited to collect this frame's spans. Text
+     * runs are counted but not painted; the picture performs the paint after the scan. The
+     * minifont spans are drawn by the caller, preserving the existing text-then-minifont order.
+     */
+    private void scanStoredVisualMinifonts(VisualRunCacheEntry entry, char[] text) {
+        final int count = entry.count;
+        final int[] runs = entry.data;
+        int skipped = 0;
+        int drawn = 0;
+        for (int i = 0; i < count; i++) {
+            final int base = i * RUN_STRIDE;
+            final int charCount = runs[base + RUN_CHAR_COUNT];
+            final int effect = runs[base + RUN_EFFECT];
+            if (charCount <= 0
+                    || (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
+                skipped++;
+                continue;
+            }
+            if (runs[base + RUN_MINIFONT] != 0) {
+                int foreColor = runs[base + RUN_FORE_COLOR];
+                if ((effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0) {
+                    foreColor = dimForeColor(foreColor);
+                }
+                recordMinifontRun(text, runs[base + RUN_START_COLUMN],
+                    runs[base + RUN_START_CHAR], charCount, foreColor,
+                    (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0,
+                    (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0);
+                continue;
+            }
+            drawn++;
+        }
+        mVisualTextRunsSkipped += skipped;
+        mVisualTextRunsDrawn += drawn;
+    }
+
+    /**
      * Draw one row's text from the runs captured by the visual background pre-pass. Backgrounds
      * and the cursor were already painted there, so empty and invisible runs need no second
      * visit; skipping them is pixel-identical and avoids a method call per trimmed tail.
@@ -2625,8 +2793,8 @@ public final class TerminalRenderer {
      * own canvas transform (width mismatch, cell-fitted emoji clusters) or their own xfermode
      * (block fill) stay separate. The same predicate is unit-tested directly.</p>
      */
-    private int drawStoredVisualRuns(Canvas canvas, char[] text, float y,
-                                     VisualRunCacheEntry entry) {
+    private int drawStoredVisualRunsDirect(Canvas canvas, char[] text, float y,
+                                           VisualRunCacheEntry entry) {
         final int count = entry.count;
         final int[] runs = entry.data;
         int skipped = 0;
