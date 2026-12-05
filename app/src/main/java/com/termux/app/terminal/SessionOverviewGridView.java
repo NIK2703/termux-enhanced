@@ -26,6 +26,8 @@ public class SessionOverviewGridView extends ViewGroup {
     }
 
     private int mGapPx;
+    /** Screen-edge inset, independent of the gap between neighbouring cards. */
+    private int mSideGapPx;
     /** Larger breathing space above the first row and below the last row. */
     private int mOuterGapPx;
     private int mViewportHeight;
@@ -66,6 +68,8 @@ public class SessionOverviewGridView extends ViewGroup {
     public SessionOverviewGridView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
         mGapPx = Math.round(getResources().getDimension(R.dimen.session_overview_gap));
+        mSideGapPx = Math.round(
+                getResources().getDimension(R.dimen.session_overview_side_gap));
         mOuterGapPx = Math.round(
                 getResources().getDimension(R.dimen.session_overview_outer_gap));
         setClipChildren(false);
@@ -76,6 +80,8 @@ public class SessionOverviewGridView extends ViewGroup {
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         mGapPx = Math.round(getResources().getDimension(R.dimen.session_overview_gap));
+        mSideGapPx = Math.round(
+                getResources().getDimension(R.dimen.session_overview_side_gap));
         mOuterGapPx = Math.round(
                 getResources().getDimension(R.dimen.session_overview_outer_gap));
         requestLayout();
@@ -162,7 +168,7 @@ public class SessionOverviewGridView extends ViewGroup {
         final int availableHeight = Math.max(0,
                 viewportHeight - getPaddingTop() - getPaddingBottom());
         return SessionOverviewGridMath.fillCardSize(
-                availableWidth, availableHeight, mGapPx, mOuterGapPx);
+                availableWidth, availableHeight, mGapPx, mOuterGapPx, mSideGapPx);
     }
 
     private SessionOverviewGridMath.Layout computeLayout(int sessionCount, int availableWidth,
@@ -170,13 +176,14 @@ public class SessionOverviewGridView extends ViewGroup {
         final SessionOverviewGridMath.Layout layout;
         if (mFillSlots) {
             layout = SessionOverviewGridMath.computeFill(sessionCount, availableWidth,
-                    stableHeight, mGapPx, mOuterGapPx);
+                    stableHeight, mGapPx, mOuterGapPx, mSideGapPx);
         } else if (mExactCardWidth > 0 && mExactCardHeight > 0) {
             layout = SessionOverviewGridMath.compute(sessionCount, availableWidth,
-                    stableHeight, mGapPx, mOuterGapPx, mExactCardWidth, mExactCardHeight);
+                    stableHeight, mGapPx, mOuterGapPx, mSideGapPx,
+                    mExactCardWidth, mExactCardHeight);
         } else {
             layout = SessionOverviewGridMath.compute(sessionCount, availableWidth,
-                    stableHeight, mGapPx, mOuterGapPx, mCardAspect);
+                    stableHeight, mGapPx, mOuterGapPx, mSideGapPx, mCardAspect);
         }
         return SessionOverviewGridMath.recenter(layout, visibleHeight);
     }

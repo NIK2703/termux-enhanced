@@ -836,13 +836,10 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
     // ── tab-strip watcher ──────────────────────────────────────────────────────────────────
     //
     // Why this lives here and not inside ElasticHorizontalScrollView: anything in src/main is
-    // part of the RELEASE, and R8 does not save us. proguard-rules.pro has -dontobfuscate and
-    // the build uses proguard-android.txt (-dontoptimize), so the shrinker removes an uncalled
-    // METHOD — dumpOverscrollState() was indeed stripped — but keeps a field that is only ever
-    // incremented, because `x++` READS it and the shrinker's reachability analysis counts that
-    // as a use. Deleting the increment is an optimization, and optimizations are off.
+    // part of the RELEASE, and R8 does not save us. proguard-rules.pro has -dontobfuscate, but
+    // release builds still shrink and optimize code, so diagnostics stay out of src/main.
     //
-    // So the strip is observed through public View API and the two read-only geometry accessors
+    // The strip is observed through public View API and the two read-only geometry accessors
     // on ElasticHorizontalScrollView. The content's translationX is the total visual offset; the
     // tick subtracts the centring and handoff components to isolate the elastic displacement.
     // The per-child visual left is computed the same way the user sees it, frame by frame.

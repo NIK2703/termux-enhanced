@@ -439,6 +439,22 @@ public class SessionOverviewGridMathTest {
     }
 
     @Test
+    public void explicitSideGapIsIndependentFromTheInterCardGap() {
+        final int gap = 4;
+        // Pure JVM tests cannot read Android resources. Use a value that is deliberately not the
+        // production inset, so this test proves the overload uses the argument it is given; the
+        // resource-driven 8dp inset is covered by SessionOverviewGridViewTest.
+        final int explicitSideGap = 11;
+        final SessionOverviewGridMath.Layout layout =
+                SessionOverviewGridMath.computeFill(4, 1080, 1920, gap, 16, explicitSideGap);
+
+        Assert.assertTrue(layout.hasCards());
+        Assert.assertEquals(explicitSideGap, layout.left);
+        Assert.assertEquals(explicitSideGap, 1080 - layout.left - layout.contentWidth);
+        Assert.assertEquals(gap, layout.contentWidth - 2 * layout.cardWidth);
+    }
+
+    @Test
     public void exactCardSizeCanFillEveryVisibleSlot() {
         final int gap = 4;
         final int outerGap = 16;

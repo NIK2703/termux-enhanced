@@ -3,6 +3,8 @@ package com.termux.app.terminal;
 import android.app.Activity;
 import android.view.View;
 
+import com.termux.R;
+
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -85,12 +87,12 @@ public class SessionOverviewGridViewTest {
     }
 
     @Test
-    public void outerSideGapsMatchTheGapBetweenCards() {
+    public void outerSideGapsUseTheConfiguredScreenInset() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         SessionOverviewGridView grid = newGrid(activity, 4);
         grid.setViewportHeight(HEIGHT);
-        // A square terminal grid is width-limited on this portrait viewport, so the side
-        // gutters must be the same size as the gap between the two columns.
+        // A square terminal grid is width-limited on this portrait viewport. The screen edges
+        // have their own inset and must not inherit the tighter gap between the two columns.
         grid.setCardAspect(1.0);
         grid.measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
@@ -101,9 +103,11 @@ public class SessionOverviewGridViewTest {
         final int innerGap = rightCard.getLeft() - leftCard.getRight();
         final int leftGap = leftCard.getLeft();
         final int rightGap = WIDTH - rightCard.getRight();
+        final int sideGap = sideGapPx(activity);
         Assert.assertTrue(innerGap > 0);
-        Assert.assertEquals(innerGap, leftGap, 1);
-        Assert.assertEquals(innerGap, rightGap, 1);
+        Assert.assertEquals(sideGap, leftGap, 1);
+        Assert.assertEquals(sideGap, rightGap, 1);
+        Assert.assertEquals(grid.getGridLayout().gap, innerGap, 1);
     }
 
     @Test
@@ -194,10 +198,11 @@ public class SessionOverviewGridViewTest {
         Assert.assertNotNull(layout);
         Assert.assertEquals(slot[0], layout.cardWidth);
         Assert.assertEquals(slot[1], layout.cardHeight);
-        // The exact card fills the width left by the terminal margin; the remaining side space
-        // is the inter-card gap, not a second margin.
-        Assert.assertEquals(terminalMargin + layout.gap, grid.getChildAt(0).getLeft());
-        Assert.assertEquals(terminalMargin + layout.gap,
+        // The exact card fills the width left by the explicit grid padding. The screen-edge
+        // inset is separate from the inter-card gap.
+        final int sideGap = sideGapPx(activity);
+        Assert.assertEquals(terminalMargin + sideGap, grid.getChildAt(0).getLeft());
+        Assert.assertEquals(terminalMargin + sideGap,
                 WIDTH - grid.getChildAt(1).getRight());
         Assert.assertEquals(layout.gap,
                 grid.getChildAt(1).getLeft() - grid.getChildAt(0).getRight());
@@ -229,7 +234,8 @@ public class SessionOverviewGridViewTest {
         SessionOverviewGridMath.Layout landscape = grid.getGridLayout();
         Assert.assertNotNull(landscape);
         final int[] expected = SessionOverviewGridMath.fillCardSize(
-                landscapeWidth, landscapeHeight, landscape.gap, landscape.outerGap);
+                landscapeWidth, landscapeHeight, landscape.gap, landscape.outerGap,
+                sideGapPx(activity));
         Assert.assertEquals(expected[0], landscape.cardWidth);
         Assert.assertEquals(expected[1], landscape.cardHeight);
         Assert.assertTrue(landscape.cardWidth > portraitWidth);
@@ -371,5 +377,9 @@ public class SessionOverviewGridViewTest {
         SessionOverviewGridView grid = new SessionOverviewGridView(activity);
         for (int i = 0; i < count; i++) grid.addView(new View(activity));
         return grid;
+    }
+
+    private static int sideGapPx(Activity activity) {
+        return Math.round(activity.getResources().getDimension(R.dimen.session_overview_side_gap));
     }
 }

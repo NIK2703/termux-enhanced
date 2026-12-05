@@ -155,14 +155,6 @@ public final class SessionOverviewController {
     private int mOverlayOriginalBottomMargin;
     private int mGridOriginalPaddingTop;
     private int mGridOriginalPaddingBottom;
-    /**
-     * Original horizontal grid padding, captured before the stretched overview adds the live
-     * terminal margins as an inset. Kept separately because the system-bar extension only owns
-     * the vertical padding.
-     */
-    private int mGridOriginalPaddingLeft;
-    private int mGridOriginalPaddingRight;
-    private boolean mGridHorizontalMarginsCaptured;
     /** A setting change arrived while a flight owned the old card geometry. */
     private boolean mStretchGridRefreshPending;
     private boolean mRootOriginalClipChildren;
@@ -635,9 +627,9 @@ public final class SessionOverviewController {
      * Re-apply the stretched-glyph-grid setting while the overview is visible.
      *
      * <p>The setting changes both the card policy and the preview mapping: on, cards fill their
-     * grid slots and the terminal margins become an outer inset; off, the historical
-     * natural-size cards and their centring are restored. A flight captured the old mapping, so
-     * leave it alone until it lands; the next layout/show will pick up the new value.</p>
+     * grid slots; off, the historical natural-size cards and their centring are restored. A
+     * flight captured the old mapping, so leave it alone until it lands; the next layout/show
+     * will pick up the new value.</p>
      */
     public void onStretchGlyphGridChanged() {
         if (!mShowing || mActivityStopped || mGrid == null) return;
@@ -646,7 +638,6 @@ public final class SessionOverviewController {
             return;
         }
         mStretchGridRefreshPending = false;
-        applyOverviewGridHorizontalMargins();
         updateGridAspect();
         schedulePreviewRender();
     }
@@ -2623,7 +2614,6 @@ public final class SessionOverviewController {
                 mOpeningGridHandoffSession = transition.session;
             }
         }
-        applyOverviewGridHorizontalMargins();
         updateGridAspect();
         buildCards(service.getTermuxSessions());
         if (mCards.isEmpty()) {
@@ -2642,7 +2632,6 @@ public final class SessionOverviewController {
             mActivity.restoreTextInputPanelAfterOverview();
             mActivity.updateToggleTextInputButtonIcon();
             setAddButtonVisible(false);
-            restoreOverviewGridHorizontalMargins();
             // applyOverviewBackground() changed the window colour before the card list turned
             // out to be empty; put the normal scheme background back.
             mActivity.applySchemeColors();
@@ -2876,7 +2865,6 @@ public final class SessionOverviewController {
         mActivity.restoreTextInputPanelAfterOverview(!consumedAddButton);
         if (mOverlay != null) mOverlay.setVisibility(View.GONE);
         restoreOverlayFromSystemBars();
-        restoreOverviewGridHorizontalMargins();
         if (animateAddButton && !consumedAddButton) {
             // A quick close can interrupt the opening flight. Replace it with the reverse
             // before the strip becomes visible again. A closing flight that already belongs to
@@ -3000,53 +2988,6 @@ public final class SessionOverviewController {
         if (listener != null && observer != null && observer.isAlive()) {
             observer.removeOnGlobalLayoutListener(listener);
         }
-    }
-
-    /**
-     * Add the live terminal's left and right margins as horizontal grid padding when the
-     * stretched-glyph-grid option is on.
-     *
-     * <p>The overview cards are terminals. In stretch mode they fill the width that remains
-     * after the same screen-to-terminal margin the live page uses, and the existing
-     * {@code session_overview_gap} remains the terminal-to-terminal gap between columns. The
-     * option-off layout deliberately keeps the old full-width, natural-size cards.</p>
-     */
-    private void applyOverviewGridHorizontalMargins() {
-        if (mGrid == null) return;
-        if (!mGridHorizontalMarginsCaptured) {
-            mGridOriginalPaddingLeft = mGrid.getPaddingLeft();
-            mGridOriginalPaddingRight = mGrid.getPaddingRight();
-            mGridHorizontalMarginsCaptured = true;
-        }
-        int left = 0;
-        int right = 0;
-        if (stretchGlyphGridEnabled()) {
-            final int[] margins = mActivity.getTerminalMarginsPxForOverview();
-            if (margins != null && margins.length >= 3) {
-                left = Math.max(0, margins[0]);
-                right = Math.max(0, margins[2]);
-            }
-        }
-        final int paddingLeft = mGridOriginalPaddingLeft + left;
-        final int paddingRight = mGridOriginalPaddingRight + right;
-        if (mGrid.getPaddingLeft() == paddingLeft
-                && mGrid.getPaddingRight() == paddingRight) {
-            return;
-        }
-        mGrid.setPadding(paddingLeft, mGrid.getPaddingTop(),
-                paddingRight, mGrid.getPaddingBottom());
-    }
-
-    /** Restore the horizontal padding captured by {@link #applyOverviewGridHorizontalMargins()}. */
-    private void restoreOverviewGridHorizontalMargins() {
-        if (mGrid == null || !mGridHorizontalMarginsCaptured) return;
-        mGridHorizontalMarginsCaptured = false;
-        if (mGrid.getPaddingLeft() == mGridOriginalPaddingLeft
-                && mGrid.getPaddingRight() == mGridOriginalPaddingRight) {
-            return;
-        }
-        mGrid.setPadding(mGridOriginalPaddingLeft, mGrid.getPaddingTop(),
-                mGridOriginalPaddingRight, mGrid.getPaddingBottom());
     }
 
     /**
@@ -4306,7 +4247,6 @@ public final class SessionOverviewController {
 
         applyOverviewBackground();
         extendOverlayIntoSystemBars();
-        applyOverviewGridHorizontalMargins();
         if (mStatusBarExtensionApplied) {
             applyOverviewStatusBarAppearance(mOverlayBackgroundColor);
         }

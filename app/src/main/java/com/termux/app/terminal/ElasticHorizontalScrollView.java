@@ -46,10 +46,10 @@ import com.termux.view.ElasticOverdrag;
  * landing on, clamping onto, and starting on the end.
  *
  * <h2>4. No diagnostics in this class</h2>
- * This ships from {@code src/main}: no counters, dumps or test toggles. The release build is
- * {@code -dontoptimize -dontobfuscate}, so R8 strips an uncalled method but keeps a field that
- * is only ever incremented. Observation now lives in {@code TermuxDebugCommandReceiver}
- * ({@code tabs} / {@code tabs watch}) via public {@link android.view.View} API.
+ * This ships from {@code src/main}: no counters, dumps or test toggles. Release builds keep
+ * {@code -dontobfuscate} for readable stack traces, while R8 still shrinks and optimizes code.
+ * Observation now lives in {@code TermuxDebugCommandReceiver} ({@code tabs} /
+ * {@code tabs watch}) via public {@link android.view.View} API.
  */
 public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
