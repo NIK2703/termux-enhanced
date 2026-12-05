@@ -304,10 +304,9 @@ public final class SessionOverviewGridMath {
         final int effectiveGap = Math.max(1, gap);
         final int effectiveSideGap = Math.max(0, sideGap);
         final int effectiveOuter = Math.max(0, outerGap);
-        final int minVisibleHeight =
-                effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
+        final int minVisibleHeight = verticalInset(effectiveGap, effectiveOuter);
         final int totalHorizontalInset =
-                effectiveSideGap * 2 + effectiveGap * (COLUMNS - 1);
+                horizontalInset(COLUMNS, effectiveGap, effectiveSideGap);
         final int cardWidth = (safeWidth - totalHorizontalInset) / COLUMNS;
         final int cardHeight = (safeHeight - minVisibleHeight) / VISIBLE_ROWS;
         return new int[]{Math.max(0, cardWidth), Math.max(0, cardHeight)};
@@ -356,9 +355,8 @@ public final class SessionOverviewGridMath {
         final int effectiveOuter = Math.max(0, outerGap);
         final int columns = COLUMNS;
         final int totalHorizontalInset =
-                effectiveSideGap * 2 + effectiveGap * (columns - 1);
-        final int minVisibleHeight =
-                effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
+                horizontalInset(columns, effectiveGap, effectiveSideGap);
+        final int minVisibleHeight = verticalInset(effectiveGap, effectiveOuter);
         if (sessionCount <= 0 || safeWidth <= totalHorizontalInset
                 || safeHeight <= minVisibleHeight || cardWidth <= 0 || cardHeight <= 0) {
             return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
@@ -414,9 +412,8 @@ public final class SessionOverviewGridMath {
                 && !Double.isNaN(cardAspect) && !Double.isInfinite(cardAspect))
                 ? cardAspect
                 : (double) safeWidth / safeHeight;
-        final int totalGapX = effectiveSideGap * 2 + effectiveGap * (columns - 1);
-        final int totalGapYVisible =
-                effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
+        final int totalGapX = horizontalInset(columns, effectiveGap, effectiveSideGap);
+        final int totalGapYVisible = verticalInset(effectiveGap, effectiveOuter);
         if (safeWidth <= totalGapX || safeHeight <= totalGapYVisible) {
             return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
                     effectiveSideGap, safeWidth, safeHeight, 0, 0);
@@ -437,5 +434,15 @@ public final class SessionOverviewGridMath {
         }
         return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
                 effectiveSideGap, safeWidth, safeHeight, cardWidth, cardHeight);
+    }
+
+    /** Horizontal room consumed by both screen-edge insets and the gaps between columns. */
+    private static int horizontalInset(int columns, int effectiveGap, int effectiveSideGap) {
+        return effectiveSideGap * 2 + effectiveGap * (columns - 1);
+    }
+
+    /** Vertical room reserved for the gaps between visible rows and both outer gutters. */
+    private static int verticalInset(int effectiveGap, int effectiveOuter) {
+        return effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
     }
 }
