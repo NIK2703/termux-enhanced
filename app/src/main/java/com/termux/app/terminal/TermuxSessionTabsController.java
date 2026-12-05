@@ -3754,7 +3754,7 @@ public class TermuxSessionTabsController {
      */
     private void applyTabBackgroundRatio(View view, float activeRatio) {
         final float ratio = Math.max(0f, Math.min(1f, activeRatio));
-        final int color = blendColors(mSchemeBg, mSchemeBgActive, ratio);
+        final int color = TermuxColorSchemeManager.blendColor(mSchemeBg, mSchemeBgActive, ratio);
         setTabBackground(view, color, ratio);
     }
 
@@ -3816,7 +3816,7 @@ public class TermuxSessionTabsController {
         }
 
         final int fill = mOverlayAppearance
-            ? blendColors(mOverlayFill, mOverlayActiveFill, activeRatio) : color;
+            ? TermuxColorSchemeManager.blendColor(mOverlayFill, mOverlayActiveFill, activeRatio) : color;
         final int strokeWidth = mOverlayAppearance ? mOverlayStrokePx : 0;
         final int strokeColor = mOverlayAppearance ? mOverlayStroke : Color.TRANSPARENT;
         final int elevation = mOverlayAppearance ? mOverlayElevationPx : 0;
@@ -3860,18 +3860,4 @@ public class TermuxSessionTabsController {
         }
     }
 
-    /**
-     * Linearly interpolate between two ARGB colours.
-     *
-     * @param from  colour at ratio = 0.0
-     * @param to    colour at ratio = 1.0
-     * @param ratio blend factor in [0, 1]
-     */
-    private static int blendColors(int from, int to, float ratio) {
-        int a = (int) (Color.alpha(from) * (1f - ratio) + Color.alpha(to) * ratio);
-        int r = (int) (Color.red(from) * (1f - ratio) + Color.red(to) * ratio);
-        int g = (int) (Color.green(from) * (1f - ratio) + Color.green(to) * ratio);
-        int b = (int) (Color.blue(from) * (1f - ratio) + Color.blue(to) * ratio);
-        return Color.argb(a, r, g, b);
-    }
 }

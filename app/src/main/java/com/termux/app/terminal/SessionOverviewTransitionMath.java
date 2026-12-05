@@ -418,15 +418,6 @@ public final class SessionOverviewTransitionMath {
 
     /** Linear ARGB interpolation, including alpha. Progress is clamped once for all channels. */
     public static int blendColor(int start, int end, float progress) {
-        final float p = clamp01(progress);
-        final int a = mix((start >>> 24) & 0xFF, (end >>> 24) & 0xFF, p);
-        final int r = mix((start >>> 16) & 0xFF, (end >>> 16) & 0xFF, p);
-        final int g = mix((start >>> 8) & 0xFF, (end >>> 8) & 0xFF, p);
-        final int b = mix(start & 0xFF, end & 0xFF, p);
-        return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-
-    private static int mix(int start, int end, float clampedProgress) {
-        return Math.round(start + (end - start) * clampedProgress);
+        return TermuxColorSchemeManager.blendColor(start, end, progress);
     }
 }

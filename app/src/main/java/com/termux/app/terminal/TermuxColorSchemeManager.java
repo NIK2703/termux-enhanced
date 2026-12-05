@@ -292,4 +292,24 @@ public final class TermuxColorSchemeManager {
         int b = (Color.blue(background) * invAlpha + Color.blue(overlay) * alpha) / 255;
         return Color.rgb(r, g, b);
     }
+
+    /**
+     * Linearly interpolate between two ARGB colours, alpha included.
+     *
+     * <p>Progress is clamped to {@code [0, 1]} and every channel is rounded, so a sweep from
+     * {@code start} to {@code end} never truncates below the starting colour.</p>
+     */
+    public static int blendColor(int start, int end, float progress) {
+        final float p = progress <= 0f || Float.isNaN(progress)
+                ? 0f : Math.min(progress, 1f);
+        final int a = mix((start >>> 24) & 0xFF, (end >>> 24) & 0xFF, p);
+        final int r = mix((start >>> 16) & 0xFF, (end >>> 16) & 0xFF, p);
+        final int g = mix((start >>> 8) & 0xFF, (end >>> 8) & 0xFF, p);
+        final int b = mix(start & 0xFF, end & 0xFF, p);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int mix(int start, int end, float clampedProgress) {
+        return Math.round(start + (end - start) * clampedProgress);
+    }
 }
