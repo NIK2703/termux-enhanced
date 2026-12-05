@@ -10,7 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
@@ -26,6 +25,7 @@ import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.terminal.TermuxColorSchemeManager;
+import com.termux.shared.view.ViewUtils;
 
 import java.util.ArrayList;
 
@@ -271,19 +271,8 @@ public final class DirectoryHistoryPopupController {
         // Clip children to the popup's rounded corners so highlights/separators near the
         // edges don't spill outside. Guard against 0 dims during WRAP_CONTENT resize: leave
         // the outline empty (no clipping) instead of clipping to nothing.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            scroll.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    int w = view.getWidth();
-                    int h = view.getHeight();
-                    if (w > 0 && h > 0) {
-                        outline.setRoundRect(0, 0, w, h, mOutlineRadiusPx);
-                    }
-                }
-            });
-            scroll.setClipToOutline(true);
-        }
+        scroll.setOutlineProvider(ViewUtils.roundRectOutline(mOutlineRadiusPx));
+        scroll.setClipToOutline(true);
 
         mPopup = new PopupWindow(scroll, popupWidth,
                 ViewGroup.LayoutParams.WRAP_CONTENT, false);

@@ -38,6 +38,7 @@ import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.extrakeys.FontUtils;
+import com.termux.shared.view.ViewUtils;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
@@ -296,19 +297,8 @@ public final class TermuxActivityPopupController {
         // separators near the edges don't spill outside the rounded shape.
         // Guard against 0 dims during WRAP_CONTENT resize: if w or h is 0
         // the outline is left empty (no clipping) instead of clipping to nothing.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            scroll.setOutlineProvider(new android.view.ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, android.graphics.Outline outline) {
-                    int w = view.getWidth();
-                    int h = view.getHeight();
-                    if (w > 0 && h > 0) {
-                        outline.setRoundRect(0, 0, w, h, mOutlineRadiusPx);
-                    }
-                }
-            });
-            scroll.setClipToOutline(true);
-        }
+        scroll.setOutlineProvider(ViewUtils.roundRectOutline(mOutlineRadiusPx));
+        scroll.setClipToOutline(true);
 
         mHistoryPopup = new PopupWindow(scroll, popupWidth,
                 ViewGroup.LayoutParams.WRAP_CONTENT, false);

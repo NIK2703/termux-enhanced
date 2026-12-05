@@ -11,7 +11,6 @@ import android.text.Layout;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewOutlineProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -26,6 +25,7 @@ import com.termux.R;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.terminal.TermuxColorSchemeManager;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
+import com.termux.shared.view.ViewUtils;
 
 /**
  * Owns the message-history auto-complete popup window and its lifecycle: building, showing,
@@ -333,19 +333,8 @@ final class AutoCompletePopupManager {
         scroll.addView(content, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            scroll.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    int w = view.getWidth();
-                    int h = view.getHeight();
-                    if (w > 0 && h > 0) {
-                        outline.setRoundRect(0, 0, w, h, mPopupCornerRadiusPx);
-                    }
-                }
-            });
-            scroll.setClipToOutline(true);
-        }
+        scroll.setOutlineProvider(ViewUtils.roundRectOutline(mPopupCornerRadiusPx));
+        scroll.setClipToOutline(true);
 
         content.measure(
                 View.MeasureSpec.makeMeasureSpec(sumWidth, View.MeasureSpec.EXACTLY),

@@ -1,9 +1,11 @@
 package com.termux.shared.view;
 
 import android.content.Context;
+import android.graphics.Outline;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 
 import androidx.annotation.NonNull;
 
@@ -12,6 +14,26 @@ public class ViewUtils {
     /** Convert value in device independent pixels (dp) to pixels (px) units. */
     public static float dpToPx(Context context, float dp) {
         return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, context.getResources().getDisplayMetrics());
+    }
+
+    /**
+     * An outline provider that clips a view to a rounded rectangle covering its whole bounds.
+     *
+     * <p>Returns an empty outline while the view has no size, so a {@code WRAP_CONTENT} resize
+     * never clips to nothing. Shared by every popup that rounds its scroll content.</p>
+     */
+    @NonNull
+    public static ViewOutlineProvider roundRectOutline(int radiusPx) {
+        return new ViewOutlineProvider() {
+            @Override
+            public void getOutline(@NonNull View view, @NonNull Outline outline) {
+                final int width = view.getWidth();
+                final int height = view.getHeight();
+                if (width > 0 && height > 0) {
+                    outline.setRoundRect(0, 0, width, height, radiusPx);
+                }
+            }
+        };
     }
 
     public static void setLayoutMarginsInDp(@NonNull View view, int left, int top, int right, int bottom) {
