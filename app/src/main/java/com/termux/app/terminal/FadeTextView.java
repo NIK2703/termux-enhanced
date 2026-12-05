@@ -86,20 +86,26 @@ public class FadeTextView extends TextView {
             setRenderedText(end.text);
             return;
         }
-        setRenderedText(middleTruncatedText(mFullText, width, maxLines));
+        setRenderedText(middleTruncatedText(mFullText, width, maxLines, end));
     }
 
+    /**
+     * Two-line middle truncation. Falls back to the already rendered END result (fade spans
+     * included) whenever both edges cannot fit, so the fallback never loses the fade and never
+     * builds a second {@code StaticLayout}.
+     */
     @NonNull
-    private SpannableString middleTruncatedText(@NonNull String text, int width, int maxLines) {
+    private CharSequence middleTruncatedText(@NonNull String text, int width, int maxLines,
+                                             @NonNull TermuxSessionTabsController.TitleRender end) {
         final TextPaint paint = getPaint();
         int prefixEnd = paint.breakText(text, 0, text.length(), true, width, null);
-        if (prefixEnd <= 0 || prefixEnd >= text.length()) return endFallback(text, width, maxLines);
+        if (prefixEnd <= 0 || prefixEnd >= text.length()) return end.text;
         // Never split a surrogate pair.
         if (Character.isHighSurrogate(text.charAt(prefixEnd - 1))
                 && Character.isLowSurrogate(text.charAt(prefixEnd))) {
             prefixEnd--;
         }
-        if (prefixEnd <= 0) return endFallback(text, width, maxLines);
+        if (prefixEnd <= 0) return end.text;
 
         int suffixStart = suffixStart(paint, text, width);
         // Never split a surrogate pair.
@@ -108,12 +114,12 @@ public class FadeTextView extends TextView {
                 && Character.isLowSurrogate(text.charAt(suffixStart))) {
             suffixStart++;
         }
-        if (suffixStart >= text.length()) return endFallback(text, width, maxLines);
+        if (suffixStart >= text.length()) return end.text;
 
         if (prefixEnd >= suffixStart) {
             // The two edges overlap: all text fits when split at the first line's edge.
             if (paint.measureText(text, prefixEnd, text.length()) > width) {
-                return endFallback(text, width, maxLines);
+                return end.text;
             }
             return new SpannableString(text.substring(0, prefixEnd) + "\n"
                     + text.substring(prefixEnd));
@@ -140,13 +146,6 @@ public class FadeTextView extends TextView {
             }
         }
         return low;
-    }
-
-    @NonNull
-    private SpannableString endFallback(@NonNull String text, int width, int maxLines) {
-        final TermuxSessionTabsController.TitleRender render =
-                TermuxSessionTabsController.renderFadedText(this, text, width, maxLines);
-        return new SpannableString(render.text);
     }
 
     private void setRenderedText(@NonNull CharSequence text) {
