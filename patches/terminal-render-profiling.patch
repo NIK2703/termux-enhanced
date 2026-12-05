@@ -937,7 +937,7 @@ index 28eb4bf6..d191cb0a 100644
          if (source.getColumns() <= 0 || source.getRows() <= 0) return;
          final TerminalRenderer renderer = rendererFor(textSizePx, typeface);
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
-index 5e97912f..625198d9 100644
+index a8ec4359..7def0455 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
 @@ -22,6 +22,7 @@ import com.termux.terminal.EmojiWidthData;
@@ -996,7 +996,7 @@ index 5e97912f..625198d9 100644
       */
      private int[] mVisualBatchGlyphs = NO_VISUAL_GLYPHS;
      private int mVisualBatchGlyphCount;
-@@ -374,13 +402,16 @@ public final class TerminalRenderer {
+@@ -374,6 +402,9 @@ public final class TerminalRenderer {
                  return size() > VISUAL_RUN_CACHE_MAX_ROWS;
              }
          };
@@ -1006,16 +1006,8 @@ index 5e97912f..625198d9 100644
  
      /**
       * Frame-scoped minifont drawing state. The visual minifont pass used to acquire the
-      * per-thread {@link Minifont.DrawState} and call {@code begin()} / {@code end()} for every
-      * row, even when a row held one glyph. Hoisting it to the frame removes that fixed cost while
-      * keeping the per-row background/text/minifont z-order unchanged. A renderer used outside
--     * {@link #render} still falls back to the old per-row lifetime.</p>
-+     * {@link #renderInternal} still falls back to the old per-row lifetime.</p>
-      */
-     private Minifont.DrawState mVisualMinifontDrawState;
-     private int mVisualMinifontColor;
-@@ -389,6 +420,8 @@ public final class TerminalRenderer {
-     private boolean mVisualMinifontFrame;
+@@ -387,6 +418,8 @@ public final class TerminalRenderer {
+     private boolean mVisualMinifontActive;
      /** Frame-wide visual metrics are finite and positive; checked once instead of per row. */
      private boolean mVisualMinifontMetricsValid;
 +    private int mVisualMinifontStateBegins;
@@ -1023,7 +1015,15 @@ index 5e97912f..625198d9 100644
  
      /**
       * Live-view-only display-list cache, one picture per unchanged terminal row.
-@@ -491,6 +524,13 @@ public final class TerminalRenderer {
+@@ -463,6 +496,7 @@ public final class TerminalRenderer {
+         int cursorStyle;
+         int selectionX1;
+         int selectionX2;
++        int runs;
+         long version;
+     }
+ 
+@@ -488,6 +522,13 @@ public final class TerminalRenderer {
          Typeface typeface;
          boolean cellFitted;
  
@@ -1037,7 +1037,7 @@ index 5e97912f..625198d9 100644
          int[] data;
  
          void ensureCapacity(int columns) {
-@@ -872,14 +912,6 @@ public final class TerminalRenderer {
+@@ -868,14 +909,6 @@ public final class TerminalRenderer {
          }
      }
  
@@ -1052,7 +1052,7 @@ index 5e97912f..625198d9 100644
      /**
       * Set how transparent the terminal background is, so the real device wallpaper shows
       * through it.
-@@ -887,6 +919,37 @@ public final class TerminalRenderer {
+@@ -883,6 +916,37 @@ public final class TerminalRenderer {
       * @param percent 0 = opaque (feature disabled, the default and the historical behaviour),
       *                50 = maximum transparency (background alpha 128).
       */
@@ -1090,7 +1090,7 @@ index 5e97912f..625198d9 100644
      public void setBackgroundTransparencyPercent(int percent) {
          if (percent < 0) percent = 0;
          if (percent > 100) percent = 100;
-@@ -1041,6 +1104,21 @@ public final class TerminalRenderer {
+@@ -1037,6 +1101,21 @@ public final class TerminalRenderer {
                               float xOffset, float yOffset, int viewWidth,
                               Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                               float contentScaleX, float contentScaleY, boolean visualGrid) {
@@ -1112,7 +1112,7 @@ index 5e97912f..625198d9 100644
          if (!(contentScaleX > 0f) || !Float.isFinite(contentScaleX)) contentScaleX = 1f;
          if (!(contentScaleY > 0f) || !Float.isFinite(contentScaleY)) contentScaleY = 1f;
          mVisualGrid = visualGrid;
-@@ -1135,8 +1213,14 @@ public final class TerminalRenderer {
+@@ -1131,8 +1210,14 @@ public final class TerminalRenderer {
          // erase the untouched rows in it — the canvas keeps the previous frame's pixels (the same
          // invariant the translucent SRC fill relies on), so leaving them alone is both correct and
          // cheaper.
@@ -1129,7 +1129,7 @@ index 5e97912f..625198d9 100644
          }
  
          // Translate the whole grid so the leftover space (from glyphs that do not fit the
-@@ -1153,7 +1237,18 @@ public final class TerminalRenderer {
+@@ -1149,7 +1234,18 @@ public final class TerminalRenderer {
          if (mVisualGrid) canvas.getMatrix(mNaturalCanvasMatrix);
  
          ensureRunCapacity(columns);
@@ -1149,7 +1149,7 @@ index 5e97912f..625198d9 100644
  
          // Right edge of the glyph grid, and the two edges of the *view*, both in post-translate
          // coordinates. The per-row base fill spans the view, not the grid.
-@@ -1212,16 +1307,35 @@ public final class TerminalRenderer {
+@@ -1208,16 +1304,35 @@ public final class TerminalRenderer {
          // rectangles; the main loop below then draws only text (and records minifont cells).
          if (mVisualGrid) {
              mVisualLastTextRow = -1;
@@ -1193,7 +1193,7 @@ index 5e97912f..625198d9 100644
          // Rows at or below the last vector-text row have no text drawn after their minifont in
          // this frame. Collecting their minifont spans removes the per-row matrix switch without
          // changing z-order; rows above it keep the immediate text-then-minifont sequence. B3:
-@@ -1249,16 +1363,38 @@ public final class TerminalRenderer {
+@@ -1245,16 +1360,38 @@ public final class TerminalRenderer {
                      canvas.clipRect(0f, gridTop, clipRight, gridBottom);
                  }
                  mVisualGlyphCount = 0;
@@ -1239,7 +1239,7 @@ index 5e97912f..625198d9 100644
                  }
                  continue;
              }
-@@ -1296,6 +1432,11 @@ public final class TerminalRenderer {
+@@ -1292,6 +1429,11 @@ public final class TerminalRenderer {
                  if (cached != null && cachedRowMatches(cached, lineObject, columns, cursorX,
                          cursorShape, selx1, selx2)) {
                      drawCachedRow(canvas, cached, rowTop);
@@ -1251,24 +1251,25 @@ index 5e97912f..625198d9 100644
                      continue;
                  }
              }
-@@ -1314,26 +1455,48 @@ public final class TerminalRenderer {
+@@ -1310,24 +1452,49 @@ public final class TerminalRenderer {
                  && (rowDirty ? recordDirtyRows
                               : cleanCacheRecordsThisFrame < MAX_CACHE_RECORDS_PER_FRAME);
  
 +            final int runs;
              if (recordThisRow) {
                  if (cached == null) cached = new CachedRow();
--                final int runs = recordRowPicture(cached, source, lineObject, columns, cursorX,
+-                recordRowPicture(cached, source, lineObject, columns, cursorX,
 -                        selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor);
 +                final boolean cacheTrace =
 +                        TerminalTrace.beginSection(TerminalTrace.TAG_RENDER_CACHE);
 +                try {
-+                    runs = recordRowPicture(cached, source, lineObject, columns, cursorX,
++                    recordRowPicture(cached, source, lineObject, columns, cursorX,
 +                            selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor);
++                    runs = mRunCount;
 +                } finally {
 +                    TerminalTrace.endSection(cacheTrace);
 +                }
-                 cached.runs = runs;
++                cached.runs = runs;
                  mRowCache.put(lineObject, cached);
                  drawCachedRow(canvas, cached, rowTop);
                  // Dirty records are bounded by the dirty gate; only clean fills consume the
@@ -1290,10 +1291,9 @@ index 5e97912f..625198d9 100644
                      canvas.save();
                      canvas.clipRect(0f, gridTop, clipRight, gridBottom);
                  }
--                renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-+                runs = renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                         cursorShape, reverseVideo, palette, rawBgColor, heightOffset,
-                         true, true, true);
+                 renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                         cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
++                runs = mRunCount;
                  if (dirtyRect != null) canvas.restore();
              }
 +            if (traceCounters) {
@@ -1303,7 +1303,7 @@ index 5e97912f..625198d9 100644
          }
  
          if (mVisualGrid) {
-@@ -1347,6 +1510,57 @@ public final class TerminalRenderer {
+@@ -1341,6 +1508,57 @@ public final class TerminalRenderer {
  
          canvas.restore();
  
@@ -1361,10 +1361,10 @@ index 5e97912f..625198d9 100644
          // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
          // Rows that were dirty but outside the clip keep their bit and are redrawn when they
          // scroll back into view; dropping the whole pending set up-front would lose those bits if
-@@ -1995,40 +2209,46 @@ public final class TerminalRenderer {
-         if (drawBackgrounds && mVisualGrid) {
+@@ -1980,40 +2198,46 @@ public final class TerminalRenderer {
+         if (mVisualGrid) {
              drawVisualBackgrounds(canvas, rawBgColor);
-         } else if (drawBackgrounds) {
+         } else {
 -            for (int i = 0; i < mRunCount; i++) {
 -                final int base = i * RUN_STRIDE;
 -                if (mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0) continue;
@@ -1441,7 +1441,7 @@ index 5e97912f..625198d9 100644
              }
          }
  
-@@ -2037,26 +2257,32 @@ public final class TerminalRenderer {
+@@ -2022,26 +2246,32 @@ public final class TerminalRenderer {
          // backgrounds in the frame must be laid down before the first glyph, so a glyph that
          // overflows its cell cannot be clipped by a later row's background.
          if (drawText) {
@@ -1493,8 +1493,8 @@ index 5e97912f..625198d9 100644
 +                TerminalTrace.endSection(runTextTrace);
              }
          }
- 
-@@ -2121,8 +2347,12 @@ public final class TerminalRenderer {
+     }
+@@ -2104,8 +2334,12 @@ public final class TerminalRenderer {
                      mVisualRowEntries[visualRowIndex] = cachedRuns;
                      mVisualRowLines[visualRowIndex] = lineObject;
                      if (cachedRuns.hasVectorText) mVisualLastTextRow = row;
@@ -1508,7 +1508,7 @@ index 5e97912f..625198d9 100644
                      cachedRuns.ensureCapacity(columns);
                      // B2/B5: renderRow() writes through the builder array. Lend it the entry's
                      // interleaved array for the miss, then swap back so the cache owns the run
-@@ -2138,9 +2368,11 @@ public final class TerminalRenderer {
+@@ -2120,9 +2354,11 @@ public final class TerminalRenderer {
                      mVisualRowEntries[visualRowIndex] = cachedRuns;
                      mVisualRowLines[visualRowIndex] = lineObject;
                      if (mRunHasVectorText) mVisualLastTextRow = row;
@@ -1520,7 +1520,7 @@ index 5e97912f..625198d9 100644
                  }
                  // E2: this row has now been painted, from the cache or directly. On a partial
                  // frame its dirty bit can be dropped; rows outside the clip keep theirs. The
-@@ -2369,6 +2601,33 @@ public final class TerminalRenderer {
+@@ -2351,6 +2587,33 @@ public final class TerminalRenderer {
          entry.count = mRunCount;
          entry.version = line.getContentVersion();
          entry.hasVectorText = mRunHasVectorText;
@@ -1554,7 +1554,7 @@ index 5e97912f..625198d9 100644
          entry.cursorRunIndex = mRunCursorIndex;
          entry.cursorRunCount = mRunCursorCount;
          entry.columns = columns;
-@@ -2410,27 +2669,130 @@ public final class TerminalRenderer {
+@@ -2392,19 +2655,124 @@ public final class TerminalRenderer {
      /** Replay the collected bottom rows under one visual matrix. */
      private void flushVisualMinifontBatch(Canvas canvas, float visualRowHeight) {
          if (mVisualBatchGlyphCount <= 0) return;
@@ -1584,9 +1584,9 @@ index 5e97912f..625198d9 100644
          } finally {
 -            canvas.setMatrix(mNaturalCanvasMatrix);
 +            TerminalTrace.endSection(trace);
-         }
-     }
- 
++        }
++    }
++
 +    /**
 +     * P1: replay an eligible row's ordinary vector text from a natural-coordinate display list.
 +     *
@@ -1600,7 +1600,8 @@ index 5e97912f..625198d9 100644
 +    private int drawStoredVisualRuns(Canvas canvas, char[] text, float y,
 +                                     VisualRunCacheEntry entry) {
 +        if (!mTextPictureCacheEnabled || !entry.textPictureEligible) {
-+            return drawStoredVisualRunsDirect(canvas, text, y, entry);
++            drawStoredVisualRunsDirect(canvas, text, y, entry);
++            return entry.count;
 +        }
 +        if (entry.textPicture != null) {
 +            scanStoredVisualMinifonts(entry, text);
@@ -1609,7 +1610,8 @@ index 5e97912f..625198d9 100644
 +            return entry.count;
 +        }
 +        if (entry.textPictureUses++ == 0) {
-+            return drawStoredVisualRunsDirect(canvas, text, y, entry);
++            drawStoredVisualRunsDirect(canvas, text, y, entry);
++            return entry.count;
 +        }
 +        entry.textPicture = recordStoredVisualTextPicture(entry, text);
 +        drawStoredVisualTextPicture(canvas, y, entry.textPicture);
@@ -1680,13 +1682,13 @@ index 5e97912f..625198d9 100644
 +                continue;
 +            }
 +            drawn++;
-+        }
+         }
 +        mVisualTextRunsSkipped += skipped;
 +        mVisualTextRunsDrawn += drawn;
-+    }
-+
+     }
+ 
      /**
-      * Draw one row's text from the runs captured by the visual background pre-pass. Backgrounds
+@@ -2412,7 +2780,7 @@ public final class TerminalRenderer {
       * and the cursor were already painted there, so empty and invisible runs need no second
       * visit; skipping them is pixel-identical and avoids a method call per trimmed tail.
       *
@@ -1695,15 +1697,15 @@ index 5e97912f..625198d9 100644
       * backgrounds differ. The background pass has already painted every cell, so a text merge
       * only has to preserve the ink colour, effect bits and cursor colour. Runs that need their
       * own canvas transform (width mismatch, cell-fitted emoji clusters) or their own xfermode
-@@ -2440,6 +2802,7 @@ public final class TerminalRenderer {
-                                            VisualRunCacheEntry entry) {
+@@ -2422,6 +2790,7 @@ public final class TerminalRenderer {
+                                             VisualRunCacheEntry entry) {
          final int count = entry.count;
          final int[] runs = entry.data;
 +        int skipped = 0;
          int i = 0;
          while (i < count) {
              final int base = i * RUN_STRIDE;
-@@ -2447,6 +2810,7 @@ public final class TerminalRenderer {
+@@ -2429,6 +2798,7 @@ public final class TerminalRenderer {
              final int effect = runs[base + RUN_EFFECT];
              if (charCount <= 0
                      || (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
@@ -1711,7 +1713,7 @@ index 5e97912f..625198d9 100644
                  i++;
                  continue;
              }
-@@ -2503,14 +2867,17 @@ public final class TerminalRenderer {
+@@ -2485,13 +2855,16 @@ public final class TerminalRenderer {
                      endColumn - startColumn, endColumn - startColumn, startChar,
                      endChar - startChar, measuredWidth, effect,
                      runs[base + RUN_FORE_COLOR], false, false, false, mergedAsciiOnly);
@@ -1721,7 +1723,6 @@ index 5e97912f..625198d9 100644
              i = end;
          }
 +        mVisualTextRunsSkipped += skipped;
-         return count;
      }
  
      /**
@@ -1730,16 +1731,16 @@ index 5e97912f..625198d9 100644
       * is visible, non-minifont and not transform-special. Different backgrounds are deliberately
       * allowed: the background pass has already painted both cells.
       */
-@@ -2539,6 +2906,8 @@ public final class TerminalRenderer {
+@@ -2520,6 +2893,8 @@ public final class TerminalRenderer {
          mVisualMinifontActive = false;
          mVisualMinifontColor = 0;
          mVisualMinifontAtop = false;
 +        mVisualMinifontStateBegins = 0;
 +        mVisualMinifontStateReuses = 0;
-         mVisualMinifontFrame = true;
      }
  
-@@ -3047,7 +3416,7 @@ public final class TerminalRenderer {
+     private void endVisualMinifontFrame() {
+@@ -2991,7 +3366,7 @@ public final class TerminalRenderer {
      }
  
      /**
@@ -1748,7 +1749,7 @@ index 5e97912f..625198d9 100644
       *
       * <p>Backgrounds and the cursor were painted by the pre-pass, and the caller has already
       * skipped empty, invisible and minifont runs. The glyph transform is the same one the
-@@ -3077,6 +3446,20 @@ public final class TerminalRenderer {
+@@ -3021,6 +3396,20 @@ public final class TerminalRenderer {
                                   int color, boolean blockFill,
                                   boolean underline, boolean strikeThrough,
                                   int minifontUniform) {
@@ -1769,22 +1770,21 @@ index 5e97912f..625198d9 100644
          final int top = MinifontGeometry.cellTop(y, mRenderLineSpacing);
          final int bottom = MinifontGeometry.cellBottom(y);
          final boolean translucent = mBackgroundAlpha > 0 && mBackgroundAlpha < 255;
-@@ -3326,7 +3709,10 @@ public final class TerminalRenderer {
-                         mVisualMinifontColor = color;
-                         mVisualMinifontAtop = atop;
-                         mVisualMinifontActive = true;
-+                        mVisualMinifontStateBegins++;
-                     }
-+                } else if (frameState) {
+@@ -3267,6 +3656,9 @@ public final class TerminalRenderer {
+                     mVisualMinifontColor = color;
+                     mVisualMinifontAtop = atop;
+                     mVisualMinifontActive = true;
++                    mVisualMinifontStateBegins++;
++                } else {
 +                    mVisualMinifontStateReuses++;
                  }
  
                  // M3: a repeated glyph over equally-wide cells can be painted as one tiled
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index b29abd22..269d2a6c 100644
+index 4c623c67..3fca457d 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-@@ -54,6 +54,7 @@ import com.termux.terminal.TerminalConstants;
+@@ -53,6 +53,7 @@ import com.termux.terminal.TerminalConstants;
  import com.termux.terminal.TerminalColors;
  import com.termux.terminal.TerminalEmulator;
  import com.termux.terminal.TerminalSession;
@@ -1792,7 +1792,7 @@ index b29abd22..269d2a6c 100644
  import com.termux.terminal.TextStyle;
  
  import com.termux.view.textselection.TextSelectionCursorController;
-@@ -911,6 +912,15 @@ public final class TerminalView extends View {
+@@ -910,6 +911,15 @@ public final class TerminalView extends View {
      }
  
      public void onScreenUpdated(boolean skipScrolling) {
@@ -1808,7 +1808,7 @@ index b29abd22..269d2a6c 100644
          if (mEmulator == null) return;
          int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
          if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
-@@ -1000,6 +1010,15 @@ public final class TerminalView extends View {
+@@ -999,6 +1009,15 @@ public final class TerminalView extends View {
       * invalidated.</p>
       */
      private void repaintAfterUpdate() {
@@ -1824,7 +1824,7 @@ index b29abd22..269d2a6c 100644
          updateScrollbarThumbView();
          TerminalBuffer screen = mEmulator.getScreen();
  
-@@ -2170,9 +2189,18 @@ public final class TerminalView extends View {
+@@ -2169,9 +2188,18 @@ public final class TerminalView extends View {
      }
  
      @Override
@@ -1844,7 +1844,7 @@ index b29abd22..269d2a6c 100644
          // A touch is not yet known to be a terminal gesture on ACTION_DOWN: the same gesture may
          // become a ViewPager2 session swipe, which reveals (or keeps) the overlay strip. Wait for
          // the release, which a pager swipe never delivers to this view (it gets ACTION_CANCEL), so
-@@ -2495,6 +2523,19 @@ public final class TerminalView extends View {
+@@ -2494,6 +2522,19 @@ public final class TerminalView extends View {
       */
      public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent,
                                 boolean shiftDownFromEvent, boolean fnDownFromEvent) {
@@ -1864,7 +1864,7 @@ index b29abd22..269d2a6c 100644
          if (mTermSession == null) return;
          notifyUserInteraction();
  
-@@ -2618,8 +2659,13 @@ public final class TerminalView extends View {
+@@ -2617,8 +2658,13 @@ public final class TerminalView extends View {
  
      @Override
      protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -1880,7 +1880,7 @@ index b29abd22..269d2a6c 100644
      }
  
      /**
-@@ -2657,6 +2703,15 @@ public final class TerminalView extends View {
+@@ -2656,6 +2702,15 @@ public final class TerminalView extends View {
  
      /** Check if the terminal size in rows and columns should be updated. */
      public void updateSize() {
@@ -1896,7 +1896,7 @@ index b29abd22..269d2a6c 100644
          int viewWidth = getWidth();
          int viewHeight = getHeight();
          if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
-@@ -2803,6 +2858,15 @@ public final class TerminalView extends View {
+@@ -2802,6 +2857,15 @@ public final class TerminalView extends View {
  
      @Override
      protected void onDraw(Canvas canvas) {
@@ -1912,7 +1912,7 @@ index b29abd22..269d2a6c 100644
          if (mEmulator == null) {
              // Use the static COLOR_SCHEME's default background as a placeholder while no emulator
              // is attached. This avoids a hardcoded 0XFF000000 being shown during the gap between
-@@ -2847,6 +2911,17 @@ public final class TerminalView extends View {
+@@ -2846,6 +2910,17 @@ public final class TerminalView extends View {
              }
              mPendingFullWidthDamage = false;
              Rect dirtyRect = (isFullClip || !mPixelsValid) ? null : mClipBounds;
@@ -1930,7 +1930,7 @@ index b29abd22..269d2a6c 100644
              // With the surface still "unknown" this frame painted every visible row, but only
              // inside the clip. Whatever the clip left out still holds the pixels of an older
              // frame, and nothing else will come for it: no program output, no cursor blink, no
-@@ -3111,6 +3186,15 @@ public final class TerminalView extends View {
+@@ -3110,6 +3185,15 @@ public final class TerminalView extends View {
       * setter has not been called yet (e.g. before the activity fully wires up).
       */
      private void drawScrollbar(Canvas canvas) {
@@ -1946,7 +1946,7 @@ index b29abd22..269d2a6c 100644
          // The real thumb View owns drawing in this mode.
          if (mScrollbarThumbView != null) {
              clearThumbExtent();
-@@ -3686,8 +3770,13 @@ public final class TerminalView extends View {
+@@ -3685,8 +3769,13 @@ public final class TerminalView extends View {
      }
  
      private void renderTextSelection() {
