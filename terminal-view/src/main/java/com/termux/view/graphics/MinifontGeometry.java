@@ -1,12 +1,15 @@
 package com.termux.view.graphics;
 
 /**
- * Pure integer geometry for the procedural VTE-style decoration glyphs.
+ * Pure integer geometry for the procedural VTE-style local-graphic glyphs.
  *
  * <p>The renderer owns a fractional horizontal grid ({@code column * fontWidth}), while the
  * decoration glyphs are rasterised into whole pixels. Both sides of a shared cell edge therefore
  * have to be derived from the same rounded boundary; otherwise two independently rounded
  * rectangles can leave a one-pixel background seam.</p>
+ *
+ * <p>Most of these code points are cell-filling decorations. Braille is the exception: it is
+ * text-like, so its dot box is sized from the natural advance and centred inside the cell.</p>
  */
 public final class MinifontGeometry {
 
@@ -44,6 +47,45 @@ public final class MinifontGeometry {
 
     public static boolean isBraille(int codePoint) {
         return codePoint >= BRAILLE_START && codePoint <= BRAILLE_END;
+    }
+
+    /**
+     * Natural width of the 2x4 Braille dot box.
+     *
+     * <p>Braille is a text glyph, not a cell-filling decoration. The large historical look came
+     * from mapping the dot grid across the whole cell; on a stretched visual grid that also
+     * stretched the glyph and pushed its first dot row to the top edge. This box uses one
+     * natural advance instead, so it is as wide as the font cell without following the visual
+     * grid. The renderer centres it in the cell.</p>
+     */
+    public static int brailleBoxWidth(int fontWidthPx, int cellWidth) {
+        if (fontWidthPx <= 0 || cellWidth <= 0) return 0;
+        return Math.min(fontWidthPx, cellWidth);
+    }
+
+    /**
+     * Natural height of the 2x4 Braille dot box, about 1.55 advances.
+     *
+     * <p>The height is derived from the natural advance rather than from the cell height. A
+     * stretched grid row is much taller than the font's line box, and scaling the dot grid with
+     * it puts the first dot row at the top edge of the row. This is nearly the full natural line
+     * box, with a small margin so the first dot row never touches the cell edge, while restoring
+     * the larger pre-regression glyph without following the visual stretch.</p>
+     */
+    public static int brailleBoxHeight(int fontWidthPx, int cellHeight) {
+        if (fontWidthPx <= 0 || cellHeight <= 0) return 0;
+        final int natural = Math.max(1, (fontWidthPx * 31 + 10) / 20);
+        return Math.min(natural, cellHeight);
+    }
+
+    /**
+     * Dot diameter in natural font units, capped by the four-row dot pitch. The drawing site
+     * also caps it by the two-column spacing so narrow cells cannot merge the columns.
+     */
+    public static int brailleDotDiameter(int fontWidthPx, int boxHeight) {
+        if (fontWidthPx <= 0 || boxHeight <= 0) return 1;
+        final int natural = Math.max(1, (fontWidthPx * 29 + 50) / 100);
+        return Math.min(natural, Math.max(1, boxHeight / 4));
     }
 
     public static boolean isVerticalBoxLine(int codePoint) {

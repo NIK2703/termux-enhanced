@@ -55,6 +55,11 @@ public final class TerminalRenderer {
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
+    /**
+     * Natural advance rounded to whole pixels. Braille dots use this for their glyph box in
+     * both the natural and the stretched pass; the visual cell width would stretch them.
+     */
+    private final int mNaturalFontWidthPx;
     /** The {@link Paint#getFontSpacing()}. See http://www.fampennings.nl/maarten/android/08numgrid/font.png */
     final int mFontLineSpacing;
     /** The {@link #mFontLineSpacing} + the font ascent. */
@@ -851,6 +856,7 @@ public final class TerminalRenderer {
         }
         mFontWidthTolerance = 0.01f * mFontWidth;
         mFontWidth2 = 2.f * mFontWidth;
+        mNaturalFontWidthPx = MinifontGeometry.fontWidthForLines(mFontWidth);
 
         float[] sharedAscii = null;
         if (!explicitGrid) {
@@ -3323,7 +3329,7 @@ public final class TerminalRenderer {
             // turn a stray zero-width continuation into a full cell that shifts the rest of the
             // run. Configure the tint once for the whole run: the static Minifont.draw() path does
             // the same work per call.
-            final int fontWidthPx = MinifontGeometry.fontWidthForLines(mFontWidth);
+            final int fontWidthPx = mNaturalFontWidthPx;
             final Minifont.DrawState drawState = Minifont.acquireDrawState();
             drawState.begin(color, blockFill && translucent);
             int column = startColumn;
@@ -3561,9 +3567,11 @@ public final class TerminalRenderer {
 
                 // M3: a repeated glyph over equally-wide cells can be painted as one tiled
                 // rectangle. The shader setup only pays off for a span longer than a few cells;
-                // unequal rounded widths keep the exact per-cell path.
+                // unequal rounded widths keep the exact per-cell path. Braille is text: it never
+                // tiles, because its box is natural-sized and centred rather than cell-sized.
+                final boolean braille = MinifontGeometry.isBraille(codePoint);
                 boolean tiled = false;
-                if (count >= MIN_TILED_MINIFONT_GLYPHS) {
+                if (!braille && count >= MIN_TILED_MINIFONT_GLYPHS) {
                     final int firstBoundary = column + 1 < boundaryCount
                         ? boundaries[column + 1] : visualColumnX(column + 1);
                     final int cellWidth = firstBoundary - left;
@@ -3587,8 +3595,15 @@ public final class TerminalRenderer {
                             : (column + cell + 1 < boundaryCount
                                 ? boundaries[column + cell + 1]
                                 : visualColumnX(column + cell + 1));
-                        drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight, bottom,
-                            fontWidthPx);
+                        if (braille) {
+                            // Braille is text, not a cell-filling decoration: keep its natural
+                            // dot box centred instead of stretching it to the visual cell.
+                            drawState.drawBrailleGlyph(canvas, codePoint, cellLeft, top,
+                                cellRight, bottom, mNaturalFontWidthPx);
+                        } else {
+                            drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight,
+                                bottom, fontWidthPx);
+                        }
                         cellLeft = cellRight;
                     }
                 }

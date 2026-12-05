@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalOutput;
+import com.termux.view.graphics.MinifontGeometry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -22,9 +23,10 @@ import org.junit.runner.RunWith;
 import java.nio.charset.StandardCharsets;
 
 /**
- * End-to-end checks that decoration code points go through the minifont path instead of the
+ * End-to-end checks that local-graphic code points go through the minifont path instead of the
  * fallback font. The unit and mask tests cannot catch a renderer integration mistake such as a
- * background run or the shaped-run scale being applied on top of the integer masks.
+ * background run or the shaped-run scale being applied on top of the integer masks. Braille is
+ * included, but unlike the cell-filling decorations it must keep its natural text-sized box.
  */
 @RunWith(AndroidJUnit4.class)
 public final class MinifontRendererTest {
@@ -201,17 +203,71 @@ public final class MinifontRendererTest {
     }
 
     @Test
-    public void stretchedVisualGridScalesBrailleDotsWithCell() {
+    public void naturalGridCentresBrailleWithoutTouchingTheTopEdge() {
+        final Raster raster = render("⣿", 1);
+        final int cellWidth = raster.cellRight(0) - raster.cellLeft(0);
+        final int naturalFontWidthPx = Math.round(raster.fontWidth);
+        final int boxWidth = MinifontGeometry.brailleBoxWidth(naturalFontWidthPx, cellWidth);
+        final int boxHeight = MinifontGeometry.brailleBoxHeight(naturalFontWidthPx,
+            raster.lineSpacing);
+        final int boxLeft = (cellWidth - boxWidth) / 2;
+        final int boxTop = (raster.lineSpacing - boxHeight) / 2;
+        assertTrue("natural Braille box needs a top margin", boxTop > 0);
+
+        for (int y = 0; y < boxTop; y++) {
+            for (int x = 0; x < cellWidth; x++) {
+                assertEquals("ink in the natural top margin at " + x + "," + y,
+                    Color.BLACK, raster.bitmap.getPixel(x, y));
+            }
+        }
+        for (int y = boxTop + boxHeight; y < raster.lineSpacing; y++) {
+            for (int x = 0; x < cellWidth; x++) {
+                assertEquals("ink in the natural bottom margin at " + x + "," + y,
+                    Color.BLACK, raster.bitmap.getPixel(x, y));
+            }
+        }
+        for (int y = boxTop; y < boxTop + boxHeight; y++) {
+            for (int x = 0; x < boxLeft; x++) {
+                assertEquals("ink in the natural left margin at " + x + "," + y,
+                    Color.BLACK, raster.bitmap.getPixel(x, y));
+            }
+            for (int x = boxLeft + boxWidth; x < cellWidth; x++) {
+                assertEquals("ink in the natural right margin at " + x + "," + y,
+                    Color.BLACK, raster.bitmap.getPixel(x, y));
+            }
+        }
+    }
+
+    @Test
+    public void stretchedVisualGridKeepsBrailleAtNaturalSize() {
         final int[] dotColumns = {0, 0, 0, 1, 1, 1, 0, 1};
         final int[] dotRows = {0, 1, 2, 0, 1, 2, 3, 3};
+        final Raster natural = render("⣿", 1);
+        final int naturalFontWidthPx = Math.round(natural.fontWidth);
         for (boolean rowCache : new boolean[]{false, true}) {
             final Raster raster = renderStretched("⣿⣿", 2, 2f, 2f, rowCache);
+            final int cellWidth = raster.cellRight(0) - raster.cellLeft(0);
+            final int boxWidth = MinifontGeometry.brailleBoxWidth(naturalFontWidthPx, cellWidth);
+            final int boxHeight = MinifontGeometry.brailleBoxHeight(naturalFontWidthPx,
+                raster.lineSpacing);
+            final int boxLeft = (cellWidth - boxWidth) / 2;
+            final int boxTop = (raster.lineSpacing - boxHeight) / 2;
+            assertTrue("rowCache=" + rowCache + " needs a top margin", boxTop > 0);
+
             for (int col = 0; col < 2; col++) {
                 final int left = raster.cellLeft(col);
-                final int width = raster.cellRight(col) - left;
+                for (int y = 0; y < boxTop; y++) {
+                    for (int x = left; x < left + cellWidth; x++) {
+                        assertEquals("rowCache=" + rowCache + " cell " + col
+                                + " ink in the stretched top margin at " + x + "," + y,
+                            Color.BLACK, raster.bitmap.getPixel(x, y));
+                    }
+                }
                 for (int dot = 0; dot < 8; dot++) {
-                    final int x = left + Math.round(width * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
-                    final int y = Math.round(raster.lineSpacing * (2 * dotRows[dot] + 1) / 8f);
+                    final int x = left + boxLeft + Math.round(
+                        boxWidth * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
+                    final int y = boxTop + Math.round(
+                        boxHeight * (2 * dotRows[dot] + 1) / 8f);
                     assertTrue("rowCache=" + rowCache + " cell " + col + " dot " + (dot + 1),
                         isInk(raster.bitmap.getPixel(x, y)));
                 }

@@ -83,6 +83,24 @@ public final class MinifontGeometryTest {
     }
 
     @Test
+    public void brailleBoxKeepsNaturalProportionsAndFitsTheCell() {
+        // At a 16 px font the natural Braille cell is about 11 x 17 px.
+        assertEquals(11, MinifontGeometry.brailleBoxWidth(11, 30));
+        assertEquals(17, MinifontGeometry.brailleBoxHeight(11, 30));
+        assertEquals(3, MinifontGeometry.brailleDotDiameter(11, 17));
+        // At a 40 px font the natural cell is 28 x 43 px with 8 px dots.
+        assertEquals(28, MinifontGeometry.brailleBoxWidth(28, 60));
+        assertEquals(43, MinifontGeometry.brailleBoxHeight(28, 60));
+        assertEquals(8, MinifontGeometry.brailleDotDiameter(28, 43));
+        // A cell smaller than the natural box clamps it instead of overflowing.
+        assertEquals(5, MinifontGeometry.brailleBoxWidth(11, 5));
+        assertEquals(9, MinifontGeometry.brailleBoxHeight(11, 9));
+        assertEquals(1, MinifontGeometry.brailleDotDiameter(11, 3));
+        assertEquals(0, MinifontGeometry.brailleBoxWidth(0, 20));
+        assertEquals(0, MinifontGeometry.brailleBoxHeight(11, 0));
+    }
+
+    @Test
     public void shadeAlphaMatchesQuarterSteps() {
         assertEquals(63, MinifontGeometry.shadeAlpha(0x2591));
         assertEquals(127, MinifontGeometry.shadeAlpha(0x2592));

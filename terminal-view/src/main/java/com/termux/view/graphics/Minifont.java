@@ -26,6 +26,10 @@ import android.util.LruCache;
  * <p>The geometry follows VTE's {@code Minifont::draw_graphic()}: VTE's 5x5 box bitmaps are
  * mapped onto six non-uniform boundaries around the cell centre, line thickness comes from the
  * natural font advance rather than the cell width, and block fractions use integer division.</p>
+ *
+ * <p>Braille is included, but it is text rather than a cell-filling graphic: its dot box is
+ * sized from the natural advance and centred in the cell, so it keeps ordinary text
+ * proportions when the grid is stretched.</p>
  */
 public final class Minifont {
 
@@ -72,9 +76,10 @@ public final class Minifont {
     }
 
     /**
-     * Draw one decoration glyph at integer cell bounds.
+     * Draw one local-graphic glyph at integer cell bounds.
      *
-     * @param fontWidthPx natural font advance; used only for VTE line thickness
+     * @param fontWidthPx natural font advance; used for VTE line thickness and the Braille
+     *                    dot box, which must not stretch with the cell
      * @param blockFill   true for U+2580..U+259F, which must honour background transparency
      * @param translucent true when the terminal background alpha is between 0 and 255
      */
@@ -214,11 +219,40 @@ public final class Minifont {
         public void drawGlyph(Canvas canvas, int codePoint,
                               int left, int top, int right, int bottom, int fontWidthPx) {
             if (right <= left || bottom <= top) return;
+            if (MinifontGeometry.isBraille(codePoint)) {
+                drawBrailleGlyph(canvas, codePoint, left, top, right, bottom, fontWidthPx);
+                return;
+            }
             final int width = right - left;
             final int height = bottom - top;
             final Mask mask = maskFor(codePoint, width, height, fontWidthPx);
             if (mask != null) {
                 canvas.drawBitmap(mask.bitmap, left + mask.xOffset, top, tint);
+            }
+        }
+
+        /**
+         * Draw one Braille pattern at its natural cell proportions, centred in the cell.
+         *
+         * <p>{@code fontWidthPx} must be the natural advance. The cell may be a stretched
+         * visual row that is much taller and wider than the font's line box; the dot box is
+         * deliberately sized from the natural advance and not stretched with it, because a
+         * spinner is ordinary text. This keeps the larger pre-regression glyph while the
+         * box stays centred instead of following the stretched row.</p>
+         */
+        public void drawBrailleGlyph(Canvas canvas, int codePoint,
+                                     int left, int top, int right, int bottom,
+                                     int fontWidthPx) {
+            final int cellWidth = right - left;
+            final int cellHeight = bottom - top;
+            final int boxWidth = MinifontGeometry.brailleBoxWidth(fontWidthPx, cellWidth);
+            final int boxHeight = MinifontGeometry.brailleBoxHeight(fontWidthPx, cellHeight);
+            if (boxWidth <= 0 || boxHeight <= 0) return;
+            final int boxLeft = left + (cellWidth - boxWidth) / 2;
+            final int boxTop = top + (cellHeight - boxHeight) / 2;
+            final Mask mask = maskFor(codePoint, boxWidth, boxHeight, fontWidthPx);
+            if (mask != null) {
+                canvas.drawBitmap(mask.bitmap, boxLeft + mask.xOffset, boxTop, tint);
             }
         }
 
@@ -229,7 +263,9 @@ public final class Minifont {
          * {@link BitmapShader} produces the same pixels as {@code count} separate
          * {@code drawBitmap()} calls while paying one shader setup and one draw. Glyphs with
          * horizontal padding (diagonals) are rejected: their bitmap is wider than the cell and
-         * cannot be tiled at the shared edge without changing the geometry.</p>
+         * cannot be tiled at the shared edge without changing the geometry. Braille cannot be
+         * tiled either: its natural-sized, centred dot box is not a cell-sized mask. The caller
+         * must route Braille to {@link #drawBrailleGlyph} instead of calling this method.</p>
          *
          * @return true when the span was drawn; false tells the caller to use the per-cell path
          */
@@ -446,18 +482,20 @@ public final class Minifont {
     }
 
     /**
-     * Draw a Unicode Braille pattern as a 2x4 dot grid.
+     * Draw a Unicode Braille pattern as a 2x4 dot grid inside its natural cell-sized box.
      *
      * <p>Dots 1-3 are the left column from top to bottom, dots 4-6 are the right column,
-     * and the two bottom dots are 7 (left) and 8 (right). The dot size follows the smaller
-     * of the nominal line width and cell height, so a stretched cell spreads the dot grid
-     * without turning the dots into ellipses.</p>
+     * and the two bottom dots are 7 (left) and 8 (right). The dot size follows the natural
+     * font advance, not the cell height: a stretched cell must not spread the dots into a
+     * sparse constellation with the top row at the cell edge.</p>
      */
     private static void drawBraille(Canvas canvas, int codePoint, int x, int y,
                                     int width, int height, int fontWidthPx, Paint paint) {
         final int bits = codePoint - MinifontGeometry.BRAILLE_START;
         if (bits == 0) return;
-        final int dotDiameter = Math.max(1, Math.min(fontWidthPx / 5, height / 10));
+        final int dotDiameter = Math.min(
+            MinifontGeometry.brailleDotDiameter(fontWidthPx, height),
+            Math.max(1, width / 2));
         final float radius = dotDiameter * 0.5f;
         final float leftX = x + width * 0.25f;
         final float rightX = x + width * 0.75f;

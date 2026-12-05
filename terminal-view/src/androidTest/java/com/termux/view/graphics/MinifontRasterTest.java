@@ -121,18 +121,53 @@ public final class MinifontRasterTest {
     public void brailleDotsFollowUnicodeBitOrder() {
         final int[] dotColumns = {0, 0, 0, 1, 1, 1, 0, 1};
         final int[] dotRows = {0, 1, 2, 0, 1, 2, 3, 3};
+        final int boxWidth = MinifontGeometry.brailleBoxWidth(FONT_WIDTH, CELL_WIDTH);
+        final int boxHeight = MinifontGeometry.brailleBoxHeight(FONT_WIDTH, CELL_HEIGHT);
+        final int boxLeft = (CELL_WIDTH - boxWidth) / 2;
+        final int boxTop = (CELL_HEIGHT - boxHeight) / 2;
         for (int bit = 0; bit < 8; bit++) {
             final Bitmap bitmap = newBitmap(CELL_WIDTH, CELL_HEIGHT);
             final Canvas canvas = new Canvas(bitmap);
             draw(canvas, 0x2800 | (1 << bit), 0, 0, CELL_WIDTH, CELL_HEIGHT);
             for (int dot = 0; dot < 8; dot++) {
-                final int x = Math.round(CELL_WIDTH * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
-                final int y = Math.round(CELL_HEIGHT * (2 * dotRows[dot] + 1) / 8f);
+                final int x = Math.round(
+                    boxLeft + boxWidth * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
+                final int y = Math.round(
+                    boxTop + boxHeight * (2 * dotRows[dot] + 1) / 8f);
                 assertEquals("bit " + bit + " dot " + (dot + 1),
-                    dot == bit, inkNear(bitmap, x, y, 2));
+                    dot == bit, inkNear(bitmap, x, y, 1));
             }
             bitmap.recycle();
         }
+    }
+
+    @Test
+    public void brailleBoxIsCentredAndKeepsNaturalSize() {
+        final int cellWidth = 20;
+        final int cellHeight = 30;
+        final int fontWidth = 11;
+        final int boxWidth = MinifontGeometry.brailleBoxWidth(fontWidth, cellWidth);
+        final int boxHeight = MinifontGeometry.brailleBoxHeight(fontWidth, cellHeight);
+        final int boxLeft = (cellWidth - boxWidth) / 2;
+        final int boxTop = (cellHeight - boxHeight) / 2;
+        assertTrue("test needs a visible top margin", boxTop > 0);
+
+        final Bitmap bitmap = newBitmap(cellWidth, cellHeight);
+        final Canvas canvas = new Canvas(bitmap);
+        Minifont.draw(canvas, 0x28FF, 0, 0, cellWidth, cellHeight, fontWidth,
+            Color.WHITE, false, false);
+        for (int y = 0; y < cellHeight; y++) {
+            for (int x = 0; x < cellWidth; x++) {
+                final boolean outside = x < boxLeft || x >= boxLeft + boxWidth
+                    || y < boxTop || y >= boxTop + boxHeight;
+                if (outside) {
+                    assertEquals("ink outside the natural Braille box at " + x + "," + y,
+                        Color.BLACK, bitmap.getPixel(x, y));
+                }
+            }
+        }
+        assertTrue("the Braille box drew no ink", hasInk(bitmap));
+        bitmap.recycle();
     }
 
     private static boolean inkNear(Bitmap bitmap, int centerX, int centerY, int radius) {
