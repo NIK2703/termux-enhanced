@@ -201,7 +201,7 @@ final class SessionOverviewDragController {
             mLastRawX = event.getRawX();
             mLastRawY = event.getRawY();
             updateCardPosition();
-            updateAutoScroll(mLastRawY);
+            updateAutoScroll();
             updatePreviewOrder();
             return true;
         }
@@ -391,7 +391,7 @@ final class SessionOverviewDragController {
                 x, y, mBaseCenterXs, mBaseCenterYs, mDragChildIndex);
     }
 
-    private void updateAutoScroll(float rawY) {
+    private void updateAutoScroll() {
         if (mScroll == null || mState != TermuxAppConstants.Overview.STATE_DRAGGING) {
             stopAutoScroll();
             return;
