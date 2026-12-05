@@ -527,7 +527,7 @@
     <string name="terminal_cursor_blink_enabled_title">Cursor blinking</string>
 
     <string name="terminal_stretch_glyph_grid_title">Stretch terminal glyph grid</string>
-    <string name="terminal_stretch_glyph_grid_summary">Removes padding inside the terminal drawable area.</string>
+    <string name="terminal_stretch_glyph_grid_summary">Removes padding inside the terminal drawing area.</string>
 
     <string name="bell_character_title">Bell behavior</string>
 
