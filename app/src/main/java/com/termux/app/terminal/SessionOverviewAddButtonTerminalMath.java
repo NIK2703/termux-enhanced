@@ -68,15 +68,13 @@ public final class SessionOverviewAddButtonTerminalMath {
 
     /** Corner radius morphs from the source circle to a square over the whole flight. */
     public static float radius(float progress, float startRadius) {
-        final float start = Math.max(0f, startRadius);
-        return SessionOverviewTransitionMath.lerp(
-                start, 0f, SessionOverviewTransitionMath.clamp01(progress));
+        return SessionOverviewTransitionMath.lerpNonNegative(startRadius, 0f, progress);
     }
 
     /** Stroke starts at the button hairline and becomes the card stroke during the hand-off. */
     public static float strokeWidth(float progress, float startWidth, float endWidth) {
-        return SessionOverviewTransitionMath.lerp(
-                Math.max(0f, startWidth), Math.max(0f, endWidth), handoff(progress));
+        return SessionOverviewTransitionMath.lerpNonNegative(
+                startWidth, endWidth, handoff(progress));
     }
 
     /** Pivot-aware visual bounds of a scaled view in its parent's coordinate space. */
@@ -116,7 +114,7 @@ public final class SessionOverviewAddButtonTerminalMath {
 
     /** Radius of the circular button source. */
     public static float sourceRadius(float width, float height) {
-        return SessionOverviewAddTabMath.sourceRadius(width, height);
+        return SessionOverviewTransitionMath.sourceRadius(width, height);
     }
 
     /**

@@ -367,6 +367,17 @@ public final class SessionOverviewTransitionMath {
         return start + (end - start) * p;
     }
 
+    /** Interpolates between two non-negative values; a negative input is treated as zero. */
+    public static float lerpNonNegative(float start, float end, float progress) {
+        return lerp(Math.max(0f, start), Math.max(0f, end), progress);
+    }
+
+    /** Radius of a circle inscribed in a {@code width x height} box. */
+    public static float sourceRadius(float width, float height) {
+        if (width <= 0f || height <= 0f) return 0f;
+        return Math.min(width, height) / 2f;
+    }
+
     /**
      * Translation of a card that follows its flying tab.
      *

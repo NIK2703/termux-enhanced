@@ -66,21 +66,19 @@ public final class SessionOverviewAddTabMath {
 
     /** Stroke width morphs from the button's hairline to the card's outline. */
     public static float strokeWidth(float progress, float startWidth, float endWidth) {
-        return SessionOverviewTransitionMath.lerp(
-                Math.max(0f, startWidth), Math.max(0f, endWidth), shapeProgress(progress));
+        return SessionOverviewTransitionMath.lerpNonNegative(
+                startWidth, endWidth, shapeProgress(progress));
     }
 
     /** Interpolated corner radius, clamped non-negative. */
     public static float cornerRadius(float progress, float startRadius, float endRadius) {
-        final float start = Math.max(0f, startRadius);
-        final float end = Math.max(0f, endRadius);
-        return SessionOverviewTransitionMath.lerp(start, end, shapeProgress(progress));
+        return SessionOverviewTransitionMath.lerpNonNegative(
+                startRadius, endRadius, shapeProgress(progress));
     }
 
     /** Pivot radius for a circular source of the given size. */
     public static float sourceRadius(float width, float height) {
-        if (width <= 0f || height <= 0f) return 0f;
-        return Math.min(width, height) / 2f;
+        return SessionOverviewTransitionMath.sourceRadius(width, height);
     }
 
     /** Per-component lerp for a {@link RectF}. */
