@@ -97,8 +97,10 @@ public class SessionOverviewGridViewTest {
             Assert.assertEquals(layout.cardHeight + stroke * 2, card.getHeight());
             Assert.assertEquals(layout.cardWidth, preview.getWidth());
             Assert.assertEquals(layout.cardHeight, preview.getHeight());
-            Assert.assertEquals(card.getLeft() + stroke, preview.getLeft());
-            Assert.assertEquals(card.getTop() + stroke, preview.getTop());
+            // Child coordinates are relative to the card, so the reserved stroke ring is the
+            // preview's own left/top inset — not the card's position inside the grid.
+            Assert.assertEquals(stroke, preview.getLeft());
+            Assert.assertEquals(stroke, preview.getTop());
         }
     }
 
