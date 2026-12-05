@@ -57,7 +57,8 @@ public final class TermuxActivityUtils {
         final SharedPreferences prefs = activity.getSharedPreferences(TermuxAppConstants.Preferences.FILE_NAME, Activity.MODE_PRIVATE);
         final boolean isTablet = activity.getResources().getConfiguration().smallestScreenWidthDp >= 600;
         final String value = prefs.getString(TermuxAppConstants.Preferences.SCREEN_ORIENTATION,
-                isTablet ? "sensor" : "portrait");
+                isTablet ? TermuxAppConstants.ScreenOrientation.SENSOR
+                        : TermuxAppConstants.ScreenOrientation.PORTRAIT);
         final int orientation = resolveScreenOrientation(value, isTablet,
                 isSystemAutoRotateEnabled(activity));
         // setRequestedOrientation() is not free on some ROMs (see the MIUI/HyperOS note in
@@ -87,22 +88,24 @@ public final class TermuxActivityUtils {
      */
     static int resolveScreenOrientation(@Nullable String value, boolean isTablet,
                                         boolean systemAutoRotateEnabled) {
-        final String mode = value != null ? value : (isTablet ? "sensor" : "portrait");
+        final String mode = value != null ? value
+                : (isTablet ? TermuxAppConstants.ScreenOrientation.SENSOR
+                        : TermuxAppConstants.ScreenOrientation.PORTRAIT);
 
         if (!systemAutoRotateEnabled) {
             return ActivityInfo.SCREEN_ORIENTATION_USER;
         }
 
         switch (mode) {
-            case "portrait":
+            case TermuxAppConstants.ScreenOrientation.PORTRAIT:
                 return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
-            case "landscape":
+            case TermuxAppConstants.ScreenOrientation.LANDSCAPE:
                 return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-            case "portrait_follow_sensor":
+            case TermuxAppConstants.ScreenOrientation.PORTRAIT_FOLLOW_SENSOR:
                 return ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
-            case "landscape_follow_sensor":
+            case TermuxAppConstants.ScreenOrientation.LANDSCAPE_FOLLOW_SENSOR:
                 return ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE;
-            case "sensor":
+            case TermuxAppConstants.ScreenOrientation.SENSOR:
                 return ActivityInfo.SCREEN_ORIENTATION_USER;
             default:
                 return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;

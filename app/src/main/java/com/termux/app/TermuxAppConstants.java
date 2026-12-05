@@ -73,6 +73,20 @@ public final class TermuxAppConstants {
         private History() {}
     }
 
+    /**
+     * Values stored by the screen-orientation preference. They must stay in sync with the
+     * {@code screen_orientation_values} array in {@code res/values/arrays.xml}.
+     */
+    public static final class ScreenOrientation {
+        public static final String SENSOR = "sensor";
+        public static final String PORTRAIT_FOLLOW_SENSOR = "portrait_follow_sensor";
+        public static final String LANDSCAPE_FOLLOW_SENSOR = "landscape_follow_sensor";
+        public static final String PORTRAIT = "portrait";
+        public static final String LANDSCAPE = "landscape";
+
+        private ScreenOrientation() {}
+    }
+
     /** Keys and file name of the app's own SharedPreferences store. */
     public static final class Preferences {
         public static final String FILE_NAME = "termux_prefs";

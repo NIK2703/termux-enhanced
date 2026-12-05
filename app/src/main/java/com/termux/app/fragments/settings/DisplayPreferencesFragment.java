@@ -108,7 +108,10 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             final SharedPreferences termuxPrefs = termuxPrefs();
             final boolean isTablet = requireContext().getResources()
                     .getConfiguration().smallestScreenWidthDp >= 600;
-            orientationPref.setValue(termuxPrefs.getString(TermuxAppConstants.Preferences.SCREEN_ORIENTATION, isTablet ? "sensor" : "portrait"));
+            orientationPref.setValue(termuxPrefs.getString(
+                    TermuxAppConstants.Preferences.SCREEN_ORIENTATION,
+                    isTablet ? TermuxAppConstants.ScreenOrientation.SENSOR
+                            : TermuxAppConstants.ScreenOrientation.PORTRAIT));
             orientationPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 termuxPrefs.edit().putString(TermuxAppConstants.Preferences.SCREEN_ORIENTATION, (String) newValue).apply();
                 final androidx.fragment.app.FragmentActivity activity = getActivity();
