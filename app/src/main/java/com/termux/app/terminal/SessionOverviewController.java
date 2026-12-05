@@ -331,10 +331,6 @@ public final class SessionOverviewController {
     /** Same tick as the overview-opening gesture, defined once in {@link TabPanelLayout}. */
     private static final int HOVER_FEEDBACK = TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK;
 
-    /** Stateless ease-in-out shared by every overview flight animator. */
-    private static final PathInterpolator FLIGHT_INTERPOLATOR =
-            new PathInterpolator(0.4f, 0f, 0.2f, 1f);
-
     private boolean mShowing;
     /**
      * True from the moment {@link #show()} takes ownership of the window colour until the opening
@@ -1056,7 +1052,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAddTabFlightAnimator = animator;
         animator.setDuration(SessionOverviewAddTabMath.FLIGHT_DURATION_MS);
-        animator.setInterpolator(FLIGHT_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation ->
                 applyAddTabFlightProgress((float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -2040,7 +2036,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mTabAddButtonFlightAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(FLIGHT_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation ->
                 applyTabAddButtonFlightProgress((float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
@@ -5288,7 +5284,7 @@ public final class SessionOverviewController {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(FLIGHT_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation ->
                 applyTransitionProgress(transition,
                         (float) animation.getAnimatedValue()));
@@ -6242,7 +6238,7 @@ public final class SessionOverviewController {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(FLIGHT_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation ->
                 applyClosingProgress(transition,
                         (float) animation.getAnimatedValue()));
@@ -7246,7 +7242,7 @@ public final class SessionOverviewController {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAddButtonHoverAnimator = animator;
         animator.setDuration(FloatingShadow.OVERVIEW_SHADOW_ANIM_MS);
-        animator.setInterpolator(SessionOverviewCardView.DECELERATE);
+        animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float f = (float) animation.getAnimatedValue();
             button.setTranslationZ(fromZ + (targetZ - fromZ) * f);

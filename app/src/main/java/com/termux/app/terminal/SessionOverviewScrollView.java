@@ -8,7 +8,6 @@ import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.animation.PathInterpolator;
 import android.widget.ScrollView;
 
 import androidx.annotation.Nullable;
@@ -77,10 +76,6 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     private static final long FLING_IDLE_NANOS =
             TermuxAppConstants.Overview.FLING_IDLE_MS * 1_000_000L;
-
-    /** Decelerating curve shared by programmatic reveal scrolls; stateless. */
-    private static final PathInterpolator SCROLL_SETTLE_INTERPOLATOR =
-            new PathInterpolator(0f, 0f, 0.2f, 1f);
 
     /** Touch slop for deciding a fitted grid's gesture is vertical before ScrollView takes it. */
     private final int mTouchSlop;
@@ -313,7 +308,7 @@ public class SessionOverviewScrollView extends ScrollView {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(mScrollSettlePx, 0f);
         animator.setDuration(TermuxAppConstants.Overview.SCROLL_DURATION_MS);
-        animator.setInterpolator(SCROLL_SETTLE_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.SCROLL);
         animator.addUpdateListener(animation -> {
             if (mScrollSettle != animation) return;
             mScrollSettlePx = (Float) animation.getAnimatedValue();

@@ -4,9 +4,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.Interpolator;
-import android.view.animation.PathInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -23,10 +20,6 @@ import java.util.List;
  * centres and scroll offsets.</p>
  */
 final class SessionOverviewLayoutTransitionController {
-
-    private static final Interpolator CARD_INTERPOLATOR = new DecelerateInterpolator();
-    private static final Interpolator SCROLL_INTERPOLATOR =
-            new PathInterpolator(0f, 0f, 0.2f, 1f);
 
     private final SessionOverviewGridView mGrid;
     @Nullable
@@ -223,7 +216,8 @@ final class SessionOverviewLayoutTransitionController {
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewLayoutTransitionMath.durationMs(hasScroll));
-        animator.setInterpolator(hasScroll ? SCROLL_INTERPOLATOR : CARD_INTERPOLATOR);
+        animator.setInterpolator(hasScroll
+                ? SessionOverviewMotion.SCROLL : SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             if (mAnimator != animation) return;
             final float progress = (float) animation.getAnimatedValue();

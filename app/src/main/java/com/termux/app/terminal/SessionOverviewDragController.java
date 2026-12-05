@@ -275,7 +275,7 @@ final class SessionOverviewDragController {
                 .alpha(FloatingShadow.OVERVIEW_CARD_LIFT_ALPHA)
                 .translationZ(mLiftZ)
                 .setDuration(FloatingShadow.OVERVIEW_SHADOW_ANIM_MS)
-                .setInterpolator(SessionOverviewCardView.DECELERATE)
+                .setInterpolator(SessionOverviewMotion.DECELERATE)
                 .start();
         updateCardPosition();
     }
@@ -349,7 +349,7 @@ final class SessionOverviewDragController {
                     .translationX(mBaseCenterXs[newIndex] - mBaseCenterXs[oldIndex])
                     .translationY(mBaseCenterYs[newIndex] - mBaseCenterYs[oldIndex])
                     .setDuration(SHIFT_DURATION_MS)
-                    .setInterpolator(SessionOverviewCardView.DECELERATE)
+                    .setInterpolator(SessionOverviewMotion.DECELERATE)
                     .start();
         }
     }
@@ -367,7 +367,7 @@ final class SessionOverviewDragController {
                         .translationX(0f)
                         .translationY(0f)
                         .setDuration(SHIFT_DURATION_MS)
-                        .setInterpolator(SessionOverviewCardView.DECELERATE)
+                        .setInterpolator(SessionOverviewMotion.DECELERATE)
                         .start();
             } else {
                 child.setTranslationX(0f);
@@ -516,7 +516,7 @@ final class SessionOverviewDragController {
         cancelDropFlight(false);
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(TermuxAppConstants.Overview.SETTLE_DURATION_MS);
-        animator.setInterpolator(SessionOverviewCardView.DECELERATE);
+        animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             for (int oldIndex = 0; oldIndex < count; oldIndex++) {
@@ -606,7 +606,7 @@ final class SessionOverviewDragController {
                 .alpha(1f)
                 .translationZ(0f)
                 .setDuration(TermuxAppConstants.Overview.SETTLE_DURATION_MS)
-                .setInterpolator(SessionOverviewCardView.DECELERATE);
+                .setInterpolator(SessionOverviewMotion.DECELERATE);
         if (fromZ > 0f) {
             animator.setUpdateListener(animation -> card.setShadowAlphaFraction(
                     fromShadow * Math.max(0f,
@@ -749,7 +749,7 @@ final class SessionOverviewDragController {
                     .alpha(1f)
                     .translationZ(0f)
                     .setDuration(TermuxAppConstants.Overview.SETTLE_DURATION_MS)
-                    .setInterpolator(SessionOverviewCardView.DECELERATE);
+                    .setInterpolator(SessionOverviewMotion.DECELERATE);
             if (fromZ > 0f) {
                 animator.setUpdateListener(animation -> child.setShadowAlphaFraction(
                         fromShadow * Math.max(0f,

@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 
 import android.view.View;
 import android.view.ViewPropertyAnimator;
-import android.view.animation.PathInterpolator;
 
 import androidx.annotation.NonNull;
 
@@ -18,14 +17,6 @@ import androidx.annotation.NonNull;
  * the add button's icon alpha).</p>
  */
 public final class OverviewAppearanceAnimation {
-
-    /** Curve used by the X-button close that this reveal mirrors. */
-    public static final PathInterpolator CLOSE_INTERPOLATOR =
-            new PathInterpolator(0.4f, 0f, 0.2f, 1f);
-
-    /** Time reverse of {@link #CLOSE_INTERPOLATOR}: 1 - close(1 - progress). */
-    private static final PathInterpolator INTERPOLATOR =
-            new PathInterpolator(0.8f, 0f, 0.6f, 1f);
 
     private OverviewAppearanceAnimation() {}
 
@@ -60,7 +51,7 @@ public final class OverviewAppearanceAnimation {
                 .scaleX(1f)
                 .scaleY(1f)
                 .setDuration(SessionOverviewTransitionMath.ADD_APPEAR_DURATION_MS)
-                .setInterpolator(INTERPOLATOR);
+                .setInterpolator(SessionOverviewMotion.EASE_IN_OUT_REVERSE);
     }
 
     /**
@@ -73,7 +64,7 @@ public final class OverviewAppearanceAnimation {
         final float fromScale = view.getScaleX();
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(SessionOverviewTransitionMath.ADD_APPEAR_DURATION_MS);
-        animator.setInterpolator(CLOSE_INTERPOLATOR);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             view.setAlpha(fromAlpha * (1f - progress));

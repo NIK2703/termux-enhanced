@@ -13,7 +13,6 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
@@ -42,8 +41,6 @@ public class SessionOverviewCardView extends FrameLayout {
 
     private static final long DISMISS_DURATION_MS = 160L;
     private static final long RETURN_DURATION_MS = 200L;
-    /** Stateless interpolator shared by every card, reorder and settle animation. */
-    static final DecelerateInterpolator DECELERATE = new DecelerateInterpolator();
 
     private final int mTouchSlop;
     private final int mMinFlingVelocity;
@@ -264,7 +261,7 @@ public class SessionOverviewCardView extends FrameLayout {
         final float fromShadow = mShadowAlphaFraction;
         mHoverAnimator = ValueAnimator.ofFloat(0f, 1f);
         mHoverAnimator.setDuration(FloatingShadow.OVERVIEW_SHADOW_ANIM_MS);
-        mHoverAnimator.setInterpolator(DECELERATE);
+        mHoverAnimator.setInterpolator(SessionOverviewMotion.DECELERATE);
         mHoverAnimator.addUpdateListener(animation -> {
             final float fraction = (float) animation.getAnimatedValue();
             setTranslationZ(fromZ + (targetZ - fromZ) * fraction);
@@ -437,7 +434,7 @@ public class SessionOverviewCardView extends FrameLayout {
                 .scaleY(FloatingShadow.OVERVIEW_CARD_LIFT_SCALE)
                 .translationZ(liftZ)
                 .setDuration(FloatingShadow.OVERVIEW_SHADOW_ANIM_MS)
-                .setInterpolator(DECELERATE)
+                .setInterpolator(SessionOverviewMotion.DECELERATE)
                 .start();
         final android.view.ViewParent parent = getParent();
         if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
@@ -488,7 +485,7 @@ public class SessionOverviewCardView extends FrameLayout {
         final float fromShadow = mShadowAlphaFraction;
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(DISMISS_DURATION_MS);
-        animator.setInterpolator(DECELERATE);
+        animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             setTranslationX(fromTranslation + (toTranslation - fromTranslation) * progress);
@@ -526,7 +523,7 @@ public class SessionOverviewCardView extends FrameLayout {
         final float fromShadow = mShadowAlphaFraction;
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(RETURN_DURATION_MS);
-        animator.setInterpolator(DECELERATE);
+        animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             setTranslationX(fromTranslation * (1f - progress));
