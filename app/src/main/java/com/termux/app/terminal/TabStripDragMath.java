@@ -119,17 +119,11 @@ final class TabStripDragMath {
         final int zone = Math.min(edgeZonePx, viewportWidth / 4);
         if (zone <= 0) return 0;
 
-        float strength = 0f;
-        if (pointerX < zone) {
-            strength = (zone - pointerX) / (float) zone;
-        } else if (pointerX > viewportWidth - zone) {
-            strength = (pointerX - (viewportWidth - zone)) / (float) zone;
-        }
-        if (strength <= 0f) return 0;
-        if (strength > 1f) strength = 1f;
+        final float strength = EdgeAutoScroll.signedStrength(pointerX, 0, viewportWidth, zone);
+        if (strength == 0f) return 0;
 
-        int step = Math.max(1, Math.round(maxStepPx * strength));
-        if (pointerX < zone) step = -step;
+        int step = Math.max(1, Math.round(maxStepPx * Math.abs(strength)));
+        if (strength < 0f) step = -step;
         return rtl ? -step : step;
     }
 }

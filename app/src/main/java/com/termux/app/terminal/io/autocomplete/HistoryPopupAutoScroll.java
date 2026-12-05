@@ -1,5 +1,6 @@
 package com.termux.app.terminal.io.autocomplete;
 
+import com.termux.app.terminal.EdgeAutoScroll;
 import com.termux.app.terminal.FrameTiming;
 
 /**
@@ -23,8 +24,7 @@ public final class HistoryPopupAutoScroll {
      * @param bandPx  band height in pixels; a non-positive band disables auto-scroll
      */
     public static boolean inEdgeBand(float fingerY, int top, int bottom, int bandPx) {
-        if (bandPx <= 0) return false;
-        return fingerY < top + bandPx || fingerY > bottom - bandPx;
+        return EdgeAutoScroll.inBand(fingerY, top, bottom, bandPx);
     }
 
     /**
@@ -42,16 +42,7 @@ public final class HistoryPopupAutoScroll {
      */
     public static int step(long nowMs, long lastMs, float fingerY, int top, int bottom,
                            int bandPx, int maxStepPx) {
-        if (bandPx <= 0 || maxStepPx <= 0) return 0;
-        final float frameRatio = FrameTiming.ratio(nowMs, lastMs);
-        if (fingerY < top + bandPx) {
-            final float strength = Math.min(1f, (top + bandPx - fingerY) / bandPx);
-            return -Math.round(maxStepPx * strength * frameRatio);
-        }
-        if (fingerY > bottom - bandPx) {
-            final float strength = Math.min(1f, (fingerY - (bottom - bandPx)) / bandPx);
-            return Math.round(maxStepPx * strength * frameRatio);
-        }
-        return 0;
+        return EdgeAutoScroll.step(fingerY, top, bottom, bandPx, maxStepPx,
+                FrameTiming.ratio(nowMs, lastMs));
     }
 }

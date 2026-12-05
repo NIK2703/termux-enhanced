@@ -77,21 +77,8 @@ final class SessionOverviewReorderMath {
      */
     static int autoScrollStep(float pointerY, int viewportH, int bandPx, int maxStepPx,
                               float frameRatio) {
-        if (viewportH <= 0 || bandPx <= 0 || maxStepPx <= 0) return 0;
-
-        final float strength;
-        final boolean top;
-        if (pointerY < bandPx) {
-            strength = (bandPx - pointerY) / (float) bandPx;
-            top = true;
-        } else if (pointerY > viewportH - bandPx) {
-            strength = (pointerY - (viewportH - bandPx)) / (float) bandPx;
-            top = false;
-        } else {
-            return 0;
-        }
-        if (!(strength > 0f)) return 0;
-        return Math.round((top ? -1f : 1f) * maxStepPx * Math.min(1f, strength) * frameRatio);
+        if (viewportH <= 0) return 0;
+        return EdgeAutoScroll.step(pointerY, 0, viewportH, bandPx, maxStepPx, frameRatio);
     }
 
     /**
