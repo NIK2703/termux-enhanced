@@ -84,6 +84,16 @@ public class TerminalGridGeometryFillTest {
     }
 
     @Test
+    public void viewportGridUsesTheLiveColumnAndRowFormula() {
+        assertEquals(65, TerminalGridGeometry.columnsForWidth(1080, 16.5f));
+        assertEquals(TerminalGridGeometry.MIN_COLUMNS,
+                TerminalGridGeometry.columnsForWidth(30, 16.5f));
+        assertEquals(31, TerminalGridGeometry.rowsForHeight(1000, 30, 60));
+        assertEquals(TerminalGridGeometry.MIN_ROWS,
+                TerminalGridGeometry.rowsForHeight(100, 30, 60));
+    }
+
+    @Test
     public void degenerateInputsFallBackInsteadOfProducingNonFiniteScale() {
         assertNull(TerminalGridGeometry.fill(0, 1920, 60, 40, 16.5f, 30f));
         assertNull(TerminalGridGeometry.fill(1080, 0, 60, 40, 16.5f, 30f));

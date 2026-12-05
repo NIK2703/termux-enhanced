@@ -3249,10 +3249,19 @@ public class TermuxSessionTabsController {
         return mTabHeightPx;
     }
 
-    /** Corner radius currently used by the real tab backgrounds. */
+    /** Visible corner radius used by the real tab backgrounds. */
     public int getTabCornerRadiusPx() {
         ensureDimens();
-        return Math.round(mTabCornerRadiusPx);
+        return Math.round(effectiveTabCornerRadius(mTabCornerRadiusPx, mTabHeightPx));
+    }
+
+    /**
+     * Visible radius of a tab background after the platform clamps its corners to half the tab
+     * height. The strip uses this for the real pill and the overview reuses the same value for
+     * the card, so the two radii cannot drift apart.
+     */
+    static float effectiveTabCornerRadius(float tabCornerRadiusPx, int tabHeightPx) {
+        return Math.min(tabCornerRadiusPx, tabHeightPx / 2f);
     }
 
     /** Stroke width painted on a tab in the over-terminal strip, or 0 in ordinary mode. */
@@ -3798,7 +3807,7 @@ public class TermuxSessionTabsController {
             d = new GradientDrawable();
             d.setShape(GradientDrawable.RECTANGLE);
             ensureDimens();
-            d.setCornerRadius(mTabCornerRadiusPx);
+            d.setCornerRadius(effectiveTabCornerRadius(mTabCornerRadiusPx, mTabHeightPx));
             if (state != null) state.bgDrawable = d;
         }
 

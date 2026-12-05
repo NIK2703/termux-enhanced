@@ -312,6 +312,12 @@ public final class TerminalRenderer {
      */
     private boolean mRunHasVectorText;
     /**
+     * True when every visible vector cluster in the current row occupies exactly one column and
+     * can be drawn as one shaped run with visual letter spacing. Local graphics are exempt: they
+     * are painted by the minifont pass, not by the text pass.
+     */
+    private boolean mRunAllSingleColumn;
+    /**
      * B4: index of the first run covered by the cursor, or -1. A cursor is one cell (or one wide
      * cluster), so its runs are contiguous and merge into the first one when their paint state
      * matches. Keeping the index lets the background pass draw the cursor without scanning the
@@ -474,6 +480,7 @@ public final class TerminalRenderer {
         int count;
         long version;
         boolean hasVectorText;
+        boolean allSingleColumn;
         int cursorRunIndex = -1;
         int cursorRunCount;
         int columns;
@@ -554,6 +561,17 @@ public final class TerminalRenderer {
      */
     private final Matrix mNaturalCanvasMatrix = new Matrix();
     /**
+     * Visual-grid text pass. It uses the same view transform as the cell layer and draws every
+     * glyph at its natural outline size; only letter spacing changes the horizontal pitch. A
+     * preview whose cells are smaller than the preferred font fits the font size before this
+     * pass instead of scaling the finished glyphs.
+     */
+    private float mVisualTextCellWidth;
+    private float mVisualTextGridLeft;
+    private float mVisualTextGridTop;
+    private float mVisualTextRowHeight;
+    private float mVisualTextBaseline;
+    /**
      * Visual bounds of the row currently being rendered. The grid origin and cell width are
      * frame-wide; the row top and bottom are set once per row, before any background or glyph is
      * painted, so every rectangle and mask in that row uses the same rounded vertical edge.
@@ -614,7 +632,7 @@ public final class TerminalRenderer {
      *       but it cuts the base with the glyph's own coverage <em>and</em> then re-stamps with the
      *       glyph's alpha, so the two partial-coverage factors multiply. At the rim the cell ends up
      *       at {@code a·m + a·(1-m)·(1-a·m) < a} — too transparent — and where two neighbouring
-     *       block glyphs overlap by a pixel (a fallback font's 18 px advance inside a 16 px cell)
+     *       block glyphs overlap by a pixel
      *       the pair is applied twice, so every cell boundary of a block-art run got a visible
      *       light/dark seam. Measured ripple: std 0.00 before, 6.45 after.</li>
      * </ul>
@@ -629,9 +647,8 @@ public final class TerminalRenderer {
      * How far a font-width-mismatched run may be scaled horizontally, at either end.
      *
      * <p>A legitimate mismatch is a glyph the font draws at a different advance than the cell
-     * gives it: a box-drawing character from a fallback font at 18 px inside a 16 px cell, a CJK
-     * glyph, braille. Those land within a small factor of 1, and compensating by it is the whole
-     * point of the scale block.</p>
+     * gives it: a fallback glyph at 18 px inside a 16 px cell, a CJK glyph. Those land within a
+     * small factor of 1, and compensating by it is the whole point of the scale block.</p>
      *
      * <p>Past a factor of 8 the measurement is no longer describing a glyph: it is what a
      * zero-advance code point measures. A factor below 1/8 means the same thing from the other
@@ -763,6 +780,18 @@ public final class TerminalRenderer {
         return (scale > 0f && !Float.isInfinite(scale) && !Float.isNaN(scale)) ? scale : 1f;
     }
 
+    /** Letter spacing in ems that turns a natural advance into a visual cell width. */
+    static float visualLetterSpacing(float cellWidth, float fontWidth, float textSizePx) {
+        if (!(cellWidth > 0f) || !(fontWidth > 0f) || !(textSizePx > 0f)) return 0f;
+        final float spacing = (cellWidth - fontWidth) / textSizePx;
+        return Float.isFinite(spacing) ? spacing : 0f;
+    }
+
+    /** Baseline that centres the natural line box in a visual row. */
+    static float visualBaseline(float rowTop, float rowHeight, float lineSpacing, float ascent) {
+        return rowTop + (rowHeight - lineSpacing) * 0.5f - ascent;
+    }
+
     private TerminalRenderer(float textSizePx, int textSizeDp, float density,
                              Typeface typeface, float cellWidth, float lineSpacing, float ascent,
                              boolean explicitGrid, Paint textPaint) {
@@ -787,6 +816,9 @@ public final class TerminalRenderer {
             mTextPaint.setSubpixelText(true);
         }
         mTextPaint.setTextSize(textSizePx);
+        // Measurement must stay in natural advances. The visual text pass applies letter spacing
+        // to its cached drawing paints only, never to the shared measuring paint.
+        mTextPaint.setLetterSpacing(0f);
 
         mBgPaint.setStyle(Paint.Style.FILL);
         mBgSrcPaint.setStyle(Paint.Style.FILL);
@@ -949,12 +981,25 @@ public final class TerminalRenderer {
      * approximation.</p>
      */
     private float measureShapedRunWidth(char[] text, int start, int count) {
+        return measureRunWidth(mTextPaint, text, start, count, false);
+    }
+
+    /**
+     * Width of a run measured with the exact paint and draw API the caller will use. Cached
+     * paints keep the letter spacing of the previous run, so the spacing is cleared first.
+     */
+    private float measureRunWidth(Paint paint, char[] text, int start, int count,
+                                  boolean asciiOnly) {
         if (count <= 0) return 0f;
+        setPaintLetterSpacing(paint, 0f);
+        if (usesDrawText(asciiOnly)) {
+            return paint.measureText(text, start, count);
+        }
         final int end = start + count;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            return mTextPaint.getRunAdvance(text, start, end, start, end, false, end);
+            return paint.getRunAdvance(text, start, end, start, end, false, end);
         }
-        return mTextPaint.measureText(text, start, count);
+        return paint.measureText(text, start, count);
     }
 
     private float measureCodePoint(int codePoint, char[] line, int index, int count) {
@@ -1188,6 +1233,23 @@ public final class TerminalRenderer {
         final float visualGridLeft = xOffset * contentScaleX;
         final float visualGridTop = (mRenderLineSpacingAndAscent + yOffset) * contentScaleY;
 
+        // The text layer uses natural glyph outlines and only borrows the visual grid's origin
+        // and pitch. No axis scales the font: extra horizontal room becomes letter spacing and
+        // extra vertical room becomes leading around the line box. A preview whose cells are
+        // smaller than the preferred font fits the font size before calling the renderer.
+        mVisualTextCellWidth = visualCellWidth;
+        mVisualTextGridLeft = visualGridLeft;
+        mVisualTextGridTop = visualGridTop;
+        mVisualTextRowHeight = visualRowHeight;
+        // The visual text pass installs its own matrix, so it cannot reuse the natural-coordinate
+        // row clip. These are the same extents as gridTop/gridBottom, expressed in view pixels:
+        // one line of slack at each end keeps tall glyphs and block art inside the clip.
+        final int visualClipTop = Math.round(visualGridTop - visualRowHeight);
+        final int visualClipBottom = Math.round(visualGridTop
+            + Math.max(0, endRow - topRow) * visualRowHeight + visualRowHeight);
+        final int visualClipRight = Math.round(Math.max(
+            visualGridLeft + columns * visualCellWidth, viewWidth * contentScaleX));
+
         // P0: the clip is constant for the whole frame. On a full repaint the base fill is
         // drawColor() above, so it is safe to install the clip once instead of once per row.
         // A partial repaint must keep the base fill outside the clip (it has to reach the view
@@ -1240,13 +1302,17 @@ public final class TerminalRenderer {
                 final VisualRunCacheEntry entry = mVisualRowEntries[visualRowIndex];
                 if (entry == null) continue;
                 final TerminalRow visualLine = mVisualRowLines[visualRowIndex];
+                mVisualTextBaseline = visualBaseline(
+                    mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight,
+                    mVisualTextRowHeight, mRenderLineSpacing, mRenderAscent);
+                canvas.save();
+                canvas.setMatrix(mVisualCanvasMatrix);
                 if (dirtyRect != null) {
-                    canvas.save();
-                    canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+                    canvas.clipRect(0, visualClipTop, visualClipRight, visualClipBottom);
                 }
                 mVisualGlyphCount = 0;
-                drawStoredVisualRunsDirect(canvas, visualLine.mText, heightOffset, entry);
-                if (dirtyRect != null) canvas.restore();
+                drawStoredVisualRunsDirect(canvas, visualLine.mText, entry);
+                canvas.restore();
                 if (row >= lastVisualTextRow) {
                     // Rows at or below the last vector-text row have no text drawn after their
                     // minifont, so their spans can be replayed under one end-of-frame matrix.
@@ -1515,6 +1581,7 @@ public final class TerminalRenderer {
         // the visual pre-pass still records this row's (empty) run list from these fields.
         mRunCount = 0;
         mRunHasVectorText = false;
+        mRunAllSingleColumn = true;
         mRunCursorIndex = -1;
         mRunCursorCount = 0;
         // The stretched-grid background pre-pass calls renderRow() with drawText=false: it needs
@@ -1770,8 +1837,8 @@ public final class TerminalRenderer {
             // the *same* scale — mixing different factors is what makes an emoji get clipped
             // (glyph wider than its cell) or squeezed (glyph narrower than its cell).
             //
-            // Adjacent mismatched glyphs with a bit-identical factor (a row of box-drawing
-            // characters, a run of the same emoji, braille) are therefore merged into one run:
+            // Adjacent mismatched glyphs with a bit-identical factor (a row of the same emoji or
+            // fallback-font glyphs) are therefore merged into one run:
             // one save/scale/restore + one drawTextRun + one background rect instead of one of
             // each per glyph. The result is pixel-identical — every glyph in the run is scaled
             // by exactly the factor it would have had on its own. Anything less than exact
@@ -1793,6 +1860,16 @@ public final class TerminalRenderer {
             final boolean uniformBlockFill = blockFill && minifont
                 && (codePoint == 0x2588 || MinifontGeometry.isShade(codePoint));
             final boolean asciiCell = codePoint >= 0x20 && codePoint < 0x7F;
+
+            // Row-level fast-path gate for the natural-text visual pass. Local graphics are
+            // ignored because they are painted by the minifont pass. Everything else must be an
+            // atomic one-column cluster: wide, emoji, combining and fallback clusters go through
+            // the cluster walk, where their own span and advance determine the spacing.
+            if (!minifont && (clusterHasContinuation || codePointWcWidth != 1
+                    || emojiCluster || fontWidthMismatch || blockFill
+                    || charsForCodePoint != 1)) {
+                mRunAllSingleColumn = false;
+            }
 
             if (emojiCluster || lastRunEmojiCluster
                     || blockFill != lastRunBlockFill || minifont != lastRunMinifont
@@ -2351,6 +2428,7 @@ public final class TerminalRenderer {
         entry.count = mRunCount;
         entry.version = line.getContentVersion();
         entry.hasVectorText = mRunHasVectorText;
+        entry.allSingleColumn = mRunAllSingleColumn;
         entry.cursorRunIndex = mRunCursorIndex;
         entry.cursorRunCount = mRunCursorCount;
         entry.columns = columns;
@@ -2418,21 +2496,25 @@ public final class TerminalRenderer {
      * own canvas transform (width mismatch, cell-fitted emoji clusters) or their own xfermode
      * (block fill) stay separate. The same predicate is unit-tested directly.</p>
      */
-    private void drawStoredVisualRunsDirect(Canvas canvas, char[] text, float y,
+    private void drawStoredVisualRunsDirect(Canvas canvas, char[] text,
                                             VisualRunCacheEntry entry) {
         final int count = entry.count;
         final int[] runs = entry.data;
+        final boolean allSingleColumn = entry.allSingleColumn;
         int i = 0;
         while (i < count) {
             final int base = i * RUN_STRIDE;
             final int charCount = runs[base + RUN_CHAR_COUNT];
             final int effect = runs[base + RUN_EFFECT];
-            if (charCount <= 0
-                    || (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
+            if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
                 i++;
                 continue;
             }
             if (runs[base + RUN_MINIFONT] != 0) {
+                if (charCount <= 0) {
+                    i++;
+                    continue;
+                }
                 // The visual minifont pass only records spans; it does not use the text paint,
                 // cursor or background branches of drawRunText(). Handle that run directly, but
                 // apply DIM first: the minifont masks are tinted with the final ink colour.
@@ -2451,7 +2533,6 @@ public final class TerminalRenderer {
             int end = i + 1;
             int endChar = runs[base + RUN_START_CHAR] + charCount;
             int endColumn = runs[base + RUN_START_COLUMN] + runs[base + RUN_WIDTH_COLUMNS];
-            float measuredWidth = Float.intBitsToFloat(runs[base + RUN_MEASURED_WIDTH]);
             final boolean mergeable = runs[base + RUN_BLOCK_FILL] == 0
                 && runs[base + RUN_EMOJI_CLUSTER] == 0
                 && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
@@ -2462,30 +2543,19 @@ public final class TerminalRenderer {
                     endChar = runs[endBase + RUN_START_CHAR] + runs[endBase + RUN_CHAR_COUNT];
                     endColumn = runs[endBase + RUN_START_COLUMN]
                         + runs[endBase + RUN_WIDTH_COLUMNS];
-                    measuredWidth += Float.intBitsToFloat(runs[endBase + RUN_MEASURED_WIDTH]);
                     mergedAsciiOnly &= runs[endBase + RUN_ASCII_ONLY] != 0;
                     end++;
                 }
             }
 
-            if (end == i + 1) {
-                drawVisualVectorRun(canvas, text, y, runs[base + RUN_START_COLUMN],
-                    runs[base + RUN_WIDTH_COLUMNS], runs[base + RUN_TEXT_COLUMNS],
-                    runs[base + RUN_START_CHAR], charCount,
-                    Float.intBitsToFloat(runs[base + RUN_MEASURED_WIDTH]), effect,
-                    runs[base + RUN_FORE_COLOR],
-                    runs[base + RUN_FONT_WIDTH_MISMATCH] != 0,
-                    runs[base + RUN_BLOCK_FILL] != 0,
-                    runs[base + RUN_EMOJI_CLUSTER] != 0,
-                    runs[base + RUN_ASCII_ONLY] != 0);
-            } else {
-                final int startColumn = runs[base + RUN_START_COLUMN];
-                final int startChar = runs[base + RUN_START_CHAR];
-                drawVisualVectorRun(canvas, text, y, startColumn,
-                    endColumn - startColumn, endColumn - startColumn, startChar,
-                    endChar - startChar, measuredWidth, effect,
-                    runs[base + RUN_FORE_COLOR], false, false, false, mergedAsciiOnly);
-            }
+            final int startColumn = runs[base + RUN_START_COLUMN];
+            final int startChar = runs[base + RUN_START_CHAR];
+            final int textCharCount = endChar - startChar;
+            drawVisualTextRun(canvas, text, startColumn, endColumn - startColumn,
+                startChar, textCharCount, effect, runs[base + RUN_FORE_COLOR],
+                runs[base + RUN_FONT_WIDTH_MISMATCH] != 0,
+                runs[base + RUN_EMOJI_CLUSTER] != 0,
+                mergedAsciiOnly, allSingleColumn);
             i = end;
         }
     }
@@ -2821,10 +2891,10 @@ public final class TerminalRenderer {
         // down in SRC_OVER over the translucent base fill composes to 2A-A^2 (0x80 over
         // 0x80 = 0xC0)
         // and picks up a (1-A)/(2-A) share of the base colour. That is exactly what made
-        // box-drawing / block / braille glyphs (which come from a fallback font and therefore
-        // always take the mismatch path) render as denser cells with the wallpaper barely
-        // showing through. Never set SRC on the text paint itself: text is drawn with partial
-        // glyph coverage, and SRC would erase the background behind the anti-aliased edges.
+        // fallback-font glyphs and wide characters (which take the mismatch path) render as
+        // denser cells with the wallpaper barely showing through. Never set SRC on the text
+        // paint itself: text is drawn with partial glyph coverage, and SRC would erase the
+        // background behind the anti-aliased edges.
         // In stretched-grid mode both of these fills were already painted by
         // drawVisualBackgrounds() at shared whole-pixel cell edges. Repeating them here would put
         // the fractional transform back on top and reintroduce the seams.
@@ -2905,6 +2975,9 @@ public final class TerminalRenderer {
 
         final Paint textPaint =
             vectorTextPaint(bold, underline, italic, strikeThrough, foreColor);
+        // The paint cache is shared with the visual text pass, which applies letter spacing to
+        // the same style entries. Natural text must always draw at the font's own advance.
+        setPaintLetterSpacing(textPaint, 0f);
 
         // The division is intentionally inside the branches that need it: ordinary monospace
         // runs never measure the shaped run and never pay for the cell-relative ratio.
@@ -2946,15 +3019,8 @@ public final class TerminalRenderer {
         final boolean blockTranslucent = blockFill && mBackgroundAlpha > 0
                 && mBackgroundAlpha < 255;
         if (blockTranslucent) textPaint.setXfermode(SRC_ATOP_XFERMODE);
-        if ((mAsciiDrawText && asciiOnly) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            // P2b: printable ASCII has no bidi context and no cluster shaping for the run
-            // API to resolve. drawText() skips that machinery and produces the same glyphs.
-            // It is also the only API available below M, where drawTextRun() does not exist.
-            canvas.drawText(text, startCharIndex, runWidthChars, textX, textY, textPaint);
-        } else {
-            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex,
-                runWidthChars, textX, textY, false, textPaint);
-        }
+        drawShapedRun(canvas, text, startCharIndex, runWidthChars, textX, textY,
+            textPaint, asciiOnly);
         if (blockTranslucent) textPaint.setXfermode(null);
         if (fitMatrix) canvas.restore();
     }
@@ -2991,24 +3057,234 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Draw an ordinary vector run in the stretched-grid text pass.
+     * Draw one visible vector run in the stretched-grid text pass.
      *
-     * <p>Backgrounds and the cursor were painted by the pre-pass, and the caller has already
-     * skipped empty, invisible and minifont runs. The glyph transform is the same one the
-     * natural pass uses; see {@link #drawVectorText} and {@link #runTextScale}. In particular,
-     * the stretched path no longer installs a mismatch matrix of its own: the old code divided
-     * the measured width by the run width instead of the other way around, then composed the
-     * result with the emoji cell fit, so a stretched emoji was scaled twice and shifted off its
-     * cell.</p>
+     * <p>Ordinary rows use one shaped draw with letter spacing: the glyph outlines stay natural
+     * and only the distance between their cell origins grows. A row with a wide, emoji,
+     * combining or fallback cluster goes through the cluster walk, which still batches adjacent
+     * one-character clusters with the same advance. Underline and strike-through are painted as
+     * rectangles over the full run span, so added letter spacing cannot leave gaps between
+     * cells.</p>
      */
-    private void drawVisualVectorRun(Canvas canvas, char[] text, float y, int startColumn,
-                                     int runWidthColumns, int runTextColumns, int startCharIndex,
-                                     int runWidthChars, float measuredWidth, int effect,
-                                     int foreColor, boolean fontWidthMismatch, boolean blockFill,
-                                     boolean emojiCluster, boolean asciiOnly) {
-        drawVectorText(canvas, text, y, startColumn * mFontWidth, runWidthColumns,
-            runTextColumns, startCharIndex, runWidthChars, measuredWidth, effect, foreColor,
-            fontWidthMismatch, blockFill, emojiCluster, asciiOnly);
+    private void drawVisualTextRun(Canvas canvas, char[] text, int startColumn,
+                                   int runWidthColumns, int startCharIndex, int runWidthChars,
+                                   int effect, int foreColor, boolean fontWidthMismatch,
+                                   boolean emojiCluster, boolean asciiOnly,
+                                   boolean allSingleColumn) {
+        if (runWidthChars > 0) {
+            if (allSingleColumn) {
+                drawVisualTextUniform(canvas, text, startColumn, startCharIndex, runWidthChars,
+                    1, mFontWidth, effect, foreColor, asciiOnly);
+            } else {
+                drawVisualTextSlow(canvas, text, startColumn, startCharIndex, runWidthChars,
+                    effect, foreColor, fontWidthMismatch, emojiCluster);
+            }
+        }
+        drawVisualTextDecorations(canvas, startColumn, runWidthColumns, effect, foreColor);
+    }
+
+    /**
+     * One shaped draw for a run of one-character clusters with the same span and natural advance.
+     * Letter spacing moves their cell origins apart; the glyph outlines keep their natural size.
+     * The ordinary all-single-column path and batched wide/fallback runs both use this method.
+     */
+    private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
+                                       int startCharIndex, int charCount, int spanColumns,
+                                       float naturalAdvance, int effect, int foreColor,
+                                       boolean asciiOnly) {
+        final Paint paint = visualTextPaint(effect, foreColor);
+        // Synthetic italic (and fake bold) changes the hinted advance: at the preview's fitted
+        // 16 px the italic paint advances 9.65 px while the neutral monospace cell is 10 px.
+        // Feeding the neutral advance back into letter spacing leaves that 0.35 px deficit in
+        // every glyph, so a 39-cell italic line visibly shrinks to the left. Measure the exact
+        // run this paint will draw instead of assuming the neutral cell width. The check keeps
+        // ordinary upright runs on the pre-measured fast path.
+        final float styledAdvance = (paint.getTextSkewX() != 0f || paint.isFakeBoldText())
+            ? measureVisualRunAdvance(paint, text, startCharIndex, charCount, asciiOnly)
+            : naturalAdvance;
+        final float cellSpan = spanColumns * mVisualTextCellWidth;
+        setPaintLetterSpacing(paint,
+            visualLetterSpacing(cellSpan, styledAdvance, mTextSizePx));
+        final float extra = cellSpan - styledAdvance;
+        // Skia applies half of the letter gap on each side of a shaped drawTextRun() glyph,
+        // while drawText() advances from the passed origin. The device probe in
+        // VisualLetterSpacingProbeTest pins this difference. Compensate only on the drawText()
+        // path; adding the half-gap to a shaped run would shift every glyph right by extra/2.
+        final float x = visualTextColumnX(startColumn)
+            + (usesDrawText(asciiOnly) ? extra * 0.5f : 0f);
+        drawShapedRun(canvas, text, startCharIndex, charCount, x, mVisualTextBaseline,
+            paint, asciiOnly);
+    }
+
+    /**
+     * Average natural advance of one character in the run, measured with the exact paint and
+     * draw API the visual pass will use.
+     */
+    private float measureVisualRunAdvance(Paint paint, char[] text, int start, int count,
+                                          boolean asciiOnly) {
+        if (count <= 0) return 0f;
+        return measureRunWidth(paint, text, start, count, asciiOnly) / count;
+    }
+
+    /**
+     * Cluster walk for rows with a wide, emoji, fallback or non-atomic cluster.
+     *
+     * <p>Atomic one-character clusters with the same span and natural advance are batched into
+     * one draw, so runs of wide CJK, fallback glyphs and BMP emoji do not pay one canvas draw per
+     * character. Combining marks are never split from their base: a non-atomic cluster is centred
+     * and drawn once, with no letter spacing inside it.</p>
+     */
+    private void drawVisualTextSlow(Canvas canvas, char[] text, int startColumn,
+                                    int startCharIndex, int charCount, int effect,
+                                    int foreColor, boolean fontWidthMismatch,
+                                    boolean emojiCluster) {
+        final int end = startCharIndex + charCount;
+        int index = startCharIndex;
+        int column = startColumn;
+        int segmentStart = -1;
+        int segmentColumn = 0;
+        int segmentChars = 0;
+        boolean segmentAscii = true;
+
+        while (index < end) {
+            int clusterEnd = EmojiWidth.clusterEnd(text, index, end);
+            if (clusterEnd <= index) clusterEnd = index + 1;
+            final int clusterWidth = EmojiWidth.clusterWidthAtEnd(text, index, clusterEnd);
+            final boolean atomic = clusterEnd - index == 1;
+            final boolean special = fontWidthMismatch || emojiCluster
+                || clusterWidth != 1 || !atomic;
+            if (!special) {
+                if (segmentStart < 0) {
+                    segmentStart = index;
+                    segmentColumn = column;
+                    segmentChars = 0;
+                    segmentAscii = true;
+                }
+                segmentChars++;
+                segmentAscii &= text[index] >= 0x20 && text[index] < 0x7F;
+                column++;
+                index = clusterEnd;
+                continue;
+            }
+
+            if (segmentStart >= 0) {
+                drawVisualTextUniform(canvas, text, segmentColumn, segmentStart, segmentChars,
+                    1, mFontWidth, effect, foreColor, segmentAscii);
+                segmentStart = -1;
+            }
+
+            if (clusterWidth > 0 && atomic) {
+                final float advance = measureCodePoint(text[index], text, index, 1);
+                if (advance > 0f) {
+                    int groupEnd = clusterEnd;
+                    int groupCount = 1;
+                    boolean groupAscii = text[index] >= 0x20 && text[index] < 0x7F;
+                    while (groupEnd < end) {
+                        int nextEnd = EmojiWidth.clusterEnd(text, groupEnd, end);
+                        if (nextEnd <= groupEnd) nextEnd = groupEnd + 1;
+                        if (nextEnd - groupEnd != 1) break;
+                        final int nextWidth =
+                            EmojiWidth.clusterWidthAtEnd(text, groupEnd, nextEnd);
+                        if (nextWidth != clusterWidth) break;
+                        final float nextAdvance =
+                            measureCodePoint(text[groupEnd], text, groupEnd, 1);
+                        if (nextAdvance <= 0f
+                                || Math.abs(nextAdvance - advance) > mFontWidthTolerance) {
+                            break;
+                        }
+                        groupAscii &= text[groupEnd] >= 0x20 && text[groupEnd] < 0x7F;
+                        groupEnd = nextEnd;
+                        groupCount++;
+                    }
+                    drawVisualTextUniform(canvas, text, column, index, groupCount,
+                        clusterWidth, advance, effect, foreColor, groupAscii);
+                    column += groupCount * clusterWidth;
+                    index = groupEnd;
+                    continue;
+                }
+            }
+
+            final int spanColumns = clusterWidth > 0 ? clusterWidth : 1;
+            drawVisualTextCluster(canvas, text, index, clusterEnd, column, spanColumns,
+                effect, foreColor);
+            if (clusterWidth > 0) column += clusterWidth;
+            index = clusterEnd;
+        }
+
+        if (segmentStart >= 0) {
+            drawVisualTextUniform(canvas, text, segmentColumn, segmentStart, segmentChars,
+                1, mFontWidth, effect, foreColor, segmentAscii);
+        }
+    }
+
+    /**
+     * Draw one non-atomic or zero-advance cluster with its natural outlines. The cluster is
+     * centred in its cell span and never scaled; a preview whose span is too small fits the font
+     * size before this pass.
+     */
+    private void drawVisualTextCluster(Canvas canvas, char[] text, int startChar, int endChar,
+                                       int column, int spanColumns, int effect, int foreColor) {
+        final int chars = endChar - startChar;
+        final Paint paint = visualTextPaint(effect, foreColor);
+        // Centre the exact styled run: synthetic italic and fake bold change the hinted advance
+        // just as they do for ordinary runs, so a neutral measurement would shift the cluster.
+        final float naturalWidth = measureRunWidth(paint, text, startChar, chars, false);
+        final float span = spanColumns * mVisualTextCellWidth;
+        final float x = visualTextColumnX(column) + (span - naturalWidth) * 0.5f;
+        drawShapedRun(canvas, text, startChar, chars, x, mVisualTextBaseline, paint, false);
+    }
+
+    private void drawVisualTextDecorations(Canvas canvas, int startColumn,
+                                           int runWidthColumns, int effect, int foreColor) {
+        if (runWidthColumns <= 0) return;
+        final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
+        if (!underline && !strikeThrough) return;
+        final int color = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0
+            ? dimForeColor(foreColor) : foreColor;
+        drawTextDecorations(canvas, visualTextColumnX(startColumn),
+            visualTextColumnX(startColumn + runWidthColumns), mVisualTextBaseline,
+            color, underline, strikeThrough);
+    }
+
+    private Paint visualTextPaint(int effect, int foreColor) {
+        final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
+            | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
+        final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
+        final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
+        return vectorTextPaint(bold, false, italic, false,
+            dim ? dimForeColor(foreColor) : foreColor);
+    }
+
+    /**
+     * Printable ASCII has no bidi context or cluster shaping for drawTextRun() to resolve, so
+     * drawText() can skip that machinery. Below Android 6 drawTextRun() does not exist at all.
+     */
+    private boolean usesDrawText(boolean asciiOnly) {
+        return (mAsciiDrawText && asciiOnly)
+            || Build.VERSION.SDK_INT < Build.VERSION_CODES.M;
+    }
+
+    /**
+     * Draw a run with the API selected by {@link #usesDrawText}. Both the natural and visual text
+     * passes use this method so their glyph output cannot diverge.
+     */
+    private void drawShapedRun(Canvas canvas, char[] text, int start, int count,
+                               float x, float y, Paint paint, boolean asciiOnly) {
+        if (count <= 0) return;
+        if (usesDrawText(asciiOnly)) {
+            canvas.drawText(text, start, count, x, y, paint);
+        } else {
+            canvas.drawTextRun(text, start, count, start, count, x, y, false, paint);
+        }
+    }
+
+    private float visualTextColumnX(int column) {
+        return mVisualTextGridLeft + column * mVisualTextCellWidth;
+    }
+
+    private static void setPaintLetterSpacing(Paint paint, float spacing) {
+        if (paint.getLetterSpacing() != spacing) paint.setLetterSpacing(spacing);
     }
 
     /**
@@ -3069,8 +3345,18 @@ public final class TerminalRenderer {
     private void drawMinifontDecorations(Canvas canvas, int left, int right,
                                          float y, int color,
                                          boolean underline, boolean strikeThrough) {
+        drawTextDecorations(canvas, left, right, y - mRenderLineSpacingAndAscent,
+            color, underline, strikeThrough);
+    }
+
+    /**
+     * Shared decoration geometry for natural text, visual text and minifonts. All three use the
+     * same line height and stroke thickness; only the baseline differs.
+     */
+    private void drawTextDecorations(Canvas canvas, float left, float right, float baseline,
+                                     int color, boolean underline, boolean strikeThrough) {
+        if (!underline && !strikeThrough) return;
         final float cellHeight = mRenderLineSpacing;
-        final float baseline = y - mRenderLineSpacingAndAscent;
         final float thickness = Math.max(1f, mTextSizePx / 16f);
         final float underlineY = baseline + Math.max(thickness, cellHeight * 0.125f);
         final float strikeY = baseline - cellHeight * 0.2f;
@@ -3078,8 +3364,12 @@ public final class TerminalRenderer {
             thickness, color, underline, strikeThrough);
     }
 
-    /** Shared rectangle pass for minifont decorations; both grid modes supply their own lines. */
-    private void drawMinifontDecorationRects(Canvas canvas, int left, int right,
+    /**
+     * Shared rectangle pass for text and minifont decorations. Text decoration edges follow the
+     * exact cell pitch, like the text origins themselves; rounding them would reintroduce a
+     * visible step.
+     */
+    private void drawMinifontDecorationRects(Canvas canvas, float left, float right,
                                              float underlineY, float strikeY, float thickness,
                                              int color, boolean underline,
                                              boolean strikeThrough) {

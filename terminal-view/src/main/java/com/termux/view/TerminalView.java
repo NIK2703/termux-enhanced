@@ -2672,9 +2672,9 @@ public final class TerminalView extends View {
         if (!(fontWidth > 0f) || fontLineSpacing <= 0) return;
 
         // Set to 80 and 24 if you want to enable vttest.
-        int newColumns = Math.max(TerminalGridGeometry.MIN_COLUMNS, (int) (viewWidth / fontWidth));
-        int newRows = Math.max(TerminalGridGeometry.MIN_ROWS,
-                (viewHeight - fontLineSpacingAndAscent) / fontLineSpacing);
+        int newColumns = TerminalGridGeometry.columnsForWidth(viewWidth, fontWidth);
+        int newRows = TerminalGridGeometry.rowsForHeight(viewHeight, fontLineSpacing,
+                fontLineSpacingAndAscent);
 
         final boolean sizeChanged = (mEmulator == null
             || newColumns != mEmulator.mColumns || newRows != mEmulator.mRows);

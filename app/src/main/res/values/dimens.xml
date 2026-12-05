@@ -24,9 +24,19 @@
     <dimen name="session_overview_side_gap">8dp</dimen>
     <dimen name="session_overview_outer_gap">16dp</dimen>
     <!-- Card outline width is independent of the thin text-input stroke: the thumbnail edge
-         sits over arbitrary terminal content and needs a little more weight to stay visible. -->
+         sits over arbitrary terminal content and needs a little more weight to stay visible.
+         The active terminal's card gets a wider outline in its selected tab's colour. -->
     <dimen name="session_overview_card_stroke">1dp</dimen>
-    <dimen name="session_overview_tab_margin">2dp</dimen>
+    <dimen name="session_overview_card_stroke_active">2dp</dimen>
+    <!-- The card's clip radius is the strip tab's effective radius plus this small allowance.
+         The pill keeps a uniform inset from the card's top and side edges, so its corner sits
+         inside the card corner; adding the allowance keeps the two silhouettes reading as one
+         shape instead of making the card look tighter than the tab it carries. -->
+    <dimen name="session_overview_card_corner_radius_extra">3dp</dimen>
+    <!-- The pill is inset this far from the card's top, bottom, start and end edges. The close
+         target shares the top inset and the pill's horizontal padding, so its end inset is
+         session_overview_tab_close_inset below. -->
+    <dimen name="session_overview_tab_margin">4dp</dimen>
     <!-- Fallback only: the controller adopts the strip tab's height, corner radius and line
          count, including the two-line mode, before the cards are shown. -->
     <dimen name="session_overview_tab_height">28dp</dimen>
@@ -38,9 +48,10 @@
          shared 13sp font the full tab height instead of clipping it in single-line mode. -->
     <dimen name="session_overview_tab_padding_vertical">0dp</dimen>
     <!-- Tab margin + the tab's horizontal padding: the close icon sits 8dp inside the pill. -->
-    <dimen name="session_overview_tab_close_inset">10dp</dimen>
+    <dimen name="session_overview_tab_close_inset">12dp</dimen>
     <!-- The thumbnail has no shadow. Its outline uses session_overview_card_stroke and the
-         floating controls' runtime stroke colour. -->
+         floating controls' runtime stroke colour, except for the active terminal, whose wider
+         outline follows its selected tab's colour. -->
 
     <!-- Text input panel (matches vertical scrollbar thumb) -->
     <dimen name="terminal_text_input_corner_radius">11dp</dimen>

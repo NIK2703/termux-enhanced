@@ -345,6 +345,8 @@ public final class Minifont {
             drawScanline(canvas, codePoint, x, 0, width, height, light, paint);
         } else if (MinifontGeometry.isTriangle(codePoint)) {
             drawTriangle(canvas, codePoint, x, 0, width, height, paint);
+        } else if (MinifontGeometry.isBraille(codePoint)) {
+            drawBraille(canvas, codePoint, x, 0, width, height, fontWidthPx, paint);
         } else if (MinifontGeometry.isBoxDrawing(codePoint)) {
             drawBoxGlyph(canvas, codePoint, x, 0, width, height, light, heavy, paint);
         } else if (MinifontGeometry.isBlockElement(codePoint)) {
@@ -441,6 +443,33 @@ public final class Minifont {
         paint.setAntiAlias(true);
         canvas.drawPath(path, paint);
         paint.setAntiAlias(false);
+    }
+
+    /**
+     * Draw a Unicode Braille pattern as a 2x4 dot grid.
+     *
+     * <p>Dots 1-3 are the left column from top to bottom, dots 4-6 are the right column,
+     * and the two bottom dots are 7 (left) and 8 (right). The dot size follows the smaller
+     * of the nominal line width and cell height, so a stretched cell spreads the dot grid
+     * without turning the dots into ellipses.</p>
+     */
+    private static void drawBraille(Canvas canvas, int codePoint, int x, int y,
+                                    int width, int height, int fontWidthPx, Paint paint) {
+        final int bits = codePoint - MinifontGeometry.BRAILLE_START;
+        if (bits == 0) return;
+        final int dotDiameter = Math.max(1, Math.min(fontWidthPx / 5, height / 10));
+        final float radius = dotDiameter * 0.5f;
+        final float leftX = x + width * 0.25f;
+        final float rightX = x + width * 0.75f;
+        paint.setAntiAlias(true);
+        for (int bit = 0; bit < 8; bit++) {
+            if ((bits & (1 << bit)) == 0) continue;
+            final boolean right = bit >= 3 && bit != 6;
+            final int row = bit < 3 ? bit : (bit < 6 ? bit - 3 : 3);
+            final float centerX = right ? rightX : leftX;
+            final float centerY = y + height * (2 * row + 1) / 8f;
+            canvas.drawCircle(centerX, centerY, radius, paint);
+        }
     }
 
     private static void drawDashBox(Canvas canvas, int codePoint, int x, int y,

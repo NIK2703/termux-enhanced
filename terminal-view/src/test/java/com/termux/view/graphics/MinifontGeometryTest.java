@@ -21,8 +21,12 @@ public final class MinifontGeometryTest {
         assertTrue(MinifontGeometry.isLocalGraphic(0x23BD));
         assertTrue(MinifontGeometry.isLocalGraphic(0x25E2));
         assertTrue(MinifontGeometry.isLocalGraphic(0x25E5));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x2800));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x28FF));
         assertFalse(MinifontGeometry.isLocalGraphic(0x24FF));
         assertFalse(MinifontGeometry.isLocalGraphic(0x25A0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x27FF));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x2900));
     }
 
     @Test
@@ -36,6 +40,10 @@ public final class MinifontGeometryTest {
                 1, WcWidth.width(codePoint));
         }
         for (int codePoint = 0x25E2; codePoint <= 0x25E5; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x2800; codePoint <= 0x28FF; codePoint++) {
             assertEquals("U+" + Integer.toHexString(codePoint),
                 1, WcWidth.width(codePoint));
         }

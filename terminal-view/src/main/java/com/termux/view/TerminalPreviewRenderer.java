@@ -28,8 +28,10 @@ import java.util.Map;
  * <p>With the stretched-glyph-grid option off, resting cards and the card side of a flight use
  * one uniform scale on both axes, so no glyph is stretched and no background band is introduced.
  * With it on, the resting preview and the card side of the flight use the same independent-axis
- * mapping as the live terminal: the integer grid covers the bitmap exactly. That mapping is
- * visual only; the pty grid and the natural cell metrics do not change.</p>
+ * mapping as the live terminal: the integer grid covers the bitmap exactly. The resting preview
+ * also reduces its font size until the natural glyph box fits the card cells, so the renderer
+ * itself never scales a glyph. That mapping is visual only; the pty grid and the natural cell
+ * metrics do not change.</p>
  *
  * <p>The {@code *Dp} entry points keep the user's font size in density-independent units above
  * this class. They convert to the integer ppem used by the bitmap and pty geometry exactly once,
@@ -260,9 +262,9 @@ public final class TerminalPreviewRenderer {
                 || !Float.isFinite(fontWidth) || fontLineSpacing <= 0) {
             return null;
         }
-        final int columns = Math.max(TerminalGridGeometry.MIN_COLUMNS, (int) (viewWidth / fontWidth));
-        final int rows = Math.max(TerminalGridGeometry.MIN_ROWS,
-                (int) ((viewHeight - fontLineSpacingAndAscent) / fontLineSpacing));
+        final int columns = TerminalGridGeometry.columnsForWidth(viewWidth, fontWidth);
+        final int rows = TerminalGridGeometry.rowsForHeight(viewHeight, fontLineSpacing,
+                fontLineSpacingAndAscent);
         return fromGrid(columns, rows, fontWidth, fontLineSpacing);
     }
 
@@ -518,6 +520,46 @@ public final class TerminalPreviewRenderer {
     }
 
     /**
+     * Largest natural font size whose grid still fits a stretched preview target.
+     *
+     * <p>A stretched card fills both axes with the cell grid, but the text must keep natural
+     * outlines. When the preferred overview font is larger than the card's cells, shrinking the
+     * finished glyphs would violate that rule. This picks a smaller ppem instead: the cell
+     * background, cursor and local graphics still fill the card, while ordinary text is drawn at
+     * its natural size with letter spacing. The fit is monotonic enough for a few proportional
+     * corrections to absorb font hinting; it never grows the preferred size.</p>
+     *
+     * @return the preferred size when the inputs are unusable or already fit
+     */
+    static int fitTextSizeForStretchedPreview(int preferredTextSizePx, int columns, int rows,
+                                              int targetWidth, int targetHeight,
+                                              @NonNull Typeface typeface) {
+        if (preferredTextSizePx <= 0 || columns <= 0 || rows <= 0
+                || targetWidth <= 0 || targetHeight <= 0) {
+            return preferredTextSizePx;
+        }
+        final int minimum = (int) MIN_TEXT_SIZE_PX;
+        int textSizePx = preferredTextSizePx;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
+            if (metrics == null) return preferredTextSizePx;
+            final double gridWidth = (double) columns * metrics.fontWidthPx;
+            final double gridHeight = (double) rows * metrics.lineSpacingPx;
+            if (!(gridWidth > 0d) || !(gridHeight > 0d)) return preferredTextSizePx;
+            if (gridWidth <= targetWidth && gridHeight <= targetHeight) return textSizePx;
+
+            final double fit = Math.min(targetWidth / gridWidth, targetHeight / gridHeight);
+            if (!(fit > 0d) || !Double.isFinite(fit)) return preferredTextSizePx;
+            int next = (int) Math.floor(textSizePx * fit);
+            if (next >= textSizePx) next = textSizePx - 1;
+            if (next < minimum) next = minimum;
+            if (next >= textSizePx) return textSizePx;
+            textSizePx = next;
+        }
+        return textSizePx;
+    }
+
+    /**
      * Paint an emulator into a thumbnail bitmap with one uniform scale.
      *
      * <p>This is the resting-card rasterisation path. The bitmap is normally the exact size from
@@ -552,8 +594,10 @@ public final class TerminalPreviewRenderer {
      * terminal.
      *
      * <p>The target is the card preview rectangle, not the natural grid rectangle. Both axes are
-     * scaled independently so the integer grid covers the whole bitmap. This is a visual mapping
-     * only: the emulator's columns, rows and cell metrics are unchanged.</p>
+     * scaled independently so the integer grid covers the whole bitmap. The preferred overview
+     * font is reduced first when its natural grid is larger than the card, so the text layer
+     * never scales glyph outlines. This is a visual mapping only: the emulator's columns, rows
+     * and cell metrics are unchanged.</p>
      */
     public static void renderDpStretched(@NonNull TerminalRenderSource source,
                                          @NonNull Bitmap target, int textSizeDp, float density,
@@ -589,7 +633,14 @@ public final class TerminalPreviewRenderer {
                                      boolean stretchToFill) {
         if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) return;
         if (source.getColumns() <= 0 || source.getRows() <= 0) return;
-        final TerminalRenderer renderer = rendererFor(textSizePx, typeface);
+        // A resting stretched preview fits the natural font into the card cells instead of
+        // scaling the finished glyphs. Flights keep the requested size because their target is
+        // the whole terminal view, not the small card rectangle.
+        final int renderTextSizePx = (stretchToFill && !flight)
+                ? fitTextSizeForStretchedPreview(textSizePx, source.getColumns(),
+                        source.getRows(), target.getWidth(), target.getHeight(), typeface)
+                : textSizePx;
+        final TerminalRenderer renderer = rendererFor(renderTextSizePx, typeface);
         renderer.setBackgroundTransparencyPercent(backgroundTransparencyPercent);
         final float gridWidth = source.getColumns() * renderer.mFontWidth;
         final float gridHeight = source.getRows() * renderer.mFontLineSpacing;
@@ -597,8 +648,14 @@ public final class TerminalPreviewRenderer {
         final float scaleX;
         final float scaleY;
         if (stretchToFill) {
-            scaleX = target.getWidth() / gridWidth;
-            scaleY = target.getHeight() / gridHeight;
+            // Same fill mapping as TerminalView.updateSize(); keeping one implementation stops
+            // the resting card and the terminal it expands into from drifting apart.
+            final TerminalGridGeometry.FillGeometry fill = TerminalGridGeometry.fill(
+                target.getWidth(), target.getHeight(), source.getColumns(), source.getRows(),
+                renderer.mFontWidth, renderer.mFontLineSpacing);
+            if (fill == null) return;
+            scaleX = fill.scaleX;
+            scaleY = fill.scaleY;
         } else if (flight) {
             // A flight bitmap is wider than the glyph grid. Width-fill + top-pin is the same
             // mapping TopCropImageView applies to the bitmap, so the card-side endpoint is
@@ -629,8 +686,9 @@ public final class TerminalPreviewRenderer {
         // The renderer owns the scale now: passing contentScale and letting it transform the
         // canvas once keeps the natural-coordinate row cache/geometry and the visual-coordinate
         // minifont pass consistent. Scaling here as well would apply the factor twice.
-        // Only the live-terminal side uses the stretched visual grid. The card-side flight keeps
-        // the natural grid so it matches both the resting preview and the option-off layout.
+        // The stretched visual grid is used by the live terminal, the resting stretched preview,
+        // and both ends of an option-on flight. The option-off card-side flight keeps the natural
+        // grid so it matches the resting preview and the option-off layout.
         renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
                 xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
                 null, false, false, scaleX, scaleY, stretchToFill);

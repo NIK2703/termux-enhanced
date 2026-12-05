@@ -201,6 +201,25 @@ public final class MinifontRendererTest {
     }
 
     @Test
+    public void stretchedVisualGridScalesBrailleDotsWithCell() {
+        final int[] dotColumns = {0, 0, 0, 1, 1, 1, 0, 1};
+        final int[] dotRows = {0, 1, 2, 0, 1, 2, 3, 3};
+        for (boolean rowCache : new boolean[]{false, true}) {
+            final Raster raster = renderStretched("⣿⣿", 2, 2f, 2f, rowCache);
+            for (int col = 0; col < 2; col++) {
+                final int left = raster.cellLeft(col);
+                final int width = raster.cellRight(col) - left;
+                for (int dot = 0; dot < 8; dot++) {
+                    final int x = left + Math.round(width * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
+                    final int y = Math.round(raster.lineSpacing * (2 * dotRows[dot] + 1) / 8f);
+                    assertTrue("rowCache=" + rowCache + " cell " + col + " dot " + (dot + 1),
+                        isInk(raster.bitmap.getPixel(x, y)));
+                }
+            }
+        }
+    }
+
+    @Test
     public void stretchedVisualGridDrawsDecorationAcrossSpan() {
         for (boolean rowCache : new boolean[]{false, true}) {
             final Raster raster = renderStretched("\033[4m──\033[0m", 2, 2f, 2f, rowCache);

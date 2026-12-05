@@ -2767,7 +2767,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (mTermuxTerminalSessionActivityClient == null) return;
             final boolean flight = mSessionOverviewController != null
                     && mSessionOverviewController.prepareAddTabFlight();
-            mTermuxTerminalSessionActivityClient.addNewSession(false, null);
+            mTermuxTerminalSessionActivityClient.addNewSessionInOverview(false, null);
             if (flight && mSessionOverviewController != null)
                 mSessionOverviewController.finishAddTabRequest();
         });

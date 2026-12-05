@@ -103,6 +103,8 @@ public final class SessionOverviewController {
     private int mTabCornerRadius;
     /** Card stroke shared by resting cards and flying terminal frames. */
     private int mCardStrokeWidth;
+    /** Wider stroke for the active terminal's card; its colour follows that card's tab. */
+    private int mActiveCardStrokeWidth;
     private int mCardStrokeColor;
 
 
@@ -1154,9 +1156,9 @@ public final class SessionOverviewController {
         final int fillColor = FloatingShadow.withAlphaFraction(
                 mAddTabFlightButtonFill, 1f - content);
         final float strokeWidth = SessionOverviewAddTabMath.strokeWidth(
-                p, mAddTabFlightButtonStrokeWidth, mCardStrokeWidth);
+                p, mAddTabFlightButtonStrokeWidth, cardBorderWidth(card));
         final int strokeColor = SessionOverviewTransitionMath.blendColor(
-                mAddTabFlightButtonStroke, mCardStrokeColor, p);
+                mAddTabFlightButtonStroke, cardBorderColor(card), p);
 
         ghost.setStroke(strokeWidth, strokeColor);
         ghost.setShadowAlpha(SessionOverviewAddTabMath.shadowAlpha(p));
@@ -4761,6 +4763,10 @@ public final class SessionOverviewController {
     private void installOpeningScrollbarThumbGhost(@NonNull Transition transition,
                                                    @NonNull int[] origin) {
         if (mOverlay == null || transition.scrollbarThumbSourceWindow == null) return;
+        // The strip already covers the captured handle. Its live alpha was faded by the strip,
+        // and the strip is hidden while the overview is open, so flying a copy out would flash
+        // a handle the user could not see at the moment of opening.
+        if (scrollbarThumbUnderTabPanel(transition.scrollbarThumbSourceWindow)) return;
         final View ghost = createScrollbarThumbGhost(
                 offsetRect(transition.scrollbarThumbSourceWindow, origin),
                 transition.scrollbarThumbDragging);
@@ -5350,7 +5356,11 @@ public final class SessionOverviewController {
                     transition.terminalGhost.invalidateOutline();
                 }
             }
-            applyFlightBorder(transition.terminalGhost, holeCornerRadius,
+            // The outline that fades in over the second half is the active card's own wider,
+            // tab-coloured highlight, not the generic resting-card stroke.
+            final Card activeCard = transition.activeCard;
+            applyFlightBorder(transition.terminalGhost, cardBorderWidth(activeCard),
+                    cardBorderColor(activeCard), holeCornerRadius,
                     SessionOverviewTransitionMath.clamp01((p - 0.5f) / 0.5f));
             final float ghostAlpha = SessionOverviewTransitionMath.ghostAlpha(p);
             transition.terminalGhost.setAlpha(ghostAlpha);
@@ -5811,6 +5821,12 @@ public final class SessionOverviewController {
                                                    @NonNull int[] origin) {
         if (mOverlay == null) return;
         if (!resolveScrollbarThumbRect(transition.session, origin, mScratchWindowRect)) return;
+        // With the strip over the terminal, the thumb's resting slot can sit inside the strip's
+        // bounds. The live thumb is faded out while the strip covers it and comes back on its own
+        // when the strip auto-hides; flying a copy back would paint a handle on top of the strip.
+        final Rect thumbWindow = new Rect(mScratchWindowRect);
+        thumbWindow.offset(origin[0], origin[1]);
+        if (scrollbarThumbUnderTabPanel(thumbWindow)) return;
         final TerminalView targetView = resolveBoundTerminalView(transition.session);
         final boolean dragging = targetView != null
                 && targetView.getCurrentSession() == transition.session
@@ -5822,6 +5838,23 @@ public final class SessionOverviewController {
         mOverlay.addView(ghost);
         transition.scrollbarThumbGhost = ghost;
         transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
+    }
+
+    /**
+     * Whether a scrollbar thumb capsule overlaps the over-terminal tab strip.
+     *
+     * <p>Both rectangles are in window coordinates. The strip is hidden behind the overview while
+     * a flight runs, but it is laid out at its final position, so reading its bounds here is
+     * stable. The live thumb's alpha is owned by {@code TabPanelOverlayController} while the
+     * strip is visible; its own occlusion check uses the same capsule-vs-panel intersection.
+     * Skipping the copy on either side of the flight lets that controller hide and reveal the
+     * real thumb instead of painting a handle over the strip.</p>
+     */
+    private boolean scrollbarThumbUnderTabPanel(@NonNull Rect thumbWindow) {
+        if (mTabPanel == null || !mActivity.isTabPanelOverTerminal()) return false;
+        final Rect panelWindow = windowRectOf(mTabPanel);
+        if (panelWindow.isEmpty()) return false;
+        return Rect.intersects(thumbWindow, panelWindow);
     }
 
     /**
@@ -6286,11 +6319,15 @@ public final class SessionOverviewController {
             if (transition.addButtonSource != null) {
                 applyFlightBorder(transition.terminalGhost,
                         SessionOverviewAddButtonTerminalMath.strokeWidth(p,
-                                transition.addButtonSource.strokeWidth, mCardStrokeWidth),
-                        holeCornerRadius,
+                                transition.addButtonSource.strokeWidth,
+                                cardBorderWidth(transition.card)),
+                        cardBorderColor(transition.card), holeCornerRadius,
                         SessionOverviewAddButtonTerminalMath.terminalBorderAlpha(p));
             } else {
-                applyFlightBorder(transition.terminalGhost, holeCornerRadius,
+                // The expanding card carries its active tab-coloured outline out with it.
+                applyFlightBorder(transition.terminalGhost,
+                        cardBorderWidth(transition.card), cardBorderColor(transition.card),
+                        holeCornerRadius,
                         SessionOverviewTransitionMath.clamp01(1f - p / 0.5f));
             }
         }
@@ -6411,7 +6448,7 @@ public final class SessionOverviewController {
         }
         final Rect bounds = frame != null ? frame : source.visualRect;
         ghost.setStroke(SessionOverviewAddButtonTerminalMath.strokeWidth(
-                        p, source.strokeWidth, mCardStrokeWidth),
+                        p, source.strokeWidth, cardBorderWidth(transition.card)),
                 source.strokeColor);
         ghost.setFlightFrame(bounds.left, bounds.top, bounds.right, bounds.bottom,
                 radius, source.fillColor,
@@ -7611,6 +7648,11 @@ public final class SessionOverviewController {
                 ? tabs.getTabCornerRadiusPx()
                 : mActivity.getResources().getDimensionPixelSize(
                         R.dimen.terminal_tab_corner_radius);
+        final Resources res = mActivity.getResources();
+        mCardStrokeWidth = Math.round(
+                res.getDimension(R.dimen.session_overview_card_stroke));
+        mActiveCardStrokeWidth = Math.max(mCardStrokeWidth,
+                Math.round(res.getDimension(R.dimen.session_overview_card_stroke_active)));
     }
 
     /**
@@ -7745,8 +7787,9 @@ public final class SessionOverviewController {
     /**
      * Cards carry no fill of their own: the terminal frame is the card, with the compact tab
      * floating over its top edge. Removing the background and press ripple keeps the thumbnail
-     * from pulsing under the tab when the card is tapped. A card outline in the floating
-     * controls' colour is the only chrome; the thumbnail itself casts no shadow.
+     * from pulsing under the tab when the card is tapped. The resting card outline uses the
+     * floating controls' colour; the active terminal's card uses a wider stroke in its selected
+     * tab's colour. The thumbnail itself casts no shadow.
      */
     private void applyCardAppearance(@NonNull Card card) {
         card.root.setBackground(null);
@@ -7764,12 +7807,8 @@ public final class SessionOverviewController {
         // applyCardShadow()). The card stroke is intentionally thicker than the text-input
         // stroke; both sit over different content.
         applyCardShadow(card);
-        final float strokeWidth = mActivity.getResources().getDimension(
-                R.dimen.session_overview_card_stroke);
-        mCardStrokeWidth = Math.round(strokeWidth);
         mCardStrokeColor = mActivity.getFloatingButtonStroke();
-        card.root.setBorder(mCardStrokeWidth, mCardStrokeColor,
-                card.thumbnailCornerRadius);
+        applyCardBorder(card);
         // The flight animates the border's alpha instead of toggling it; outlineSuppressed is
         // only the resting state it returns to after the transition.
         card.root.setBorderSuppressed(false);
@@ -7777,17 +7816,37 @@ public final class SessionOverviewController {
         card.preview.setBackground(null);
     }
 
-    /** Drive the outline painted on the flying frame itself, so it stays visible over the grid. */
-    private void applyFlightBorder(@Nullable ImageView ghost, float radius, float alpha) {
-        applyFlightBorder(ghost, mCardStrokeWidth, radius, alpha);
+    /** Width of a card's outline: the active terminal gets the wider active-card stroke. */
+    private int cardBorderWidth(@NonNull Card card) {
+        return card.selected ? mActiveCardStrokeWidth : mCardStrokeWidth;
     }
 
-    /** Width-aware variant for the add-button source, whose hairline grows into the card stroke. */
-    private void applyFlightBorder(@Nullable ImageView ghost, float width,
+    /**
+     * Colour of a card's outline. Every resting card keeps the floating-controls stroke; the
+     * active terminal uses the exact colour of the compact tab sitting above its card.
+     */
+    private int cardBorderColor(@NonNull Card card) {
+        if (!card.selected) return mCardStrokeColor;
+        final TermuxColorSchemeManager colors = mActivity.getColorSchemeManager();
+        return overviewTabBackground(colors.getSchemeBackground(),
+                colors.getButtonActiveBg());
+    }
+
+    private void applyCardBorder(@NonNull Card card) {
+        card.root.setBorder(cardBorderWidth(card), cardBorderColor(card),
+                card.thumbnailCornerRadius);
+    }
+
+    /**
+     * Drive the outline painted on the flying frame itself, so it stays visible over the grid.
+     * Width and colour are explicit: the active card must carry its own highlight through the
+     * flight instead of falling back to the generic card stroke.
+     */
+    private void applyFlightBorder(@Nullable ImageView ghost, float width, int color,
                                    float radius, float alpha) {
         if (ghost instanceof TopCropImageView) {
             ((TopCropImageView) ghost).setFlightBorder(
-                    width, mCardStrokeColor, radius, alpha);
+                    width, color, radius, alpha);
         }
     }
 
@@ -7803,10 +7862,9 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Round the preview and the outline with the compact tab's effective radius. The tab height
-     * changes with the single/double-line mode and Android clamps a background's corner radius to
-     * half the tab height, so a fixed 18dp thumbnail would no longer match the tab. The radius
-     * below mirrors that clamp exactly.
+     * Round the preview and the outline with the compact tab's effective radius. The strip owns
+     * the clamp to half the tab height (the single/double-line modes have different heights), so
+     * the card consumes the same value instead of repeating that calculation.
      */
     private void applyThumbnailCornerRadius(@NonNull Card card) {
         final float radius = card.thumbnailCornerRadius;
@@ -7820,15 +7878,6 @@ public final class SessionOverviewController {
         card.preview.setClipToOutline(true);
         card.root.setOutlineProvider(outline);
         card.root.setClipToOutline(true);
-    }
-
-    /**
-     * Visible radius of a tab background after Android clamps its corners to half the tab
-     * height. The strip asks for 18dp in both line modes, but the single-line tab is 24dp high
-     * and the two-line tab is 34dp high, so the visible radii are 12dp and 17dp.
-     */
-    static float effectiveTabCornerRadius(int tabCornerRadiusPx, int tabHeightPx) {
-        return Math.min(tabCornerRadiusPx, tabHeightPx / 2f);
     }
 
     /**
@@ -7846,9 +7895,12 @@ public final class SessionOverviewController {
         final int height = tabs != null
                 ? tabs.getTabHeightPx()
                 : res.getDimensionPixelSize(R.dimen.session_overview_tab_height);
+        // getTabCornerRadiusPx() already applies the height clamp, so the tab pill and the card
+        // share one source of truth for both the single-line and two-line modes.
         final int cornerRadius = tabs != null
                 ? tabs.getTabCornerRadiusPx()
-                : res.getDimensionPixelSize(R.dimen.terminal_tab_corner_radius);
+                : Math.round(TermuxSessionTabsController.effectiveTabCornerRadius(
+                        res.getDimension(R.dimen.terminal_tab_corner_radius), height));
         final int maxLines = tabs != null ? tabs.getTabMaxLines() : 1;
         final int margin = res.getDimensionPixelSize(R.dimen.session_overview_tab_margin);
         final int padStart = res.getDimensionPixelSize(
@@ -7860,7 +7912,11 @@ public final class SessionOverviewController {
         final int textSize = res.getDimensionPixelSize(
                 R.dimen.terminal_tab_text_size);
         mTabCornerRadius = cornerRadius;
-        card.thumbnailCornerRadius = effectiveTabCornerRadius(cornerRadius, height);
+        // The card frames the pill rather than tracing its fill. Start from the strip's clamped
+        // radius and add one named allowance for the card's inset outline, so the border, clip
+        // and preview stay in step in both single-line and two-line modes.
+        card.thumbnailCornerRadius = cornerRadius
+                + res.getDimension(R.dimen.session_overview_card_corner_radius_extra);
         applyThumbnailCornerRadius(card);
 
         final ViewGroup.LayoutParams tabParams = card.tab.getLayoutParams();
@@ -7919,6 +7975,7 @@ public final class SessionOverviewController {
         // visible through it.
         final int background = overviewTabBackground(colors.getSchemeBackground(),
                 selected ? colors.getButtonActiveBg() : colors.getButtonBg());
+        final boolean tabBackgroundChanged = card.tabBackgroundColor != background;
         if (card.tabBackground == null) {
             card.tabBackground = new GradientDrawable();
             card.tabBackground.setShape(GradientDrawable.RECTANGLE);
@@ -7926,7 +7983,7 @@ public final class SessionOverviewController {
             card.tabBackground.setColor(background);
             card.tabBackgroundColor = background;
             card.tab.setBackground(card.tabBackground);
-        } else if (card.tabBackgroundColor != background) {
+        } else if (tabBackgroundChanged) {
             card.tabBackground.setColor(background);
             card.tabBackgroundColor = background;
         }
@@ -7935,6 +7992,11 @@ public final class SessionOverviewController {
             card.selected = selected;
             card.tab.setSelected(selected);
             card.root.setSelected(selected);
+        }
+        // The active card's wider outline must use exactly the selected tab's colour. Keep it in
+        // step with selection and palette changes; the transition owns the alpha/suppression.
+        if (selectionChanged || tabBackgroundChanged) {
+            applyCardBorder(card);
         }
 
         final int textColor = colors.getButtonText();

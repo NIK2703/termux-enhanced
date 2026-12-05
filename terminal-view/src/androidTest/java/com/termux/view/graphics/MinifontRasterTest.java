@@ -1,6 +1,7 @@
 package com.termux.view.graphics;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.Bitmap;
@@ -103,6 +104,46 @@ public final class MinifontRasterTest {
         for (int codePoint = 0x25E2; codePoint <= 0x25E5; codePoint++) {
             assertDrawsInk(codePoint);
         }
+        for (int codePoint = 0x2801; codePoint <= 0x28FF; codePoint++) {
+            assertDrawsInk(codePoint);
+        }
+    }
+
+    @Test
+    public void blankBrailleDrawsNothing() {
+        final Bitmap bitmap = newBitmap(CELL_WIDTH, CELL_HEIGHT);
+        final Canvas canvas = new Canvas(bitmap);
+        draw(canvas, 0x2800, 0, 0, CELL_WIDTH, CELL_HEIGHT);
+        assertFalse("U+2800 is the blank Braille pattern", hasInk(bitmap));
+    }
+
+    @Test
+    public void brailleDotsFollowUnicodeBitOrder() {
+        final int[] dotColumns = {0, 0, 0, 1, 1, 1, 0, 1};
+        final int[] dotRows = {0, 1, 2, 0, 1, 2, 3, 3};
+        for (int bit = 0; bit < 8; bit++) {
+            final Bitmap bitmap = newBitmap(CELL_WIDTH, CELL_HEIGHT);
+            final Canvas canvas = new Canvas(bitmap);
+            draw(canvas, 0x2800 | (1 << bit), 0, 0, CELL_WIDTH, CELL_HEIGHT);
+            for (int dot = 0; dot < 8; dot++) {
+                final int x = Math.round(CELL_WIDTH * (dotColumns[dot] == 0 ? 0.25f : 0.75f));
+                final int y = Math.round(CELL_HEIGHT * (2 * dotRows[dot] + 1) / 8f);
+                assertEquals("bit " + bit + " dot " + (dot + 1),
+                    dot == bit, inkNear(bitmap, x, y, 2));
+            }
+            bitmap.recycle();
+        }
+    }
+
+    private static boolean inkNear(Bitmap bitmap, int centerX, int centerY, int radius) {
+        for (int y = Math.max(0, centerY - radius); y <= Math.min(bitmap.getHeight() - 1,
+                centerY + radius); y++) {
+            for (int x = Math.max(0, centerX - radius); x <= Math.min(bitmap.getWidth() - 1,
+                    centerX + radius); x++) {
+                if (bitmap.getPixel(x, y) != Color.BLACK) return true;
+            }
+        }
+        return false;
     }
 
     @Test

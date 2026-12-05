@@ -22,6 +22,8 @@ public final class MinifontGeometry {
     public static final int SCANLINE_END = 0x23BD;
     public static final int TRIANGLE_START = 0x25E2;
     public static final int TRIANGLE_END = 0x25E5;
+    public static final int BRAILLE_START = 0x2800;
+    public static final int BRAILLE_END = 0x28FF;
 
     private MinifontGeometry() {
     }
@@ -37,7 +39,11 @@ public final class MinifontGeometry {
     public static boolean isLocalGraphic(int codePoint) {
         return isBoxDrawing(codePoint) || isBlockElement(codePoint)
             || isVerticalBoxLine(codePoint) || isScanline(codePoint)
-            || isTriangle(codePoint);
+            || isTriangle(codePoint) || isBraille(codePoint);
+    }
+
+    public static boolean isBraille(int codePoint) {
+        return codePoint >= BRAILLE_START && codePoint <= BRAILLE_END;
     }
 
     public static boolean isVerticalBoxLine(int codePoint) {

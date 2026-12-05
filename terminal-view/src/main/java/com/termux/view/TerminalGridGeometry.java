@@ -46,6 +46,27 @@ public final class TerminalGridGeometry {
     }
 
     /**
+     * Number of columns a viewport of {@code viewWidth} holds at the natural advance.
+     *
+     * <p>Shared by the live view and the overview preview so the grid the card shows is the grid
+     * the terminal will actually use after expansion.</p>
+     */
+    static int columnsForWidth(int viewWidth, float fontWidth) {
+        return Math.max(MIN_COLUMNS, (int) (viewWidth / fontWidth));
+    }
+
+    /**
+     * Number of rows a viewport of {@code viewHeight} holds at the natural line pitch.
+     *
+     * <p>The first row is shortened by the font ascent, exactly as the live view computes it.</p>
+     */
+    static int rowsForHeight(int viewHeight, int fontLineSpacing,
+                             int fontLineSpacingAndAscent) {
+        return Math.max(MIN_ROWS,
+                (viewHeight - fontLineSpacingAndAscent) / fontLineSpacing);
+    }
+
+    /**
      * Compute the visual metrics that fill {@code viewWidth x viewHeight} with an integer grid.
      *
      * <p>Returns {@code null} for any degenerate input, so callers can keep the natural layout

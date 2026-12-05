@@ -370,16 +370,16 @@ public class SessionOverviewCardLayoutTest {
     }
 
     @Test
-    public void thumbnailRadiusUsesTheTabsClampedRadius() {
-        // GradientDrawable clamps 18dp to half the tab height. The thumbnail must use the same
-        // visible radius as the tab in both line modes, not the unclamped resource value.
+    public void tabCornerRadiusIsClampedToHalfTheTabHeight() {
+        // The strip owns the clamp: 18dp becomes half the tab height in each line mode, so the
+        // card and the pill above it always consume the same visible radius.
         Assert.assertEquals(12f,
-                SessionOverviewController.effectiveTabCornerRadius(18, 24), 0.001f);
+                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 24), 0.001f);
         Assert.assertEquals(17f,
-                SessionOverviewController.effectiveTabCornerRadius(18, 34), 0.001f);
+                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 34), 0.001f);
         Assert.assertEquals(10f,
-                SessionOverviewController.effectiveTabCornerRadius(10, 34), 0.001f);
+                TermuxSessionTabsController.effectiveTabCornerRadius(10f, 34), 0.001f);
         Assert.assertEquals(0f,
-                SessionOverviewController.effectiveTabCornerRadius(18, 0), 0.001f);
+                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 0), 0.001f);
     }
 }

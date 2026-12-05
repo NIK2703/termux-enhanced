@@ -803,11 +803,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *   <li>{@link #CALLER_MANAGED} — do NOT select or scroll; the caller already has the pager
      *       parked on the placeholder slot (right-swipe-to-add) and manages selection/bookkeeping
      *       itself so the transition reads as a normal tab-to-tab swipe with no jump.</li>
+     *   <li>{@link #APPEND_WITHOUT_SELECT} — append the session tab and reveal it at the strip's
+     *       right end, but keep the current page active. Used by the overview's "+" tap, where
+     *       adding a card must not silently switch the terminal behind the overlay.</li>
      * </ul>
      */
     public enum NewSessionSelectMode {
         SELECT_AND_SCROLL,
-        CALLER_MANAGED
+        CALLER_MANAGED,
+        APPEND_WITHOUT_SELECT
     }
 
     /**
@@ -851,21 +855,32 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public static void initSessionEmulatorOnBackgroundThread(@NonNull TermuxActivity activity,
             @NonNull TerminalSession session) {
         activity.setColdStartSessionPending(true);
+        initSessionEmulatorOffMainThread(activity, session, () -> {
+            activity.setColdStartSessionPending(false);
+            // Full pager sync now: the layout pass binds the new page via attachSession()
+            // → updateSize(), which only resizes because the emulator is already initialized
+            // (no fork on the UI thread). onTerminalPageSelected() completes once the page
+            // exists — all without blocking the UI.
+            activity.syncTerminalPagerToService();
+        });
+    }
+
+    /**
+     * Fork the shell and initialize the emulator with a temporary 80x24 grid off the UI thread,
+     * then run {@code afterInit} on the main thread if the activity is still alive. Shared by
+     * the cold-start path and the overview's non-selecting tap-add.
+     */
+    private static void initSessionEmulatorOffMainThread(@NonNull TermuxActivity activity,
+            @NonNull TerminalSession session, @NonNull Runnable afterInit) {
         new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
-            // Initialize the emulator with reasonable default dimensions.
             // JNI.createSubprocess() (fork + PTY setup) runs here, NOT on the UI thread.
             session.updateSize(80, 24, 10, 10);
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing()) return;
-                activity.setColdStartSessionPending(false);
-                // Full pager sync now: the layout pass binds the new page via attachSession()
-                // → updateSize(), which only resizes because the emulator is already initialized
-                // (no fork on the UI thread). onTerminalPageSelected() completes once the page
-                // exists — all without blocking the UI.
-                activity.syncTerminalPagerToService();
+                afterInit.run();
             });
-        }).start();
+        }, "TermSessionInit[" + session.mHandle + "]").start();
     }
 
     /**
@@ -943,17 +958,27 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         // The session list is notified inside createTermuxSession(), before this method selects
         // the new session. Tell the strip that this appended tab is the one about to become
-        // current, so it lays the tab out at its final width from the first frame.
+        // current, so it lays the tab out at its final width from the first frame. The overview's
+        // tap-add appends a tab without switching to it, so it must not pre-select the new page
+        // and must keep the pager on the session that was active when the card was added.
+        // If there is no page to keep (for example the first session in an empty pager), the
+        // append request has to fall back to the normal select path.
+        final boolean keepCurrentPage =
+                selectMode == NewSessionSelectMode.APPEND_WITHOUT_SELECT
+                        && outgoingSession != null;
+        if (keepCurrentPage) mActivity.setPendingInitialSession(outgoingSession);
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null) tabs.expectSelectedNewTab();
+        if (tabs != null && !keepCurrentPage) tabs.expectSelectedNewTab();
         TermuxSession newTermuxSession;
         try {
             newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
         } catch (RuntimeException e) {
+            if (keepCurrentPage) mActivity.setPendingInitialSession(null);
             if (tabs != null) tabs.clearExpectedSelectedNewTab();
             throw e;
         }
         if (newTermuxSession == null) {
+            if (keepCurrentPage) mActivity.setPendingInitialSession(null);
             if (tabs != null) tabs.clearExpectedSelectedNewTab();
             mActivity.endKbStateCreate();
             return null;
@@ -982,6 +1007,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // scrolls are suppressed, then re-pin from onTitleChanged once the shell sets the real
         // title, with a 250ms fallback.
         armEndScrollForNewSession(newTerminalSession);
+
+        // The overview's tap-add appends the tab but keeps the previous terminal active. The tab
+        // is still revealed at the strip's end, so closing the overview shows it next to the
+        // current one without moving the active page. Nothing binds this page while the old one
+        // stays current, so initialize its shell here; otherwise it has no prompt and the
+        // overview has no terminal frame for the first entry into it. With no previous page,
+        // keepCurrentPage is false and the normal select path below binds the new session.
+        if (keepCurrentPage) {
+            initAppendedSessionEmulatorOffMainThread(newTerminalSession);
+            return newTermuxSession;
+        }
 
         // Cold-start detection: the pager has never been populated (adapter has 0 items)
         // and we just created the first session.  The emulator subprocess
@@ -1028,6 +1064,34 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void addNewSession(boolean isFailSafe, String sessionName) {
         createNewSession(isFailSafe, sessionName, resolveNewTabDirectory(mActivity),
                 NewSessionSelectMode.SELECT_AND_SCROLL, true, true);
+    }
+
+    /**
+     * Create a session for the overview's floating "+" tap. Unlike {@link #addNewSession}, this
+     * appends the tab without making it the active page: the user stays on the session that was
+     * open behind the overview, and the new card appears next to it.
+     */
+    public void addNewSessionInOverview(boolean isFailSafe, String sessionName) {
+        createNewSession(isFailSafe, sessionName, resolveNewTabDirectory(mActivity),
+                NewSessionSelectMode.APPEND_WITHOUT_SELECT, true, false);
+    }
+
+    /**
+     * Start a newly appended session's emulator and shell process off the UI thread.
+     *
+     * <p>The ordinary add path selects the new page, and binding its terminal view forks the
+     * shell synchronously. The overview's tap-add keeps the previous page active, so no view
+     * would ever bind the new page: it would stay without a prompt, and the overview's closing
+     * flight would have no terminal frame to expand. The temporary 80x24 grid is replaced with
+     * the page's real viewport size when the user first opens the tab.</p>
+     */
+    private void initAppendedSessionEmulatorOffMainThread(@NonNull TerminalSession session) {
+        initSessionEmulatorOffMainThread(mActivity, session, () -> {
+            // Publish the emulator write to the UI thread and repaint the new card. The shell's
+            // own output and title callbacks do the rest once they arrive.
+            SessionOverviewController overview = mActivity.getSessionOverviewController();
+            if (overview != null) overview.onSessionTextChanged(session);
+        });
     }
 
     /**
