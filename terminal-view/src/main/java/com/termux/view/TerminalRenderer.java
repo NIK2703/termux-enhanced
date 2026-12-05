@@ -347,7 +347,12 @@ public final class TerminalRenderer {
      */
     private int mVisualTextPictureHits;
     private int mVisualTextPictureRecords;
-    private boolean mTextPictureCacheEnabled = true;
+    /**
+     * Opt-in until a controlled streaming-profile A/B shows a win. A real 60 s full-frame
+     * capture replayed only 4.4 pictures per frame and recorded 12.7; two thirds of those
+     * recordings were never replayed because the rows changed before the third text pass.
+     */
+    private boolean mTextPictureCacheEnabled = false;
     /**
      * B3: last drawn row that will paint vector text, computed by the background pre-pass. Rows
      * at or below it keep the immediate text-then-minifont order; rows below it can be batched.

@@ -53,6 +53,8 @@ public final class TextPictureParityTest {
         final TerminalRenderer renderer = explicitGrid
             ? new TerminalRenderer(TEXT_SIZE, Typeface.MONOSPACE, cellWidth, lineSpacingPx, ascent)
             : new TerminalRenderer(TEXT_SIZE, Typeface.MONOSPACE);
+        // The picture cache is opt-in in production; force it on for the parity gate.
+        renderer.setTextPictureCacheForTest(true);
         final int topInset = (int) Math.ceil(metrics.getFontSpacing())
             + (int) Math.ceil(metrics.ascent());
         final int lineSpacing = renderer.getFontLineSpacing();
