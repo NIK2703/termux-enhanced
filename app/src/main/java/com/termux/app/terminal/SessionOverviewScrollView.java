@@ -92,10 +92,6 @@ public class SessionOverviewScrollView extends ScrollView {
     private float mTouchDownY;
     private int mTouchDownPointerId = MotionEvent.INVALID_POINTER_ID;
 
-    /** Accumulated (undamped) finger travel past the top / bottom end, in px. Never negative. */
-    private float mTopRawPx;
-    private float mBottomRawPx;
-
     /** The damped displacement currently applied as the content's {@code translationY}, in px. */
     private float mTranslationPx;
 
@@ -120,9 +116,9 @@ public class SessionOverviewScrollView extends ScrollView {
     @Nullable
     private ValueAnimator mScrollSettle;
 
-    /** Fly-out and spring-back animators shared with the other elastic surfaces. */
-    private final ElasticOverscrollAnimator mOverscroll =
-            new ElasticOverscrollAnimator(new AnimatorHost());
+    /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
+    private final ElasticOverscrollState mOverscroll =
+            new ElasticOverscrollState(new Surface());
 
     // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
     // One flag per hole in "a fling ran into the end of the list":
@@ -448,7 +444,7 @@ public class SessionOverviewScrollView extends ScrollView {
                 final int direction = deltaY < 0 ? DIRECTION_TOP : DIRECTION_BOTTOM;
                 if (isTouchEvent) {
                     if (unconsumedPx > 0) onDragDelta(direction, consumedPx, unconsumedPx);
-                    else bleedIntoScroll(consumedPx);
+                    else mOverscroll.bleed(consumedPx);
                 } else {
                     onFlingFrame(direction, Math.abs(deltaY), consumedPx, clamped, scrollRangeY);
                 }
@@ -456,7 +452,7 @@ public class SessionOverviewScrollView extends ScrollView {
                 // The grid fits the viewport: there is no real scroll offset to consume, so every
                 // pixel of the frame is finger travel past an end. Feed it to the same pull curve.
                 final int direction = deltaY < 0 ? DIRECTION_TOP : DIRECTION_BOTTOM;
-                onEdgePull(direction, Math.abs(deltaY));
+                mOverscroll.pull(direction == DIRECTION_TOP, Math.abs(deltaY));
             }
         }
         final boolean handled = super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
@@ -471,13 +467,13 @@ public class SessionOverviewScrollView extends ScrollView {
      * rather than from the frame's start.
      */
     private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) bleedIntoScroll(consumedPx);
-        if (unconsumedPx > 0) onEdgePull(direction, unconsumedPx);
+        if (consumedPx > 0) mOverscroll.bleed(consumedPx);
+        if (unconsumedPx > 0) mOverscroll.pull(direction == DIRECTION_TOP, unconsumedPx);
     }
 
     /**
      * One fling frame: either still travelling (bleed + record speed) or left pinned to an end —
-     * the impulse {@link #onEdgeAbsorb} wants.
+     * the impulse {@link ElasticOverscrollState#absorb(boolean, float)} wants.
      *
      * <p>A {@link ScrollView} keeps its {@code OverScroller} private, so the speed is measured:
      * refreshed from {@code |deltaY| / dt} only on frames the grid absorbed (for a clamped fling
@@ -501,7 +497,7 @@ public class SessionOverviewScrollView extends ScrollView {
             if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
                 mFlingArrivalPxPerSec = requestedPx / dtSeconds;
             }
-            bleedIntoScroll(consumedPx);
+            mOverscroll.bleed(consumedPx);
             // It is a fling giving the pull back — nothing else will notice if this one stops
             // before the displacement reaches 0. A normal in-range fling has no displacement, so
             // posting the settle check every frame would only keep a no-op callback alive.
@@ -517,7 +513,7 @@ public class SessionOverviewScrollView extends ScrollView {
                 ? mFlingArrivalPxPerSec
                 : Math.abs(mFlingLaunchVelocityPx);
         mFlingImpactSpent = true;
-        onEdgeAbsorb(direction, velocity);
+        mOverscroll.absorb(direction == DIRECTION_TOP, velocity);
     }
 
     /**
@@ -527,7 +523,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * sees the whole gesture: a tap on a card never reaches {@code onTouchEvent}, so a release
      * hooked there would leave the previous pull hanging. The rest runs after {@code super}, so
      * the fling launched on ACTION_UP is registered before the spring is armed and the held pull
-     * is recorded before {@link #onEdgeRelease} consumes it.</p>
+     * is recorded before {@link ElasticOverscrollState#release()} consumes it.</p>
      */
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
@@ -553,7 +549,7 @@ public class SessionOverviewScrollView extends ScrollView {
                 // answered by the pull's own spring, so the fling it launched must not add an
                 // impulse on top.
                 mDragPullAbsorbed = mTranslationPx != 0f;
-                onEdgeRelease();
+                mOverscroll.release();
             }
         }
         return handled;
@@ -591,11 +587,7 @@ public class SessionOverviewScrollView extends ScrollView {
     public void scrollTo(int x, int y) {
         final int before = getScrollY();
         super.scrollTo(x, y);
-        if (getScrollY() != before && mTranslationPx != 0f) {
-            mTopRawPx = 0f;
-            mBottomRawPx = 0f;
-            mOverscroll.startSpring(mTranslationPx);
-        }
+        if (getScrollY() != before && mTranslationPx != 0f) mOverscroll.release();
     }
 
     // ── lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -613,88 +605,7 @@ public class SessionOverviewScrollView extends ScrollView {
         super.onDetachedFromWindow();
     }
 
-    // ── gesture input, physics side ────────────────────────────────────────────────────────
-
-    /**
-     * The finger travelled {@code deltaPx} further past one end. Always positive — an increasing
-     * pull; {@code direction} is {@link #DIRECTION_TOP} (content moves down) or
-     * {@link #DIRECTION_BOTTOM} (content moves up).
-     */
-    private void onEdgePull(int direction, float deltaPx) {
-        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
-        mOverscroll.cancelAnimators();
-        // A new pull first pays off whatever the opposite end still holds, so "at most one end
-        // is ever displaced" holds by construction.
-        if (direction == DIRECTION_TOP) {
-            float returned = Math.min(mBottomRawPx, deltaPx);
-            mBottomRawPx = clampRaw(mBottomRawPx - returned);
-            mTopRawPx = clampRaw(mTopRawPx + deltaPx - returned);
-        } else {
-            float returned = Math.min(mTopRawPx, deltaPx);
-            mTopRawPx = clampRaw(mTopRawPx - returned);
-            mBottomRawPx = clampRaw(mBottomRawPx + deltaPx - returned);
-        }
-        apply();
-    }
-
-    /** Finger lifted (or the gesture was cancelled): spring back to the end. */
-    private void onEdgeRelease() {
-        if (mTranslationPx == 0f) {
-            mTopRawPx = 0f;
-            mBottomRawPx = 0f;
-            return;
-        }
-        mTopRawPx = 0f;
-        mBottomRawPx = 0f;
-        mOverscroll.startSpring(mTranslationPx);
-    }
-
-    /**
-     * A fling ran into the end: convert a slice of its arrival speed into extra pull on the end
-     * that was actually hit, then spring back. Same {@link ElasticOverdrag#impact} call as the
-     * tab strip and pager, so a given gesture thresholds and caps identically on every surface.
-     */
-    private void onEdgeAbsorb(int direction, float velocityPxPerSec) {
-        if (!(velocityPxPerSec > 0f) || !FiniteMath.isFinite(velocityPxPerSec)) {
-            onEdgeRelease();
-            return;
-        }
-        mOverscroll.cancelAnimators();
-        final ElasticOverdrag.Impact impact =
-                ElasticOverdrag.impact(velocityPxPerSec, extentPx(), 0f, density());
-        final float base = (direction == DIRECTION_TOP) ? mTopRawPx : mBottomRawPx;
-        mOverscroll.startImpact(direction == DIRECTION_TOP, base, impact);
-    }
-
-    /**
-     * The grid scrolled for real by {@code giveBackPx}: hand the held pull back one pixel of
-     * finger travel per pixel of scroll, so a pull-then-return gesture stays continuous. Payback
-     * goes to the raw accumulator, never the damped value — the pull curve is concave, so
-     * subtracting from the displacement would pay back faster than the finger bought it.
-     */
-    private void bleedIntoScroll(float giveBackPx) {
-        if (mTranslationPx == 0f) return;
-        mOverscroll.cancelAnimators();
-        // Only the side that currently holds the displacement can be giving anything back.
-        if (mTranslationPx > 0f) mTopRawPx = clampRaw(mTopRawPx - giveBackPx);
-        else mBottomRawPx = clampRaw(mBottomRawPx - giveBackPx);
-        // The damped value follows from the raw, so it is re-derived rather than decremented.
-        apply();
-    }
-
     // ── displacement ───────────────────────────────────────────────────────────────────────
-
-    private void apply() {
-        // One height read for the whole frame: damp() would otherwise read extentPx() twice and
-        // setTranslation() a third time.
-        final float h = extentPx();
-        setTranslation(damp(mTopRawPx, h) - damp(mBottomRawPx, h), h);
-    }
-
-    /** {@link #setTranslation(float, float)} with the height read fresh. */
-    private void setTranslation(float px) {
-        setTranslation(px, extentPx());
-    }
 
     /**
      * Write the elastic component of the content's translation. It is finite and bounded by the
@@ -738,28 +649,9 @@ public class SessionOverviewScrollView extends ScrollView {
         return Math.max(1f, getHeight());
     }
 
-    private float maxPullPx() {
-        return ElasticOverdrag.maxPull(extentPx());
-    }
-
     /** The display density, read on demand so a move to another display is picked up. */
     private float density() {
         return getResources().getDisplayMetrics().density;
-    }
-
-    /** {@link #damp(float)} against an extent the caller already has — see {@link #apply()}. */
-    private float damp(float rawPx, float heightPx) {
-        return ElasticOverscrollMath.damp(rawPx, heightPx);
-    }
-
-    /** Inverse of {@link #damp(float)}: the raw travel that produces {@code dampedPx}. */
-    private float inverseDamp(float dampedPx) {
-        return ElasticOverscrollMath.inverseDamp(dampedPx, extentPx());
-    }
-
-    /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
-    private float clampRaw(float rawPx) {
-        return ElasticOverscrollMath.clampRaw(rawPx, extentPx());
     }
 
     /** Stop the programmatic-scroll animator without touching the offset it has reached. */
@@ -777,7 +669,7 @@ public class SessionOverviewScrollView extends ScrollView {
     /**
      * Guarantee the grid is never left displaced once the gesture is over.
      *
-     * <p>{@link #bleedIntoScroll} strips animation listeners before cancelling (so the content
+     * <p>{@link ElasticOverscrollState#bleed(float)} strips animation listeners before cancelling (so the content
      * does not snap mid-gesture), which also removes the only guaranteed writer of a clean 0; a
      * fling can keep the bleed running long after the finger is gone. So after every fling frame
      * that gives the pull back we post a check for leftover displacement, re-posting while frames
@@ -801,48 +693,30 @@ public class SessionOverviewScrollView extends ScrollView {
             ensureSettled();
             return;
         }
-        if (mTranslationPx != 0f) {
-            // Displaced with no animator: the return was cancelled mid-flight. Hand the leftover
-            // to the spring instead of zeroing it — an instant reset would snap up to the cap.
-            mTopRawPx = 0f;
-            mBottomRawPx = 0f;
-            mOverscroll.startSpring(mTranslationPx);
-            return;
-        }
-        // A raw accumulator on its own can never be on screen (a non-zero raw always damps to a
-        // non-zero displacement), so there is nothing to animate — just drop it.
-        if (mTopRawPx != 0f || mBottomRawPx != 0f) reset();
+        mOverscroll.settleNow();
     }
 
     // ── spring back ────────────────────────────────────────────────────────────────────────
 
     /** Drop any held displacement right now, without animating. */
     private void reset() {
-        mOverscroll.cancelAnimators();
+        mOverscroll.reset();
         mSettleCheckPending = false;
         removeCallbacks(mSettleRunnable);
         removeCallbacks(mFlingDisarm);
         mFlingFrameSeen = false;
-        mTopRawPx = 0f;
-        mBottomRawPx = 0f;
-        setTranslation(0f);
     }
 
-    /** Adapter from the shared animator to this grid's accumulators. */
-    private final class AnimatorHost implements ElasticOverscrollAnimator.Host {
+    /** Adapter from the shared elastic state to this grid's view. */
+    private final class Surface implements ElasticOverscrollState.Surface {
         @Override
-        public float maxPullPx() {
-            return SessionOverviewScrollView.this.maxPullPx();
+        public float extentPx() {
+            return SessionOverviewScrollView.this.extentPx();
         }
 
         @Override
-        public float clampRaw(float rawPx) {
-            return SessionOverviewScrollView.this.clampRaw(rawPx);
-        }
-
-        @Override
-        public float inverseDamp(float dampedPx) {
-            return SessionOverviewScrollView.this.inverseDamp(dampedPx);
+        public float density() {
+            return SessionOverviewScrollView.this.density();
         }
 
         @Override
@@ -851,35 +725,8 @@ public class SessionOverviewScrollView extends ScrollView {
         }
 
         @Override
-        public void setTranslation(float px) {
-            SessionOverviewScrollView.this.setTranslation(px);
-        }
-
-        @Override
-        public void applyDisplacement() {
-            apply();
-        }
-
-        @Override
-        public void setRaw(boolean firstEdge, float rawPx) {
-            if (firstEdge) mTopRawPx = rawPx;
-            else mBottomRawPx = rawPx;
-        }
-
-        @Override
-        public boolean hasRaw() {
-            return mTopRawPx != 0f || mBottomRawPx != 0f;
-        }
-
-        @Override
-        public void clearRaw() {
-            mTopRawPx = 0f;
-            mBottomRawPx = 0f;
-        }
-
-        @Override
-        public void onImpactFinished() {
-            onEdgeRelease();
+        public void setTranslation(float px, float extentPx) {
+            SessionOverviewScrollView.this.setTranslation(px, extentPx);
         }
     }
 }

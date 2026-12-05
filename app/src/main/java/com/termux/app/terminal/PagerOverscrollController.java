@@ -10,9 +10,6 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
-import com.termux.view.ElasticOverdrag;
-import com.termux.view.FiniteMath;
-
 /**
  * Elastic ("rubber band") over-drag for the horizontal session pager.
  *
@@ -35,10 +32,10 @@ import com.termux.view.FiniteMath;
  *
  * <p><b>Giving the pull back.</b> When the finger travels back inward the RecyclerView scrolls for
  * real; {@code onScrolled} therefore bleeds the held pull back one pixel of <em>finger travel</em>
- * per pixel of consumed scroll ({@link #bleedIntoScroll}). Paying in the finger-travel domain keeps
+ * per pixel of consumed scroll ({@link ElasticOverscrollState#bleed(float)}). Paying in the finger-travel domain keeps
  * the motion continuous: in the damped domain the concave curve cancels ~2.4x the pull and a single
  * large scroll frame can zero the displacement at once. With a single page the return arrives as an
- * unconsumed delta on the <em>opposite</em> edge ({@link #onEdgePull} spends a new pull cancelling
+ * unconsumed delta on the <em>opposite</em> edge ({@link ElasticOverscrollState#pull(boolean, float)} spends a new pull cancelling
  * the opposite accumulator first).
  *
  * <p><b>Why the maths is clamped everywhere.</b> The value is written to the view hosting
@@ -47,7 +44,7 @@ import com.termux.view.FiniteMath;
  * inverts hit-testing (the reported "output gone for all sessions, restart only"). Three
  * invariants are enforced at every entry point: finite only, no non-finite value ever reaches
  * {@code setTranslationX}; the raw accumulator is capped at the saturation travel, so
- * {@link #damp(float, float)} cannot overflow; never displaced while idle, any leftover is
+ * {@code damp()} cannot overflow; never displaced while idle, any leftover is
  * <em>animating</em> to 0 ({@link #ensureSettled()}) so enforcing it is never itself the jerk.
  */
 public final class PagerOverscrollController {
@@ -61,17 +58,13 @@ public final class PagerOverscrollController {
     /** The pager's inner RecyclerView вЂ” the view that actually gets displaced. */
     private final RecyclerView mRecyclerView;
 
-    /** Accumulated (undamped) finger travel past the left / right boundary, in px. Never negative. */
-    private float mLeftRawPx;
-    private float mRightRawPx;
-
     /** The damped displacement currently applied as {@code translationX}, in px.
      *  Positive = the page sits to the right of the boundary (first page pulled right). */
     private float mTranslationPx;
 
-    /** Fly-out and spring-back animators shared with the other elastic surfaces. */
-    private final ElasticOverscrollAnimator mOverscroll =
-            new ElasticOverscrollAnimator(new AnimatorHost());
+    /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
+    private final ElasticOverscrollState mOverscroll =
+            new ElasticOverscrollState(new Surface());
 
     private boolean mEnabled = true;
 
@@ -131,11 +124,8 @@ public final class PagerOverscrollController {
 
     /** Drop any held displacement right now, without animating. */
     public void reset() {
-        mOverscroll.cancelAnimators();
+        mOverscroll.reset();
         mRecyclerView.removeCallbacks(mSettleRunnable);
-        mLeftRawPx = 0f;
-        mRightRawPx = 0f;
-        setTranslation(0f);
     }
 
     /** Detach: cancels the spring-back and unhooks every listener so nothing outlives the activity. */
@@ -160,34 +150,12 @@ public final class PagerOverscrollController {
      */
     private void onEdgePull(int direction, float deltaPx) {
         if (!mEnabled) return;
-        // Rejects NaN as well: NaN > 0f is false.
-        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
-        mOverscroll.cancelAnimators();
-        // The finger is only on one side at a time, so a new pull pays off whatever the opposite
-        // side still holds. This is what makes the single-page case work: the return drag arrives
-        // as an unconsumed delta on the OPPOSITE edge, i.e. as a pull on the other side.
-        if (direction == DIRECTION_LEFT) {
-            float returned = Math.min(mRightRawPx, deltaPx);
-            mRightRawPx = clampRaw(mRightRawPx - returned);
-            mLeftRawPx = clampRaw(mLeftRawPx + deltaPx - returned);
-        } else {
-            float returned = Math.min(mLeftRawPx, deltaPx);
-            mLeftRawPx = clampRaw(mLeftRawPx - returned);
-            mRightRawPx = clampRaw(mRightRawPx + deltaPx - returned);
-        }
-        apply();
+        mOverscroll.pull(direction == DIRECTION_LEFT, deltaPx);
     }
 
     /** Finger lifted (or the gesture was cancelled): spring back to the boundary. */
     private void onEdgeRelease() {
-        if (mTranslationPx == 0f) {
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-            return;
-        }
-        mLeftRawPx = 0f;
-        mRightRawPx = 0f;
-        mOverscroll.startSpring(mTranslationPx);
+        mOverscroll.release();
     }
 
     /**
@@ -202,18 +170,7 @@ public final class PagerOverscrollController {
      */
     private void onEdgeAbsorb(int direction, int velocity) {
         if (!mEnabled) return;
-        if (velocity <= 0) {
-            onEdgeRelease();
-            return;
-        }
-        mOverscroll.cancelAnimators();
-        // Same conversion as the terminal's вЂ” both surfaces threshold/cap a gesture identically on
-        // any density вЂ” and it plays out in TIME: the impulse stretches the band sample by sample at
-        // the speed it arrived with, rather than teleporting the page to the peak.
-        final ElasticOverdrag.Impact impact =
-                ElasticOverdrag.impact(velocity, extentPx(), 0f, density());
-        final float base = (direction == DIRECTION_LEFT) ? mLeftRawPx : mRightRawPx;
-        mOverscroll.startImpact(direction == DIRECTION_LEFT, base, impact);
+        mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
     }
 
     /**
@@ -223,39 +180,12 @@ public final class PagerOverscrollController {
      * accumulator вЂ” see below, the domain is the difference between a continuous return and a snap.
      */
     private void bleedIntoScroll(float dx) {
-        if (mTranslationPx == 0f) return;
-        mOverscroll.cancelAnimators();
-        // Only the MAGNITUDE of the scroll matters: the bleed can only pull the displacement
-        // back toward the boundary, never push it further out.
-        //
-        // Payback is in the RAW (finger-travel) domain, not the damped on-screen value. With a
-        // concave damp curve, subtracting from the damped value pays back at ~2.4x the rate
-        // near the boundary: the page moved ~2x the finger's speed on the return, and one
-        // large |dx| frame could snap the full cap (20% of width) back with no animation.
-        // In the raw domain payback is 1:1: continuous, no jump, no velocity step at bottom-out.
-        final float giveBack = Math.abs(dx);
-        if (mTranslationPx > 0f) {
-            mLeftRawPx = clampRaw(mLeftRawPx - giveBack);
-        } else {
-            mRightRawPx = clampRaw(mRightRawPx - giveBack);
-        }
-        // The damped value follows from the raw, so it is re-derived, not decremented: that way
-        // the displacement cannot pass the cap.
-        apply();
+        // Only the magnitude matters: the bleed can only pull the displacement back toward the
+        // boundary, never push it further out.
+        mOverscroll.bleed(Math.abs(dx));
     }
 
     // ---- displacement ----
-
-    private void apply() {
-        // One width read per frame: damp() would read extentPx() twice, setTranslation() a third,
-        // which is why the damp() overload takes it.
-        final float w = extentPx();
-        setTranslation(damp(mLeftRawPx, w) - damp(mRightRawPx, w), w);
-    }
-
-    private void setTranslation(float px) {
-        setTranslation(px, extentPx());
-    }
 
     /**
      * The single writer of {@code translationX} вЂ” last line of defence. The value is a property of
@@ -280,30 +210,12 @@ public final class PagerOverscrollController {
         return Math.max(1f, mRecyclerView.getWidth());
     }
 
-    private float maxPullPx() {
-        return ElasticOverdrag.maxPull(extentPx());
-    }
-
     /**
      * The display density, read on demand so a move to another display is picked up. Only the
      * impulse needs it ({@code ElasticOverdrag} В§0b) вЂ” the band itself is scale-free.
      */
     private float density() {
         return mRecyclerView.getResources().getDisplayMetrics().density;
-    }
-
-    private float damp(float rawPx, float widthPx) {
-        return ElasticOverscrollMath.damp(rawPx, widthPx);
-    }
-
-    /** Inverse of {@link #damp(float, float)}: the raw travel that produces {@code dampedPx}. */
-    private float inverseDamp(float dampedPx) {
-        return ElasticOverscrollMath.inverseDamp(dampedPx, extentPx());
-    }
-
-    /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
-    private float clampRaw(float rawPx) {
-        return ElasticOverscrollMath.clampRaw(rawPx, extentPx());
     }
 
     // ---- the "never displaced while idle" invariant ----
@@ -328,35 +240,20 @@ public final class PagerOverscrollController {
     }
 
     private void settleNow() {
-        if (!mEnabled || mOverscroll.isAnimating()) return;
-        if (mTranslationPx != 0f) {
-            // Displaced with no animator: the return was cancelled mid-flight (the bleed cancels
-            // animators on every scroll frame). Hand the leftover to the spring instead of zeroing
-            // it: an instant reset would snap up to the full cap. the shared spring ends at a clean 0.
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-            mOverscroll.startSpring(mTranslationPx);
-            return;
-        }
-        // A raw accumulator alone can never be on screen (non-zero raw always damps non-zero).
-        if (mLeftRawPx != 0f || mRightRawPx != 0f) reset();
+        if (!mEnabled) return;
+        mOverscroll.settleNow();
     }
 
-    /** Adapter from the shared animator to this controller's accumulators. */
-    private final class AnimatorHost implements ElasticOverscrollAnimator.Host {
+    /** Adapter from the shared elastic state to this controller's view. */
+    private final class Surface implements ElasticOverscrollState.Surface {
         @Override
-        public float maxPullPx() {
-            return PagerOverscrollController.this.maxPullPx();
+        public float extentPx() {
+            return PagerOverscrollController.this.extentPx();
         }
 
         @Override
-        public float clampRaw(float rawPx) {
-            return PagerOverscrollController.this.clampRaw(rawPx);
-        }
-
-        @Override
-        public float inverseDamp(float dampedPx) {
-            return PagerOverscrollController.this.inverseDamp(dampedPx);
+        public float density() {
+            return PagerOverscrollController.this.density();
         }
 
         @Override
@@ -365,35 +262,8 @@ public final class PagerOverscrollController {
         }
 
         @Override
-        public void setTranslation(float px) {
-            PagerOverscrollController.this.setTranslation(px);
-        }
-
-        @Override
-        public void applyDisplacement() {
-            apply();
-        }
-
-        @Override
-        public void setRaw(boolean firstEdge, float rawPx) {
-            if (firstEdge) mLeftRawPx = rawPx;
-            else mRightRawPx = rawPx;
-        }
-
-        @Override
-        public boolean hasRaw() {
-            return mLeftRawPx != 0f || mRightRawPx != 0f;
-        }
-
-        @Override
-        public void clearRaw() {
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-        }
-
-        @Override
-        public void onImpactFinished() {
-            onEdgeRelease();
+        public void setTranslation(float px, float extentPx) {
+            PagerOverscrollController.this.setTranslation(px, extentPx);
         }
     }
 

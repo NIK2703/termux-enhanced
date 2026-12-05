@@ -79,19 +79,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private static final long CENTER_REFLOW_DURATION_MS =
             TermuxAppConstants.TabStrip.REFLOW_DURATION_MS;
 
-    /** Accumulated (undamped) finger travel past the left / right end, in px. Never negative. */
-    private float mLeftRawPx;
-    private float mRightRawPx;
-
     /**
      * The damped displacement currently applied on top of the centering offset, in px. The
      * content's actual {@code translationX} is {@link #mCenterTranslationPx} plus this value.
      */
     private float mTranslationPx;
 
-    /** Fly-out and spring-back animators shared with the other elastic surfaces. */
-    private final ElasticOverscrollAnimator mOverscroll =
-            new ElasticOverscrollAnimator(new AnimatorHost());
+    /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
+    private final ElasticOverscrollState mOverscroll =
+            new ElasticOverscrollState(new Surface());
 
     // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
     // One flag per hole in "a fling ran into the end of the list":
@@ -538,7 +534,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             final int direction = deltaX < 0 ? DIRECTION_LEFT : DIRECTION_RIGHT;
             if (isTouchEvent) {
                 if (unconsumedPx > 0) onDragDelta(direction, consumedPx, unconsumedPx);
-                else bleedIntoScroll(consumedPx);
+                else mOverscroll.bleed(consumedPx);
             } else {
                 onFlingFrame(direction, Math.abs(deltaX), consumedPx, clamped, scrollRangeX);
             }
@@ -589,13 +585,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * it the other way round would leave the pull holding travel the scroll had already spent.
      */
     private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) bleedIntoScroll(consumedPx);
-        if (unconsumedPx > 0) onEdgePull(direction, unconsumedPx);
+        if (consumedPx > 0) mOverscroll.bleed(consumedPx);
+        if (unconsumedPx > 0) mOverscroll.pull(direction == DIRECTION_LEFT, unconsumedPx);
     }
 
     /**
      * One fling frame: either still travelling (bleed + record speed) or left pinned to an end —
-     * the impulse {@link #onEdgeAbsorb} wants. See class doc §3 for why "at an end" is the test
+     * the impulse {@link ElasticOverscrollState#absorb(boolean, float)} wants. See class doc §3 for why "at an end" is the test
      * rather than "had a leftover".
      *
      * <p><b>Residual velocity.</b> A {@code HorizontalScrollView} keeps its {@code OverScroller}
@@ -608,7 +604,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      *
      * <p><b>Must not fire on a release already holding a pull.</b> The widget flings on
      * <em>every</em> release above {@code mMinimumVelocity}, including the one ending a drag past
-     * an end, which is already answered by {@link #onEdgeRelease}'s spring — stacking the impulse
+     * an end, which is already answered by {@link ElasticOverscrollState#release()}'s spring — stacking the impulse
      * would kick the strip twice for one gesture. ({@code TerminalView} swallows that fling
      * outright; here only the impulse is dropped.) A flick that merely <em>ends</em> at an end
      * without holding a pull still bounces — that is the gesture this class exists for.
@@ -636,7 +632,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
                 mFlingArrivalPxPerSec = requestedPx / dtSeconds;
             }
-            bleedIntoScroll(consumedPx);
+            mOverscroll.bleed(consumedPx);
             // It is a fling giving the pull back — nothing else will notice if this one stops
             // before the displacement reaches 0.
             ensureSettled();
@@ -652,7 +648,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 ? mFlingArrivalPxPerSec
                 : Math.abs(mFlingLaunchVelocityPx);
         mFlingImpactSpent = true;
-        onEdgeAbsorb(direction, velocity);
+        mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
     }
 
     /**
@@ -663,9 +659,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * hooked there would leave the previous pull hanging. The user-interaction callback runs
      * before {@code super} so a touch releases the right-edge pin before the strip moves. The
      * rest runs <em>after</em> {@code super}, so the fling launched on ACTION_UP is registered
-     * before the spring is armed and the held pull is recorded before {@link #onEdgeRelease}
+     * before the spring is armed and the held pull is recorded before {@link ElasticOverscrollState#release()}
      * consumes it. The first scrolling fling frame cancels the spring via
-     * {@link #bleedIntoScroll}, so pull-then-flick is one motion; a fling with nowhere to go
+     * {@link ElasticOverscrollState#bleed(float)}, so pull-then-flick is one motion; a fling with nowhere to go
      * produces no scroll frames and the spring runs alone.
      */
     @Override
@@ -685,7 +681,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 // answered by the pull's own spring, so the fling it launched must not add an
                 // impulse on top (see onFlingFrame).
                 mDragPullAbsorbed = mTranslationPx != 0f;
-                onEdgeRelease();
+                mOverscroll.release();
             }
         }
         return handled;
@@ -740,11 +736,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         if (mCenterContentWhenFits && mCenterTranslationPx != 0f) x = 0;
         final int before = getScrollX();
         super.scrollTo(x, y);
-        if (getScrollX() != before && mTranslationPx != 0f) {
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-            mOverscroll.startSpring(mTranslationPx);
-        }
+        if (getScrollX() != before && mTranslationPx != 0f) mOverscroll.release();
     }
 
     // ── lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -765,98 +757,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         super.onDetachedFromWindow();
     }
 
-    // ── gesture input, physics side ────────────────────────────────────────────────────────
-
-    /**
-     * The finger travelled {@code deltaPx} further past one end. Always positive — an increasing
-     * pull; {@code direction} is {@link #DIRECTION_LEFT} (content moves right) or
-     * {@link #DIRECTION_RIGHT} (content moves left).
-     */
-    private void onEdgePull(int direction, float deltaPx) {
-        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
-        mOverscroll.cancelAnimators();
-        // A new pull first pays off whatever the opposite end still holds, so "at most one end
-        // is ever displaced" holds by construction (the bleed below would get there anyway).
-        if (direction == DIRECTION_LEFT) {
-            float returned = Math.min(mRightRawPx, deltaPx);
-            mRightRawPx = clampRaw(mRightRawPx - returned);
-            mLeftRawPx = clampRaw(mLeftRawPx + deltaPx - returned);
-        } else {
-            float returned = Math.min(mLeftRawPx, deltaPx);
-            mLeftRawPx = clampRaw(mLeftRawPx - returned);
-            mRightRawPx = clampRaw(mRightRawPx + deltaPx - returned);
-        }
-        apply();
-    }
-
-    /** Finger lifted (or the gesture was cancelled): spring back to the end. */
-    private void onEdgeRelease() {
-        if (mTranslationPx == 0f) {
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-            return;
-        }
-        mLeftRawPx = 0f;
-        mRightRawPx = 0f;
-        mOverscroll.startSpring(mTranslationPx);
-    }
-
-    /**
-     * A fling ran into the end: convert a slice of its arrival speed into extra pull on the end
-     * that was actually hit, then spring back — so a hard flick slams the strip against its limit
-     * instead of being swallowed. Same {@link ElasticOverdrag#impact} call as the pager, so both
-     * surfaces threshold and cap a given gesture identically on any density. {@code direction}
-     * must be passed in (the displacement is 0 here, so its sign says nothing about the impact);
-     * {@code velocityPxPerSec} is always positive.
-     */
-    private void onEdgeAbsorb(int direction, float velocityPxPerSec) {
-        if (!(velocityPxPerSec > 0f) || !FiniteMath.isFinite(velocityPxPerSec)) {
-            onEdgeRelease();
-            return;
-        }
-        mOverscroll.cancelAnimators();
-        final ElasticOverdrag.Impact impact =
-                ElasticOverdrag.impact(velocityPxPerSec, extentPx(), 0f, density());
-        final float base = (direction == DIRECTION_LEFT) ? mLeftRawPx : mRightRawPx;
-        mOverscroll.startImpact(direction == DIRECTION_LEFT, base, impact);
-    }
-
-    /**
-     * The strip scrolled for real by {@code giveBackPx}: hand the held pull back one pixel of
-     * finger travel per pixel of scroll, so a pull-then-return gesture stays continuous. Payback
-     * goes to the raw accumulator, never the damped value — the pull curve is concave, so
-     * subtracting from the displacement would pay back at ~2.4x the rate the finger bought it at
-     * and a single large scroll frame could zero the whole pull in one frame. See
-     * {@code PagerOverscrollController#bleedIntoScroll} for the arithmetic.
-     */
-    private void bleedIntoScroll(float giveBackPx) {
-        if (mTranslationPx == 0f) return;
-        mOverscroll.cancelAnimators();
-        // Only the side that currently holds the displacement can be giving anything back: the
-        // scroll moved the content away from that end and toward the other, and the accumulator
-        // on the other end is necessarily 0 (a pull on one end pays the other off, and only the
-        // held end is ever bled).
-        if (mTranslationPx > 0f) mLeftRawPx = clampRaw(mLeftRawPx - giveBackPx);
-        else mRightRawPx = clampRaw(mRightRawPx - giveBackPx);
-        // The damped value follows from the raw, so it is re-derived rather than decremented: the
-        // raw accumulator stays the single source of truth, and the displacement can never be
-        // driven past the cap.
-        apply();
-    }
-
     // ── displacement ───────────────────────────────────────────────────────────────────────
-
-    private void apply() {
-        // One width read for the whole frame: damp() would otherwise call extentPx() twice and
-        // setTranslation() a third time.
-        final float w = extentPx();
-        setTranslation(damp(mLeftRawPx, w) - damp(mRightRawPx, w), w);
-    }
-
-    /** {@link #setTranslation(float, float)} with the width read fresh. */
-    private void setTranslation(float px) {
-        setTranslation(px, extentPx());
-    }
 
     /**
      * The single writer of the content's {@code translationX}: must always be a finite, bounded
@@ -1023,10 +924,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         return Math.max(1f, getWidth());
     }
 
-    private float maxPullPx() {
-        return ElasticOverdrag.maxPull(extentPx());
-    }
-
     /**
      * The display density, read on demand so a move to another display is picked up. Only the
      * impulse needs it — the band itself is scale-free.
@@ -1035,27 +932,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         return getResources().getDisplayMetrics().density;
     }
 
-    /** {@link #damp(float)} against an extent the caller already has — see {@link #apply()}. */
-    private float damp(float rawPx, float widthPx) {
-        return ElasticOverscrollMath.damp(rawPx, widthPx);
-    }
-
-    /** Inverse of {@link #damp(float)}: the raw travel that produces {@code dampedPx}. */
-    private float inverseDamp(float dampedPx) {
-        return ElasticOverscrollMath.inverseDamp(dampedPx, extentPx());
-    }
-
-    /** Keep the raw accumulator finite and bounded: positive, never NaN/Infinity, never > cap. */
-    private float clampRaw(float rawPx) {
-        return ElasticOverscrollMath.clampRaw(rawPx, extentPx());
-    }
-
     // ── the "never displaced while idle" invariant ─────────────────────────────────────────
 
     /**
      * Guarantee the strip is never left displaced once the gesture is over.
      *
-     * <p>{@link #bleedIntoScroll} strips animation listeners before cancelling (so the content
+     * <p>{@link ElasticOverscrollState#bleed(float)} strips animation listeners before cancelling (so the content
      * does not snap mid-gesture), which also removes the only guaranteed writer of a clean 0;
      * a fling can keep the bleed running long after the finger is gone. So after every fling
      * frame that gives the pull back we post a check for leftover displacement, re-posting while
@@ -1078,50 +960,29 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             ensureSettled();
             return;
         }
-        if (mTranslationPx != 0f) {
-            // Displaced with no animator: the return was cancelled mid-flight. Hand the leftover
-            // to the spring instead of zeroing it — an instant reset here is a visible snap of up
-            // to the full cap. The invariant is still absolute (the shared spring coerces anything
-            // non-finite to 0, clamps to the cap, and its onAnimationEnd writes a clean 0), it
-            // just gets there by animating.
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-            mOverscroll.startSpring(mTranslationPx);
-            return;
-        }
-        // A raw accumulator on its own can never be on screen (a non-zero raw always damps to a
-        // non-zero displacement), so there is nothing to animate — just drop it.
-        if (mLeftRawPx != 0f || mRightRawPx != 0f) reset();
+        mOverscroll.settleNow();
     }
 
     // ── spring back ────────────────────────────────────────────────────────────────────────
 
     /** Drop any held displacement right now, without animating. */
     private void reset() {
-        mOverscroll.cancelAnimators();
+        mOverscroll.reset();
         removeCallbacks(mSettleRunnable);
         removeCallbacks(mFlingDisarm);
         mFlingFrameSeen = false;
-        mLeftRawPx = 0f;
-        mRightRawPx = 0f;
-        setTranslation(0f);
     }
 
-    /** Adapter from the shared animator to this strip's accumulators. */
-    private final class AnimatorHost implements ElasticOverscrollAnimator.Host {
+    /** Adapter from the shared elastic state to this strip's view. */
+    private final class Surface implements ElasticOverscrollState.Surface {
         @Override
-        public float maxPullPx() {
-            return ElasticHorizontalScrollView.this.maxPullPx();
+        public float extentPx() {
+            return ElasticHorizontalScrollView.this.extentPx();
         }
 
         @Override
-        public float clampRaw(float rawPx) {
-            return ElasticHorizontalScrollView.this.clampRaw(rawPx);
-        }
-
-        @Override
-        public float inverseDamp(float dampedPx) {
-            return ElasticHorizontalScrollView.this.inverseDamp(dampedPx);
+        public float density() {
+            return ElasticHorizontalScrollView.this.density();
         }
 
         @Override
@@ -1130,35 +991,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
 
         @Override
-        public void setTranslation(float px) {
-            ElasticHorizontalScrollView.this.setTranslation(px);
-        }
-
-        @Override
-        public void applyDisplacement() {
-            apply();
-        }
-
-        @Override
-        public void setRaw(boolean firstEdge, float rawPx) {
-            if (firstEdge) mLeftRawPx = rawPx;
-            else mRightRawPx = rawPx;
-        }
-
-        @Override
-        public boolean hasRaw() {
-            return mLeftRawPx != 0f || mRightRawPx != 0f;
-        }
-
-        @Override
-        public void clearRaw() {
-            mLeftRawPx = 0f;
-            mRightRawPx = 0f;
-        }
-
-        @Override
-        public void onImpactFinished() {
-            onEdgeRelease();
+        public void setTranslation(float px, float extentPx) {
+            ElasticHorizontalScrollView.this.setTranslation(px, extentPx);
         }
     }
 }
