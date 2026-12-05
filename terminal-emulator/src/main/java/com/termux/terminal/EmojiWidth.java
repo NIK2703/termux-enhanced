@@ -44,10 +44,10 @@ public final class EmojiWidth {
         final int base = codePointAt(chars, start, limit);
         int end = start + Character.charCount(base);
 
-        if (isRegionalIndicator(base)) {
+        if (EmojiWidthData.isRegionalIndicator(base)) {
             if (end < limit) {
                 final int next = codePointAt(chars, end, limit);
-                if (isRegionalIndicator(next)) {
+                if (EmojiWidthData.isRegionalIndicator(next)) {
                     return end + Character.charCount(next);
                 }
             }
@@ -112,11 +112,11 @@ public final class EmojiWidth {
         final int baseWidth = WcWidth.width(base);
         if (baseWidth <= 0) return 0;
 
-        if (isRegionalIndicator(base)) {
+        if (EmojiWidthData.isRegionalIndicator(base)) {
             final int afterBase = start + Character.charCount(base);
             if (afterBase < end) {
                 final int next = codePointAt(chars, afterBase, end);
-                if (isRegionalIndicator(next)) return 2;
+                if (EmojiWidthData.isRegionalIndicator(next)) return 2;
             }
             return baseWidth;
         }
@@ -177,10 +177,6 @@ public final class EmojiWidth {
             return 2;
         }
         return baseWidth;
-    }
-
-    private static boolean isRegionalIndicator(int codePoint) {
-        return EmojiWidthData.isRegionalIndicator(codePoint);
     }
 
     /** Whether a code point can follow ZWJ inside an emoji cluster. */
