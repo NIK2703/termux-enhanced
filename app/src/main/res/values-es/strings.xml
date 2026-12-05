@@ -406,6 +406,9 @@
     <string name="terminal_cursor_style_block">Bloque</string>
     <string name="terminal_cursor_style_title">Estilo del cursor</string>
     <string name="terminal_cursor_style_underline">Subrayado</string>
+    <string name="terminal_stretch_glyph_grid_title">Estirar la cuadrícula de glifos del terminal</string>
+    <string name="terminal_stretch_glyph_grid_summary">Elimina el espaciado interno del área de dibujo del terminal.</string>
+
     <string name="terminal_margin_left_title">Margen izquierdo</string>
     <string name="terminal_margin_top_title">Margen superior</string>
     <string name="terminal_margin_right_title">Margen derecho</string>

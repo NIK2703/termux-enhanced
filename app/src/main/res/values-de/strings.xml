@@ -381,6 +381,9 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
 
     <string name="bell_character_title">Verhalten bei Bell-Signal</string>
 
+    <string name="terminal_stretch_glyph_grid_title">Terminal-Glyphenraster strecken</string>
+    <string name="terminal_stretch_glyph_grid_summary">Entfernt den Innenabstand in der Zeichenfläche des Terminals.</string>
+
     <string name="terminal_margin_left_title">Linker Abstand</string>
     <string name="terminal_margin_top_title">Oberer Abstand</string>
     <string name="terminal_margin_right_title">Rechter Abstand</string>

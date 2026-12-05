@@ -377,6 +377,9 @@
     <string name="terminal_cursor_style_underline">밑줄</string>
 
     
+    <string name="terminal_stretch_glyph_grid_title">터미널 글리프 그리드 늘리기</string>
+    <string name="terminal_stretch_glyph_grid_summary">터미널 그리기 영역의 안쪽 여백을 제거합니다.</string>
+
     <string name="terminal_margin_left_title">왼쪽 여백</string>
     <string name="terminal_margin_top_title">위쪽 여백</string>
     <string name="terminal_margin_right_title">오른쪽 여백</string>

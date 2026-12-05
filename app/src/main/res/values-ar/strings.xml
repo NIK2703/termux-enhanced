@@ -394,6 +394,9 @@
     <string name="terminal_cursor_blink_rate_summary">معدل وميض المؤشر بالميلي ثانية.</string>
     <string name="terminal_cursor_blink_enabled_title">وميض المؤشر</string>
     <string name="bell_character_title">سلوك الجرس</string>
+    <string name="terminal_stretch_glyph_grid_title">تمديد شبكة محارف الطرفية</string>
+    <string name="terminal_stretch_glyph_grid_summary">يزيل الحشو داخل منطقة رسم الطرفية.</string>
+
     <string name="terminal_margin_left_title">الهامش الأيسر</string>
     <string name="terminal_margin_top_title">الهامش العلوي</string>
     <string name="terminal_margin_right_title">الهامش الأيمن</string>

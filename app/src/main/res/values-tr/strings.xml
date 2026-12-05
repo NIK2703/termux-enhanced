@@ -397,6 +397,9 @@
     <string name="bell_character_ignore">Yoksay</string>
 
     
+    <string name="terminal_stretch_glyph_grid_title">Terminal glif ızgarasını genişlet</string>
+    <string name="terminal_stretch_glyph_grid_summary">Terminalin çizim alanındaki iç boşlukları kaldırır.</string>
+
     <string name="terminal_margin_left_title">Sol kenar boşluğu</string>
     <string name="terminal_margin_top_title">Üst kenar boşluğu</string>
     <string name="terminal_margin_right_title">Sağ kenar boşluğu</string>

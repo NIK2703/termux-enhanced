@@ -399,6 +399,9 @@
     <string name="bell_character_title">ベル動作</string>
 
     
+    <string name="terminal_stretch_glyph_grid_title">ターミナルのグリフグリッドを引き伸ばす</string>
+    <string name="terminal_stretch_glyph_grid_summary">ターミナルの描画領域内の余白を削除します。</string>
+
     <string name="terminal_margin_left_title">左余白</string>
     <string name="terminal_margin_top_title">上余白</string>
     <string name="terminal_margin_right_title">右余白</string>

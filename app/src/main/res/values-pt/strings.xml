@@ -428,6 +428,9 @@
     <string name="terminal_cursor_blink_rate_summary">Frequência de piscar do cursor em milissegundos.</string>
     <string name="terminal_cursor_blink_enabled_title">Piscar o cursor</string>
     <string name="bell_character_title">Comportamento do sinal sonoro</string>
+    <string name="terminal_stretch_glyph_grid_title">Esticar a grade de glifos do terminal</string>
+    <string name="terminal_stretch_glyph_grid_summary">Remove o espaçamento interno da área de desenho do terminal.</string>
+
     <string name="terminal_margin_left_title">Margem esquerda</string>
     <string name="terminal_margin_top_title">Margem superior</string>
     <string name="terminal_margin_right_title">Margem direita</string>

@@ -378,6 +378,9 @@
     <string name="terminal_cursor_blink_rate_summary">मिलीसेकंड में कर्सर ब्लिंक दर।</string>
     <string name="terminal_cursor_blink_enabled_title">कर्सर ब्लिंकिंग</string>
     <string name="bell_character_title">बेल संकेत का व्यवहार</string>
+    <string name="terminal_stretch_glyph_grid_title">टर्मिनल ग्लिफ़ ग्रिड को फैलाएँ</string>
+    <string name="terminal_stretch_glyph_grid_summary">टर्मिनल के चित्रण क्षेत्र के अंदर का अतिरिक्त स्थान हटाता है।</string>
+
     <string name="terminal_margin_left_title">बायाँ मार्जिन</string>
     <string name="terminal_margin_top_title">ऊपरी मार्जिन</string>
     <string name="terminal_margin_right_title">दायाँ मार्जिन</string>

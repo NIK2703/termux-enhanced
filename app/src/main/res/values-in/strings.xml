@@ -372,6 +372,9 @@
     <string name="bell_character_title">Perilaku bel</string>
 
     
+    <string name="terminal_stretch_glyph_grid_title">Regangkan grid glif terminal</string>
+    <string name="terminal_stretch_glyph_grid_summary">Menghapus ruang kosong di dalam area gambar terminal.</string>
+
     <string name="terminal_margin_left_title">Margin kiri</string>
     <string name="terminal_margin_top_title">Margin atas</string>
     <string name="terminal_margin_right_title">Margin kanan</string>
