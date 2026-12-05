@@ -17,7 +17,6 @@ import androidx.annotation.Nullable;
 import com.termux.shared.R;
 import com.termux.shared.android.AndroidUtils;
 import com.termux.shared.data.DataUtils;
-import com.termux.shared.file.FileUtils;
 import com.termux.shared.reflection.ReflectionUtils;
 import com.termux.shared.shell.command.runner.app.AppShell;
 import com.termux.shared.termux.file.TermuxFileUtils;

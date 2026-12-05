@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 
 import com.termux.R;
-import com.termux.app.TermuxActivityUtils;
 import com.termux.app.terminal.SwipeDeleteMath;
 import com.termux.app.terminal.TermuxColorSchemeManager;
 import com.termux.app.terminal.TextFade;

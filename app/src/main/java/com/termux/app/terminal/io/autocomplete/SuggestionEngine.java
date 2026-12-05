@@ -1,7 +1,6 @@
 package com.termux.app.terminal.io.autocomplete;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import java.util.List;
 import java.util.Set;
