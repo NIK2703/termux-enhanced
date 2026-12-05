@@ -33,7 +33,6 @@ import android.view.ViewParent;
 import android.view.Window;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.animation.PathInterpolator;
 import android.widget.PopupWindow;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -61,6 +60,7 @@ import com.termux.app.terminal.SessionPagerManager;
 import com.termux.app.terminal.TerminalContentViewport;
 import com.termux.app.terminal.SessionOverviewController;
 import com.termux.app.terminal.SessionOverviewTransitionMath;
+import com.termux.app.terminal.SessionOverviewMotion;
 import com.termux.app.terminal.TabPanelOverlayController;
 import com.termux.app.terminal.TabPanelOverTerminalMode;
 import com.termux.app.terminal.OverviewAppearanceAnimation;
@@ -4656,7 +4656,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mOverviewAddButtonMorphAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             // On the way back, keep following the destination. Y still tracks the live toggle
@@ -7086,7 +7086,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             .alpha(0f)
             .translationY(mOverviewExtraKeysPanelSlidePx)
             .setDuration(SessionOverviewTransitionMath.DURATION_MS)
-            .setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f))
+            .setInterpolator(SessionOverviewMotion.EASE_IN_OUT)
             .start();
     }
 
@@ -7113,7 +7113,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             .alpha(mOverviewExtraKeysPanelBaseAlpha)
             .translationY(0f)
             .setDuration(SessionOverviewTransitionMath.DURATION_MS)
-            .setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f))
+            .setInterpolator(SessionOverviewMotion.EASE_IN_OUT)
             .withEndAction(() -> {
                 if (generation != mOverviewExtraKeysAnimationGeneration
                         || mOverviewExtraKeysPanel != panel) {

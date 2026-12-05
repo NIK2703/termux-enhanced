@@ -11,10 +11,10 @@ import android.view.animation.PathInterpolator;
  * being re-declared in the controller, the layout transition, the scroll view and the appearance
  * animation.</p>
  */
-final class SessionOverviewMotion {
+public final class SessionOverviewMotion {
 
     /** Standard ease-in-out: flights and the X-button close. */
-    static final PathInterpolator EASE_IN_OUT =
+    public static final PathInterpolator EASE_IN_OUT =
             new PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
     /** Time reverse of {@link #EASE_IN_OUT}: a view appearing where another one closed. */
