@@ -496,15 +496,6 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     public void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_RESIZE);
-        try {
-            resizeInternal(columns, rows, cellWidthPixels, cellHeightPixels);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void resizeInternal(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         this.mCellWidthPixels = cellWidthPixels;
         this.mCellHeightPixels = cellHeightPixels;
 
@@ -651,41 +642,36 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * @param length the number of bytes in the array to process
      */
     public void append(byte[] buffer, int length) {
-        final boolean trace = TerminalTrace.beginSection(TerminalTrace.TAG_EMULATOR_APPEND);
-        try {
-            int i = 0;
-            while (i < length) {
-                final int value = buffer[i] & 0xFF;
-                // Most terminal output is ASCII. While the UTF-8 decoder is between sequences,
-                // an ASCII byte is a complete code point by definition: skip the DFA table and
-                // hand it straight to the control/print path. A decoder that is mid-sequence
-                // still receives the byte normally, so malformed sequences keep the exact
-                // replacement behaviour of processByte().
-                if (value < 0x80 && mUtf8Decoder.isAccepting()) {
-                    // Printable ASCII is also the bulk case: collect the whole contiguous run
-                    // and write it into the row with one dirty mark and one content-version bump.
-                    if (value >= 32 && value < 0x7F && canBulkPlainAscii()) {
-                        int end = i + 1;
-                        while (end < length) {
-                            final int next = buffer[end] & 0xFF;
-                            if (next < 32 || next >= 0x7F) break;
-                            end++;
-                        }
-                        if (end - i >= 2) {
-                            emitPlainAsciiRun(buffer, i, end - i);
-                            i = end;
-                            continue;
-                        }
+        int i = 0;
+        while (i < length) {
+            final int value = buffer[i] & 0xFF;
+            // Most terminal output is ASCII. While the UTF-8 decoder is between sequences,
+            // an ASCII byte is a complete code point by definition: skip the DFA table and
+            // hand it straight to the control/print path. A decoder that is mid-sequence
+            // still receives the byte normally, so malformed sequences keep the exact
+            // replacement behaviour of processByte().
+            if (value < 0x80 && mUtf8Decoder.isAccepting()) {
+                // Printable ASCII is also the bulk case: collect the whole contiguous run
+                // and write it into the row with one dirty mark and one content-version bump.
+                if (value >= 32 && value < 0x7F && canBulkPlainAscii()) {
+                    int end = i + 1;
+                    while (end < length) {
+                        final int next = buffer[end] & 0xFF;
+                        if (next < 32 || next >= 0x7F) break;
+                        end++;
                     }
-                    processCodePoint(value);
-                    i++;
-                } else {
-                    processByte(buffer[i]);
-                    i++;
+                    if (end - i >= 2) {
+                        emitPlainAsciiRun(buffer, i, end - i);
+                        i = end;
+                        continue;
+                    }
                 }
+                processCodePoint(value);
+                i++;
+            } else {
+                processByte(buffer[i]);
+                i++;
             }
-        } finally {
-            TerminalTrace.endSection(trace);
         }
     }
 

@@ -55,7 +55,6 @@ import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
 import com.termux.terminal.TerminalSession;
-import com.termux.terminal.TerminalTrace;
 import com.termux.terminal.TextStyle;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
@@ -4180,16 +4179,6 @@ public final class SessionOverviewController {
 
     /** Repaint the card preview when a session produces output while the overview is open. */
     public void onSessionTextChanged(@NonNull TerminalSession session) {
-        final boolean trace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_TEXT_CHANGED);
-        try {
-            onSessionTextChangedInternal(session);
-        } finally {
-            TerminalTrace.endSection(trace);
-        }
-    }
-
-    private void onSessionTextChangedInternal(@NonNull TerminalSession session) {
         final Transition opening = mTransition;
         if (opening != null && opening.frame != null && opening.session == session) {
             opening.frame.markDirty();
@@ -8177,16 +8166,12 @@ public final class SessionOverviewController {
 
         final int topRow = scrollTopRow(card.session);
         final TerminalRenderSnapshot snapshot;
-        final boolean snapshotTrace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_CARD_SNAPSHOT);
         try {
             snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
         } catch (RuntimeException ignored) {
             // The emulator may have been resized between the size read and the copy. The next
             // output/layout callback will request again.
             return;
-        } finally {
-            TerminalTrace.endSection(snapshotTrace);
         }
 
         card.previewDirty = false;
@@ -8714,18 +8699,12 @@ public final class SessionOverviewController {
         // Off: one uniform scale into the exact natural grid bitmap, which the centred
         // ImageView draws at 1:1. On: the same independent-axis visual mapping as the live
         // stretched terminal, into the card rectangle. Neither path changes the pty grid.
-        final boolean renderTrace =
-                TerminalTrace.beginSection(TerminalTrace.TAG_OVERVIEW_CARD_RENDER);
-        try {
-            if (stretch) {
-                TerminalPreviewRenderer.renderDpStretched(emulator, card.bitmap, textSizeDp,
-                        previewDensity(), typeface, topRow, backgroundTransparency);
-            } else {
-                TerminalPreviewRenderer.renderDp(emulator, card.bitmap, textSizeDp,
-                        previewDensity(), typeface, topRow, backgroundTransparency);
-            }
-        } finally {
-            TerminalTrace.endSection(renderTrace);
+        if (stretch) {
+            TerminalPreviewRenderer.renderDpStretched(emulator, card.bitmap, textSizeDp,
+                    previewDensity(), typeface, topRow, backgroundTransparency);
+        } else {
+            TerminalPreviewRenderer.renderDp(emulator, card.bitmap, textSizeDp,
+                    previewDensity(), typeface, topRow, backgroundTransparency);
         }
         // Keep the old preview visible until the replacement has been fully rendered. Clearing
         // the ImageView first would expose a blank card for a frame whenever the grid aspect
