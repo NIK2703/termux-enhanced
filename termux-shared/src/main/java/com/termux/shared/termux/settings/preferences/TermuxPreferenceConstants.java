@@ -529,11 +529,11 @@ public final class TermuxPreferenceConstants {
 
         /**
          * Whether the glyph grid is stretched over the whole terminal view instead of keeping its
-         * natural cell size and leaving margins. Off by default; the visual transform does not
+         * natural cell size and leaving margins. On by default; the visual transform does not
          * change the pty grid size.
          */
         public static final String KEY_TERMINAL_STRETCH_GLYPH_GRID = "terminal-stretch-glyph-grid";
-        public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = false;
+        public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = true;
 
         /**
          * Blur radius in pixels for the wallpaper behind-the-terminal system blur

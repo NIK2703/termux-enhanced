@@ -982,7 +982,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * Whether the terminal glyph grid is stretched over the whole view.
      *
      * <p>This is a visual transform only: the pty keeps the same columns, rows and natural cell
-     * size. Off by default, preserving the historical centred grid with bottom/right margins.</p>
+     * size. On by default, so the grid fills the terminal instead of leaving margins.</p>
      */
     public boolean isTerminalStretchGlyphGridEnabled() {
         return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID,

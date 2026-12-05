@@ -449,6 +449,7 @@
     <string name="terminal_cursor_blink_enabled_title">Мигание курсора</string>
 
     <string name="terminal_stretch_glyph_grid_title">Растянуть сетку глифов терминала</string>
+    <string name="terminal_stretch_glyph_grid_summary">Устраняет отступы в допустимой области отрисовки терминала</string>
 
     <string name="terminal_margin_left_title">Левый отступ</string>
     <string name="terminal_margin_top_title">Верхний отступ</string>
