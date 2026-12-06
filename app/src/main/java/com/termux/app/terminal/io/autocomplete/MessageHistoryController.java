@@ -170,10 +170,18 @@ public final class MessageHistoryController {
         mPersistence.cancel();
     }
 
-    /** Stop the writer. Used by tests and by process teardown. */
+    /**
+     * Stop the writer and release the process-scoped singleton.
+     *
+     * <p>Used by tests between cases and by process teardown. Clearing {@link #sShared} prevents
+     * a later {@link #shared(SharedPreferences)} from returning this closed instance.</p>
+     */
     public void close() {
         cancelPersist();
         mPersistence.close();
+        synchronized (MessageHistoryController.class) {
+            if (sShared == this) sShared = null;
+        }
     }
 
     private static boolean writeDocument(@NonNull SharedPreferences prefs,

@@ -264,6 +264,16 @@ public final class SessionUiStateStore {
         if (session != null) clear(session.mHandle);
     }
 
+    /**
+     * Drop every per-session entry and restore the global defaults. Called when the service
+     * tears down, because session handles from that service can never be used again.
+     */
+    public void clearAll() {
+        mStates.clear();
+        mSoftKeyboardVisibleIntent = true;
+        mActiveSessionIndex = -1;
+    }
+
     // ── L2: Bundle (activity recreation; handles still valid) ───────────
 
     public void restoreFromBundle(@Nullable Bundle savedInstanceState) {

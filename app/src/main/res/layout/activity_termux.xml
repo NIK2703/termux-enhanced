@@ -1,4 +1,4 @@
-<com.termux.app.terminal.TermuxActivityRootView xmlns:android="http://schemas.android.com/apk/res/android"
+<view class="com.termux.app.TermuxActivity$TermuxActivityRootView" xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/activity_termux_root_view"
@@ -29,7 +29,7 @@
              Declared after the pager so the strip can paint over the terminal when the
              over-terminal setting is enabled. In the normal arrangement the two do not overlap,
              so the z-order change is invisible there. -->
-        <com.termux.app.terminal.TabPanelLayout
+        <com.termux.app.terminal.panel.TabPanelLayout
             android:id="@+id/session_tabs_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -45,7 +45,7 @@
                  strip is inert while the tabs fit; the over-terminal strip stays elastic even
                  when it fits, because it floats centered and a pull in either direction is part
                  of that surface's feel. See ElasticHorizontalScrollView. -->
-            <com.termux.app.terminal.ElasticHorizontalScrollView
+            <com.termux.app.terminal.pager.ElasticHorizontalScrollView
                 android:id="@+id/session_tabs_scroll"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -77,9 +77,9 @@
 
                 </LinearLayout>
 
-            </com.termux.app.terminal.ElasticHorizontalScrollView>
+            </com.termux.app.terminal.pager.ElasticHorizontalScrollView>
 
-        </com.termux.app.terminal.TabPanelLayout>
+        </com.termux.app.terminal.panel.TabPanelLayout>
 
         <!-- Terminal toolbar: the extra-keys panel. Always at the bottom. -->
         <LinearLayout
@@ -271,4 +271,4 @@
 
     </RelativeLayout>
 
-</com.termux.app.terminal.TermuxActivityRootView>
+</view>

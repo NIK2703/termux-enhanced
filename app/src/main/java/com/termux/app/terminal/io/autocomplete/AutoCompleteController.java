@@ -25,10 +25,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 
 import com.termux.R;
-import com.termux.app.terminal.SwipeDeleteMath;
-import com.termux.app.terminal.TermuxColorSchemeManager;
-import com.termux.app.terminal.TextFade;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
+import com.termux.app.terminal.shared.SwipeDeleteMath;
 
 /**
  * Drives message-history suggestions: matching, ranking, insertion, and the text/caret
@@ -54,6 +54,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     private final int mSuggestionHighlightBg;
     /** Touch slop of the left-swipe delete gesture. */
     private final int mSuggestionTouchSlop;
+    /** Precomputed drag-to-delete floor; the 30% row-width part is evaluated per row. */
+    private final int mSwipeDeleteFloorPx;
 
     // Suggestion data lives here; AutoCompletePopupManager owns the popup window.
     /** Current list of suggestion strings being displayed (message history). */
@@ -189,6 +191,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mSuggestionHighlightBg = TermuxColorSchemeManager.compositeColors(
                 mSuggestionNormalBg, colorSchemeManager.getHistoryHighlightFill());
         mSuggestionTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        mSwipeDeleteFloorPx = context.getResources()
+                .getDimensionPixelSize(R.dimen.swipe_delete_threshold);
         readPreferences();
         // Keep the history index in the same mode as this controller. The history
         // controller is a process-wide singleton and may have loaded before the
@@ -1104,7 +1108,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                     final float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
                     v.setTranslationX(translation);
                     final boolean nowArmed =
-                            -translation >= SwipeDeleteMath.threshold(mContext, v.getWidth());
+                            -translation >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
                     if (nowArmed != deleteArmed[0]) {
                         deleteArmed[0] = nowArmed;
                         if (nowArmed) {
@@ -1133,7 +1137,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                     final boolean remove = action == MotionEvent.ACTION_UP
                             && gestureTag[0] != null && gestureTag[0].equals(current)
                             && -v.getTranslationX()
-                            >= SwipeDeleteMath.threshold(mContext, v.getWidth());
+                            >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
                     if (remove && deleteSuggestion(touchCandidate)) {
                         // Keep the finishing row out of the next rebuild; otherwise it
                         // could be rebound to another candidate before its 140 ms

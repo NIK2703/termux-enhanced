@@ -8,6 +8,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import com.termux.app.terminal.shared.TabStripMetrics;
 
 /**
  * The landscape-aware tab height mode must follow the window's aspect, not the display
@@ -21,57 +22,57 @@ public class TabHeightWindowShapeTest {
 
     @Test
     public void portraitShapedWindowOnLandscapeDisplayUsesTwoLines() {
-        assertFalse(TermuxSessionTabsController.isWindowLandscape(
+        assertFalse(TabStripMetrics.isWindowLandscape(
             400, 800, Configuration.ORIENTATION_LANDSCAPE));
-        assertFalse(TermuxSessionTabsController.isSingleLineMode(
+        assertFalse(TabStripMetrics.isSingleLineMode(
             false, DOUBLE_LANDSCAPE_SINGLE));
     }
 
     @Test
     public void landscapeShapedWindowOnPortraitDisplayUsesOneLine() {
-        assertTrue(TermuxSessionTabsController.isWindowLandscape(
+        assertTrue(TabStripMetrics.isWindowLandscape(
             800, 400, Configuration.ORIENTATION_PORTRAIT));
-        assertTrue(TermuxSessionTabsController.isSingleLineMode(
+        assertTrue(TabStripMetrics.isSingleLineMode(
             true, DOUBLE_LANDSCAPE_SINGLE));
     }
 
     @Test
     public void normalLandscapeWindowUsesOneLine() {
-        assertTrue(TermuxSessionTabsController.isWindowLandscape(
+        assertTrue(TabStripMetrics.isWindowLandscape(
             800, 400, Configuration.ORIENTATION_LANDSCAPE));
-        assertTrue(TermuxSessionTabsController.isSingleLineMode(
+        assertTrue(TabStripMetrics.isSingleLineMode(
             true, DOUBLE_LANDSCAPE_SINGLE));
     }
 
     @Test
     public void normalPortraitWindowUsesTwoLines() {
-        assertFalse(TermuxSessionTabsController.isWindowLandscape(
+        assertFalse(TabStripMetrics.isWindowLandscape(
             400, 800, Configuration.ORIENTATION_PORTRAIT));
-        assertFalse(TermuxSessionTabsController.isSingleLineMode(
+        assertFalse(TabStripMetrics.isSingleLineMode(
             false, DOUBLE_LANDSCAPE_SINGLE));
     }
 
     @Test
     public void missingScreenDimensionsFallBackToOrientation() {
-        assertTrue(TermuxSessionTabsController.isWindowLandscape(
+        assertTrue(TabStripMetrics.isWindowLandscape(
             0, 0, Configuration.ORIENTATION_LANDSCAPE));
-        assertFalse(TermuxSessionTabsController.isWindowLandscape(
+        assertFalse(TabStripMetrics.isWindowLandscape(
             0, 0, Configuration.ORIENTATION_PORTRAIT));
     }
 
     @Test
     public void doubleModeAlwaysUsesTwoLines() {
-        assertFalse(TermuxSessionTabsController.isSingleLineMode(
+        assertFalse(TabStripMetrics.isSingleLineMode(
             true, TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_DOUBLE));
-        assertFalse(TermuxSessionTabsController.isSingleLineMode(
+        assertFalse(TabStripMetrics.isSingleLineMode(
             false, TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_DOUBLE));
     }
 
     @Test
     public void singleModeAlwaysUsesOneLine() {
-        assertTrue(TermuxSessionTabsController.isSingleLineMode(
+        assertTrue(TabStripMetrics.isSingleLineMode(
             true, TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_SINGLE));
-        assertTrue(TermuxSessionTabsController.isSingleLineMode(
+        assertTrue(TabStripMetrics.isSingleLineMode(
             false, TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_SINGLE));
     }
 }

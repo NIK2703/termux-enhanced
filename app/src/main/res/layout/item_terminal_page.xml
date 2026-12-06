@@ -66,7 +66,7 @@
              not the visibility as such), i.e. a layout traversal of the whole window on the very
              frame the placeholder is first revealed and again when the gesture ends. INVISIBLE
              keeps the view out of the draw pass without ever touching that bit. -->
-        <com.termux.app.terminal.DirectoryPickerView
+        <com.termux.app.terminal.pager.DirectoryPickerView
             android:id="@+id/terminal_directory_picker"
             android:layout_width="match_parent"
             android:layout_height="match_parent"

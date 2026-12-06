@@ -5,6 +5,10 @@ import android.view.LayoutInflater;
 import android.view.View;
 
 import com.termux.R;
+import com.termux.app.terminal.overview.SessionOverviewCardView;
+import com.termux.app.terminal.overview.SessionOverviewGridMath;
+import com.termux.app.terminal.overview.SessionOverviewGridView;
+import com.termux.app.terminal.overview.SessionOverviewScrollView;
 
 import org.junit.Assert;
 import org.junit.Test;

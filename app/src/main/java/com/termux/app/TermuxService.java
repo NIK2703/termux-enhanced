@@ -23,9 +23,7 @@ import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.bubble.TermuxBubbleReceiver;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
-import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
-import com.termux.app.terminal.TermuxTerminalSessionClientMux;
-import com.termux.app.terminal.TermuxTerminalSessionServiceClient;
+import com.termux.app.terminal.io.SessionUiStateStore;
 import com.termux.shared.termux.plugins.TermuxPluginUtils;
 import com.termux.shared.data.IntentUtils;
 import com.termux.shared.net.uri.UriUtils;
@@ -49,6 +47,7 @@ import com.termux.shared.data.DataUtils;
 import com.termux.shared.shell.command.ExecutionCommand;
 import com.termux.shared.shell.command.ExecutionCommand.Runner;
 import com.termux.shared.shell.command.ExecutionCommand.ShellCreateMode;
+import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
@@ -56,6 +55,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
 /**
  * A service holding a list of {@link TermuxSession} in {@link TermuxShellManager#mTermuxSessions} and background {@link AppShell}
@@ -97,6 +97,33 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      */
     private final TermuxTerminalSessionServiceClient mTermuxTerminalSessionServiceClient = new TermuxTerminalSessionServiceClient(this);
 
+    /** The {@link TerminalSessionClient} implementation that may require a {@link Service}. */
+    public static final class TermuxTerminalSessionServiceClient extends TermuxTerminalSessionClientBase {
+
+        private final TermuxService mService;
+
+        public TermuxTerminalSessionServiceClient(TermuxService service) {
+            mService = service;
+        }
+
+        @Override
+        public void setTerminalShellPid(@NonNull TerminalSession terminalSession, int pid) {
+            TermuxSession termuxSession = mService.getTermuxSessionForTerminalSession(terminalSession);
+            if (termuxSession != null)
+                termuxSession.getExecutionCommand().mPid = pid;
+        }
+
+        /**
+         * Post a notification a terminal program asked for (kitty OSC 99). Here rather than on the
+         * activity client because this is the mux's primary: it lives as long as the service, so a
+         * notification still arrives when Termux is backgrounded with no activity bound.
+         */
+        @Override
+        public void onNotification(@NonNull TerminalSession terminalSession, @NonNull TerminalNotification notification) {
+            TermuxTerminalNotificationDispatcher.post(mService, terminalSession, notification);
+        }
+    }
+
     /**
      * The single {@link TerminalSessionClient} handed to every {@link TerminalSession}: a session
      * holds exactly one client, so a second surface (the bubble) cannot replace it without
@@ -105,7 +132,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      * window bound) plus every window registered as a secondary via
      * {@link #setTermuxTerminalSessionClient}.
      */
-    private final TermuxTerminalSessionClientMux mMuxClient = new TermuxTerminalSessionClientMux();
+    private final MuxClient mMuxClient = new MuxClient();
 
     private TermuxAppSharedProperties mProperties;
 
@@ -289,6 +316,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             killAllTermuxExecutionCommands();
 
         TermuxShellManager.onAppExit(this);
+        // Session handles die with this service, so their UI state can never be read again.
+        SessionUiStateStore.shared().clearAll();
 
         SystemEventReceiver.unregisterPackageUpdateEvents(this);
 
@@ -991,6 +1020,194 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     public boolean wantsToStop() {
         return mWantsToStop;
+    }
+
+    /**
+     * A {@link TerminalSessionClient} that fans every callback out to one <em>primary</em> delegate
+     * plus any number of <em>secondary</em> delegates.
+     *
+     * <p>A {@link TerminalSession} holds exactly ONE client — the only channel through which it
+     * announces screen changes ({@link TerminalSession#notifyScreenUpdate()} →
+     * {@link #onTextChanged}) — so a second surface (the floating bubble window) cannot replace it
+     * without freezing the main activity's terminal, and replacing it back would freeze the bubble.
+     *
+     * <p>Installed once in {@link TermuxService} and kept for the service's lifetime:
+     * the service swaps the <em>primary</em> delegate on activity bind/unbind, secondaries come and
+     * go with extra surfaces. Every fan-out is guarded — a throwing delegate is logged and the rest
+     * still receive the callback.
+     */
+    private static final class MuxClient extends TermuxTerminalSessionClientBase {
+
+        private static final String LOG_TAG = "TermuxTerminalSessionClientMux";
+
+        @Nullable
+        private volatile TermuxTerminalSessionClientBase mPrimary;
+
+        private final CopyOnWriteArrayList<TerminalSessionClient> mSecondaries =
+                new CopyOnWriteArrayList<>();
+
+        /**
+         * Set the primary delegate, i.e. the client that owns the "real" UI for the sessions.
+         * Never {@code null} in practice: it is the service client while no activity is bound and the
+         * activity client while one is.
+         */
+        public void setPrimary(@Nullable TermuxTerminalSessionClientBase primary) {
+            mPrimary = primary;
+        }
+
+        /** Register an extra surface (e.g. the bubble window) that wants the session callbacks. */
+        public void addSecondary(@NonNull TerminalSessionClient client) {
+            mSecondaries.addIfAbsent(client);
+        }
+
+        /** Unregister an extra surface. Must be called before that surface is destroyed. */
+        public void removeSecondary(@NonNull TerminalSessionClient client) {
+            mSecondaries.remove(client);
+        }
+
+        // ── TerminalSessionClient fan-out ──
+
+        @Override
+        public void onTextChanged(@NonNull TerminalSession changedSession) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onTextChanged(changedSession), "onTextChanged");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTextChanged(changedSession), "onTextChanged");
+            }
+        }
+
+        @Override
+        public void onTitleChanged(@NonNull TerminalSession updatedSession) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onTitleChanged(updatedSession), "onTitleChanged");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTitleChanged(updatedSession), "onTitleChanged");
+            }
+        }
+
+        @Override
+        public void onSessionFinished(@NonNull TerminalSession finishedSession) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onSessionFinished(finishedSession), "onSessionFinished");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onSessionFinished(finishedSession), "onSessionFinished");
+            }
+        }
+
+        @Override
+        public void onCopyTextToClipboard(@NonNull TerminalSession session, String text) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
+            }
+        }
+
+        @Override
+        public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
+            }
+        }
+
+        @Override
+        public void onBell(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onBell(session), "onBell");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onBell(session), "onBell");
+            }
+        }
+
+        /**
+         * NOT fanned out: with the activity and bubble both registered, every delegate would post its own
+         * copy. Only the primary — the service client — owns the side effect.
+         */
+        @Override
+        public void onNotification(@NonNull TerminalSession session, @NonNull TerminalNotification notification) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onNotification(session, notification), "onNotification");
+        }
+
+        @Override
+        public void onColorsChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onColorsChanged(session), "onColorsChanged");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onColorsChanged(session), "onColorsChanged");
+            }
+        }
+
+        @Override
+        public void onTerminalCursorStateChange(boolean state) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
+            }
+        }
+
+        @Override
+        public void setTerminalShellPid(@NonNull TerminalSession session, int pid) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) guard(() -> primary.setTerminalShellPid(session, pid), "setTerminalShellPid");
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.setTerminalShellPid(session, pid), "setTerminalShellPid");
+            }
+        }
+
+        /**
+         * Unlike every other callback this one returns a value, so it cannot be fanned out: the
+         * primary delegate wins, and secondaries are only consulted if it has no opinion (the bubble
+         * window does not set a cursor style of its own).
+         */
+        @Override
+        public Integer getTerminalCursorStyle() {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                Integer style = primary.getTerminalCursorStyle();
+                if (style != null) return style;
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                Integer style = client.getTerminalCursorStyle();
+                if (style != null) return style;
+            }
+            return null;
+        }
+
+        // ── Logging: only the primary logs, so the log is not duplicated per surface ──
+
+        @Override
+        public void logError(String tag, String message) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) primary.logError(tag, message);
+            else super.logError(tag, message);
+        }
+
+        @Override
+        public void logWarn(String tag, String message) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) primary.logWarn(tag, message);
+            else super.logWarn(tag, message);
+        }
+
+        @Override
+        public void logStackTraceWithMessage(String tag, String message, Exception e) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) primary.logStackTraceWithMessage(tag, message, e);
+            else super.logStackTraceWithMessage(tag, message, e);
+        }
+
+        /** Run one fan-out step, isolating a broken delegate from the rest. */
+        private static void guard(@NonNull Runnable action, @NonNull String callback) {
+            try {
+                action.run();
+            } catch (Exception e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "A delegate threw in " + callback, e);
+            }
+        }
     }
 
 }

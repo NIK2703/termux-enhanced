@@ -5,6 +5,8 @@ import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.view.View;
 
+import com.termux.app.terminal.overview.TopCropImageView;
+
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;

@@ -1,0 +1,477 @@
+package com.termux.app.terminal.shared;
+
+import android.graphics.Paint;
+import android.os.Build;
+import android.text.Layout;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextUtils;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
+
+/**
+ * Measures, wraps and fades tab titles for the strip and the overview card.
+ *
+ * <p>Everything here is stateless apart from the {@link TextView} it measures. The result is a
+ * {@link TitleRender}: the visible prefix plus whether it was truncated. Keeping this separate
+ * from the controller lets the card and the strip share one wrapping and fade implementation
+ * without either owning the other's rendering state.</p>
+ */
+public final class TabTitleRenderer {
+
+    private TabTitleRenderer() {
+    }
+
+    /**
+     * Result of measuring how much of a tab title fits at a given width. Package-private so the
+     * overview card can reuse the strip's exact truncation and fade.
+     */
+    public static final class TitleRender {
+        public final CharSequence text;
+        public final boolean truncated;
+
+        TitleRender(CharSequence text, boolean truncated) {
+            this.text = text;
+            this.truncated = truncated;
+        }
+    }
+
+    /**
+     * Removes a truncation marker that another program appended to the title before Termux saw
+     * it. OpenCode, for example, caps its OSC title at 40 characters and appends an ellipsis.
+     * The strip and the overview draw their own alpha fade, so that literal marker would
+     * otherwise be the only truncation style the user sees — and a wide overview card may show
+     * it untouched because the already-shortened title fits there.
+     *
+     * <p>Whitespace before the marker is removed with it, so the fade lands on the last real
+     * letter. Returns {@code text} unchanged when there is no marker.</p>
+     */
+    @androidx.annotation.NonNull
+    static String stripTrailingTruncationMarker(@Nullable String text) {
+        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        final boolean unicodeEllipsis = end > 0 && text.charAt(end - 1) == '\u2026';
+        final boolean asciiEllipsis = end >= 3
+                && text.charAt(end - 1) == '.'
+                && text.charAt(end - 2) == '.'
+                && text.charAt(end - 3) == '.';
+        if (!unicodeEllipsis && !asciiEllipsis) return text;
+        end -= unicodeEllipsis ? 1 : 3;
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return text.substring(0, end);
+    }
+
+    /** Fades the tail of an already visible title without changing its width decision. */
+    @androidx.annotation.NonNull
+    private static TitleRender fadeTail(String text, boolean truncated) {
+        final TitleRender faded = buildFadedTitle(text, text.length());
+        return new TitleRender(faded.text, truncated);
+    }
+
+    /**
+     * Returns the visible title prefix, with its last three visible code points faded if
+     * truncated.
+     *
+     * <p>Package-private and static so the overview card title uses exactly the strip's wrapping
+     * and fade rules for both single-line and two-line modes.</p>
+     */
+    @androidx.annotation.NonNull
+    public static TitleRender renderTitle(TextView tv, String text, int maxWidthPx) {
+        return renderTitle(tv, text, maxWidthPx, maxWidthPx);
+    }
+
+    /**
+     * Generic END-mode renderer shared with {@link FadeTextView}. Unlike
+     * {@link #renderTitle}, it does not strip an upstream truncation marker: history messages
+     * and directory paths are plain content.
+     */
+    @androidx.annotation.NonNull
+    public static TitleRender renderFadedText(@androidx.annotation.NonNull TextView tv,
+                                       @androidx.annotation.NonNull String text,
+                                       int maxWidthPx, int maxLines) {
+        if (text.isEmpty() || maxWidthPx <= 0 || maxLines <= 0) {
+            return new TitleRender(text, false);
+        }
+        final int safeWidth = Math.max(1, maxWidthPx);
+        // Generic faded text keeps the platform's word-aware wrapping. Tab titles below use
+        // character wrapping so their visual line breaks do not change with word lengths.
+        return renderLines(tv, text, safeWidth, safeWidth, maxLines, false);
+    }
+
+    /**
+     * Single entry point for every title. {@code firstLineWidthPx} is the width the first line
+     * must fit in both the selected and unselected strip states; the overview passes the same
+     * width twice. Single-line titles use {@code maxWidthPx} directly, as they did before the
+     * renderer was unified, so hiding the close button still gives them its full reclaimed
+     * width. Two-line titles break at character boundaries, ignoring word boundaries: the
+     * close button then changes only the available edge, never the wrapping style. Every line
+     * count uses the same line-filling loop and the same {@link #buildFadedTitle} tail, so no
+     * path can fall back to a platform ellipsis.
+     *
+     * <p>A trailing truncation marker is treated as though this renderer had cut the title:
+     * the marker is removed and the last real code points are faded. The marker does not make
+     * the title claim the strip's fixed truncated width, because the remaining text may be
+     * short enough to be laid out normally.</p>
+     */
+    @androidx.annotation.NonNull
+    public static TitleRender renderTitle(TextView tv, String text, int maxWidthPx,
+                                   int firstLineWidthPx) {
+        final String sourceText = text == null ? "" : text;
+        final String source = stripTrailingTruncationMarker(sourceText);
+        final boolean markedTruncated = source.length() != sourceText.length();
+        if (source.isEmpty() || maxWidthPx <= 0) {
+            return new TitleRender(source, false);
+        }
+        final boolean hardBreak = source.indexOf('\n') >= 0 || source.indexOf('\r') >= 0;
+        // Short single-line titles are the common case; avoid a StaticLayout.
+        if (!hardBreak && tv.getPaint().measureText(source) <= maxWidthPx) {
+            return markedTruncated ? fadeTail(source, false) : new TitleRender(source, false);
+        }
+
+        int maxLines = tv.getMaxLines();
+        if (maxLines <= 0) maxLines = Integer.MAX_VALUE;
+        final int safeWidth = Math.max(1, maxWidthPx);
+        final int safeFirstWidth = maxLines == 1
+                ? safeWidth
+                : Math.max(1, Math.min(firstLineWidthPx, safeWidth));
+        final TitleRender render =
+                renderLines(tv, source, safeWidth, safeFirstWidth, maxLines, maxLines > 1);
+        if (!markedTruncated) return render;
+        // The source may still fit both lines now that the marker and its preceding space are
+        // gone (the overview card is wide enough); fade the tail in that case too.
+        return fadeTail(render.text.toString(), render.truncated);
+    }
+
+    /**
+     * Fills the title line by line. The first line uses the width shared by both strip selection
+     * states; later lines use the current edge. The final visible line is measured with
+     * {@link #breakTextEnd} and faded, so one-line, two-line and hard-newline titles all end in
+     * the same alpha fade.
+     *
+     * <p>When {@code characterWrap} is true, non-final lines also use
+     * {@link #breakTextEnd}. Tab titles set it for two-line mode so a close button changing the
+     * available width cannot switch a title between word and character wrapping. Generic faded
+     * text leaves it false and keeps normal word-aware wrapping.</p>
+     */
+    @androidx.annotation.NonNull
+    private static TitleRender renderLines(TextView tv, String source, int maxWidthPx,
+                                           int firstLineWidthPx, int maxLines,
+                                           boolean characterWrap) {
+        final Paint paint = tv.getPaint();
+        final StringBuilder visible = new StringBuilder(source.length());
+        int lineStart = 0;
+        int lineIndex = 0;
+
+        while (lineIndex < maxLines) {
+            final int lineLimit = lineLimit(source, lineStart);
+            final int lineWidth = lineIndex == 0 ? firstLineWidthPx : maxWidthPx;
+            final int remaining = lineLimit - lineStart;
+            final boolean hardBreak = lineLimit < source.length();
+
+            if (remaining == 0) {
+                if (!hardBreak) {
+                    // A trailing line break does not create a visible extra line.
+                    return new TitleRender(visible.toString(), false);
+                }
+                if (lineIndex >= maxLines - 1) {
+                    return buildFadedTitle(visible.toString(), visible.length());
+                }
+                appendLine(visible, source, lineStart, lineStart, lineIndex);
+                lineStart = skipLineBreak(source, lineLimit);
+                lineIndex++;
+                continue;
+            }
+
+            if (paint.measureText(source, lineStart, lineLimit) <= lineWidth) {
+                appendLine(visible, source, lineStart, lineLimit, lineIndex);
+                if (!hardBreak) return new TitleRender(visible.toString(), false);
+                if (lineIndex >= maxLines - 1) {
+                    return buildFadedTitle(visible.toString(), visible.length());
+                }
+                lineStart = skipLineBreak(source, lineLimit);
+                lineIndex++;
+                continue;
+            }
+
+            final int end = lineIndex >= maxLines - 1
+                    ? breakTextEnd(paint, source, lineStart, lineLimit, lineWidth)
+                    : softBreakEnd(tv, source, lineStart, lineLimit, lineWidth,
+                            lineIndex == 0 ? maxWidthPx : lineWidth, characterWrap);
+            final int safeEnd = end > lineStart
+                    ? Math.min(end, lineLimit)
+                    : Math.min(lineLimit, lineStart
+                            + Character.charCount(source.codePointAt(lineStart)));
+            appendLine(visible, source, lineStart, safeEnd, lineIndex);
+
+            if (lineIndex >= maxLines - 1) {
+                final boolean truncated = safeEnd < lineLimit || hardBreak;
+                return truncated
+                        ? buildFadedTitle(visible.toString(), visible.length())
+                        : new TitleRender(visible.toString(), false);
+            }
+
+            lineStart = safeEnd;
+            if (lineStart >= lineLimit) {
+                lineStart = hardBreak ? skipLineBreak(source, lineLimit) : lineLimit;
+            } else {
+                // A soft break may leave the separating space at the start of the next line.
+                while (lineStart < lineLimit
+                        && Character.isWhitespace(source.charAt(lineStart))) {
+                    lineStart++;
+                }
+            }
+            lineIndex++;
+        }
+
+        return new TitleRender(visible.toString(), false);
+    }
+
+    /** Index of the next hard line break at or after {@code start}. */
+    private static int lineLimit(String text, int start) {
+        int index = start;
+        while (index < text.length()
+                && text.charAt(index) != '\n' && text.charAt(index) != '\r') {
+            index++;
+        }
+        return index;
+    }
+
+    /** Consume one CR, LF or CRLF sequence. */
+    private static int skipLineBreak(String text, int index) {
+        if (index < text.length() && text.charAt(index) == '\r') {
+            index++;
+            if (index < text.length() && text.charAt(index) == '\n') index++;
+        } else if (index < text.length() && text.charAt(index) == '\n') {
+            index++;
+        }
+        return index;
+    }
+
+    /** Append one visible line, trimming trailing whitespace and separating lines with \n. */
+    private static void appendLine(StringBuilder visible, String source, int start, int end,
+                                   int lineIndex) {
+        if (lineIndex > 0) visible.append('\n');
+        int visibleEnd = end;
+        while (visibleEnd > start && Character.isWhitespace(source.charAt(visibleEnd - 1))) {
+            visibleEnd--;
+        }
+        visible.append(source, start, visibleEnd);
+    }
+
+    /**
+     * Best soft break for a non-final line. Tab titles ask for character wrapping directly.
+     * Generic faded text uses the strip's shared first-line break when this is the first line,
+     * otherwise the platform's word-aware line break; character breaking is the fallback for a
+     * single word wider than the target.
+     */
+    private static int softBreakEnd(TextView tv, String source, int start, int end,
+                                    int lineWidth, int wideWidth, boolean characterWrap) {
+        if (characterWrap) {
+            final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
+            if (charEnd > start) return charEnd;
+            return Math.min(end, start + Character.charCount(source.codePointAt(start)));
+        }
+        if (start == 0 && end == source.length()) {
+            final int shared = sharedFirstLineEnd(tv, source, lineWidth, wideWidth);
+            if (shared > 0 && shared < end
+                    && tv.getPaint().measureText(source, 0, shared) <= lineWidth) {
+                return shared;
+            }
+        }
+
+        final int wordEnd = wordBreakEnd(tv, source, start, end, lineWidth);
+        if (wordEnd > start && wordEnd < end
+                && tv.getPaint().measureText(source, start, wordEnd) <= lineWidth) {
+            return wordEnd;
+        }
+
+        final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
+        if (charEnd > start) return charEnd;
+        return Math.min(end, start + Character.charCount(source.codePointAt(start)));
+    }
+
+    /** First-line break from a word-aware layout, or {@code end} when the text fits. */
+    private static int wordBreakEnd(TextView tv, String source, int start, int end, int width) {
+        if (end <= start) return start;
+        final StaticLayout layout = buildStaticLayout(
+                tv, source.substring(start, end), width, 2);
+        if (layout.getLineCount() < 2) return end;
+        return start + layout.getLineEnd(0);
+    }
+
+    @androidx.annotation.NonNull
+    private static StaticLayout buildStaticLayout(TextView tv, CharSequence text,
+                                                   int maxWidthPx, int maxLines) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // One extra line makes overflow detectable after maxLines.
+            final int layoutMaxLines = maxLines == Integer.MAX_VALUE
+                    ? Integer.MAX_VALUE : maxLines + 1;
+            return StaticLayout.Builder.obtain(text, 0, text.length(), tv.getPaint(), maxWidthPx)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(tv.getLineSpacingExtra(), tv.getLineSpacingMultiplier())
+                    .setIncludePad(tv.getIncludeFontPadding())
+                    .setBreakStrategy(tv.getBreakStrategy())
+                    .setHyphenationFrequency(tv.getHyphenationFrequency())
+                    .setEllipsize(null)
+                    .setMaxLines(layoutMaxLines)
+                    .build();
+        }
+        return new StaticLayout(text, tv.getPaint(), maxWidthPx,
+                Layout.Alignment.ALIGN_NORMAL, tv.getLineSpacingMultiplier(),
+                tv.getLineSpacingExtra(), tv.getIncludeFontPadding());
+    }
+
+    /**
+     * Returns the first-line break shared by both widths, or -1 when the title does not wrap.
+     * Prefers the wide layout's balanced break; falls back to the narrow layout's break
+     * when that prefix does not fit, and finally to character breaking for platform layout
+     * implementations that refuse to wrap.
+     */
+    private static int sharedFirstLineEnd(TextView tv, String source, int narrowWidth,
+                                          int wideWidth) {
+        if (source.isEmpty() || narrowWidth <= 0) return -1;
+        int maxLines = tv.getMaxLines();
+        if (maxLines <= 0) maxLines = Integer.MAX_VALUE;
+
+        final int safeWideWidth = Math.max(wideWidth, narrowWidth);
+        final StaticLayout wide = buildStaticLayout(tv, source, safeWideWidth, maxLines);
+        if (wide.getLineCount() >= 2 && wide.getLineMax(0) <= narrowWidth) {
+            return wide.getLineEnd(0);
+        }
+        final StaticLayout narrow = buildStaticLayout(tv, source, narrowWidth, maxLines);
+        if (narrow.getLineCount() >= 2) return narrow.getLineEnd(0);
+
+        final int fallback = breakTextEnd(tv.getPaint(), source, 0, source.length(), narrowWidth);
+        return fallback > 0 && fallback < source.length() ? fallback : -1;
+    }
+
+    /**
+     * Absolute end index of the longest prefix of {@code text[start, end)} that fits
+     * {@code maxWidthPx}. {@link android.graphics.Paint#breakText} is trusted when it reports a
+     * partial fit; otherwise the width is verified with {@link android.graphics.Paint#measureText}
+     * and a binary search. That keeps truncation working on layout shadows and platform builds
+     * whose breakText returns the whole range instead of wrapping it.
+     */
+    private static int breakTextEnd(Paint paint, String text, int start, int end, int maxWidthPx) {
+        if (start < 0) start = 0;
+        if (end > text.length()) end = text.length();
+        if (start >= end || maxWidthPx <= 0) return start;
+
+        final int fit = paint.breakText(text, start, end, true, maxWidthPx, null);
+        if (fit > 0 && fit < end - start) return start + fit;
+        if (paint.measureText(text, start, end) <= maxWidthPx) return end;
+
+        int low = 0;
+        int high = end - start;
+        while (low < high) {
+            final int mid = (low + high + 1) >>> 1;
+            if (paint.measureText(text, start, start + mid) <= maxWidthPx) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        // Never expose half of a surrogate pair.
+        if (low > 0 && start + low < end
+                && Character.isHighSurrogate(text.charAt(start + low - 1))
+                && Character.isLowSurrogate(text.charAt(start + low))) {
+            low--;
+        }
+        return start + low;
+    }
+
+    /**
+     * Builds the visible prefix with the final three visible code points progressively faded.
+     * Package-private so the overview card title renders exactly like a strip title.
+     */
+    @androidx.annotation.NonNull
+    public static TitleRender buildFadedTitle(String text, int visibleEnd) {
+        // Do not split a surrogate pair.
+        if (visibleEnd > 0 && visibleEnd < text.length()
+                && Character.isHighSurrogate(text.charAt(visibleEnd - 1))
+                && Character.isLowSurrogate(text.charAt(visibleEnd))) {
+            visibleEnd--;
+        }
+        // Fade the last actual character, not trailing whitespace.
+        while (visibleEnd > 0 && Character.isWhitespace(text.charAt(visibleEnd - 1))) {
+            visibleEnd--;
+        }
+        if (visibleEnd <= 0) return new TitleRender("", true);
+
+        SpannableString visible = new SpannableString(text.substring(0, visibleEnd));
+        // Shared with auto-complete rows and history popups: code points fade as one glyph
+        // and spaces are skipped, so "... слабые м" fades "ы", "е" and "м" rather than
+        // spending one of its three steps on the space.
+        TextFade.fadeTail(visible, visible.length());
+        return new TitleRender(visible, true);
+    }
+
+    /**
+     * Natural width of a non-truncated title at the base cap.
+     *
+     * <p>This measures the source with {@link Paint} instead of building another {@link
+     * StaticLayout}. A title that soft-wraps in two-line mode fills the base cap, so only its
+     * explicit hard-broken lines can be narrower. The source is used rather than the rendered
+     * text because the renderer inserts line breaks for soft wraps; those breaks must not be
+     * mistaken for hard breaks here.</p>
+     */
+    public static int naturalTitleWidth(TextView tv, String text, int maxWidthPx) {
+        if (text == null || text.isEmpty() || maxWidthPx <= 0) return 0;
+        final String source = stripTrailingTruncationMarker(text);
+        if (source.isEmpty()) return 0;
+        final Paint paint = tv.getPaint();
+        final int maxLines = tv.getMaxLines();
+        if (maxLines <= 1) {
+            return Math.min(maxWidthPx,
+                    ceilTextWidth(paint, source, 0, trimmedLineEnd(source, 0, source.length())));
+        }
+
+        int max = 0;
+        int lineStart = 0;
+        for (int i = 0; i <= source.length(); i++) {
+            final boolean end = i == source.length();
+            final char c = end ? 0 : source.charAt(i);
+            if (!end && c != '\n' && c != '\r') continue;
+
+            final int width = ceilTextWidth(paint, source, lineStart,
+                    trimmedLineEnd(source, lineStart, i));
+            if (width > maxWidthPx) return maxWidthPx;
+            if (width > max) max = width;
+            if (!end && c == '\r' && i + 1 < source.length()
+                    && source.charAt(i + 1) == '\n') {
+                i++;
+            }
+            lineStart = i + 1;
+        }
+        return max;
+    }
+
+    /** End of a visible line, excluding the trailing whitespace the renderer trims. */
+    private static int trimmedLineEnd(String text, int start, int end) {
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return end;
+    }
+
+    private static int ceilTextWidth(Paint paint, String text, int start, int end) {
+        if (start >= end) return 0;
+        return (int) Math.ceil(paint.measureText(text, start, end));
+    }
+
+    /** True when the rendered text and its fade spans are already what the view holds. */
+    public static boolean sameTitleText(@Nullable CharSequence current,
+                                  @Nullable CharSequence next) {
+        if (current == next) return true;
+        if (current == null || next == null || !TextUtils.equals(current, next)) return false;
+        final Spanned currentSpanned = current instanceof Spanned ? (Spanned) current : null;
+        final Spanned nextSpanned = next instanceof Spanned ? (Spanned) next : null;
+        if (currentSpanned == null || nextSpanned == null) {
+            final Spanned spanned = currentSpanned != null ? currentSpanned : nextSpanned;
+            return spanned == null
+                    || spanned.getSpans(0, spanned.length(), Object.class).length == 0;
+        }
+        return TextFade.sameFades(currentSpanned, nextSpanned);
+    }
+}

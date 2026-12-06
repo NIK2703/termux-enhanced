@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.TermuxActivity.ExtraKeysVisibilityPolicy;
 
 /**
  * Pins the truth table that used to live implicitly across four call sites in the activity.

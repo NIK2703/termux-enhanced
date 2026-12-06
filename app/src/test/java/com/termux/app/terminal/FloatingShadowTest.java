@@ -12,6 +12,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
+import com.termux.app.terminal.shared.FloatingShadow;
 
 @RunWith(RobolectricTestRunner.class)
 @ConscryptMode(ConscryptMode.Mode.OFF)

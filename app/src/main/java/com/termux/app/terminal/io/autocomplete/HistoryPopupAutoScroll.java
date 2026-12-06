@@ -1,7 +1,7 @@
 package com.termux.app.terminal.io.autocomplete;
 
-import com.termux.app.terminal.EdgeAutoScroll;
-import com.termux.app.terminal.FrameTiming;
+import com.termux.app.terminal.shared.EdgeAutoScroll;
+import com.termux.app.terminal.shared.FrameTiming;
 
 /**
  * Pure arithmetic for the history popups' edge auto-scroll.

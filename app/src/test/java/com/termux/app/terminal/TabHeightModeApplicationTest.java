@@ -17,6 +17,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
+import com.termux.app.terminal.tabs.TermuxSessionTabsController;
+import com.termux.app.terminal.shared.TabStripMetrics;
 
 /**
  * The pill height and the title line count are two halves of one mode. A rotation must re-apply
@@ -131,7 +133,7 @@ public class TabHeightModeApplicationTest {
         @Override
         public boolean isWindowLandscape(Configuration changedConfig) {
             return changedConfig != null
-                    ? TermuxSessionTabsController.isWindowLandscape(changedConfig)
+                    ? TabStripMetrics.isWindowLandscape(changedConfig)
                     : mLastWindowLandscape;
         }
     }

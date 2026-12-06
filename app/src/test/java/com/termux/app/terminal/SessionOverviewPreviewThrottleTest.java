@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.app.terminal.overview.preview.SessionOverviewPreviewThrottle;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 

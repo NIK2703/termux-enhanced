@@ -15,7 +15,7 @@ import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.termux.app.terminal.FadeTextView;
+import com.termux.app.terminal.shared.FadeTextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -24,7 +24,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.TermuxActivityUtils;
-import com.termux.app.terminal.TermuxColorSchemeManager;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.shared.view.ViewUtils;
 
 import java.util.ArrayList;

@@ -8,8 +8,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxActivity;
 
-import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
-import com.termux.app.terminal.TermuxTerminalViewClient;
+import com.termux.app.terminal.session.TermuxTerminalViewClient;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.extrakeys.ExtraKeysConstants;
 import com.termux.shared.termux.extrakeys.ExtraKeysInfo;
@@ -24,6 +23,7 @@ import org.json.JSONObject;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
 public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 

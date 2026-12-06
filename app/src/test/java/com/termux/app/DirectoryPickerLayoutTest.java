@@ -4,9 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.termux.app.terminal.DirectoryPickerLayout;
-import com.termux.app.terminal.DirectoryPickerLayout.Mode;
-import com.termux.app.terminal.DirectoryPickerLayout.Result;
+import com.termux.app.terminal.pager.DirectoryPickerLayout;
+import com.termux.app.terminal.pager.DirectoryPickerLayout.Mode;
+import com.termux.app.terminal.pager.DirectoryPickerLayout.Result;
 
 import org.junit.Test;
 

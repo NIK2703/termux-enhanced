@@ -18,6 +18,9 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.termux.R;
+import com.termux.app.terminal.overview.OverviewCardBinder;
+import com.termux.app.terminal.overview.SessionOverviewCardView;
+import com.termux.app.terminal.overview.SessionOverviewTabTitleView;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -25,6 +28,9 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
+import com.termux.app.terminal.shared.TabTitleRenderer;
+import com.termux.app.terminal.shared.TabStripMetrics;
+import com.termux.app.terminal.overview.SessionOverviewController;
 
 /** The card is one full-bleed preview with the tab inset from its top, start and end edges. */
 @RunWith(RobolectricTestRunner.class)
@@ -203,8 +209,8 @@ public class SessionOverviewCardLayoutTest {
         title.setLineSpacing(-2f, 1f);
 
         final String source = "a long session title that needs more than two lines at this width";
-        TermuxSessionTabsController.TitleRender render =
-                TermuxSessionTabsController.renderTitle(title, source, 20);
+        TabTitleRenderer.TitleRender render =
+                TabTitleRenderer.renderTitle(title, source, 20);
 
         // A two-line title is allowed to use the second line; overflow past it is faded instead
         // of being forced back onto a single line.
@@ -236,8 +242,8 @@ public class SessionOverviewCardLayoutTest {
 
         for (int maxLines : new int[]{1, 2}) {
             title.setMaxLines(maxLines);
-            TermuxSessionTabsController.TitleRender render =
-                    TermuxSessionTabsController.renderTitle(title, source, 20);
+            TabTitleRenderer.TitleRender render =
+                    TabTitleRenderer.renderTitle(title, source, 20);
             final String text = render.text.toString();
 
             Assert.assertTrue("maxLines=" + maxLines + " text=" + text, render.truncated);
@@ -290,8 +296,8 @@ public class SessionOverviewCardLayoutTest {
             title.setMaxLines(maxLines);
             for (String source : new String[]{unicode, ascii}) {
                 for (int width : new int[]{10_000, 200}) {
-                    TermuxSessionTabsController.TitleRender render =
-                            TermuxSessionTabsController.renderTitle(title, source, width);
+                    TabTitleRenderer.TitleRender render =
+                            TabTitleRenderer.renderTitle(title, source, width);
                     final String text = render.text.toString();
 
                     // The producer's marker is gone and the last three real code points carry
@@ -346,8 +352,8 @@ public class SessionOverviewCardLayoutTest {
     @Test
     public void fadeSkipsSpacesWhenChoosingTheLastThreeCharacters() {
         final String text = "abc de";
-        TermuxSessionTabsController.TitleRender render =
-                TermuxSessionTabsController.buildFadedTitle(text, text.length());
+        TabTitleRenderer.TitleRender render =
+                TabTitleRenderer.buildFadedTitle(text, text.length());
         final Spanned spanned = (Spanned) render.text;
         final CharacterStyle[] spans =
                 spanned.getSpans(0, text.length(), CharacterStyle.class);
@@ -369,7 +375,7 @@ public class SessionOverviewCardLayoutTest {
 
     @Test
     public void overviewTabBackgroundIsEightyPercentOpaque() {
-        final int background = SessionOverviewController.overviewTabBackground(
+        final int background = OverviewCardBinder.tabBackground(
                 0xFF000000, 0x14FFFFFF);
         Assert.assertEquals(0xCC, Color.alpha(background));
         Assert.assertEquals(0x14, Color.red(background));
@@ -382,12 +388,12 @@ public class SessionOverviewCardLayoutTest {
         // The strip owns the clamp: 18dp becomes half the tab height in each line mode, so the
         // card and the pill above it always consume the same visible radius.
         Assert.assertEquals(12f,
-                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 24), 0.001f);
+                TabStripMetrics.effectiveTabCornerRadius(18f, 24), 0.001f);
         Assert.assertEquals(17f,
-                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 34), 0.001f);
+                TabStripMetrics.effectiveTabCornerRadius(18f, 34), 0.001f);
         Assert.assertEquals(10f,
-                TermuxSessionTabsController.effectiveTabCornerRadius(10f, 34), 0.001f);
+                TabStripMetrics.effectiveTabCornerRadius(10f, 34), 0.001f);
         Assert.assertEquals(0f,
-                TermuxSessionTabsController.effectiveTabCornerRadius(18f, 0), 0.001f);
+                TabStripMetrics.effectiveTabCornerRadius(18f, 0), 0.001f);
     }
 }

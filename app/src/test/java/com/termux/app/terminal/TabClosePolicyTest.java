@@ -4,6 +4,7 @@ import com.termux.app.TermuxAppConstants;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.terminal.tabs.TabClosePolicy;
 
 /** Pure decisions shared by both tab-close geometry strategies. */
 public class TabClosePolicyTest {

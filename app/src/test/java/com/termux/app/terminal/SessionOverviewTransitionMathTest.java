@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
 
 /** Timing rules for the overview opening and closing transitions. */
 public class SessionOverviewTransitionMathTest {

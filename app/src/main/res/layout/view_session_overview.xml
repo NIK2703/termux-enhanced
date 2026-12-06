@@ -16,19 +16,19 @@
 
     <!-- Two columns and two visible rows. Extra rows live below the viewport and are reached by
          scrolling; the grid tells this scroll view how tall the viewport is during measurement. -->
-    <com.termux.app.terminal.SessionOverviewScrollView
+    <com.termux.app.terminal.overview.SessionOverviewScrollView
         android:id="@+id/session_overview_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:overScrollMode="never"
         android:scrollbars="none">
 
-        <com.termux.app.terminal.SessionOverviewGridView
+        <com.termux.app.terminal.overview.SessionOverviewGridView
             android:id="@+id/session_overview_grid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:clipChildren="false" />
-    </com.termux.app.terminal.SessionOverviewScrollView>
+    </com.termux.app.terminal.overview.SessionOverviewScrollView>
 
     <!-- Flying snapshots of the terminal and visible tabs. Last child so it paints above the
          grid; it never consumes touches, so Back and card taps keep working during the flight. -->

@@ -1,0 +1,454 @@
+package com.termux.app.terminal.overview.preview;
+
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.os.SystemClock;
+import android.widget.ScrollView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalRenderSnapshot;
+import com.termux.view.TerminalPreviewRenderer;
+import com.termux.view.TerminalPreviewRenderer.GridRaster;
+import com.termux.app.terminal.overview.SessionOverviewCardView;
+import com.termux.app.terminal.overview.SessionOverviewGridView;
+
+import java.util.List;
+
+/**
+ * Owns the per-card preview pipeline: dirty marking, viewport requests, throttling and the
+ * raster completion hand-off.
+ *
+ * <p>The rasterizer is shared with the flight-frame path, so it is injected instead of owned.
+ * The scheduler never blocks on a transition; it simply leaves the dirty flags for the next
+ * request.</p>
+ */
+public final class OverviewPreviewScheduler {
+
+    public interface Host {
+        @NonNull
+        List<SessionOverviewCardView.Card> cards();
+
+        boolean isShowing();
+
+        boolean isActivityStopped();
+
+        /** True while a closing card or closing transition must keep the thumbnails frozen. */
+        boolean isPreviewBlocked();
+
+        @Nullable
+        SessionOverviewCardView.Card addTabFlightCard();
+
+        @Nullable
+        SessionOverviewGridView grid();
+
+        @Nullable
+        ScrollView scrollView();
+
+        int cardWidth();
+
+        int cardHeight();
+
+        long previewIntervalMs();
+
+        @Nullable
+        GridRaster gridRaster();
+
+        int previewTextSizeDp();
+
+        float previewDensity();
+
+        @NonNull
+        Typeface previewTypeface();
+
+        boolean stretchGlyphGridEnabled();
+
+        int backgroundTransparency();
+
+        int scrollTopRow(@NonNull com.termux.terminal.TerminalSession session);
+    }
+
+    private final SessionOverviewRasterizer mRasterizer;
+    private final Host mHost;
+    private final int[] mVisibleChildRange = new int[2];
+
+    public OverviewPreviewScheduler(@NonNull SessionOverviewRasterizer rasterizer, @NonNull Host host) {
+        mRasterizer = rasterizer;
+        mHost = host;
+    }
+
+    /**
+     * Mark every card for a full preview repaint.
+     *
+     * <p>This is used for geometry, palette, configuration and session-list changes. Content
+     * updates use the much narrower {@code onSessionTextChanged} path instead. Each card still
+     * owns its own request, throttle and raster job; this only marks the state that changed.</p>
+     */
+    public void scheduleAll() {
+        final SessionOverviewGridView grid = mHost.grid();
+        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) return;
+        for (SessionOverviewCardView.Card card : mHost.cards()) card.render.previewDirty = true;
+        requestVisible();
+    }
+
+    /** Ask every dirty card that intersects the viewport to schedule its own raster. */
+    public void requestVisible() {
+        final SessionOverviewGridView grid = mHost.grid();
+        final ScrollView scrollView = mHost.scrollView();
+        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null || scrollView == null
+                || mHost.cardWidth() <= 0 || mHost.cardHeight() <= 0) {
+            return;
+        }
+        // A layout/scroll can land in the tap-to-flight gap. Do not swap a thumbnail under the
+        // closing flight; the next output or the post-flight schedule picks it up.
+        if (mHost.isPreviewBlocked()) return;
+        final List<SessionOverviewCardView.Card> cards = mHost.cards();
+        final int count = Math.min(cards.size(), grid.getChildCount());
+        if (count == 0) return;
+        final int scrollY = scrollView.getScrollY();
+        final int viewportHeight = scrollView.getHeight();
+        grid.getVisibleChildRange(scrollY, viewportHeight, mVisibleChildRange);
+        final int first = Math.min(count, mVisibleChildRange[0]);
+        final int end = Math.min(count, mVisibleChildRange[1]);
+        for (int i = first; i < end; i++) {
+            request(cards.get(i));
+        }
+    }
+
+    /**
+     * Schedule one card's next preview. This is the only entry point that submits preview work;
+     * it never touches another card.
+     */
+    public void request(@NonNull SessionOverviewCardView.Card card) {
+        final SessionOverviewGridView grid = mHost.grid();
+        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) return;
+        // Cheap check first: scrolling visits every visible card on every frame, and almost all
+        // of them are clean. The O(n) membership scan below is only worth it for a dirty card.
+        if (!card.render.previewDirty) return;
+        if (!mHost.cards().contains(card) || card.render.closing) return;
+        // The add morph borrows this card's bitmap for its direct preview copy. A swap would
+        // replace the pixels the ghost is still drawing; wait until the flight has landed.
+        if (card == mHost.addTabFlightCard()) return;
+        if (mHost.isPreviewBlocked()) return;
+        if (card.render.previewInFlight) {
+            card.render.previewPending = true;
+            return;
+        }
+        if (!isVisibleNow(card, grid, mHost.scrollView())) return;
+
+        final TerminalEmulator emulator = card.model.session.getEmulator();
+        if (emulator == null) {
+            card.views.preview.setImageDrawable(null);
+            releaseBuffers(card);
+            card.render.previewDirty = false;
+            return;
+        }
+
+        final long now = SystemClock.uptimeMillis();
+        final long delay = SessionOverviewPreviewThrottle.remainingDelayMs(
+                card.render.previewLastSubmitMs, now, mHost.previewIntervalMs());
+        if (delay > 0L) {
+            postRetry(card, delay,
+                    () -> { if (mHost.cards().contains(card)) request(card); });
+            return;
+        }
+
+        final int textSizeDp = mHost.previewTextSizeDp();
+        final float density = mHost.previewDensity();
+        final Typeface typeface = mHost.previewTypeface();
+        final GridRaster raster = mHost.gridRaster();
+        final boolean stretch = mHost.stretchGlyphGridEnabled();
+        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
+        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) return;
+
+        final int backgroundTransparency = mHost.backgroundTransparency();
+        // Keep 8-bit channels: RGB_565 turns neutral greys green. See
+        // TerminalPreviewRenderer.BITMAP_CONFIG.
+        final Bitmap target = obtainBack(card, bitmapWidth, bitmapHeight,
+                TerminalPreviewRenderer.BITMAP_CONFIG);
+        if (target == null) return;
+
+        final int topRow = mHost.scrollTopRow(card.model.session);
+        final TerminalRenderSnapshot snapshot;
+        try {
+            snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
+        } catch (RuntimeException ignored) {
+            // The emulator may have been resized between the size read and the copy. The next
+            // output/layout callback will request again.
+            return;
+        }
+
+        card.render.previewDirty = false;
+        card.render.previewPending = false;
+        card.render.previewInFlight = true;
+        card.render.previewLastSubmitMs = now;
+        final int generation = ++card.render.previewGeneration;
+        mRasterizer.submitPreview(snapshot, target, textSizeDp, density, typeface,
+                backgroundTransparency, stretch, generation,
+                completedGeneration -> onRendered(card, target, completedGeneration));
+    }
+
+    /**
+     * Bitmap width for one card preview.
+     *
+     * <p>Option off keeps the historical natural-metric bitmap, which the centred ImageView
+     * draws at 1:1. Option on paints into the actual card rectangle so the preview can fill both
+     * axes. The preview view is preferred over the cached card size because a layout pass can
+     * have measured the card before the controller's listener runs.</p>
+     */
+    private int previewBitmapWidth(@NonNull SessionOverviewCardView.Card card, @Nullable GridRaster raster,
+                                   @Nullable TerminalEmulator emulator, boolean stretch) {
+        if (!stretch && raster != null && emulator != null) {
+            return raster.widthFor(emulator.mColumns);
+        }
+        final int viewWidth = card.views.preview.getWidth();
+        return viewWidth > 0 ? viewWidth : mHost.cardWidth();
+    }
+
+    /** Height counterpart of {@link #previewBitmapWidth}. */
+    private int previewBitmapHeight(@NonNull SessionOverviewCardView.Card card, @Nullable GridRaster raster,
+                                    @Nullable TerminalEmulator emulator, boolean stretch) {
+        if (!stretch && raster != null && emulator != null) {
+            return raster.heightFor(emulator.mRows);
+        }
+        final int viewHeight = card.views.preview.getHeight();
+        return viewHeight > 0 ? viewHeight : mHost.cardHeight();
+    }
+
+    /**
+     * Render one card synchronously. The opening/closing flight and the add-button morph need
+     * the pixels before the next animation frame, so they cannot wait for the throttled queue.
+     */
+    public boolean renderNow(@NonNull SessionOverviewCardView.Card card, int textSizeDp,
+                      @NonNull Typeface typeface) {
+        final TerminalEmulator emulator = card.model.session.getEmulator();
+        if (emulator == null) {
+            card.views.preview.setImageDrawable(null);
+            releaseBuffers(card);
+            card.render.previewDirty = false;
+            return false;
+        }
+
+        // Option off: the raster fixes the natural bitmap rectangle and the centred ImageView
+        // draws it at 1:1, never stretching it to the card edges. Option on: the bitmap is the
+        // card rectangle and the renderer applies the same independent-axis grid mapping as the
+        // live terminal. Neither path uses width-derived textScaleX or fractional glyph sizes,
+        // which is what produced hairline gaps between neighbouring cells.
+        final GridRaster raster = mHost.gridRaster();
+        final boolean stretch = mHost.stretchGlyphGridEnabled();
+        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
+        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) {
+            return false;
+        }
+
+        final int backgroundTransparency = mHost.backgroundTransparency();
+        // Same 8-bit format as the async path: RGB_565 gives light greys a green cast.
+        final Bitmap.Config bitmapConfig = TerminalPreviewRenderer.BITMAP_CONFIG;
+        final Bitmap oldBitmap = card.render.bitmap;
+        final boolean sizeChanged = oldBitmap != null
+                && (oldBitmap.getWidth() != bitmapWidth
+                || oldBitmap.getHeight() != bitmapHeight);
+        final boolean configChanged = oldBitmap != null
+                && oldBitmap.getConfig() != bitmapConfig;
+        if (oldBitmap == null || sizeChanged || configChanged) {
+            card.render.bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, bitmapConfig);
+        }
+        final boolean newBitmap = oldBitmap != card.render.bitmap;
+
+        final int topRow = mHost.scrollTopRow(card.model.session);
+        // Off: one uniform scale into the exact natural grid bitmap, which the centred
+        // ImageView draws at 1:1. On: the same independent-axis visual mapping as the live
+        // stretched terminal, into the card rectangle. Neither path changes the pty grid.
+        if (stretch) {
+            TerminalPreviewRenderer.renderDpStretched(emulator, card.render.bitmap, textSizeDp,
+                    mHost.previewDensity(), typeface, topRow, backgroundTransparency);
+        } else {
+            TerminalPreviewRenderer.renderDp(emulator, card.render.bitmap, textSizeDp,
+                    mHost.previewDensity(), typeface, topRow, backgroundTransparency);
+        }
+        // Keep the old preview visible until the replacement has been fully rendered. Clearing
+        // the ImageView first would expose a blank card for a frame whenever the grid aspect
+        // changes, for example after closing the active session.
+        // setImageBitmap() creates a new BitmapDrawable even for the same Bitmap, so only do it
+        // when the bitmap object actually changed. Most repaints reuse the bitmap and only need
+        // an invalidation.
+        if (!card.render.bitmapAttached || newBitmap) {
+            card.views.preview.setImageBitmap(card.render.bitmap);
+            card.render.bitmapAttached = true;
+        } else {
+            card.views.preview.invalidate();
+        }
+        if (newBitmap && oldBitmap != null) {
+            recycle(oldBitmap);
+        }
+        card.render.previewDirty = false;
+        return true;
+    }
+
+    /** Mark a stale bitmap dirty after a layout pass; the throttle agent reuses this flag. */
+    public void markResizedDirty() {
+        final GridRaster raster = mHost.gridRaster();
+        final boolean stretch = mHost.stretchGlyphGridEnabled();
+        for (SessionOverviewCardView.Card card : mHost.cards()) {
+            final Bitmap bitmap = card.render.bitmap;
+            final TerminalEmulator emulator = card.model.session.getEmulator();
+            // Off: the bitmap is the exact natural-metric grid, not the view rectangle. A
+            // smaller session is centred in its card by the ImageView, so comparing it to the
+            // view size would mark every such card dirty on every pass. On: the bitmap is the
+            // card rectangle, so both axes have to match the current view.
+            final int width = previewBitmapWidth(card, raster, emulator, stretch);
+            final int height = previewBitmapHeight(card, raster, emulator, stretch);
+            if (width <= 0 || height <= 0) continue;
+            if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+                card.render.previewDirty = true;
+            }
+        }
+    }
+
+    private void onRendered(@NonNull SessionOverviewCardView.Card card, @NonNull Bitmap target,
+                            int generation) {
+        if (!mHost.cards().contains(card) || card.render.previewGeneration != generation) {
+            card.render.previewInFlight = false;
+            if (card.render.previewBack == target) card.render.previewBack = null;
+            recycle(target);
+            return;
+        }
+
+        // The ghost still holds the old front bitmap. Recycle the finished back buffer and
+        // keep the card untouched until the morph has landed.
+        if (card == mHost.addTabFlightCard()) {
+            card.render.previewInFlight = false;
+            if (card.render.previewBack == target) card.render.previewBack = null;
+            recycle(target);
+            return;
+        }
+
+        final Bitmap oldFront = card.render.bitmap;
+        card.render.bitmap = target;
+        card.render.previewBack = card.render.previewSpare;
+        card.render.previewSpare = oldFront;
+        card.render.previewInFlight = false;
+        if (!card.render.bitmapAttached || oldFront != target) {
+            card.views.preview.setImageBitmap(target);
+            card.render.bitmapAttached = true;
+        } else {
+            card.views.preview.invalidate();
+        }
+        if (card.render.previewPending || card.render.previewDirty) {
+            card.render.previewPending = false;
+            request(card);
+        }
+    }
+
+    /** A scroll asks only the visible dirty cards to schedule their own raster. */
+    public void onScrolled() {
+        if (!mHost.isShowing() || mHost.isActivityStopped() || mHost.grid() == null) return;
+        requestVisible();
+    }
+
+    private static boolean isVisibleNow(@NonNull SessionOverviewCardView.Card card,
+                                        @Nullable SessionOverviewGridView grid,
+                                        @Nullable ScrollView scrollView) {
+        if (grid == null || scrollView == null) return false;
+        return isVisible(card, grid, scrollView.getScrollY(), scrollView.getHeight(),
+                grid.getTop());
+    }
+
+    /**
+     * Whether a card intersects the actual overview viewport.
+     *
+     * <p>A card without bounds has not been through the current layout pass yet. It is skipped
+     * here; the grid's layout-change listener issues another request as soon as the pass assigns
+     * real bounds.</p>
+     */
+    private static boolean isVisible(@NonNull SessionOverviewCardView.Card card,
+                                     @Nullable SessionOverviewGridView grid,
+                                     int scrollY, int viewportHeight, int gridTop) {
+        if (grid == null) return true;
+        if (card.views.root.getWidth() <= 0 || card.views.root.getHeight() <= 0) return false;
+        return SessionOverviewPreviewThrottle.isVisible(
+                gridTop + card.views.root.getTop(), gridTop + card.views.root.getBottom(),
+                scrollY, viewportHeight);
+    }
+
+    /**
+     * Post one throttled retry for a card. At most one retry is pending per card, and the
+     * Runnable is kept on the card so output bursts do not allocate a new lambda every pass.
+     */
+    private void postRetry(@NonNull SessionOverviewCardView.Card card, long delayMs,
+                           @NonNull Runnable retry) {
+        final SessionOverviewGridView grid = mHost.grid();
+        if (card.render.previewRetryPosted || grid == null) return;
+        card.render.previewRetryPosted = true;
+        if (card.render.previewRetryRunnable == null) {
+            card.render.previewRetryRunnable = () -> {
+                card.render.previewRetryPosted = false;
+                retry.run();
+            };
+        }
+        grid.postDelayed(card.render.previewRetryRunnable, delayMs);
+    }
+
+    /** Cancel one card's pending throttle retry; the Runnable is kept for reuse. */
+    public void cancelRetry(@NonNull SessionOverviewCardView.Card card) {
+        card.render.previewRetryPosted = false;
+        final SessionOverviewGridView grid = mHost.grid();
+        if (grid != null && card.render.previewRetryRunnable != null) {
+            grid.removeCallbacks(card.render.previewRetryRunnable);
+        }
+    }
+
+    public void cancelAllRetries(@NonNull List<SessionOverviewCardView.Card> cards) {
+        for (SessionOverviewCardView.Card card : cards) cancelRetry(card);
+    }
+
+    /** Select the offscreen buffer for the next render. It is never the bitmap on screen. */
+    @Nullable
+    private static Bitmap obtainBack(@NonNull SessionOverviewCardView.Card card, int width, int height,
+                                     @NonNull Bitmap.Config config) {
+        final Bitmap back = card.render.previewBack;
+        if (back != null && !back.isRecycled()
+                && back.getWidth() == width && back.getHeight() == height
+                && back.getConfig() == config) {
+            return back;
+        }
+        if (back != null && !back.isRecycled()) recycle(back);
+        try {
+            final Bitmap allocated = Bitmap.createBitmap(width, height, config);
+            card.render.previewBack = allocated;
+            return allocated;
+        } catch (OutOfMemoryError ignored) {
+            card.render.previewBack = null;
+            return null;
+        }
+    }
+
+    /** Drop every buffer a card owns, keeping the in-flight back buffer for its completion. */
+    public static void releaseBuffers(@NonNull SessionOverviewCardView.Card card) {
+        final Bitmap front = card.render.bitmap;
+        final Bitmap back = card.render.previewBack;
+        final Bitmap spare = card.render.previewSpare;
+        card.render.bitmap = null;
+        card.render.bitmapAttached = false;
+        card.render.previewBack = null;
+        card.render.previewSpare = null;
+        // An in-flight raster owns `back` until its completion runs on the main thread. The
+        // generation bump makes that completion discard it and recycle it safely.
+        recycle(front);
+        if (spare != front) recycle(spare);
+        if (!card.render.previewInFlight && back != front && back != spare) recycle(back);
+        card.render.previewInFlight = false;
+        card.render.previewPending = false;
+    }
+
+    private static void recycle(@Nullable Bitmap bitmap) {
+        if (bitmap != null && !bitmap.isRecycled()) {
+            bitmap.recycle();
+        }
+    }
+
+}

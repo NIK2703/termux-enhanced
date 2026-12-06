@@ -11,7 +11,7 @@ import android.util.LruCache;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.app.terminal.TextFade;
+import com.termux.app.terminal.shared.TextFade;
 
 /**
  * Pure text-rendering helpers for auto-complete suggestion rows: drawing only

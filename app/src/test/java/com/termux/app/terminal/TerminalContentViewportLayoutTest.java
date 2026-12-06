@@ -12,6 +12,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
+import com.termux.app.TermuxActivity.TerminalContentViewport;
 
 /**
  * Pins the layout assumption behind {@link TerminalContentViewport}: the pager is full-bleed and

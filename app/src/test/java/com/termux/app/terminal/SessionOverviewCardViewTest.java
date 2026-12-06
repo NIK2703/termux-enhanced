@@ -14,6 +14,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowLooper;
+import com.termux.app.terminal.overview.SessionOverviewCardView;
 
 /** Behaviour of the card's horizontal swipe-to-close gesture. */
 @RunWith(RobolectricTestRunner.class)

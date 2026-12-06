@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.app.terminal.overview.preview.SessionOverviewPreviewThrottle;
+
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -10,27 +12,27 @@ public class SessionOverviewPreviewPolicyTest {
 
     @Test
     public void cardStrictlyAboveViewportIsNotVisible() {
-        assertFalse(SessionOverviewPreviewPolicy.isVisible(0, 100, 200, 500));
+        assertFalse(SessionOverviewPreviewThrottle.isVisible(0, 100, 200, 500));
     }
 
     @Test
     public void cardStrictlyBelowViewportIsNotVisible() {
-        assertFalse(SessionOverviewPreviewPolicy.isVisible(800, 900, 200, 500));
+        assertFalse(SessionOverviewPreviewThrottle.isVisible(800, 900, 200, 500));
     }
 
     @Test
     public void cardOverlappingTheViewportEdgeIsVisible() {
-        assertTrue(SessionOverviewPreviewPolicy.isVisible(0, 101, 100, 500));
-        assertTrue(SessionOverviewPreviewPolicy.isVisible(599, 699, 100, 500));
+        assertTrue(SessionOverviewPreviewThrottle.isVisible(0, 101, 100, 500));
+        assertTrue(SessionOverviewPreviewThrottle.isVisible(599, 699, 100, 500));
     }
 
     @Test
     public void unlaidOutViewportIsTreatedAsVisible() {
-        assertTrue(SessionOverviewPreviewPolicy.isVisible(0, 0, 0, 0));
+        assertTrue(SessionOverviewPreviewThrottle.isVisible(0, 0, 0, 0));
     }
 
     @Test
     public void zeroHeightCardIsNotVisibleInALaidOutViewport() {
-        assertFalse(SessionOverviewPreviewPolicy.isVisible(100, 100, 0, 500));
+        assertFalse(SessionOverviewPreviewThrottle.isVisible(100, 100, 0, 500));
     }
 }

@@ -5,7 +5,6 @@ import com.termux.terminal.TerminalConstants;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Picture;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -399,55 +398,9 @@ public final class TerminalRenderer {
     /** Frame-wide visual metrics are finite and positive; checked once instead of per row. */
     private boolean mVisualMinifontMetricsValid;
 
-    /**
-     * Live-view-only display-list cache, one picture per unchanged terminal row.
-     *
-     * <p>The key is the row object identity: TerminalRow does not override equals/hashCode, and a
-     * ring slot keeps its identity while the screen scrolls. A row that the buffer marked dirty is
-     * never taken from this map, so a cache entry only ever describes the content it was recorded
-     * from. The map is access-ordered and bounded; it never grows with the transcript.</p>
-     */
-    private static final int ROW_CACHE_MAX_ROWS = 256;
-
-    /**
-     * N1: admit dirty rows into the row cache only while a frame is still sparse.
-     *
-     * <p>A dirty row must be recorded before it can be replayed, and a record costs roughly
-     * 2.7&times; a direct draw in the measured profile (119.6 µs vs 44.8 µs). Recording every
-     * dirty row is therefore a win for one changed line and a large loss for full-screen output,
-     * where all 77 rows are dirty at once. The threshold keeps the current sparse-dirty
-     * behaviour; above it, dirty rows are drawn directly and only clean rows may fill the cache.
-     * The per-frame budget below bounds the first clean frame after such output.</p>
-     */
-    private static final int MAX_DIRTY_ROWS_TO_RECORD = 8;
-
-    /**
-     * N1: maximum number of clean row pictures recorded in one frame.
-     *
-     * <p>The budget applies to clean cache fills; dirty rows are separately bounded by
-     * {@link #MAX_DIRTY_ROWS_TO_RECORD}. Together they cap one frame at 16 records. This prevents
-     * a full-screen repaint from turning into one 9 ms cache-fill frame: at 8 clean records per
-     * frame the 77-row viewport fills over about ten frames, while a normal sparse-dirty frame
-     * (2.06 misses on average) still records exactly what it used to.</p>
-     */
-    private static final int MAX_CACHE_RECORDS_PER_FRAME = 8;
-
-    private final LinkedHashMap<TerminalRow, CachedRow> mRowCache =
-        new LinkedHashMap<TerminalRow, CachedRow>(ROW_CACHE_MAX_ROWS, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<TerminalRow, CachedRow> eldest) {
-                return size() > ROW_CACHE_MAX_ROWS;
-            }
-        };
-    private boolean mRowCacheInitialized;
-    private int mRowCacheColumns;
-    private int mRowCacheRows;
-    private boolean mRowCacheReverseVideo;
-    private long mRowCachePaletteHash;
-    private int mRowCacheSelectionY1;
-    private int mRowCacheSelectionY2;
-    private int mRowCacheSelectionX1;
-    private int mRowCacheSelectionX2;
+    /** Bounded live-view cache of one display list per unchanged row. */
+    private final RowPictureCache mRowCache = new RowPictureCache();
+    private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRow;
 
     /**
      * One minifont span recorded by the visual-grid pass: first column, code point, resolved ARGB
@@ -465,17 +418,6 @@ public final class TerminalRenderer {
     private static final int MIN_TILED_MINIFONT_GLYPHS = 4;
     private static final int[] NO_VISUAL_GLYPHS = new int[0];
     private static final int[] NO_VISUAL_BOUNDARIES = new int[0];
-
-    /** One cached row picture plus the per-row state that is not part of the row's cells. */
-    private static final class CachedRow {
-        Picture picture;
-        int columns;
-        int cursorX;
-        int cursorStyle;
-        int selectionX1;
-        int selectionX2;
-        long version;
-    }
 
     /**
      * One clean row's run metadata. The same interleaved layout as the builder is stored; raw
@@ -937,7 +879,11 @@ public final class TerminalRenderer {
     public void clearRowCache() {
         mRowCache.clear();
         mVisualRunCache.clear();
-        mRowCacheInitialized = false;
+    }
+
+    /** Manual diagnostics only; not part of the rendering path. */
+    String rowCacheDebugStats() {
+        return mRowCache.debugStats();
     }
 
     /**
@@ -1124,11 +1070,11 @@ public final class TerminalRenderer {
             // A visual-grid row picture would bake rounded view coordinates into a record that is
             // reused at other scroll offsets. Keep the cache for the natural grid, where those
             // coordinates are offset-independent, and draw the stretched grid directly. Drop the
-            // flag before prepareRowCache() so a visual frame does not hash the palette and reset
-            // a row-picture cache that it will not use.
+            // flag before mRowCache.prepare() so a visual frame does not hash the palette and
+            // reset a row-picture cache that it will not use.
             allowRowCache = !visualGrid;
             if (allowRowCache) {
-                prepareRowCache(columns, source.getRows(), reverseVideo, palette,
+                mRowCache.prepare(columns, source.getRows(), reverseVideo, paletteHash(palette),
                         selectionY1, selectionY2, selectionX1, selectionX2);
             }
         }
@@ -1158,11 +1104,7 @@ public final class TerminalRenderer {
         final boolean needsDirtyScan = allowRowCache || (dirtyRect != null && pixelsValid);
         final int dirtyVisible = needsDirtyScan
             ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
-        final boolean recordDirtyRows = dirtyVisible <= MAX_DIRTY_ROWS_TO_RECORD;
-        // N1: the clean-fill budget is separate from the dirty gate. A sparse dirty frame may
-        // record up to 8 dirty rows and up to 8 clean rows; dirty records must not consume the
-        // clean budget, otherwise the total would be capped at 8 instead of 16.
-        int cleanCacheRecordsThisFrame = 0;
+        mRowCache.beginRecordBudget(dirtyVisible);
 
         // Background. A full repaint clears the entire canvas — this is what keeps theme /
         // OSC color-scheme swaps correct. A partial repaint clears only the dirty region; the
@@ -1268,7 +1210,7 @@ public final class TerminalRenderer {
             // screen rows below the viewport while the user is scrolled into history; those rows
             // were not drawn, so a cached picture for one of them would survive the clear and be
             // replayed after its content changed. Drop those entries before the clear happens.
-            if (allowRowCache) dropOffscreenDirtyRowCache(source, topRow, endRow);
+            if (allowRowCache) mRowCache.removeDirtyOffscreen(source, topRow, endRow);
         }
 
         // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
@@ -1358,14 +1300,16 @@ public final class TerminalRenderer {
             final TerminalRow lineObject = source.getLineOrBlank(row);
             final boolean blankRow = lineObject.isBlankAndUniform();
 
-            CachedRow cached = null;
+            RowPictureCache.Entry cached = null;
             if (allowRowCache && !blankRow && !rowDirty) {
                 cached = mRowCache.get(lineObject);
-                if (cached != null && cachedRowMatches(cached, lineObject, columns, cursorX,
+                if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                         cursorShape, selx1, selx2)) {
-                    drawCachedRow(canvas, cached, rowTop);
+                    mRowCache.onHit();
+                    mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
                     continue;
                 }
+                mRowCache.onMiss();
             }
 
             // E2: the dirty bit is dropped only after the row is known to be rendered. On a full
@@ -1378,19 +1322,16 @@ public final class TerminalRenderer {
             // the cache, but only up to the per-frame budget. Dirty records are bounded by the
             // dirty gate, clean records by the budget; together they cap the frame at 16.
             final boolean cacheableRow = allowRowCache && !blankRow;
-            final boolean recordThisRow = cacheableRow
-                && (rowDirty ? recordDirtyRows
-                             : cleanCacheRecordsThisFrame < MAX_CACHE_RECORDS_PER_FRAME);
+            final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
 
             if (recordThisRow) {
-                if (cached == null) cached = new CachedRow();
-                recordRowPicture(cached, source, lineObject, columns, cursorX,
-                        selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor);
+                if (cached == null) cached = new RowPictureCache.Entry();
+                mRowCache.record(cached, source, lineObject, columns, cursorX,
+                        selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor,
+                        mRenderLineSpacing, mFontWidth, mRowPictureRenderer);
                 mRowCache.put(lineObject, cached);
-                drawCachedRow(canvas, cached, rowTop);
-                // Dirty records are bounded by the dirty gate; only clean fills consume the
-                // clean budget, so one frame can record at most 8 dirty + 8 clean rows.
-                if (!rowDirty) cleanCacheRecordsThisFrame++;
+                mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+                mRowCache.onRowRecorded(rowDirty);
             } else {
                 if (dirtyRect != null) {
                     canvas.save();
@@ -1422,47 +1363,6 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Drop cache entries when a frame-wide input changes. Row content itself is invalidated by
-     * the buffer's dirty bits, not here.
-     */
-    private void prepareRowCache(int columns, int rows, boolean reverseVideo, int[] palette,
-                                 int selectionY1, int selectionY2, int selectionX1,
-                                 int selectionX2) {
-        final long paletteHash = paletteHash(palette);
-        if (!mRowCacheInitialized) {
-            mRowCacheInitialized = true;
-            mRowCacheColumns = columns;
-            mRowCacheRows = rows;
-            mRowCacheReverseVideo = reverseVideo;
-            mRowCachePaletteHash = paletteHash;
-            mRowCacheSelectionY1 = selectionY1;
-            mRowCacheSelectionY2 = selectionY2;
-            mRowCacheSelectionX1 = selectionX1;
-            mRowCacheSelectionX2 = selectionX2;
-            return;
-        }
-        if (columns == mRowCacheColumns
-                && rows == mRowCacheRows
-                && reverseVideo == mRowCacheReverseVideo
-                && paletteHash == mRowCachePaletteHash
-                && selectionY1 == mRowCacheSelectionY1
-                && selectionY2 == mRowCacheSelectionY2
-                && selectionX1 == mRowCacheSelectionX1
-                && selectionX2 == mRowCacheSelectionX2) {
-            return;
-        }
-        mRowCache.clear();
-        mRowCacheColumns = columns;
-        mRowCacheRows = rows;
-        mRowCacheReverseVideo = reverseVideo;
-        mRowCachePaletteHash = paletteHash;
-        mRowCacheSelectionY1 = selectionY1;
-        mRowCacheSelectionY2 = selectionY2;
-        mRowCacheSelectionX1 = selectionX1;
-        mRowCacheSelectionX2 = selectionX2;
-    }
-
-    /**
      * Whether a full-width row damage rectangle was cut down by an ancestor before this frame.
      *
      * <p>Row damage is always invalidated across the whole width, but an ancestor (the session
@@ -1487,89 +1387,11 @@ public final class TerminalRenderer {
         return count;
     }
 
-    /**
-     * Invalidate cache entries for dirty screen rows that this full frame does not draw.
-     *
-     * <p>The view calls {@link TerminalRenderSource#clearRowDirty(int)} wholesale after a
-     * full-clip frame. Screen rows below the viewport can be dirty while the user is scrolled
-     * into history; they are not drawn, so dropping their cache entries keeps the map from
-     * retaining known-stale pictures. The row content version is the final correctness check for
-     * dirty rows that moved into the transcript before the clear.</p>
-     */
-    private void dropOffscreenDirtyRowCache(TerminalRenderSource source, int topRow, int endRow) {
-        final int rows = source.getRows();
-        // At the live bottom (the common case) every screen row is in the frame.
-        if (topRow <= 0 && endRow >= rows) return;
-        for (int row = 0; row < rows; row++) {
-            if ((row < topRow || row >= endRow) && source.isRowDirty(row)) {
-                mRowCache.remove(source.getLineOrBlank(row));
-            }
-        }
-    }
-
     /** Palette is mutated in place by OSC 4 / theme changes, so identity comparison is not enough. */
     private static long paletteHash(int[] palette) {
         long hash = 1L;
         for (int color : palette) hash = 31L * hash + color;
         return hash;
-    }
-
-    private static boolean cachedRowMatches(CachedRow cached, TerminalRow lineObject, int columns,
-                                            int cursorX, int cursorStyle, int selectionX1, int selectionX2) {
-        return cached.picture != null
-            && cached.version == lineObject.getContentVersion()
-            && cached.columns == columns
-            && cached.cursorX == cursorX
-            && cached.cursorStyle == cursorStyle
-            && cached.selectionX1 == selectionX1
-            && cached.selectionX2 == selectionX2;
-    }
-
-    /** Draw a row picture recorded in row-local coordinates. */
-    private void drawCachedRow(Canvas canvas, CachedRow cached, float rowTop) {
-        canvas.save();
-        // recordRowPicture() shifts the row down by one line so the picture's clip can start at
-        // y=0 and still leave a full line of vertical overhang above the row. Undo that shift.
-        canvas.translate(0f, rowTop - mRenderLineSpacing);
-        canvas.drawPicture(cached.picture);
-        canvas.restore();
-    }
-
-    /**
-     * Record one row into a local-coordinate display list.
-     *
-     * <p>The picture is drawn in a coordinate system shifted down by one line: the row itself
-     * starts at y = lineSpacing, so the picture clip [0, 3 * lineSpacing] leaves a full line of
-     * vertical overhang above and below the row. drawCachedRow() removes the shift. That keeps the
-     * existing block/box-drawing overhang while making the picture independent of the view's
-     * scroll position.</p>
-     */
-    private void recordRowPicture(CachedRow cached, TerminalRenderSource source,
-                                  TerminalRow lineObject, int columns, int cursorX,
-                                  int selx1, int selx2, int cursorShape, boolean reverseVideo,
-                                  int[] palette, int rawBgColor) {
-        final float lineSpacing = mRenderLineSpacing;
-        final float gridRight = columns * mFontWidth;
-        final int width = Math.max(1, (int) Math.ceil(gridRight));
-        final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
-        if (cached.picture == null) cached.picture = new Picture();
-        final Canvas pictureCanvas = cached.picture.beginRecording(width, height);
-        try {
-            // Clip in picture coordinates first: translating before the clip would shift the
-            // clip down with the row and leave no overhang above it.
-            pictureCanvas.clipRect(0f, 0f, gridRight, 3f * lineSpacing);
-            pictureCanvas.translate(0f, lineSpacing);
-            renderRow(pictureCanvas, source, lineObject, columns, cursorX, selx1, selx2,
-                    cursorShape, reverseVideo, palette, rawBgColor, lineSpacing, true);
-        } finally {
-            cached.picture.endRecording();
-            cached.columns = columns;
-            cached.cursorX = cursorX;
-            cached.cursorStyle = cursorShape;
-            cached.selectionX1 = selx1;
-            cached.selectionX2 = selx2;
-            cached.version = lineObject.getContentVersion();
-        }
     }
 
     /**

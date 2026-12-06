@@ -23,7 +23,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.R;
 import com.termux.app.TermuxActivityUtils;
-import com.termux.app.terminal.TermuxColorSchemeManager;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.view.ViewUtils;
 

@@ -12,6 +12,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.ConscryptMode;
+import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
 
 /** Pins the three-state over-terminal setting, including its migration from a boolean. */
 @RunWith(RobolectricTestRunner.class)

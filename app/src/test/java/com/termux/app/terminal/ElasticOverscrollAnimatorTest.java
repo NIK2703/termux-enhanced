@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.app.terminal.pager.ElasticOverscrollAnimator;
+
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;

@@ -1,0 +1,461 @@
+package com.termux.app.terminal.tabs;
+
+import android.animation.ValueAnimator;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+
+import com.termux.R;
+import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.shared.SessionAppearanceUtils;
+import com.termux.app.terminal.shared.SessionTitleUtils;
+import com.termux.app.terminal.shared.TextFade;
+import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
+import com.termux.terminal.TerminalSession;
+
+/**
+ * Inflates, binds and repaints a single tab view.
+ *
+ * <p>{@link #populateTabView} is the one place a tab's text, listeners, line count, colours and
+ * selection state are written. Both the initial strip build and every later refresh go through
+ * it, so a reused view and a freshly inflated view cannot diverge. The controller keeps the
+ * structural decisions (which sessions exist, which one is selected); this class only renders a
+ * view for a session.</p>
+ */
+public final class TabStripRenderer {
+
+    /** Controller state and operations a tab render needs. */
+    public interface Host {
+        TermuxActivity activity();
+
+        ViewGroup tabsContainer();
+
+        View.OnTouchListener tabTouchListener();
+
+        void ensureDimens();
+
+        int tabHeightPx();
+
+        boolean singleLineMode();
+
+        boolean schemeApplied();
+
+        int schemeTextColor();
+
+        boolean canAnimateSelection(boolean eligible);
+
+        boolean isPagerMoving();
+
+        boolean isTerminalPageSwitchInProgress();
+
+        boolean pagerOwnsVisuals();
+
+        boolean allowCloseHeirSelectionAnimation();
+
+        void closeSession(TerminalSession session);
+
+        void applyAddButtonSchemeBackground();
+    }
+
+    private final Host mHost;
+    private final TabTitleLayoutRenderer mTitleLayout;
+    private final TabBackgroundRenderer mBackground;
+
+    public TabStripRenderer(Host host, TabTitleLayoutRenderer titleLayout,
+                     TabBackgroundRenderer background) {
+        mHost = host;
+        mTitleLayout = titleLayout;
+        mBackground = background;
+    }
+
+    /** Inflate a brand-new tab view and populate it (this method calls populateTabView itself). */
+    public View createTabView(TermuxSession termuxSession, int position, boolean isSelected) {
+        LayoutInflater inflater = LayoutInflater.from(mHost.activity());
+        View tabView = inflater.inflate(R.layout.item_session_tab, mHost.tabsContainer(), false);
+
+        // Apply the configured tab height (compact single-line vs tall two-line).
+        mHost.ensureDimens();
+        applyTabHeight(tabView, mHost.tabHeightPx());
+
+        // populateTabView() binds the click listeners itself; setting them here would be
+        // immediately overwritten anyway.
+        populateTabView(tabView, termuxSession, position, isSelected);
+        return tabView;
+    }
+
+    /**
+     * Binds one tab view to its session and applies the full visual state.
+     *
+     * <p>Listeners re-attach only when the session mapped to this view changed: updateTabs()
+     * reuses views by position, so after a middle close the views shift down — without
+     * rebinding, the old closure would still reference the dead session.
+     */
+    public void populateTabView(View tabView, TermuxSession termuxSession, int position,
+                         boolean isSelected) {
+        mHost.ensureDimens();
+        // The window shape can change between two populate passes (a bubble resize has no
+        // configuration callback). ensureDimens() then flips single-line mode / tab height;
+        // re-assert the height here so a tab can never keep the previous mode's pill height
+        // while its title is re-wrapped for the new line count.
+        applyTabHeight(tabView, mHost.tabHeightPx());
+        final boolean freshState = tabView.getTag(R.id.session_tab_render_state_tag) == null;
+        State state = State.forView(tabView);
+        // Resolved once, in the State constructor — never findViewById again.
+        final TextView titleView = state.titleView;
+        final ImageButton closeButton = state.closeButton;
+        if (titleView == null) return;
+
+        final TermuxActivity activity = mHost.activity();
+        TerminalSession terminalSession = termuxSession.getTerminalSession();
+
+        // (Re)bind the session reference and the click listeners only when the session mapped
+        // to this view changed (structural reuse after a middle tab closed). Keeps the
+        // stale-closure fix without allocating three lambdas per tab per animation frame.
+        final boolean sessionChanged = freshState || state.session != terminalSession;
+        if (sessionChanged) {
+            state.session = terminalSession;
+            // Bind the session reference onto the view so the close transaction can locate the exact
+            // tab to animate without relying on positional index (which shifts as other tabs
+            // open/close).
+            tabView.setTag(R.id.session_tab_session_tag, terminalSession);
+            // Instant switch (animate=false): the pager jumps straight to the target page with
+            // no smooth scroll, so no intermediate onPageScrolled events scroll the tab strip
+            // through or highlight the in-between tabs. The clicked tab activates immediately.
+            tabView.setOnClickListener(v -> {
+                if (terminalSession != null)
+                    activity.getTermuxTerminalSessionClient().setCurrentSession(terminalSession, false, false);
+            });
+            // The drag controller owns long-press. Keep rename available to accessibility services.
+            tabView.setOnLongClickListener(null);
+            tabView.setOnTouchListener(mHost.tabTouchListener());
+            ViewCompat.replaceAccessibilityAction(tabView,
+                    AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                    activity.getString(R.string.title_rename_session),
+                    (view, arguments) -> {
+                        if (terminalSession != null)
+                            activity.getTermuxTerminalSessionClient().renameSession(terminalSession);
+                        return true;
+                    });
+            if (closeButton != null) {
+                closeButton.setOnClickListener(v -> {
+                    if (terminalSession != null)
+                        mHost.closeSession(terminalSession);
+                });
+            }
+        }
+
+        // Max lines (single-line or two-line mode): apply only on change — setMaxLines()
+        // requests a relayout unconditionally.
+        boolean linesChanged = false;
+        int desiredMaxLines = mHost.singleLineMode() ? 1 : 2;
+        if (state.maxLines != desiredMaxLines) {
+            state.maxLines = desiredMaxLines;
+            titleView.setMaxLines(desiredMaxLines);
+            linesChanged = true;
+        }
+
+        // A fresh tab appears with its close icon already in place; only a live selection
+        // change fades it in. GONE lets the title use the close footprint when inactive.
+        final boolean animateSelection = mHost.canAnimateSelection(!freshState && !linesChanged
+                && !Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag)));
+
+        boolean titleChanged = false;
+        if (terminalSession != null) {
+            String name = terminalSession.mSessionName;
+            String title = terminalSession.getTitle();
+
+            String displayTitle = SessionTitleUtils.resolveDisplayName(activity, name, title);
+
+            // The state keeps the full title; the title layout builds the visible prefix.
+            titleChanged = !TextUtils.equals(state.title, displayTitle);
+            if (titleChanged) state.title = displayTitle;
+
+            // Text colour, close tint and strike-through derive solely from (running, exit).
+            boolean sessionRunning = terminalSession.isRunning();
+            int exitStatus = terminalSession.getExitStatus();
+            boolean isErrorTab = !sessionRunning && exitStatus != 0;
+            tabView.setTag(R.id.session_tab_error_tag, isErrorTab);
+            // The colour also depends on the scheme's text colour, so a scheme change must be
+            // part of the diff — otherwise the (no longer invalidated) cache would keep the
+            // previous scheme's colour forever.
+            final int schemeTextColor = mHost.schemeTextColor();
+            if (freshState || state.running != sessionRunning
+                    || state.exitStatus != exitStatus || state.errorColor != isErrorTab
+                    || state.textColorApplied != schemeTextColor) {
+                state.running = sessionRunning;
+                state.exitStatus = exitStatus;
+                state.errorColor = isErrorTab;
+                state.textColorApplied = schemeTextColor;
+                // Red for finished-with-error sessions, otherwise scheme foreground.
+                if (isErrorTab) {
+                    int errorColor = androidx.core.content.ContextCompat.getColor(
+                            activity, com.termux.shared.R.color.terminal_tab_text_error);
+                    titleView.setTextColor(errorColor);
+                } else if (mHost.schemeApplied()) {
+                    titleView.setTextColor(schemeTextColor);
+                }
+                // Close-icon colour from the scheme.
+                if (closeButton != null && mHost.schemeApplied()) {
+                    closeButton.setColorFilter(schemeTextColor, android.graphics.PorterDuff.Mode.SRC_ATOP);
+                }
+                // Strike through for finished sessions.
+                SessionAppearanceUtils.applyFinishedSessionStyling(titleView, sessionRunning,
+                        exitStatus,
+                        androidx.core.content.ContextCompat.getColor(activity, com.termux.shared.R.color.terminal_tab_text_error),
+                        schemeTextColor);
+            }
+        }
+
+        // A title refresh during an active selection must not cancel the shift and snap the
+        // label to its final position. Re-target the running shift from the label's current
+        // visual position instead. Reused views and line-count changes are structural and
+        // still land without an animation.
+        final boolean continueTitleShift = titleChanged && !sessionChanged && !linesChanged
+                && state.titleShiftAnimator != null;
+
+        // Selection, close visibility, padding, background and title geometry are one visual
+        // state. The populate path and the live selection path both go through this helper.
+        applyTabVisualState(tabView, state, isSelected, animateSelection,
+                titleChanged || linesChanged || state.maxWidthApplied < 0,
+                continueTitleShift,
+                !mHost.isTerminalPageSwitchInProgress() && !mHost.isPagerMoving());
+    }
+
+    /**
+     * Applies selection, close visibility, padding, background and title geometry to one tab.
+     *
+     * @param applyBackground false while a pager scroll interpolates the tint itself
+     */
+    public void applyTabVisualState(View tabView, State state, boolean isSelected,
+                             boolean animateSelection, boolean forceTitleLayout,
+                             boolean continueTitleShift, boolean applyBackground) {
+        if (mHost.pagerOwnsVisuals() && !mHost.allowCloseHeirSelectionAnimation()) {
+            // A pager scroll owns close opacity and label displacement until it settles. Leave the
+            // pre-gesture selection in place so onPageScrolled() can interpolate from it by
+            // positionOffset. A title refresh may still need to render new text; keep the current
+            // close visibility so the swipe ghost/alpha is not disturbed.
+            if (forceTitleLayout && state.title != null
+                    && !Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+                final boolean closeVisible = state.closeButton != null
+                        && state.closeButton.getVisibility() == View.VISIBLE;
+                mTitleLayout.applyTitleLayout(state, closeVisible);
+            }
+            return;
+        }
+
+        final boolean selectionChanged = state.selected != isSelected;
+        if (selectionChanged) {
+            state.selected = isSelected;
+            tabView.setSelected(isSelected);
+        }
+        if (mHost.schemeApplied() && applyBackground) {
+            // A tap/close selection fades the tint in step with the close icon and title shift.
+            // A pager swipe passes applyBackground=false: onPageScrolled() owns the ratio there.
+            mBackground.animate(tabView, isSelected, animateSelection);
+        }
+        if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+            // The close animation owns this tab's width and content. Only its tint follows the
+            // new active tab; touching the close button/padding/title here would resize the
+            // fading tab mid-animation.
+            state.selected = isSelected;
+            state.swipeTitleShifted = false;
+            return;
+        }
+
+        final boolean closeVisibilityChanged = mTitleLayout.setCloseButtonVisible(state, isSelected,
+                animateSelection);
+        mTitleLayout.applySidePadding(tabView, state, isSelected && state.closeButton != null);
+        if ((forceTitleLayout || selectionChanged || closeVisibilityChanged)
+                && state.title != null) {
+            final boolean animateTitleShift =
+                    (animateSelection && (selectionChanged || closeVisibilityChanged))
+                            || (continueTitleShift
+                                && !selectionChanged && !closeVisibilityChanged);
+            mTitleLayout.applyTitleLayoutWithShift(state, isSelected && state.closeButton != null,
+                    animateTitleShift);
+        }
+        state.selected = isSelected;
+    }
+
+    /**
+     * Applies selection, close visibility and background state to every tab.
+     *
+     * <p>While the pager owns the visuals, only stop tab-local tint animators: title and close
+     * interpolation belong to {@code onPageScrolled()}. A tap/close path also clears any
+     * leftover swipe shift and recolours the (+) button.</p>
+     */
+    public void applySelection(int index, boolean pagerOwnsVisuals, boolean animateSelection) {
+        final ViewGroup container = mHost.tabsContainer();
+        if (container == null) return;
+        final int tabCount = container.getChildCount() - 1;
+        for (int i = 0; i < tabCount; i++) {
+            final View tabView = container.getChildAt(i);
+            if (tabView == null) continue;
+            final State state = State.forView(tabView);
+            if (pagerOwnsVisuals) TabBackgroundRenderer.cancel(state);
+            applyTabVisualState(tabView, state, i == index, animateSelection,
+                    false, false, !pagerOwnsVisuals);
+        }
+        if (pagerOwnsVisuals) return;
+
+        // A cancelled swipe can leave a sub-pixel translation on a tab whose selection did not
+        // change. The selection loop above only re-lays out changed tabs, so clear the rest.
+        for (int i = 0; i < tabCount; i++) {
+            final View tabView = container.getChildAt(i);
+            if (tabView == null) continue;
+            mTitleLayout.clearSwipeShift(State.forView(tabView));
+        }
+        mHost.applyAddButtonSchemeBackground();
+    }
+
+    /** Re-apply height, max-lines, side padding and title layout to existing tabs. */
+    public void applyHeightMode(int heightPx, boolean singleLine) {
+        final ViewGroup container = mHost.tabsContainer();
+        if (container == null) return;
+        final int tabCount = container.getChildCount() - 1;
+        for (int i = 0; i < tabCount; i++) {
+            final View tabView = container.getChildAt(i);
+            if (tabView == null) continue;
+            applyTabHeight(tabView, heightPx);
+            final State state = State.forView(tabView);
+            final boolean closeVisible = state.closeButton != null
+                    && state.closeButton.getVisibility() == View.VISIBLE;
+            mTitleLayout.applySidePadding(tabView, state, closeVisible);
+            if (state.titleView != null) {
+                // Keep the per-tab cache in step with the view instead of invalidating it.
+                // A recreated state has no full title, so the title layout would return early
+                // and the previous mode's one-line/two-line text would stay inside a pill of the
+                // new height until some unrelated title refresh happened to run.
+                final int maxLines = singleLine ? 1 : 2;
+                if (state.maxLines != maxLines) {
+                    state.maxLines = maxLines;
+                    state.titleView.setMaxLines(maxLines);
+                }
+                // The full title survives only in the state. Recover it from the accessibility
+                // description if a state was recreated elsewhere, so the title is re-wrapped
+                // for the new line count instead of keeping the old render.
+                if (state.title == null && state.titleView.getContentDescription() != null) {
+                    state.title = state.titleView.getContentDescription().toString();
+                }
+                mTitleLayout.applyTitleLayoutWithShift(state, closeVisible, false);
+            }
+        }
+    }
+
+    public static void applyTabHeight(@androidx.annotation.NonNull View tabView, int heightPx) {
+        ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+        if (lp == null || lp.height == heightPx) return;
+        lp.height = heightPx;
+        tabView.setLayoutParams(lp);
+    }
+
+    /** Put a detached closing tab back into its reusable, fully opaque state. */
+    public static void resetClosedView(View tabView) {
+        tabView.setAlpha(1f);
+        ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+        if (lp != null) {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            tabView.setLayoutParams(lp);
+        }
+        State state = State.fromView(tabView);
+        if (state != null) {
+            final ValueAnimator shift = state.titleShiftAnimator;
+            state.titleShiftAnimator = null;
+            if (shift != null) shift.cancel();
+            if (state.titleView != null) state.titleView.setTranslationX(0f);
+            state.swipeTitleShifted = false;
+            TabTitleLayoutRenderer.cancelCloseFade(state);
+            TabBackgroundRenderer.cancel(state);
+            TabSwipeGhosts.remove(state);
+            if (state.closeButton != null) {
+                state.closeButton.setAlpha(TabTitleLayoutRenderer.CLOSE_REST_ALPHA);
+                TabTitleLayoutRenderer.setCloseClickable(state.closeButton,
+                        state.closeButton.getVisibility() == View.VISIBLE);
+            }
+        }
+        tabView.setTag(R.id.session_tab_closing_tag, null);
+    }
+
+    /**
+     * Cached per-tab render state stored as the {@link R.id#session_tab_render_state_tag} tag.
+     * Makes a title-only refresh a pure diff: every visual attribute is re-applied only when it
+     * actually changed.
+     */
+    public static final class State {
+        public final View root;
+        public final TextView titleView;
+        public final ImageButton closeButton;
+        public TerminalSession session;
+        public String title;
+        public int maxLines = -1;
+        public int padStart = -1;
+        public int padEnd = -1;
+        public int stableWidthPx = -1;
+        public int titleContentWidthPx = -1;
+        public int titleWidthPx = -1;
+        public int selectedTitleWidthPx = -1;
+        public int selectedCloseMarginPx = -1;
+        public int selectedTitleStartPx = -1;
+        public int inactiveTitleStartPx = -1;
+        public boolean titleTruncated;
+        public int maxWidthApplied = -1;
+        public int closeMarginApplied = -1;
+        public int bgColor;
+        public float bgActiveRatio;
+        public boolean bgValid = false;
+        public int bgStrokeWidth = -1;
+        public int bgStrokeColor = 0;
+        public boolean surfaceOverlay;
+        public int surfaceElevation = -1;
+        public int surfaceShadowColor;
+        public boolean selected;
+        public boolean running = true;
+        public int exitStatus;
+        public boolean errorColor;
+        public int textColorApplied = 0;
+        public GradientDrawable bgDrawable;
+        @Nullable public ValueAnimator titleShiftAnimator;
+        @Nullable public ValueAnimator closeFadeAnimator;
+        @Nullable public ValueAnimator bgAnimator;
+        @Nullable public Drawable swipeCloseGhost;
+        public boolean swipeCloseGhostAttached;
+        public float swipeCloseAlpha;
+        public boolean swipeTitleShifted;
+
+        public State(View tabView) {
+            root = tabView;
+            titleView = tabView.findViewById(R.id.session_tab_title);
+            closeButton = tabView.findViewById(R.id.session_tab_close);
+            if (titleView != null) TextFade.applyFadeContract(titleView);
+        }
+
+        /** Render state for {@code tabView}, created (and view-resolved) on first use. */
+        @NonNull
+        public static State forView(@NonNull View tabView) {
+            State state = (State) tabView.getTag(R.id.session_tab_render_state_tag);
+            if (state == null) {
+                state = new State(tabView);
+                tabView.setTag(R.id.session_tab_render_state_tag, state);
+            }
+            return state;
+        }
+
+        /** Existing render state for {@code tabView}, or null when it has none yet. */
+        @Nullable
+        public static State fromView(@Nullable View tabView) {
+            return tabView == null
+                    ? null
+                    : (State) tabView.getTag(R.id.session_tab_render_state_tag);
+        }
+    }
+}

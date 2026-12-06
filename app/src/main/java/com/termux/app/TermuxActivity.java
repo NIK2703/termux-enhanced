@@ -1,8 +1,5 @@
 package com.termux.app;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -15,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -36,8 +34,11 @@ import android.view.WindowManager;
 import android.widget.PopupWindow;
 import android.widget.EditText;
 import android.widget.ImageButton;
-import android.widget.ImageView;
+import android.util.AttributeSet;
+import android.view.WindowInsets;
 import android.widget.LinearLayout;
+
+import androidx.core.graphics.Insets;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
@@ -46,24 +47,21 @@ import androidx.annotation.RequiresApi;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.attachments.AttachmentPicker;
 import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
-import com.termux.app.terminal.TermuxActivityRootView;
-import com.termux.app.terminal.TermuxServiceConnectionManager;
-import com.termux.app.terminal.TermuxSessionSnapshotManager;
-import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
-import com.termux.app.terminal.BottomStripAnchors;
-import com.termux.app.terminal.SessionPagerManager;
-import com.termux.app.terminal.TerminalContentViewport;
-import com.termux.app.terminal.SessionOverviewController;
-import com.termux.app.terminal.SessionOverviewTransitionMath;
-import com.termux.app.terminal.SessionOverviewMotion;
-import com.termux.app.terminal.TabPanelOverlayController;
-import com.termux.app.terminal.TabPanelOverTerminalMode;
-import com.termux.app.terminal.OverviewAppearanceAnimation;
+import com.termux.app.terminal.overview.OverviewHost;
+import com.termux.app.terminal.shared.TabStripMetrics;
+import com.termux.app.terminal.session.TermuxServiceConnectionManager;
+import com.termux.app.terminal.session.TermuxSessionSnapshotManager;
+import com.termux.app.terminal.pager.SessionPagerManager;
+import com.termux.app.terminal.overview.SessionOverviewController;
+import com.termux.app.terminal.panel.TabPanelOverlayController;
+import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
+import com.termux.app.terminal.overview.OverviewAppearanceAnimation;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -76,18 +74,12 @@ import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
 import com.termux.app.activities.HelpActivity;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
-import com.termux.app.terminal.TermuxSessionsListViewController;
-import com.termux.app.terminal.TermuxSessionTabsController;
-import com.termux.app.terminal.TermuxTerminalViewClient;
-import com.termux.app.terminal.TermuxColorSchemeManager;
-import com.termux.app.terminal.TermuxSchemeTheme;
-import com.termux.app.terminal.TermuxActivityViewHelper;
-import com.termux.app.terminal.TermuxActivityBroadcastManager;
-import com.termux.app.terminal.TermuxDialogs;
-import com.termux.app.terminal.TermuxActivityPopupController;
-import com.termux.app.terminal.ExtraKeysVisibilityPolicy;
-import com.termux.app.terminal.InputPanelToggleGesturePolicy;
-import com.termux.app.terminal.InputPanelTogglePressPolicy;
+import com.termux.app.terminal.tabs.TermuxSessionTabsController;
+import com.termux.app.terminal.session.TermuxTerminalViewClient;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+import com.termux.app.terminal.ui.TermuxActivityViewHelper;
+import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
+import com.termux.app.terminal.ui.TermuxActivityPopupController;
 import com.termux.app.terminal.io.TextInputPanelController;
 import com.termux.app.terminal.io.autocomplete.AutoCompleteController;
 import com.termux.app.terminal.io.autocomplete.DirectoryHistoryController;
@@ -113,6 +105,8 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
+import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
+import com.termux.app.terminal.overview.SessionOverviewMotion;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -121,6 +115,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
+import com.termux.app.terminal.pager.TerminalPagerAdapter;
+import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
 /**
  * A terminal emulator activity.
@@ -138,7 +134,7 @@ import java.util.function.Consumer;
  * only exists to give the bubble its own manifest entry with {@code allowEmbedded} and its own
  * launch mode; it adds no UI of its own.
  */
-public class TermuxActivity extends AppCompatActivity implements TextInputPanelController.Host, TermuxActivityPopupController.Host {
+public class TermuxActivity extends AppCompatActivity implements TextInputPanelController.Host, TermuxActivityPopupController.Host, OverviewHost {
 
     /**
      * Owns the {@link TermuxService} binding for this activity. Created in {@link #onCreate(Bundle)}
@@ -166,6 +162,8 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** All-sessions overview overlay; null only before the activity content is inflated. */
     @Nullable
     SessionOverviewController mSessionOverviewController;
+    /** Activity-owned overview views, resolved once after inflation. */
+    private OverviewHost.Views mOverviewViews;
 
     /** Owns the optional over-terminal tab strip: reveal on pager scroll, alpha fade, lift. */
     @Nullable
@@ -197,6 +195,18 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     @Nullable
     public SessionOverviewController getSessionOverviewController() {
         return mSessionOverviewController;
+    }
+
+    @NonNull
+    @Override
+    public Activity getContext() {
+        return this;
+    }
+
+    @NonNull
+    @Override
+    public OverviewHost.Views getViews() {
+        return mOverviewViews;
     }
 
     public boolean isSessionOverviewShowing() {
@@ -448,11 +458,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     TermuxTerminalExtraKeys mTermuxTerminalExtraKeys;
 
     /**
-     * The termux sessions list controller.
-     */
-    TermuxSessionsListViewController mTermuxSessionListViewController;
-
-    /**
      * The termux session tabs controller.
      */
     TermuxSessionTabsController mTermuxSessionTabsController;
@@ -658,21 +663,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** Invalidates end actions from a panel animation that has been superseded. */
     private int mOverviewExtraKeysAnimationGeneration;
 
-    /** Cached overview add-session button; the content view is inflated once per activity. */
-    @Nullable private ImageButton mOverviewAddButton;
-    /**
-     * Snapshot of the floating pencil while the overview opening morph owns it. A pending
-     * morph keeps the toggle out of the normal 50 ms floating-control fade; the add button
-     * then travels from this position while its glyph changes from the pencil to the plus.
-     */
-    private boolean mOverviewAddButtonMorphPending;
-    /** True while the add button is returning to the pencil as the overview closes. */
-    private boolean mOverviewAddButtonMorphReturning;
-    private int mOverviewAddButtonMorphStartX;
-    private int mOverviewAddButtonMorphStartY;
-    @Nullable private Drawable mOverviewAddButtonMorphIcon;
-    @Nullable private ImageView mOverviewAddButtonMorphGhost;
-    @Nullable private ValueAnimator mOverviewAddButtonMorphAnimator;
     /** The session whose text the shared input field currently displays. Set ONLY by
      * restoreTextInputForSession() — the single authority that re-points the field.
      * Invariant: the field is always the live buffer of the CURRENT session; every
@@ -1113,7 +1103,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         mLastConfigurationDensityDpi = startupConfiguration.densityDpi;
         mLastConfigurationScreenAreaDp = (long) startupConfiguration.screenWidthDp
                 * startupConfiguration.screenHeightDp;
-        mLastWindowLandscape = TermuxSessionTabsController.isWindowLandscape(
+        mLastWindowLandscape = TabStripMetrics.isWindowLandscape(
                 startupConfiguration);
 
         setContentView(R.layout.activity_termux);
@@ -1209,6 +1199,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // Owns the all-sessions overview overlay and the tab-strip swipe. Created here, before
         // the service binds, so the gesture is live as soon as the first session appears.
+        mOverviewViews = new OverviewHost.Views(this);
         mSessionOverviewController = new SessionOverviewController(this);
 
         // The tab strip can now also live over the terminal. Created after the pager so it can
@@ -1357,7 +1348,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // without a Configuration must not fall back to decor bounds from the old orientation.
         mLastConfigurationOrientation = newConfig.orientation;
         mLastConfigurationDensityDpi = newConfig.densityDpi;
-        mLastWindowLandscape = TermuxSessionTabsController.isWindowLandscape(newConfig);
+        mLastWindowLandscape = TabStripMetrics.isWindowLandscape(newConfig);
         super.onConfigurationChanged(newConfig);
         // The overview reads each emulator's actual grid and the current viewport, so there is
         // no remembered terminal height to reset here. keyboardHidden is one of this activity's
@@ -1765,7 +1756,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // A closing add-button flight must not keep animating after the window stops drawing.
         // If it was already returning, this restores the real toggle instead of leaving the
         // add button frozen halfway between its two homes.
-        cancelOverviewAddButtonMorph();
+        if (mSessionOverviewController != null) mSessionOverviewController.cancelAddButtonMorph();
 
         Logger.logDebug(LOG_TAG, "onStop");
 
@@ -3096,7 +3087,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 return decorView.getWidth() > decorView.getHeight();
         }
         if (changedConfig == null) return mLastWindowLandscape;
-        return TermuxSessionTabsController.isWindowLandscape(changedConfig);
+        return TabStripMetrics.isWindowLandscape(changedConfig);
     }
 
     public void toggleTerminalToolbar() {
@@ -3506,7 +3497,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         String mode = termuxPrefs()
                 .getString(TermuxAppConstants.Preferences.TAB_HEIGHT_MODE,
                         TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_SINGLE);
-        boolean singleLine = TermuxSessionTabsController.isSingleLineMode(
+        boolean singleLine = TabStripMetrics.isSingleLineMode(
                 isWindowLandscape(changedConfig), mode);
         int buttonSizeDp = singleLine ? 24 : 36;
         float density = getResources().getDisplayMetrics().density;
@@ -3589,7 +3580,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (bounds.width() > 0 && bounds.height() > 0)
                 return bounds.width() > bounds.height();
         }
-        return TermuxSessionTabsController.isWindowLandscape(getResources().getConfiguration());
+        return TabStripMetrics.isWindowLandscape(getResources().getConfiguration());
     }
 
     /**
@@ -4148,12 +4139,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // The opening morph is the exception: before it starts, the real pencil must stay on
         // screen until the add button has its final layout and can take it over without a blank
         // frame. Once the animator runs, the ghost owns the glyph and the real button stays gone.
-        final boolean morphOwnsPencil = overviewShowing && mOverviewAddButtonMorphPending
-                && !mOverviewAddButtonMorphReturning
-                && mOverviewAddButtonMorphAnimator == null;
+        final boolean morphOwnsPencil = overviewShowing
+                && isAddButtonMorphHoldingPencil();
         // The closing flight is the mirror image: the add button itself is still visible and is
         // travelling back, so the real toggle must keep its layout but not paint underneath it.
-        final boolean returnMorphOwnsToggle = isOverviewAddButtonReturnMorphActive();
+        final boolean returnMorphOwnsToggle = isAddButtonReturnMorphActive();
         toggleTextInputButton.setVisibility(
                 returnMorphOwnsToggle ? View.INVISIBLE
                         : morphOwnsPencil ? View.VISIBLE
@@ -4171,6 +4161,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         updateInputPanelActionsEndMargin(toggleTextInputButton);
     }
 
+    private boolean isAddButtonMorphHoldingPencil() {
+        return mSessionOverviewController != null
+                && mSessionOverviewController.isAddButtonMorphHoldingPencil();
+    }
+
+    private boolean isAddButtonReturnMorphActive() {
+        return mSessionOverviewController != null
+                && mSessionOverviewController.isAddButtonReturnMorphActive();
+    }
+
     /**
      * Fade the controls that float over the terminal out of the overview. They keep their normal
      * layout until the 50 ms fade ends, then the existing visibility rules run as before.
@@ -4186,9 +4186,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         for (final View view : views) {
             if (view == null || view.getVisibility() != View.VISIBLE) continue;
             if (view.getId() == R.id.toggle_text_input_button
-                    && mOverviewAddButtonMorphPending
-                    && !mOverviewAddButtonMorphReturning
-                    && mOverviewAddButtonMorphAnimator == null) {
+                    && isAddButtonMorphHoldingPencil()) {
                 // The overview add-button morph owns the pencil. Keep its full opacity until
                 // the overlay and the add button are laid out, then it is hidden in the same
                 // frame that places the moving add button over it.
@@ -4198,7 +4196,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
             view.animate().cancel();
             view.animate().alpha(0f)
-                    .setDuration(OVERVIEW_FLOATING_CONTROLS_FADE_MS)
+                    .setDuration(TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS)
                     .withEndAction(() -> {
                         if (generation != mOverviewFloatingControlsFadeGeneration) return;
                         view.setVisibility(View.GONE);
@@ -4209,12 +4207,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (onEnd != null) {
             mMainHandler.postDelayed(() -> {
                 if (generation == mOverviewFloatingControlsFadeGeneration) onEnd.run();
-            }, OVERVIEW_FLOATING_CONTROLS_FADE_MS);
+            }, TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS);
         }
     }
 
     /** Bring the floating controls back from zero alpha over 50 ms. */
-    private void fadeInOverviewFloatingControls() {
+    public void fadeInOverviewFloatingControls() {
         mOverviewFloatingControlsFadeGeneration++;
         final View[] views = {
                 findViewById(R.id.terminal_toolbar_text_input_container),
@@ -4227,608 +4225,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             view.animate().cancel();
             view.setAlpha(0f);
             view.animate().alpha(1f)
-                    .setDuration(OVERVIEW_FLOATING_CONTROLS_FADE_MS)
+                    .setDuration(TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS)
                     .withEndAction(() -> view.setAlpha(1f))
                     .start();
         }
     }
 
     /** Fade for the floating controls that sit over the terminal when the overview opens/closes. */
-    private static final long OVERVIEW_FLOATING_CONTROLS_FADE_MS = 50L;
     /** Invalidates end actions from an overview fade that a newer fade has superseded. */
     private int mOverviewFloatingControlsFadeGeneration;
-
-    /** The overview add button, resolved once because the content view is inflated once. */
-    @Nullable
-    private ImageButton getOverviewAddButton() {
-        if (mOverviewAddButton == null) {
-            mOverviewAddButton = findViewById(R.id.session_overview_add_button);
-        }
-        return mOverviewAddButton;
-    }
-
-    /**
-     * The overview add button keeps a small, symmetric 6dp inset on both the bottom and the right.
-     * The XML declares 28dp so the pencil can clear a terminal scrollbar; the resting translation
-     * hands most of that back, independent of the pencil's own scrollbar offset. This keeps the
-     * corner fixed while the pencil flies into it from wherever the scrollbar put it.
-     */
-    private int getOverviewAddButtonRestTranslationX() {
-        final ImageButton addButton = getOverviewAddButton();
-        if (addButton == null) return 0;
-        final ViewGroup.LayoutParams lp = addButton.getLayoutParams();
-        final int baseMargin = lp instanceof ViewGroup.MarginLayoutParams
-                ? ((ViewGroup.MarginLayoutParams) lp).getMarginEnd() : 0;
-        return baseMargin - dpToPx(6);
-    }
-
-    /**
-     * Pin the overview add button to the bottom-right corner of the content area. It is NOT the
-     * pencil's rest position: the pencil can be shifted left by the terminal scrollbar, while this
-     * button keeps its symmetric small corner inset. The opening morph therefore flies from the
-     * pencil into that fixed corner.
-     */
-    public void prepareOverviewAddButtonForOverview() {
-        final ImageButton addButton = getOverviewAddButton();
-        if (addButton == null) return;
-        final ViewGroup.LayoutParams rawParams = addButton.getLayoutParams();
-        if (!(rawParams instanceof RelativeLayout.LayoutParams)) return;
-        final RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) rawParams;
-        params.removeRule(RelativeLayout.ABOVE);
-        params.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-        addButton.setLayoutParams(params);
-    }
-
-    /**
-     * Capture the floating pencil before the overview hides it. Called while the input panel
-     * button is still on screen; the actual move starts only after the add button has its final
-     * layout. A hidden toggle button or an already-hidden pencil leaves the add button in its
-     * normal state.
-     */
-    public void prepareOverviewAddButtonMorph() {
-        cancelOverviewAddButtonMorph();
-
-        final ImageButton toggle = getFloatingButton();
-        if (toggle == null || !isTextInputToggleButtonEnabled()
-                || toggle.getVisibility() != View.VISIBLE || !toggle.isShown()) {
-            return;
-        }
-
-        final int[] location = new int[2];
-        toggle.getLocationInWindow(location);
-        mOverviewAddButtonMorphStartX = location[0];
-        mOverviewAddButtonMorphStartY = location[1];
-        mOverviewAddButtonMorphIcon = toggle.getDrawable();
-        mOverviewAddButtonMorphPending = true;
-
-        // The morph, not the normal 50 ms fade, owns the pencil from here. Keep it at full
-        // opacity until the add button has been laid out, then hide it in the same frame that
-        // places the moving add button over its position.
-        toggle.animate().cancel();
-        toggle.setAlpha(1f);
-
-        final ImageButton addButton = getOverviewAddButton();
-        if (addButton != null) {
-            // Keep the add button laid out but invisible, and untouchable, until the morph can
-            // start from the captured pencil position. Disabled also keeps the swipe listener
-            // from seeing a touch-down and leaving the button selected.
-            addButton.setAlpha(0f);
-            addButton.setImageAlpha(0);
-            addButton.setEnabled(false);
-            addButton.setPressed(false);
-            addButton.setSelected(false);
-            addButton.setTranslationX(getOverviewAddButtonRestTranslationX());
-            addButton.setTranslationY(0f);
-        }
-    }
-
-    /**
-     * Start the pencil-to-plus morph once the controller has made the add button visible.
-     * The shell is the real add button, so the destination pixels are exactly the button's
-     * final layout; the pencil lives on a short-lived transparent overlay image above it.
-     *
-     * @return false when there is no pencil to take over, in which case the controller reveals
-     * the resting add button with its ordinary appearance animation.
-     */
-    public boolean startOverviewAddButtonMorph(@Nullable ImageButton addButton) {
-        if (!mOverviewAddButtonMorphPending) {
-            releaseOverviewOpeningLift();
-            return false;
-        }
-        if (addButton == null) {
-            cancelOverviewAddButtonMorph();
-            releaseOverviewOpeningLift();
-            return false;
-        }
-        addButton.setVisibility(View.VISIBLE);
-        addButton.setAlpha(0f);
-        addButton.setImageAlpha(0);
-        // If the input panel is still on screen, it owns the bottom strip until its 50 ms fade
-        // ends and the extra-keys strip may change height. Wait for that layout before reading
-        // the add button's final position, or the move would jump when the strip resizes.
-        final View inputPanel = findViewById(R.id.terminal_toolbar_text_input_container);
-        final boolean waitForPanelFade = inputPanel != null
-                && inputPanel.getVisibility() == View.VISIBLE;
-        final Runnable start = () -> startOverviewAddButtonMorphWhenLaidOut(addButton, 20);
-        if (waitForPanelFade) {
-            addButton.postDelayed(start, OVERVIEW_FLOATING_CONTROLS_FADE_MS + 16L);
-        } else {
-            addButton.post(start);
-        }
-        return true;
-    }
-
-    /** Whether a closing flight currently owns the toggle's pixels (pending or running). */
-    public boolean isOverviewAddButtonReturnMorphActive() {
-        return mOverviewAddButtonMorphReturning
-                && (mOverviewAddButtonMorphPending || mOverviewAddButtonMorphAnimator != null);
-    }
-
-    /**
-     * Bring the floating pencil back after the add button was consumed by a terminal morph.
-     * The overlay is already gone and the live terminal is current; this only owns the short
-     * fade from zero alpha.
-     */
-    public void fadeInFloatingControlsAfterConsumedAddButton() {
-        fadeInOverviewFloatingControls();
-    }
-
-    /** Whether the opening pencil-to-plus morph still owns the toggle or the add button. */
-    public boolean isOverviewAddButtonMorphActive() {
-        return !mOverviewAddButtonMorphReturning
-                && (mOverviewAddButtonMorphPending || mOverviewAddButtonMorphAnimator != null);
-    }
-
-    /**
-     * Whether the opening captured a real floating pencil to morph into the overview add button.
-     *
-     * <p>This is the source of truth for choosing between the two opening animations. The
-     * preference alone is not enough: the floating toggle can be enabled and still be hidden
-     * while the input panel owns its spot, and then there is no pencil to take over.</p>
-     */
-    public boolean isOverviewAddButtonMorphPrepared() {
-        return mOverviewAddButtonMorphPending && !mOverviewAddButtonMorphReturning;
-    }
-
-    /**
-     * Where the floating pencil will sit once {@code targetSession} is current.
-     *
-     * <p>The overview can close into a different session than the one it was opened from. The
-     * pager applies that session only after the closing animation, so the live toggle still
-     * carries the leaving session's scrollbar offset during the flight. Reading the target
-     * session's own scrollbar state keeps the destination on the corner the pencil will actually
-     * occupy, instead of landing on the old offset and teleporting at the hand-off.</p>
-     */
-    private float getFloatingButtonTargetX(@NonNull ImageButton toggle,
-                                           @Nullable TerminalSession targetSession) {
-        if (targetSession == null) return toggle.getX();
-        final int marginEnd = computeSettledFloatingButtonMarginEndForSession(targetSession);
-        return toggle.getLeft() + getFloatingButtonLayoutMarginEnd(toggle) - marginEnd;
-    }
-
-    /**
-     * Start the return flight while the overview's own exit animation is still running.
-     *
-     * <p>The toggle is normally GONE for the whole overview, so the early start first makes it
-     * INVISIBLE: that keeps it out of the painted frame but puts it back through layout, which
-     * gives the flight a real destination before the closing expansion ends. The flight then
-     * runs alongside that expansion instead of starting after it.</p>
-     *
-     * @param targetSession session the overview is switching to, or null for the current one
-     */
-    public boolean startOverviewAddButtonReturnMorphEarly(@Nullable ImageButton addButton,
-                                                          @Nullable TerminalSession targetSession) {
-        return startOverviewAddButtonReturnMorph(addButton, true, targetSession);
-    }
-
-    /**
-     * Animate the visible add button back into the floating pencil as the overview closes.
-     *
-     * <p>The caller must leave the add button visible when this returns true: the flight hides
-     * it and reveals the real toggle in the same frame at the end. A false return means there is
-     * no useful destination, so the caller should hide the add button immediately.</p>
-     *
-     * @param targetSession session the overview is switching to, or null for the current one
-     */
-    public boolean startOverviewAddButtonReturnMorph(@Nullable ImageButton addButton,
-                                                     @Nullable TerminalSession targetSession) {
-        return startOverviewAddButtonReturnMorph(addButton, false, targetSession);
-    }
-
-    private boolean startOverviewAddButtonReturnMorph(@Nullable ImageButton addButton,
-                                                       boolean early,
-                                                       @Nullable TerminalSession targetSession) {
-        if (addButton == null || mOverviewAddButtonMorphAnimator != null
-                || mOverviewAddButtonMorphPending
-                || addButton.getVisibility() != View.VISIBLE
-                || addButton.getWidth() <= 0 || addButton.getHeight() <= 0) {
-            return false;
-        }
-        final ImageButton toggle = getFloatingButton();
-        if (toggle == null || !isTextInputToggleButtonEnabled()
-                || toggle.getParent() != addButton.getParent()) {
-            return false;
-        }
-        // A normal close can only fly into a pencil that was on screen. The early start runs
-        // while the overview still hides it as GONE, so accept the already-measured bounds it
-        // kept from before the overview opened. A panel floating over the terminal owns that
-        // spot; there is no pencil to land on then, even though the old bounds still exist.
-        if (!early && toggle.getVisibility() != View.VISIBLE) return false;
-        if (early && isTextInputVisible() && isTextInputPanelOverTerminal()) return false;
-        if (early && toggle.getVisibility() == View.GONE && !toggle.isLaidOut()) return false;
-        final Drawable icon = toggle.getDrawable();
-        if (icon == null) return false;
-
-        // A closing overview can be switching sessions. Resolve the target now: the live toggle
-        // still belongs to the leaving session until the pager lands, so using its current
-        // scrollbar offset would park the flight on the old position and then jump at hand-off.
-        final TerminalSession returnTarget = targetSession != null
-                ? targetSession : getCurrentSession();
-
-        mOverviewAddButtonMorphPending = true;
-        mOverviewAddButtonMorphReturning = true;
-        mOverviewAddButtonMorphIcon = icon;
-        // The real pencil keeps its final layout but must not paint while the add button is
-        // still travelling toward it. INVISIBLE (not GONE) keeps measured bounds available for
-        // the destination, including a restored extra-keys strip that is sliding back in.
-        toggle.animate().cancel();
-        toggle.setAlpha(0f);
-        toggle.setVisibility(View.INVISIBLE);
-        addButton.setEnabled(false);
-        final Runnable start = () -> startOverviewAddButtonReturnMorphWhenLaidOut(
-                addButton, toggle, returnTarget, 20);
-        if (early) {
-            // Wait for the next frame: making the toggle INVISIBLE requests the layout that
-            // gives this flight its destination.
-            addButton.postOnAnimation(start);
-        } else {
-            addButton.post(start);
-        }
-        return true;
-    }
-
-    private void startOverviewAddButtonReturnMorphWhenLaidOut(
-            @NonNull ImageButton addButton, @NonNull ImageButton toggle,
-            @Nullable TerminalSession targetSession, int attemptsLeft) {
-        if (!mOverviewAddButtonMorphPending || !mOverviewAddButtonMorphReturning
-                || mOverviewAddButtonMorphAnimator != null) {
-            return;
-        }
-        final boolean addReady = addButton.getVisibility() == View.VISIBLE
-                && addButton.getWidth() > 0 && addButton.getHeight() > 0
-                && addButton.isLaidOut();
-        final boolean toggleReady = toggle.getVisibility() == View.INVISIBLE
-                && toggle.getWidth() > 0 && toggle.getHeight() > 0
-                && toggle.isLaidOut()
-                && toggle.getParent() == addButton.getParent();
-        if (addReady && toggleReady) {
-            startOverviewAddButtonReturnMorphNow(addButton, toggle, targetSession);
-        } else if (attemptsLeft > 0) {
-            addButton.postOnAnimation(() -> startOverviewAddButtonReturnMorphWhenLaidOut(
-                    addButton, toggle, targetSession, attemptsLeft - 1));
-        } else {
-            cancelOverviewAddButtonMorph();
-        }
-    }
-
-    private void startOverviewAddButtonReturnMorphNow(@NonNull ImageButton addButton,
-                                                      @NonNull ImageButton toggle,
-                                                      @Nullable TerminalSession targetSession) {
-        if (!mOverviewAddButtonMorphPending || !mOverviewAddButtonMorphReturning
-                || mOverviewAddButtonMorphAnimator != null) {
-            return;
-        }
-        final float startTranslationX = addButton.getTranslationX();
-        final float startTranslationY = addButton.getTranslationY();
-        final float endTranslationX = getFloatingButtonTargetX(toggle, targetSession)
-                - addButton.getLeft();
-        final float endTranslationY = toggle.getY() - addButton.getTop();
-        startOverviewAddButtonFlight(addButton, toggle, true, targetSession,
-                startTranslationX, startTranslationY, endTranslationX, endTranslationY);
-    }
-
-    private void startOverviewAddButtonMorphWhenLaidOut(@NonNull ImageButton addButton,
-                                                        int attemptsLeft) {
-        // A delayed start from an earlier opening can outlive a quick close/reopen. The animator
-        // guard also makes sure two queued starts cannot install two ghosts.
-        if (!mOverviewAddButtonMorphPending || mOverviewAddButtonMorphReturning
-                || mOverviewAddButtonMorphAnimator != null) return;
-        if (addButton.getWidth() > 0 && addButton.getHeight() > 0 && addButton.isLaidOut()) {
-            startOverviewAddButtonMorphNow(addButton);
-        } else if (attemptsLeft > 0) {
-            addButton.postOnAnimation(
-                    () -> startOverviewAddButtonMorphWhenLaidOut(addButton, attemptsLeft - 1));
-        } else {
-            cancelOverviewAddButtonMorph();
-            releaseOverviewOpeningLift();
-        }
-    }
-
-    private void startOverviewAddButtonMorphNow(@NonNull ImageButton addButton) {
-        if (!mOverviewAddButtonMorphPending || mOverviewAddButtonMorphReturning
-                || mOverviewAddButtonMorphAnimator != null) return;
-        // If a panel-fade delay let the bottom strip settle, start from the pencil's CURRENT
-        // position and glyph rather than the pre-delay snapshot.
-        final ImageButton toggle = getFloatingButton();
-        if (toggle != null && toggle.getVisibility() == View.VISIBLE && toggle.isShown()) {
-            final int[] location = new int[2];
-            toggle.getLocationInWindow(location);
-            mOverviewAddButtonMorphStartX = location[0];
-            mOverviewAddButtonMorphStartY = location[1];
-            mOverviewAddButtonMorphIcon = toggle.getDrawable();
-        }
-        final ViewParent rawParent = addButton.getParent();
-        if (!(rawParent instanceof ViewGroup) || mOverviewAddButtonMorphIcon == null) {
-            cancelOverviewAddButtonMorph();
-            releaseOverviewOpeningLift();
-            return;
-        }
-        final ViewGroup parent = (ViewGroup) rawParent;
-        // The add button rests in its symmetric small corner; the saved pencil position is the
-        // source, so a scrollbar-shifted pencil flies up-right into it.
-        final int[] parentLocation = new int[2];
-        parent.getLocationInWindow(parentLocation);
-        final float startX = mOverviewAddButtonMorphStartX - parentLocation[0];
-        final float startY = mOverviewAddButtonMorphStartY - parentLocation[1];
-        final float startTranslationX = startX - addButton.getLeft();
-        final float startTranslationY = startY - addButton.getTop();
-        final float endTranslationX = addButton.getTranslationX();
-        final float endTranslationY = addButton.getTranslationY();
-        startOverviewAddButtonFlight(addButton, toggle, false, null,
-                startTranslationX, startTranslationY, endTranslationX, endTranslationY);
-    }
-
-    /**
-     * The one add-button flight. The real add button supplies the oval and its glyph; a short-lived
-     * transparent ghost above it supplies the pencil. At progress zero the shell sits at the start
-     * point, and it is moved every frame together with the ghost, so a late strip/IME layout shift
-     * cannot separate them.
-     *
-     * <p>Forward (opening): pencil fades out over the first half, plus fades in over the second.
-     * Returning (closing): plus fades out over the first half, pencil fades in over the second.
-     * The return destination follows the target session's scrollbar state, so the flight lands on
-     * the corner the pencil will occupy after the pager switches, not on the leaving session's
-     * offset.</p>
-     */
-    private void startOverviewAddButtonFlight(@NonNull ImageButton addButton,
-                                              @Nullable ImageButton toggle,
-                                              boolean returning,
-                                              @Nullable TerminalSession returnTargetSession,
-                                              float startTranslationX,
-                                              float startTranslationY,
-                                              float endTranslationX,
-                                              float endTranslationY) {
-        final ViewParent rawParent = addButton.getParent();
-        final Drawable icon = mOverviewAddButtonMorphIcon;
-        if (!(rawParent instanceof ViewGroup) || icon == null) {
-            cancelOverviewAddButtonMorph();
-            return;
-        }
-        final ViewGroup parent = (ViewGroup) rawParent;
-
-        final ImageView ghost = new ImageView(this);
-        ghost.setImageDrawable(icon);
-        ghost.setBackground(null);
-        ghost.setClickable(false);
-        ghost.setFocusable(false);
-        ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        if (toggle != null) {
-            ghost.setScaleType(toggle.getScaleType());
-            ghost.setImageTintList(toggle.getImageTintList());
-            // The floating-button style tints its icon with a ColorFilter, not an ImageTintList,
-            // so copy that too or the ghost would show the vector's fallback white.
-            ghost.setColorFilter(toggle.getColorFilter());
-            ghost.setPadding(toggle.getPaddingLeft(), toggle.getPaddingTop(),
-                    toggle.getPaddingRight(), toggle.getPaddingBottom());
-        } else {
-            final int padding = dpToPx(12);
-            ghost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            ghost.setPadding(padding, padding, padding, padding);
-        }
-        ghost.setAlpha(returning ? 0f : 1f);
-        // The add button carries the floating-control elevation and would otherwise be drawn
-        // after this zero-elevation ghost, covering the pencil with its opaque oval.
-        ghost.setZ(addButton.getZ() + 1f);
-        parent.addView(ghost, new RelativeLayout.LayoutParams(
-                addButton.getWidth(), addButton.getHeight()));
-
-        final int plusStartAlpha = returning ? addButton.getImageAlpha() : 0;
-        mOverviewAddButtonMorphPending = false;
-        mOverviewAddButtonMorphReturning = returning;
-        mOverviewAddButtonMorphGhost = ghost;
-
-        addButton.animate().cancel();
-        addButton.setVisibility(View.VISIBLE);
-        addButton.setAlpha(1f);
-        addButton.setImageAlpha(plusStartAlpha);
-        addButton.setEnabled(!returning);
-        addButton.setTranslationX(startTranslationX);
-        addButton.setTranslationY(startTranslationY);
-        ghost.setX(addButton.getX());
-        ghost.setY(addButton.getY());
-        if (toggle != null) {
-            toggle.animate().cancel();
-            toggle.setAlpha(returning ? 0f : 1f);
-            toggle.setVisibility(returning ? View.INVISIBLE : View.GONE);
-        }
-        // The opening flight now owns the pencil's pixels; the hidden controls can return to
-        // their resting layout position behind the overview.
-        if (!returning) releaseOverviewOpeningLift();
-
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        mOverviewAddButtonMorphAnimator = animator;
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation -> {
-            final float progress = (float) animation.getAnimatedValue();
-            // On the way back, keep following the destination. Y still tracks the live toggle
-            // (the keyboard or extra-keys strip can move it); X comes from the target session's
-            // scrollbar state, because the live toggle still belongs to the leaving session
-            // until the pager lands after this flight.
-            final float targetTranslationX = returning && toggle != null
-                    ? getFloatingButtonTargetX(toggle, returnTargetSession)
-                            - addButton.getLeft()
-                    : endTranslationX;
-            final float targetTranslationY = returning && toggle != null
-                    ? toggle.getY() - addButton.getTop() : endTranslationY;
-            addButton.setTranslationX(
-                    startTranslationX + (targetTranslationX - startTranslationX) * progress);
-            addButton.setTranslationY(
-                    startTranslationY + (targetTranslationY - startTranslationY) * progress);
-            ghost.setX(addButton.getX());
-            ghost.setY(addButton.getY());
-            if (returning) {
-                addButton.setImageAlpha(Math.round(
-                        plusStartAlpha * (progress <= 0.5f ? 1f - progress * 2f : 0f)));
-                ghost.setAlpha(progress <= 0.5f ? 0f : (progress - 0.5f) * 2f);
-            } else {
-                ghost.setAlpha(progress <= 0.5f ? 1f - progress * 2f : 0f);
-                addButton.setImageAlpha(Math.round(
-                        (progress <= 0.5f ? 0f : (progress - 0.5f) * 2f) * 255f));
-            }
-        });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mOverviewAddButtonMorphAnimator != animation) return;
-                final float finalEndTranslationX = returning && toggle != null
-                        ? getFloatingButtonTargetX(toggle, returnTargetSession)
-                                - addButton.getLeft()
-                        : endTranslationX;
-                final float finalEndTranslationY = returning && toggle != null
-                        ? toggle.getY() - addButton.getTop() : endTranslationY;
-                finishOverviewAddButtonMorph(addButton, ghost,
-                        finalEndTranslationX, finalEndTranslationY, returning,
-                        returnTargetSession);
-            }
-        });
-        animator.start();
-    }
-
-    private void finishOverviewAddButtonMorph(@NonNull ImageButton addButton,
-                                              @NonNull ImageView ghost,
-                                              float endTranslationX, float endTranslationY,
-                                              boolean returning,
-                                              @Nullable TerminalSession returnTargetSession) {
-        mOverviewAddButtonMorphAnimator = null;
-        mOverviewAddButtonMorphPending = false;
-        mOverviewAddButtonMorphReturning = false;
-        mOverviewAddButtonMorphIcon = null;
-        addButton.setTranslationX(endTranslationX);
-        addButton.setTranslationY(endTranslationY);
-        addButton.setImageAlpha(255);
-        addButton.setAlpha(1f);
-        addButton.setEnabled(true);
-        addButton.setPressed(false);
-        addButton.setSelected(false);
-        if (ghost.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ghost.getParent()).removeView(ghost);
-        }
-        mOverviewAddButtonMorphGhost = null;
-
-        if (returning) {
-            addButton.setVisibility(View.GONE);
-            final ImageButton toggle = getFloatingButton();
-            if (toggle != null) {
-                // The pager may not have applied the target session yet. Put the toggle on the
-                // destination the flight used, so revealing it here cannot teleport it a frame
-                // later when the switch recomputes the same margin.
-                if (returnTargetSession != null) {
-                    applyFloatingButtonMarginEnd(
-                            computeSettledFloatingButtonMarginEndForSession(returnTargetSession));
-                }
-                toggle.setAlpha(1f);
-            }
-            // This also applies the normal visibility and glyph for the restored panel state.
-            updateToggleTextInputButtonIcon();
-            return;
-        }
-        // Keep the resting add button in its fixed symmetric corner after the opening flight.
-        syncOverviewAddButtonTranslation();
-    }
-
-    /**
-     * Drop a pending or running opening/closing flight without leaving a ghost over the
-     * overview. Used when the overview closes or fails to open, and when the activity stops
-     * before the flight finishes.
-     */
-    public void cancelOverviewAddButtonMorph() {
-        final boolean wasMorph = mOverviewAddButtonMorphPending
-                || mOverviewAddButtonMorphAnimator != null;
-        final boolean wasReturning = mOverviewAddButtonMorphReturning
-                && (mOverviewAddButtonMorphPending || mOverviewAddButtonMorphAnimator != null);
-        mOverviewAddButtonMorphPending = false;
-        mOverviewAddButtonMorphReturning = false;
-        mOverviewAddButtonMorphIcon = null;
-
-        final ValueAnimator animator = mOverviewAddButtonMorphAnimator;
-        mOverviewAddButtonMorphAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
-
-        final ImageView ghost = mOverviewAddButtonMorphGhost;
-        mOverviewAddButtonMorphGhost = null;
-        if (ghost != null && ghost.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ghost.getParent()).removeView(ghost);
-        }
-
-        final ImageButton addButton = getOverviewAddButton();
-        if (addButton != null) {
-            addButton.animate().cancel();
-            OverviewAppearanceAnimation.reset(addButton);
-            addButton.setImageAlpha(255);
-            addButton.setEnabled(true);
-            addButton.setPressed(false);
-            addButton.setSelected(false);
-            addButton.setTranslationX(getOverviewAddButtonRestTranslationX());
-            addButton.setTranslationY(0f);
-            syncOverviewAddButtonIconFromToggle();
-        }
-
-        if (wasReturning) {
-            final ImageButton toggle = getFloatingButton();
-            if (toggle != null) toggle.setAlpha(1f);
-            if (!isSessionOverviewShowing() && addButton != null) {
-                addButton.setVisibility(View.GONE);
-            }
-            updateToggleTextInputButtonIcon();
-            return;
-        }
-
-        // A canceled pending morph may have kept the pencil visible on top of the overview.
-        // Re-run the normal visibility rule now that the morph no longer owns it.
-        if (wasMorph && isSessionOverviewShowing()) updateToggleTextInputButtonIcon();
-    }
-
-    /**
-     * Keep the overview add button in its symmetric small corner regardless of the pencil's
-     * scrollbar offset. Used after a resume and whenever the add button is shown without a morph.
-     */
-    public void syncOverviewAddButtonTranslation() {
-        if (mOverviewAddButtonMorphAnimator != null) return;
-        final ImageButton addButton = getOverviewAddButton();
-        if (addButton == null) return;
-        addButton.setTranslationX(getOverviewAddButtonRestTranslationX());
-        addButton.setTranslationY(0f);
-        syncOverviewAddButtonIconFromToggle();
-    }
-
-    /**
-     * Paint the overview plus with the exact tint, colour filter and opacity of the floating
-     * pencil. Both drawables now share the same white-fill/vector-tint construction; copying the
-     * ImageView state as well keeps the colour identical even after a palette or tint change.
-     */
-    private void syncOverviewAddButtonIconFromToggle() {
-        final ImageButton toggle = getFloatingButton();
-        final ImageButton addButton = getOverviewAddButton();
-        if (toggle == null || addButton == null) return;
-        addButton.setImageTintList(toggle.getImageTintList());
-        addButton.setColorFilter(toggle.getColorFilter());
-        addButton.setImageAlpha(toggle.getImageAlpha());
-    }
 
     /** Gap between the quick-action row and the pencil when both are visible. */
     private static final int INPUT_PANEL_ACTIONS_TOGGLE_GAP_DP = 6;
@@ -4853,7 +4258,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // pixels, but it still occupies its slot. Keep the quick-action row clear of that slot
         // until the real pencil is shown again, otherwise the row jumps at hand-off.
         if (toggleButton.getVisibility() == View.VISIBLE
-                || isOverviewAddButtonReturnMorphActive()) {
+                || isAddButtonReturnMorphActive()) {
             wantedMarginEnd += toggleButton.getLayoutParams().width
                 + dpToPx(INPUT_PANEL_ACTIONS_TOGGLE_GAP_DP);
         }
@@ -5085,7 +4490,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private int mFloatingButtonLayoutMarginEnd = -1;
 
     /** @return the floating toggle button, or null before the content view is inflated. */
-    private ImageButton getFloatingButton() {
+    public ImageButton getFloatingButton() {
         if (mFloatingButton == null) mFloatingButton = findViewById(R.id.toggle_text_input_button);
         return mFloatingButton;
     }
@@ -5096,7 +4501,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * <p>Immutable for the instance's lifetime: nothing writes the button's layout margin any more,
      * so this stays the value the XML inflated and {@code translationX} alone carries the position.
      */
-    private int getFloatingButtonLayoutMarginEnd(@NonNull ImageButton toggleButton) {
+    public int getFloatingButtonLayoutMarginEnd(@NonNull ImageButton toggleButton) {
         if (mFloatingButtonLayoutMarginEnd < 0) {
             ViewGroup.LayoutParams lp = toggleButton.getLayoutParams();
             mFloatingButtonLayoutMarginEnd = (lp instanceof RelativeLayout.LayoutParams)
@@ -5113,7 +4518,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * translation is {@code base − target}. {@code View.setTranslationX()} early-outs on an
      * unchanged value, so repeat frames are free.
      */
-    private void applyFloatingButtonMarginEnd(int marginEndPx) {
+    public void applyFloatingButtonMarginEnd(int marginEndPx) {
         ImageButton toggleButton = getFloatingButton();
         if (toggleButton == null) return;
         final float translationX = getFloatingButtonLayoutMarginEnd(toggleButton) - marginEndPx;
@@ -5721,7 +5126,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             tintContextMenuList(lv, schemeBg, schemeFg, dividerColor, dividerHeight, csm);
         } else if (menuView != null) {
             menuView.setBackgroundColor(schemeBg);
-            TermuxSchemeTheme.tintViewTreeText(menuView, schemeFg);
+            tintViewTreeText(menuView, schemeFg);
         }
         // Last-resort fallback: set the popup window's background drawable directly.
         setContextMenuPopupBackground(source, schemeBg);
@@ -5734,17 +5139,49 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         listView.setBackgroundColor(schemeBg);
         listView.setDivider(new android.graphics.drawable.ColorDrawable(dividerColor));
         listView.setDividerHeight(dividerHeight);
-        listView.setSelector(TermuxSchemeTheme.makeHighlightSelectorPublic(csm));
+        listView.setSelector(makeHighlightSelector(csm));
         // Tint both the whole tree and each visible item's title TextView explicitly (the menu
         // item title lives in a TextView whose colour the theme may re-assert on bind).
-        TermuxSchemeTheme.tintViewTreeText(listView, schemeFg);
+        tintViewTreeText(listView, schemeFg);
         for (int i = 0; i < listView.getChildCount(); i++) {
             View item = listView.getChildAt(i);
             if (item == null) continue;
             TextView title = item.findViewById(android.R.id.title);
             if (title != null) title.setTextColor(schemeFg);
-            TermuxSchemeTheme.tintViewTreeText(item, schemeFg);
+            tintViewTreeText(item, schemeFg);
         }
+    }
+
+    /** Recursively paint every {@link TextView} under {@code root} with {@code color}. */
+    private static void tintViewTreeText(@NonNull View root, int color) {
+        if (root instanceof TextView) {
+            ((TextView) root).setTextColor(color);
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                tintViewTreeText(group.getChildAt(i), color);
+            }
+        }
+    }
+
+    /** Build a single-colour pressed/selected selector for list highlights. */
+    @NonNull
+    private static StateListDrawable makeHighlightSelector(@NonNull TermuxColorSchemeManager csm) {
+        int fg = csm.getSchemeForeground();
+        int highlight = Color.argb(0x26,
+                Color.red(fg), Color.green(fg), Color.blue(fg)); // scheme fg @15%
+        return makeHighlightSelector(highlight);
+    }
+
+    /** Build a single-colour pressed/selected selector from an explicit colour. */
+    @NonNull
+    private static StateListDrawable makeHighlightSelector(int highlight) {
+        StateListDrawable selector = new StateListDrawable();
+        selector.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(highlight));
+        selector.addState(new int[]{android.R.attr.state_selected}, new ColorDrawable(highlight));
+        selector.addState(new int[]{}, new ColorDrawable(0));
+        return selector;
     }
 
     /**
@@ -6474,6 +5911,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return mTermuxSessionTabsController;
     }
 
+    @Override
+    public TabStripMetrics.Ops getTabsStripOps() {
+        return mTermuxSessionTabsController != null ? mTermuxSessionTabsController.ops : null;
+    }
+
     @Nullable public EditText getTerminalToolbarTextInput() {
         // Cached: this is the shared text-input field, inflated once with the
         // toolbar; the hot paths (session switch bind/save, pause capture) hit it
@@ -6506,7 +5948,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Override
     public void showKillSessionDialog(@NonNull TerminalSession session) {
         if (session == null) return;
-        new TermuxDialogs(this).showKillSessionDialog(session, () -> {});
+
+        final MaterialAlertDialogBuilder dialogBuilder = new MaterialAlertDialogBuilder(this);
+        dialogBuilder.setIcon(android.R.drawable.ic_dialog_alert);
+        dialogBuilder.setMessage(R.string.title_confirm_kill_process);
+        dialogBuilder.setPositiveButton(android.R.string.yes, (dialog, id) -> {
+            dialog.dismiss();
+            session.finishIfRunning();
+        });
+        dialogBuilder.setNegativeButton(android.R.string.no, null);
+        dialogBuilder.create().show();
     }
 
     @Override
@@ -7166,7 +6617,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void toggleTextInputPanel() {
         final boolean visibleNow = isTextInputVisible() || isTextInputPanelOnScreen();
-        setTextInputVisible(InputPanelTogglePressPolicy.targetVisibility(
+        setTextInputVisible(InputPanelToggleGesturePolicy.targetVisibility(
                 mExtraKeysPressInProgress, mExtraKeysPressPanelWasVisible, visibleNow));
     }
 
@@ -7600,6 +7051,349 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Used after a data restore so the user does not keep stale sessions. */
     public static void startTermuxActivityWithSessionReset(@NonNull final Context context) {
         TermuxActivityUtils.startTermuxActivityWithSessionReset(context);
+    }
+
+    /**
+     * Decides which swipe gestures and toggle presses stay on the input-panel toggle button while the
+     * quick-action row exists.
+     *
+     * <p>With "Additional input panel buttons" enabled, the paste and attach actions belong to the
+     * visible row, so their hidden swipes must not fire even when the panel is closed and the row is
+     * not on screen. The history swipe is the exception: it stays available while the panel is
+     * closed, because the row is only shown with the open panel. Disabling the row preference brings
+     * all swipes back as the fallback.</p>
+     */
+    public static final class InputPanelToggleGesturePolicy {
+
+        private InputPanelToggleGesturePolicy() {}
+
+        /**
+         * Decides the target visibility for a text-input-panel toggle signal.
+         *
+         * <p>{@code TermuxActivity.dispatchTouchEvent} dismisses the input panel on touch-up for a
+         * press on the extra-keys row, before that press reaches the pressed button's click handler. A
+         * toggle signal bound to such a button would then see the panel as closed and immediately
+         * reopen it. For a press that started on the row the visibility captured on touch-down is
+         * authoritative; every other caller uses the live state.</p>
+         */
+        public static boolean targetVisibility(boolean pressStartedOnExtraKeys,
+                                               boolean panelVisibleAtPressDown,
+                                               boolean panelVisibleNow) {
+            final boolean visibleBeforeToggle = pressStartedOnExtraKeys
+                    ? panelVisibleAtPressDown : panelVisibleNow;
+            return !visibleBeforeToggle;
+        }
+
+        /**
+         * Whether an upward swipe on the toggle should open the message-history popup.
+         *
+         * @param panelOpen          whether the input panel was open when the gesture started
+         * @param quickActionsEnabled whether the additional action buttons are enabled
+         */
+        public static boolean handlesHistorySwipe(boolean panelOpen, boolean quickActionsEnabled) {
+            return !panelOpen || !quickActionsEnabled;
+        }
+
+        /**
+         * Whether downward (clipboard) and leftward (attach file) swipes on the toggle should still
+         * run. They are disabled for as long as the quick-action row preference is on, regardless of
+         * the panel state, so the hidden gesture cannot duplicate a visible button.
+         */
+        public static boolean handlesPasteAndAttachSwipes(boolean quickActionsEnabled) {
+            return !quickActionsEnabled;
+        }
+    }
+
+    /**
+     * Which view the bottom edge of the terminal and of the tab panel is anchored to.
+     *
+     * <p>A value, not a side effect, and deliberately free of any Android type: the terminal window is
+     * a {@code RelativeLayout} whose two topmost children are the tab panel and the terminal pager, the
+     * pager declared <em>after</em> the panel and therefore painting on top of it. Anchoring both to
+     * the same bottom strip is therefore not a redundancy but a defect — the terminal covers the tab
+     * panel outright — and it is invisible in the default "tabs at top" arrangement, so only the "tabs
+     * at bottom" setting exposes it.
+     */
+    public static final class BottomStripAnchors {
+
+        /** Returned for a view that claims no bottom edge, i.e. the tab panel at the top. */
+        public static final int NO_BOTTOM_EDGE = 0;
+
+        private BottomStripAnchors() {}
+
+        /**
+         * The bottom edges of the terminal and of the tab panel, as {@code [pager, tabs]}.
+         *
+         * <p>With the tab panel at the top it owns the top edge, so the terminal stops at the bottom
+         * strip directly.
+         *
+         * @param tabsAtBottom whether the tab panel is configured to sit at the bottom.
+         * @param tabStripId id of the tab panel view.
+         * @param bottomStripId id of the view currently forming the bottom strip — the extra-keys panel,
+         *                      or the input panel while it has taken the extra keys' place.
+         * @return {@code [pager, tabs]}, with {@link #NO_BOTTOM_EDGE} for a view that has no bottom edge.
+         */
+        public static int[] pagerAndTabs(boolean tabsAtBottom, int tabStripId, int bottomStripId) {
+            return pagerAndTabs(tabsAtBottom, false, tabStripId, bottomStripId);
+        }
+
+        /**
+         * The same decision with the tab panel's over-terminal mode taken into account.
+         *
+         * <p>An over-terminal panel is not part of the vertical stack: the terminal runs all the way
+         * down to the bottom strip and the strip is painted on top of it. When the tabs are at the
+         * bottom, they therefore share the bottom strip's edge with the terminal instead of pushing
+         * it up. This is the one arrangement where the two views deliberately coincide on that edge;
+         * they no longer overlap as siblings with the terminal declared above, because the strip is
+         * drawn after the pager.</p>
+         *
+         * @param tabsAtBottom whether the tab panel is configured to sit at the bottom.
+         * @param overTerminal whether the tab panel floats over the terminal.
+         * @param tabStripId id of the tab panel view.
+         * @param bottomStripId id of the view currently forming the bottom strip.
+         * @return {@code [pager, tabs]}, with {@link #NO_BOTTOM_EDGE} for a view that has no bottom edge.
+         */
+        public static int[] pagerAndTabs(boolean tabsAtBottom, boolean overTerminal, int tabStripId,
+                                         int bottomStripId) {
+            if (!tabsAtBottom)
+                return new int[]{bottomStripId, NO_BOTTOM_EDGE};
+            if (overTerminal)
+                return new int[]{bottomStripId, bottomStripId};
+            return new int[]{tabStripId, bottomStripId};
+        }
+    }
+
+    /**
+     * Decides whether the extra-keys view belongs on screen. Its inputs used to be applied by
+     * separate call sites, and a path that missed one left the panel visible without a keyboard.
+     * Keeping the decision here gives every caller the same answer and makes it testable.
+     */
+    public static final class ExtraKeysVisibilityPolicy {
+
+        private ExtraKeysVisibilityPolicy() {}
+
+        /**
+         * @param toolbarEnabled          the "show extra buttons panel" preference; {@code false} means
+         *                                the whole strip is off ("Never")
+         * @param hideWithKeyboard        {@code true} for the "Only when the keyboard is open" mode
+         * @param keyboardOnlyInLandscape {@code true} for the "Always, only when the keyboard is open
+         *                                in landscape orientation" mode: always shown in portrait,
+         *                                keyboard-driven in landscape
+         * @param landscape               whether the window is in landscape orientation right now
+         * @param keyboardVisible         whether the soft keyboard is on screen right now
+         * @param inputPanelVisible       whether the text input panel is on screen
+         * @param inputPanelOverTerminal  whether that panel floats over the terminal instead of taking
+         *                                the extra keys' place in the strip
+         * @return {@code true} when the extra-keys view should be {@code VISIBLE}
+         */
+        public static boolean isExtraKeysVisible(boolean toolbarEnabled,
+                                                 boolean hideWithKeyboard,
+                                                 boolean keyboardOnlyInLandscape,
+                                                 boolean landscape,
+                                                 boolean keyboardVisible,
+                                                 boolean inputPanelVisible,
+                                                 boolean inputPanelOverTerminal) {
+            if (!toolbarEnabled) return false;
+
+            // The panel in the keys' place owns the strip; showing both would stack two panels of
+            // the same height. Over the terminal the panel is an overlay, so the keys stay.
+            if (inputPanelVisible && !inputPanelOverTerminal) return false;
+
+            final boolean keyboardRequired = hideWithKeyboard
+                || (keyboardOnlyInLandscape && landscape);
+            return !keyboardRequired || keyboardVisible;
+        }
+
+        /**
+         * Whether the extra-keys panel is configured to stay on screen in every keyboard state,
+         * i.e. the "always" mode. This is the only mode whose temporary hide for the all-sessions
+         * overview is animated: in the keyboard-only mode the panel is already gone whenever the
+         * keyboard is down, so there is nothing to slide away.
+         *
+         * <p>The landscape-aware mode behaves like "always" in portrait and like the keyboard-only
+         * mode in landscape, so the answer depends on the current window shape.</p>
+         */
+        public static boolean isExtraKeysAlwaysMode(boolean toolbarEnabled,
+                                                    boolean hideWithKeyboard,
+                                                    boolean keyboardOnlyInLandscape,
+                                                    boolean landscape) {
+            if (!toolbarEnabled) return false;
+            if (keyboardOnlyInLandscape && landscape) return false;
+            return !hideWithKeyboard;
+        }
+    }
+
+    /**
+     * Resolves the terminal content viewport used by the session overview.
+     *
+     * <p>The pager is full-bleed, while {@code terminal-margin-*} are layout margins on each page's
+     * {@code TerminalView}. The glyph grid is therefore laid out for the pager size minus those
+     * margins, not for the pager itself. The overview must use the same rectangle or its card
+     * thumbnails get a different column/row count and aspect than the live terminal.</p>
+     *
+     * <p>Kept as a pure helper so the arithmetic can be tested without an Android view tree.</p>
+     */
+    public static final class TerminalContentViewport {
+
+        private TerminalContentViewport() {}
+
+        /**
+         * Content viewport for a full-bleed pager with per-page terminal margins.
+         *
+         * @param pagerWidth       pager width in pixels.
+         * @param pagerHeight      pager height in pixels.
+         * @param leftMarginPx     left layout margin of the page's TerminalView.
+         * @param topMarginPx      top layout margin of the page's TerminalView.
+         * @param rightMarginPx    right layout margin of the page's TerminalView.
+         * @param bottomMarginPx   bottom layout margin of the page's TerminalView.
+         * @param imeBottomPx      keyboard inset that the pager no longer includes, or zero.
+         * @return packed {@code {width, height}}, or {@code {0, 0}} when no usable size remains.
+         */
+        @NonNull
+        public static int[] fromPager(int pagerWidth, int pagerHeight,
+                                      int leftMarginPx, int topMarginPx,
+                                      int rightMarginPx, int bottomMarginPx,
+                                      int imeBottomPx) {
+            if (pagerWidth <= 0 || pagerHeight <= 0) return new int[]{0, 0};
+
+            final int width = pagerWidth - leftMarginPx - rightMarginPx;
+            final int height = pagerHeight - topMarginPx - bottomMarginPx
+                    + Math.max(0, imeBottomPx);
+            if (width <= 0 || height <= 0) return new int[]{0, 0};
+            return new int[]{width, height};
+        }
+
+        /**
+         * Content viewport measured directly on an already-laid-out TerminalView.
+         *
+         * <p>Its size already excludes the layout margins. The IME inset is added back because the
+         * view may have been compressed before the overview hid the keyboard.</p>
+         *
+         * @param viewWidth   TerminalView width in pixels.
+         * @param viewHeight  TerminalView height in pixels.
+         * @param imeBottomPx keyboard inset that the view no longer includes, or zero.
+         * @return packed {@code {width, height}}, or {@code {0, 0}} when no usable size exists.
+         */
+        @NonNull
+        public static int[] fromView(int viewWidth, int viewHeight, int imeBottomPx) {
+            if (viewWidth <= 0 || viewHeight <= 0) return new int[]{0, 0};
+            return new int[]{viewWidth, viewHeight + Math.max(0, imeBottomPx)};
+        }
+    }
+
+    /**
+     * The root view of the {@link TermuxActivity}.
+     * <p>
+     * The activity asks for {@link android.view.WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE}
+     * (see {@link com.termux.shared.view.KeyboardUtils#setSoftInputModeAdjustResize}), so the window is
+     * normally resized by the system when the soft keyboard opens and the extra keys / terminal are
+     * pushed up on their own. {@code android:fitsSystemWindows="true"} additionally makes the platform
+     * turn the system-bar insets into padding on this view.
+     * <p>
+     * That platform path is not always complete: a floating/undocked keyboard, a ROM that ignores
+     * {@code ADJUST_RESIZE} or an IME that reports a smaller height than it actually occupies (Gboard's
+     * candidates row) can leave the bottom of this view underneath the keyboard. Rather than measuring
+     * the geometry by hand, this view tops its own bottom padding up to the IME inset the window
+     * reports, which is the authoritative answer to "how much of me does the keyboard cover":
+     *
+     * <pre>
+     *   want = max(systemBars.bottom, ime.bottom)
+     *   if (paddingBottom &lt; want) paddingBottom = want
+     * </pre>
+     *
+     * The rule is monotone — it only ever gives the content more room, never less — so it cannot fight
+     * the platform resize and cannot oscillate: once the padding covers the keyboard the condition is
+     * false and nothing further happens. When the platform already reserved the space, the IME inset is
+     * 0 (or the padding already covers it) and the whole thing is a no-op, so the ordinary
+     * {@code ADJUST_RESIZE} case behaves exactly like the platform default.
+     */
+    public static class TermuxActivityRootView extends LinearLayout {
+
+        /** Set while the terminal content, not just the window, may be laid out in the display cutout. */
+        private boolean mExtendIntoDisplayCutout;
+
+        @Nullable private WindowInsets mLastInsets;
+
+        public TermuxActivityRootView(Context context) {
+            super(context);
+        }
+
+        public TermuxActivityRootView(Context context, @Nullable AttributeSet attrs) {
+            super(context, attrs);
+        }
+
+        public TermuxActivityRootView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
+            super(context, attrs, defStyleAttr);
+        }
+
+        /**
+         * Whether the terminal content may be laid out in the display cutout, as opposed to being held
+         * clear of it by the platform padding.
+         *
+         * <p>Re-dispatches the last insets, since switching back off has to put that padding back and
+         * the platform only recomputes it on a dispatch.
+         */
+        public void setExtendIntoDisplayCutout(boolean extend) {
+            if (mExtendIntoDisplayCutout == extend) return;
+            mExtendIntoDisplayCutout = extend;
+            if (mLastInsets != null) dispatchApplyWindowInsets(mLastInsets);
+        }
+
+        @Override
+        public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+            mLastInsets = insets;
+            // Let the platform apply its own system-bar padding (fitsSystemWindows) first, then top the
+            // bottom up so the keyboard cannot cover the extra keys / terminal either.
+            WindowInsets result = super.onApplyWindowInsets(insets);
+            applyImeBottomPadding(insets);
+            applyDisplayCutoutPadding(insets);
+            return result;
+        }
+
+        /**
+         * Take the display cutout back out of the padding while the content may use it.
+         *
+         * <p>{@code fitsSystemWindows} turns the system window insets into padding, and with the window
+         * overlapping the cutout that padding covers the cutout too — so the terminal starts below the
+         * notch and the strip the window gained sits there empty. Only the part the cutout adds on its
+         * own is given back; see {@link DisplayCutoutUtils#paddingWithoutCutout}.
+         *
+         * <p>Safe on every dispatch: {@code View} applies the insets as an absolute padding rather than
+         * accumulating them onto the user padding, so nothing carries over.
+         */
+        private void applyDisplayCutoutPadding(WindowInsets insets) {
+            if (!mExtendIntoDisplayCutout || insets == null) return;
+
+            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+            Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
+            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) return;
+
+            Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
+            setPadding(
+                    DisplayCutoutUtils.paddingWithoutCutout(cutout.left, bars.left, getPaddingLeft()),
+                    DisplayCutoutUtils.paddingWithoutCutout(cutout.top, bars.top, getPaddingTop()),
+                    DisplayCutoutUtils.paddingWithoutCutout(cutout.right, bars.right, getPaddingRight()),
+                    DisplayCutoutUtils.paddingWithoutCutout(cutout.bottom, bars.bottom, getPaddingBottom()));
+        }
+
+        /** Top up {@code paddingBottom} to the IME inset; never shrinks — see class doc. */
+        private void applyImeBottomPadding(WindowInsets insets) {
+            if (insets == null) return;
+
+            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+
+            int imeBottom = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            if (imeBottom <= 0) return;
+
+            int systemBarsBottom = compat.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            int want = Math.max(imeBottom, systemBarsBottom);
+
+            int current = getPaddingBottom();
+            if (current >= want) return;
+
+            setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), want);
+        }
+
     }
 
 }

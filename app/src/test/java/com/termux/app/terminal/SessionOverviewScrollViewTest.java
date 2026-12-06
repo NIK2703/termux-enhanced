@@ -6,6 +6,9 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.termux.app.terminal.overview.SessionOverviewGridView;
+import com.termux.app.terminal.overview.SessionOverviewScrollView;
+
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;

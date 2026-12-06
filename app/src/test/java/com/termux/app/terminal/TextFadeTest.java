@@ -17,6 +17,7 @@ import org.robolectric.annotation.ConscryptMode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import com.termux.app.terminal.shared.TextFade;
 
 @RunWith(RobolectricTestRunner.class)
 @ConscryptMode(ConscryptMode.Mode.OFF)

@@ -36,6 +36,8 @@ public final class TermuxAppConstants {
     /** Session-overview hover/drag and transition constants. */
     public static final class Overview {
         public static final long FLING_IDLE_MS = 96L;
+        /** Fade of the floating controls when the overview takes over or hands them back. */
+        public static final long FLOATING_CONTROLS_FADE_MS = 50L;
         /** Overview card drag settle and structural card-only motion. */
         public static final long SETTLE_DURATION_MS = 160L;
         /** Scrolling overview motion: the structural scroll and the programmatic reveal scroll. */

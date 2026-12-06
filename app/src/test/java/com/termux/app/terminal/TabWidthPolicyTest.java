@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.terminal.tabs.TabWidthPolicy;
 
 /** Pure width arithmetic for the stable tab strip. */
 public class TabWidthPolicyTest {

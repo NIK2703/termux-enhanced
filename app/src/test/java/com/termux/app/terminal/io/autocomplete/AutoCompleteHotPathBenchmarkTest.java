@@ -11,7 +11,7 @@ import android.text.TextPaint;
 import android.view.View;
 import android.widget.EditText;
 
-import com.termux.app.terminal.TermuxColorSchemeManager;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;

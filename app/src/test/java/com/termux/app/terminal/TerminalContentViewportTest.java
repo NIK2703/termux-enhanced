@@ -3,6 +3,7 @@ package com.termux.app.terminal;
 import static org.junit.Assert.assertArrayEquals;
 
 import org.junit.Test;
+import com.termux.app.TermuxActivity.TerminalContentViewport;
 
 /**
  * The overview must size its cards from the glyph-grid viewport, not from the full-bleed pager.

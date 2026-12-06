@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import com.termux.R;
+import com.termux.app.terminal.overview.SessionOverviewScrollView;
 
 import org.junit.Assert;
 import org.junit.Test;

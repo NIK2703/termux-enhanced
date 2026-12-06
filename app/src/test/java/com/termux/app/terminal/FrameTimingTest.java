@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.terminal.shared.FrameTiming;
 
 /** Frame-time scaling shared by the overview and the history popups. */
 public class FrameTimingTest {

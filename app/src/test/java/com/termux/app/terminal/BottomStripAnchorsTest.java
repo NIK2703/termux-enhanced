@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.TermuxActivity.BottomStripAnchors;
 
 /**
  * Pins the invariant that broke the tab panel: the terminal and the tab panel are the two topmost

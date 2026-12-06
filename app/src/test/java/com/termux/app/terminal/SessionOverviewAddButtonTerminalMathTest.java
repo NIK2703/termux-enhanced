@@ -1,5 +1,8 @@
 package com.termux.app.terminal;
 
+import com.termux.app.terminal.overview.flight.SessionOverviewAddButtonTerminalMath;
+import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
+
 import org.junit.Assert;
 import org.junit.Test;
 

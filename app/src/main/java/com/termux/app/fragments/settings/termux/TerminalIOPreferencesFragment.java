@@ -21,7 +21,7 @@ import com.termux.R;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.app.TermuxActivity;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
-import com.termux.app.terminal.TermuxActivityBroadcastManager;
+import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.shared.termux.extrakeys.KeyCombination;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;

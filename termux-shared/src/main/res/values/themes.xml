@@ -80,7 +80,7 @@
      -->
     <style name="ThemeOverlay.BaseDialog.Light" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
         <!-- Primary brand color: intentionally NOT set to red. The Termux:Style colour scheme
-             is applied at runtime (TermuxSchemeTheme / MessageDialogUtils), so dialogs must not
+             is applied at runtime (MessageDialogUtils), so dialogs must not
              carry a hardcoded red accent. -->
         <item name="colorOnPrimary">@color/white</item>
 

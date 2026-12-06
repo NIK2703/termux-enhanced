@@ -2,6 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
+import com.termux.app.terminal.tabs.TabStripDragController.DragMath;
 
 /**
  * Drag geometry: slot resolution with unequal widths and tie stability, neighbour shifts and
@@ -64,19 +65,19 @@ public class TabStripDragMathTest {
 
     @Test
     public void neighbourShiftMovesTabsByTheDraggedOccupiedWidth() {
-        Assert.assertEquals(0f, TabStripDragMath.neighborShift(0, 0, 2, 100), 0f);
-        Assert.assertEquals(-100f, TabStripDragMath.neighborShift(1, 0, 2, 100), 0f);
-        Assert.assertEquals(-100f, TabStripDragMath.neighborShift(2, 0, 2, 100), 0f);
-        Assert.assertEquals(0f, TabStripDragMath.neighborShift(3, 0, 2, 100), 0f);
+        Assert.assertEquals(0f, DragMath.neighborShift(0, 0, 2, 100), 0f);
+        Assert.assertEquals(-100f, DragMath.neighborShift(1, 0, 2, 100), 0f);
+        Assert.assertEquals(-100f, DragMath.neighborShift(2, 0, 2, 100), 0f);
+        Assert.assertEquals(0f, DragMath.neighborShift(3, 0, 2, 100), 0f);
 
-        Assert.assertEquals(100f, TabStripDragMath.neighborShift(0, 2, 0, 100), 0f);
-        Assert.assertEquals(100f, TabStripDragMath.neighborShift(1, 2, 0, 100), 0f);
-        Assert.assertEquals(0f, TabStripDragMath.neighborShift(2, 2, 0, 100), 0f);
-        Assert.assertEquals(0f, TabStripDragMath.neighborShift(3, 2, 0, 100), 0f);
+        Assert.assertEquals(100f, DragMath.neighborShift(0, 2, 0, 100), 0f);
+        Assert.assertEquals(100f, DragMath.neighborShift(1, 2, 0, 100), 0f);
+        Assert.assertEquals(0f, DragMath.neighborShift(2, 2, 0, 100), 0f);
+        Assert.assertEquals(0f, DragMath.neighborShift(3, 2, 0, 100), 0f);
 
-        Assert.assertEquals(0f, TabStripDragMath.neighborShift(2, 1, 1, 100), 0f);
-        Assert.assertEquals(-100f, TabStripDragMath.neighborShift(2, 1, 3, 100), 0f);
-        Assert.assertEquals(-100f, TabStripDragMath.neighborShift(3, 1, 3, 100), 0f);
+        Assert.assertEquals(0f, DragMath.neighborShift(2, 1, 1, 100), 0f);
+        Assert.assertEquals(-100f, DragMath.neighborShift(2, 1, 3, 100), 0f);
+        Assert.assertEquals(-100f, DragMath.neighborShift(3, 1, 3, 100), 0f);
     }
 
     @Test
@@ -88,15 +89,15 @@ public class TabStripDragMathTest {
         int[] marginEnds = {4, 4, 4};
 
         // Slot centres for dragging the middle tab (occupied width 104) are 54, 158, 262.
-        Assert.assertEquals(1, TabStripDragMath.resolveTargetIndex(1, 1, 158,
+        Assert.assertEquals(1, DragMath.resolveTargetIndex(1, 1, 158,
                 lefts, widths, marginStarts, marginEnds, 104, 0, 4));
-        Assert.assertEquals(1, TabStripDragMath.resolveTargetIndex(1, 1, 106,
+        Assert.assertEquals(1, DragMath.resolveTargetIndex(1, 1, 106,
                 lefts, widths, marginStarts, marginEnds, 104, 0, 4)); // exact tie
-        Assert.assertEquals(0, TabStripDragMath.resolveTargetIndex(1, 1, 105,
+        Assert.assertEquals(0, DragMath.resolveTargetIndex(1, 1, 105,
                 lefts, widths, marginStarts, marginEnds, 104, 0, 4));
-        Assert.assertEquals(1, TabStripDragMath.resolveTargetIndex(1, 1, 210,
+        Assert.assertEquals(1, DragMath.resolveTargetIndex(1, 1, 210,
                 lefts, widths, marginStarts, marginEnds, 104, 0, 4)); // exact tie
-        Assert.assertEquals(2, TabStripDragMath.resolveTargetIndex(1, 1, 211,
+        Assert.assertEquals(2, DragMath.resolveTargetIndex(1, 1, 211,
                 lefts, widths, marginStarts, marginEnds, 104, 0, 4));
     }
 
@@ -106,30 +107,30 @@ public class TabStripDragMathTest {
         final int edge = 100;
         final int maxStep = 10;
 
-        Assert.assertEquals(0, TabStripDragMath.autoScrollStep(500, width, edge, maxStep, false));
-        Assert.assertEquals(-5, TabStripDragMath.autoScrollStep(50, width, edge, maxStep, false));
-        Assert.assertEquals(-10, TabStripDragMath.autoScrollStep(0, width, edge, maxStep, false));
-        Assert.assertEquals(5, TabStripDragMath.autoScrollStep(950, width, edge, maxStep, false));
-        Assert.assertEquals(10, TabStripDragMath.autoScrollStep(1000, width, edge, maxStep, false));
+        Assert.assertEquals(0, DragMath.autoScrollStep(500, width, edge, maxStep, false));
+        Assert.assertEquals(-5, DragMath.autoScrollStep(50, width, edge, maxStep, false));
+        Assert.assertEquals(-10, DragMath.autoScrollStep(0, width, edge, maxStep, false));
+        Assert.assertEquals(5, DragMath.autoScrollStep(950, width, edge, maxStep, false));
+        Assert.assertEquals(10, DragMath.autoScrollStep(1000, width, edge, maxStep, false));
     }
 
     @Test
     public void autoScrollIsInvertedForRtlAndClampedForNarrowViewports() {
         // RTL: the left visual edge needs a positive scroll step.
-        Assert.assertEquals(5, TabStripDragMath.autoScrollStep(50, 1000, 100, 10, true));
-        Assert.assertEquals(-10, TabStripDragMath.autoScrollStep(1000, 1000, 100, 10, true));
+        Assert.assertEquals(5, DragMath.autoScrollStep(50, 1000, 100, 10, true));
+        Assert.assertEquals(-10, DragMath.autoScrollStep(1000, 1000, 100, 10, true));
 
         // The edge zone never exceeds a quarter of the viewport (200 / 4 = 50).
-        Assert.assertEquals(-8, TabStripDragMath.autoScrollStep(10, 200, 100, 10, false));
+        Assert.assertEquals(-8, DragMath.autoScrollStep(10, 200, 100, 10, false));
 
         // Fingers past the viewport clamp to the maximum step instead of returning 0.
-        Assert.assertEquals(-10, TabStripDragMath.autoScrollStep(-50, 1000, 100, 10, false));
-        Assert.assertEquals(10, TabStripDragMath.autoScrollStep(1200, 1000, 100, 10, false));
+        Assert.assertEquals(-10, DragMath.autoScrollStep(-50, 1000, 100, 10, false));
+        Assert.assertEquals(10, DragMath.autoScrollStep(1200, 1000, 100, 10, false));
     }
 
     private static int resolve(int from, int currentTarget, float center,
                                int[] lefts, int[] widths, int draggedWidth) {
-        return TabStripDragMath.resolveTargetIndex(from, currentTarget, center,
+        return DragMath.resolveTargetIndex(from, currentTarget, center,
                 lefts, widths, NO_MARGINS, NO_MARGINS, draggedWidth, 0, 0);
     }
 }

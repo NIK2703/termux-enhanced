@@ -1,0 +1,355 @@
+package com.termux.app.terminal.pager;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.view.View;
+import android.widget.EdgeEffect;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.viewpager2.widget.ViewPager2;
+
+/**
+ * Elastic ("rubber band") over-drag for the horizontal session pager.
+ *
+ * <p>On the first/last page the drag dies at the boundary; this controller turns that dead
+ * zone into resistance: the edge page follows the finger with a damped response and springs
+ * back on release.
+ *
+ * <p><b>How the pull is measured.</b> A RecyclerView never scrolls past its bounds, but it funnels
+ * every <em>unconsumed</em> scroll delta into {@code pullGlows()} / {@code onPullDistance()}, i.e.
+ * the framework already computes the "pixels dragged past the boundary". So a
+ * {@link RecyclerView.EdgeEffectFactory} of pure-spy {@link EdgeEffect}s is installed: they draw
+ * nothing, never call {@code super.onPull} (internal distance stays 0 forever, which also
+ * suppresses every stock visual) and only forward the delta.
+ *
+ * <p><b>Where the displacement is applied.</b> On the pager's inner RecyclerView itself
+ * ({@code translationX}), not on a page: the pager clips its children, so translating the
+ * RecyclerView slides the edge page and reveals the background. The scroll offset stays untouched,
+ * so PagerSnapHelper / {@code onPageScrolled} / {@code getCurrentItem()} never see the over-drag
+ * and cannot fight it.
+ *
+ * <p><b>Giving the pull back.</b> When the finger travels back inward the RecyclerView scrolls for
+ * real; {@code onScrolled} therefore bleeds the held pull back one pixel of <em>finger travel</em>
+ * per pixel of consumed scroll ({@link ElasticOverscrollState#bleed(float)}). Paying in the finger-travel domain keeps
+ * the motion continuous: in the damped domain the concave curve cancels ~2.4x the pull and a single
+ * large scroll frame can zero the displacement at once. With a single page the return arrives as an
+ * unconsumed delta on the <em>opposite</em> edge ({@link ElasticOverscrollState#pull(boolean, float)} spends a new pull cancelling
+ * the opposite accumulator first).
+ *
+ * <p><b>Why the maths is clamped everywhere.</b> The value is written to the view hosting
+ * <em>every</em> page, so a bad value takes out all sessions at once and is unrecoverable without
+ * recreating the activity: a NaN translation makes the whole subtree stop being drawn <em>and</em>
+ * inverts hit-testing (the reported "output gone for all sessions, restart only"). Three
+ * invariants are enforced at every entry point: finite only, no non-finite value ever reaches
+ * {@code setTranslationX}; the raw accumulator is capped at the saturation travel, so
+ * {@code damp()} cannot overflow; never displaced while idle, any leftover is
+ * <em>animating</em> to 0 ({@link #ensureSettled()}) so enforcing it is never itself the jerk.
+ */
+public final class PagerOverscrollController {
+
+    // The absorb cap and fling threshold live in the shared model (ElasticOverdrag, dp/s) вЂ” a px/s
+    // value would retune the bounce per display density. Same numbers on both surfaces, every device.
+
+    private static final int DIRECTION_LEFT = RecyclerView.EdgeEffectFactory.DIRECTION_LEFT;
+    private static final int DIRECTION_RIGHT = RecyclerView.EdgeEffectFactory.DIRECTION_RIGHT;
+
+    /** The pager's inner RecyclerView вЂ” the view that actually gets displaced. */
+    private final RecyclerView mRecyclerView;
+
+    /** The damped displacement currently applied as {@code translationX}, in px.
+     *  Positive = the page sits to the right of the boundary (first page pulled right). */
+    private float mTranslationPx;
+
+    /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
+    private final ElasticOverscrollState mOverscroll =
+            new ElasticOverscrollState(new Surface());
+
+    private boolean mEnabled = true;
+
+    private final RecyclerView.OnScrollListener mScrollListener;
+    private final View.OnAttachStateChangeListener mAttachListener;
+
+    /** Deferred {@link #settleNow()} вЂ” see {@link #ensureSettled()} for why it is posted. */
+    private final Runnable mSettleRunnable = this::settleNow;
+
+    private PagerOverscrollController(@NonNull RecyclerView recyclerView) {
+        mRecyclerView = recyclerView;
+
+        // OVER_SCROLL_NEVER short-circuits pullGlows()/absorbGlows(), so the edge must be
+        // scrollable again for the spy to receive anything; its zero distance keeps it invisible.
+        recyclerView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        recyclerView.setEdgeEffectFactory(new SpyFactory(recyclerView.getContext()));
+
+        mScrollListener = new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                if (dx != 0) bleedIntoScroll(dx);
+            }
+
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) ensureSettled();
+            }
+        };
+        recyclerView.addOnScrollListener(mScrollListener);
+
+        // A detached view cannot be sprung back (the animator would write to a dead RenderNode),
+        // and any held displacement must not survive into the next attachment.
+        mAttachListener = new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) { }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                reset();
+            }
+        };
+        recyclerView.addOnAttachStateChangeListener(mAttachListener);
+    }
+
+    /**
+     * Attach the elastic over-drag to a {@link ViewPager2}.
+     *
+     * @return the controller, or {@code null} if the pager's inner RecyclerView is not available
+     *         yet (it is created in the ViewPager2 constructor, so in practice it always is).
+     */
+    @Nullable
+    public static PagerOverscrollController install(@NonNull ViewPager2 pager) {
+        View child = pager.getChildCount() > 0 ? pager.getChildAt(0) : null;
+        if (!(child instanceof RecyclerView)) return null;
+        return new PagerOverscrollController((RecyclerView) child);
+    }
+
+    /** Drop any held displacement right now, without animating. */
+    public void reset() {
+        mOverscroll.reset();
+        mRecyclerView.removeCallbacks(mSettleRunnable);
+    }
+
+    /** Detach: cancels the spring-back and unhooks every listener so nothing outlives the activity. */
+    public void destroy() {
+        reset();
+        mRecyclerView.removeOnScrollListener(mScrollListener);
+        mRecyclerView.removeOnAttachStateChangeListener(mAttachListener);
+        // Hand the pager back exactly as it was before install(): default edge effects, no
+        // displacement, stock over-scroll off again.
+        mRecyclerView.setEdgeEffectFactory(new RecyclerView.EdgeEffectFactory());
+        mRecyclerView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    }
+
+    // ---- gesture input ----
+
+    /**
+     * The finger travelled {@code deltaPx} further past one boundary.
+     *
+     * @param direction {@link #DIRECTION_LEFT} (first page, displacement is to the right) or
+     *                  {@link #DIRECTION_RIGHT} (last page, displacement is to the left).
+     * @param deltaPx   always positive вЂ” an increasing pull.
+     */
+    private void onEdgePull(int direction, float deltaPx) {
+        if (!mEnabled) return;
+        mOverscroll.pull(direction == DIRECTION_LEFT, deltaPx);
+    }
+
+    /** Finger lifted (or the gesture was cancelled): spring back to the boundary. */
+    private void onEdgeRelease() {
+        mOverscroll.release();
+    }
+
+    /**
+     * A fling ran into the wall: convert a slice of the unused velocity into extra pull on the
+     * edge that was hit, then spring back вЂ” a hard flick visibly slams the page into its limit
+     * instead of being swallowed.
+     *
+     * @param direction the edge that absorbed the fling. Must be passed in: the current
+     *                  displacement is 0 here, so its sign says nothing, and guessing from it
+     *                  bounced the last page the wrong way.
+     * @param velocity  always positive вЂ” RecyclerView negates it for the left edge.
+     */
+    private void onEdgeAbsorb(int direction, int velocity) {
+        if (!mEnabled) return;
+        mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
+    }
+
+    /**
+     * The pager scrolled for real by {@code dx}. Hand the held pull back one pixel of finger
+     * travel per pixel of scroll so a pull-then-return stays continuous; without this the page
+     * would move by the scroll <em>and</em> keep the over-drag. The payback is applied to the raw
+     * accumulator вЂ” see below, the domain is the difference between a continuous return and a snap.
+     */
+    private void bleedIntoScroll(float dx) {
+        // Only the magnitude matters: the bleed can only pull the displacement back toward the
+        // boundary, never push it further out.
+        mOverscroll.bleed(Math.abs(dx));
+    }
+
+    // ---- displacement ----
+
+    /**
+     * The single writer of {@code translationX} вЂ” last line of defence. The value is a property of
+     * the view hosting every page, so it must always be finite and bounded; anything else is
+     * coerced to 0 rather than allowed to poison the transform.
+     */
+    private void setTranslation(float px, float widthPx) {
+        px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
+        // Same guard TerminalView.setOverdragRaw() has always had: an unchanged displacement must
+        // not dirty the RenderNode (most settles here write a 0 that is already there).
+        if (px == mTranslationPx) return;
+        mTranslationPx = px;
+        mRecyclerView.setTranslationX(px);
+    }
+
+    /**
+     * The pager's extent along the drag axis вЂ” the inner RecyclerView's width. Every scale of the
+     * effect is a fraction of it (the cap is 20 %). Read on demand, not cached, so rotation or a
+     * split-screen resize reflows the physics instead of keeping a stale pixel value.
+     */
+    private float extentPx() {
+        return Math.max(1f, mRecyclerView.getWidth());
+    }
+
+    /**
+     * The display density, read on demand so a move to another display is picked up. Only the
+     * impulse needs it ({@code ElasticOverdrag} В§0b) вЂ” the band itself is scale-free.
+     */
+    private float density() {
+        return mRecyclerView.getResources().getDisplayMetrics().density;
+    }
+
+    // ---- the "never displaced while idle" invariant ----
+
+    /**
+     * Guarantee the pager is not left displaced once the gesture is over.
+     *
+     * <p>The check is <em>posted</em>, not run inline: RecyclerView reaches IDLE while
+     * dispatching {@code ACTION_UP}, i.e. before it hands the edge effects {@code onRelease()},
+     * so inline would kill the spring-back before it starts. One frame later the spring (if any)
+     * is registered and the check stands down. Interrupting the spring or the bleed can cancel
+     * animators without writing the final 0, so this is the only safety net.
+     *
+     * <p>The leftover is <em>animated</em>, not zeroed: writing a clean 0 would snap up to the
+     * full cap, the very thing this class must not do. {@link ElasticOverscrollAnimator#startSpring(float)} keeps the
+     * invariant absolute while arriving smoothly: worst case a missing animation, never a
+     * broken pager.
+     */
+    private void ensureSettled() {
+        mRecyclerView.removeCallbacks(mSettleRunnable);
+        mRecyclerView.post(mSettleRunnable);
+    }
+
+    private void settleNow() {
+        if (!mEnabled) return;
+        mOverscroll.settleNow();
+    }
+
+    /** Adapter from the shared elastic state to this controller's view. */
+    private final class Surface implements ElasticOverscrollState.Surface {
+        @Override
+        public float extentPx() {
+            return PagerOverscrollController.this.extentPx();
+        }
+
+        @Override
+        public float density() {
+            return PagerOverscrollController.this.density();
+        }
+
+        @Override
+        public float translationPx() {
+            return mTranslationPx;
+        }
+
+        @Override
+        public void setTranslation(float px, float extentPx) {
+            PagerOverscrollController.this.setTranslation(px, extentPx);
+        }
+    }
+
+    // ---- the edge-effect spy ----
+
+    private final class SpyFactory extends RecyclerView.EdgeEffectFactory {
+        private final Context mContext;
+
+        SpyFactory(Context context) {
+            mContext = context;
+        }
+
+        @NonNull
+        @Override
+        protected EdgeEffect createEdgeEffect(@NonNull RecyclerView view, int direction) {
+            return new SpyEdgeEffect(mContext, direction);
+        }
+    }
+
+    /**
+     * An {@link EdgeEffect} that produces no visuals of its own and instead reports the pull to
+     * the controller. Deliberately never calls {@code super.onPull}: the internal distance stays 0,
+     * which is what keeps the platform's stretch (and its extra composite pass over the translucent
+     * terminal) switched off while the elastic displacement takes over.
+     */
+    private final class SpyEdgeEffect extends EdgeEffect {
+        private final int mDirection;
+
+        SpyEdgeEffect(Context context, int direction) {
+            super(context);
+            mDirection = direction;
+        }
+
+        @Override
+        public void onPull(float deltaDistance) {
+            onPull(deltaDistance, 0.5f);
+        }
+
+        @Override
+        public void onPull(float deltaDistance, float displacement) {
+            if (!isHorizontal()) return;
+            // RecyclerView normalises the unconsumed delta by the view width; both edges get a
+            // POSITIVE deltaDistance for an increasing pull. De-normalise with that width вЂ” and
+            // bail on a zero-width view, where the framework's own division yields Infinity/NaN.
+            int width = mRecyclerView.getWidth();
+            if (width <= 0) return;
+            onEdgePull(mDirection, deltaDistance * width);
+        }
+
+        /** API 31+ path вЂ” {@code EdgeEffectCompat} calls this instead of {@link #onPull(float, float)}.
+         *  Returning 0 = none of the pull consumed: it goes to the page, not to a stretch. */
+        @Override
+        public float onPullDistance(float deltaDistance, float displacement) {
+            onPull(deltaDistance, displacement);
+            return 0f;
+        }
+
+        @Override
+        public void onRelease() {
+            if (isHorizontal()) onEdgeRelease();
+        }
+
+        @Override
+        public void onAbsorb(int velocity) {
+            if (isHorizontal()) onEdgeAbsorb(mDirection, velocity);
+        }
+
+        /** Zero distance = no stretch, ever (API 31+ keys every stretch path off this). */
+        @Override
+        public float getDistance() {
+            return 0f;
+        }
+
+        /** RecyclerView only dispatches {@link #onAbsorb(int)} to a finished effect. */
+        @Override
+        public boolean isFinished() {
+            return true;
+        }
+
+        @Override
+        public boolean draw(Canvas canvas) {
+            return false;
+        }
+
+        private boolean isHorizontal() {
+            return mDirection == DIRECTION_LEFT || mDirection == DIRECTION_RIGHT;
+        }
+    }
+}

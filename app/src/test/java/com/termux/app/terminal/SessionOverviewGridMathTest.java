@@ -1,5 +1,7 @@
 package com.termux.app.terminal;
 
+import com.termux.app.terminal.overview.SessionOverviewGridMath;
+
 import org.junit.Assert;
 import org.junit.Test;
 
