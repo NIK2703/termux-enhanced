@@ -78,10 +78,12 @@ final class TabStripPalette {
      */
     boolean setOverlay(boolean overlay, int fill, int activeFill, int stroke, int strokePx,
                        int elevationPx, int shadowColor) {
-        final boolean changed = mOverlay != overlay
-                || overlay && (mOverlayFill != fill || mOverlayActiveFill != activeFill
-                    || mOverlayStroke != stroke || mOverlayStrokePx != strokePx
-                    || mOverlayElevationPx != elevationPx || mOverlayShadowColor != shadowColor);
+        final boolean fillChanged = mOverlayFill != fill || mOverlayActiveFill != activeFill;
+        final boolean strokeChanged = mOverlayStroke != stroke || mOverlayStrokePx != strokePx;
+        final boolean shadowChanged = mOverlayElevationPx != elevationPx
+                || mOverlayShadowColor != shadowColor;
+        final boolean surfaceChanged = fillChanged || strokeChanged || shadowChanged;
+        final boolean changed = mOverlay != overlay || overlay && surfaceChanged;
         mOverlay = overlay;
         mOverlayFill = fill;
         mOverlayActiveFill = activeFill;

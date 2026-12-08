@@ -167,17 +167,18 @@ public final class TabBackgroundRenderer {
         final int shadowColor = overlay ? mHost.overlayShadowColor() : Color.TRANSPARENT;
 
         if (state != null && state.bgValid && state.bgColor == fill
-                && state.bgStrokeWidth == strokeWidth && state.bgStrokeColor == strokeColor
-                && state.surfaceOverlay == overlay
-                && state.surfaceElevation == elevation
-                && state.surfaceShadowColor == shadowColor
-                && view.getBackground() == d) {
-            // Nothing to do — the drawable already carries this exact appearance and is still
-            // installed. onPageScrolled() calls this twice per swipe frame, and
-            // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
-            // every frame re-recorded the tab's display list even while the blend ratio had not
-            // moved.
-            return;
+                && state.bgStrokeWidth == strokeWidth && state.bgStrokeColor == strokeColor) {
+            final boolean surfaceMatches = state.surfaceOverlay == overlay
+                    && state.surfaceElevation == elevation
+                    && state.surfaceShadowColor == shadowColor;
+            if (surfaceMatches && view.getBackground() == d) {
+                // Nothing to do — the drawable already carries this exact appearance and is still
+                // installed. onPageScrolled() calls this twice per swipe frame, and
+                // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
+                // every frame re-recorded the tab's display list even while the blend ratio had not
+                // moved.
+                return;
+            }
         }
         // Mutate the SAME drawable instead of allocating a fresh one per call.
         if (state == null || !state.bgValid || state.bgColor != fill) {

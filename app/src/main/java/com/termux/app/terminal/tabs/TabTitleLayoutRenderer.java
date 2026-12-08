@@ -166,12 +166,13 @@ public final class TabTitleLayoutRenderer {
         if (titleView == null) {
             return;
         }
-        final boolean canAnimate = animate
+        final boolean baseReady = animate
                 && mHost.canAnimateLayout()
                 && state.title != null
-                && titleView.isLaidOut()
-                && !mHost.isTabOpenAnimating(state.root)
+                && titleView.isLaidOut();
+        final boolean settled = !mHost.isTabOpenAnimating(state.root)
                 && !Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag));
+        final boolean canAnimate = baseReady && settled;
         if (!canAnimate) {
             cancelTitleShift(state);
             applyTitleLayout(state, closeVisible);
@@ -473,12 +474,13 @@ public final class TabTitleLayoutRenderer {
     }
 
     private boolean hasSelectedGeometry(TabStripRenderer.State state) {
-        return state.closeButton != null
+        final boolean closeReady = state.closeButton != null
                 && state.closeButton.getVisibility() == View.VISIBLE
-                && state.padEnd == mHost.padEndPx()
-                && state.selectedTitleWidthPx >= 0
+                && state.padEnd == mHost.padEndPx();
+        final boolean widthReady = state.selectedTitleWidthPx >= 0
                 && state.selectedCloseMarginPx >= 0
-                && state.titleWidthPx == state.selectedTitleWidthPx
-                && state.closeMarginApplied == state.selectedCloseMarginPx;
+                && state.titleWidthPx == state.selectedTitleWidthPx;
+        final boolean marginReady = state.closeMarginApplied == state.selectedCloseMarginPx;
+        return closeReady && widthReady && marginReady;
     }
 }

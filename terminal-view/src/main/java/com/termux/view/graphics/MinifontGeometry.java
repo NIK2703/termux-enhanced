@@ -40,9 +40,10 @@ public final class MinifontGeometry {
     }
 
     public static boolean isLocalGraphic(int codePoint) {
-        return isBoxDrawing(codePoint) || isBlockElement(codePoint)
-            || isVerticalBoxLine(codePoint) || isScanline(codePoint)
-            || isTriangle(codePoint) || isBraille(codePoint);
+        if (isBoxDrawing(codePoint) || isBlockElement(codePoint) || isVerticalBoxLine(codePoint)) {
+            return true;
+        }
+        return isScanline(codePoint) || isTriangle(codePoint) || isBraille(codePoint);
     }
 
     public static boolean isBraille(int codePoint) {

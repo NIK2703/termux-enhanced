@@ -2219,7 +2219,10 @@ public final class TerminalEmulator implements TerminalRenderSource {
                             int green = getArg(i + 3, 0, false);
                             int blue = getArg(i + 4, 0, false);
 
-                            if (red < 0 || green < 0 || blue < 0 || red > 255 || green > 255 || blue > 255) {
+                            boolean redValid = red >= 0 && red <= 255;
+                            boolean greenValid = green >= 0 && green <= 255;
+                            boolean blueValid = blue >= 0 && blue <= 255;
+                            if (!redValid || !greenValid || !blueValid) {
                                 finishSequenceAndLogError("Invalid RGB: " + red + "," + green + "," + blue);
                             } else {
                                 int argbColor = 0xff_00_00_00 | (red << 16) | (green << 8) | blue;

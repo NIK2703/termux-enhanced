@@ -372,11 +372,15 @@ public class SessionOverviewGridView extends ViewGroup {
                     childTop + layout.cardHeight + inset * 2);
         }
 
-        if (layout.cardWidth != mLastCardWidth || layout.cardHeight != mLastCardHeight
-                || layout.columns != mLastColumns || layout.rows != mLastRows
-                || layout.top != mLastTop || layout.left != mLastLeft
-                || layout.gridHeight != mLastGridHeight
-                || layout.visibleHeight != mLastVisibleHeight
+        final boolean cardChanged = layout.cardWidth != mLastCardWidth
+                || layout.cardHeight != mLastCardHeight;
+        final boolean gridChanged = layout.columns != mLastColumns
+                || layout.rows != mLastRows
+                || layout.top != mLastTop
+                || layout.left != mLastLeft;
+        final boolean heightChanged = layout.gridHeight != mLastGridHeight
+                || layout.visibleHeight != mLastVisibleHeight;
+        if (cardChanged || gridChanged || heightChanged
                 || layout.sessionCount != mLastSessionCount) {
             mLastCardWidth = layout.cardWidth;
             mLastCardHeight = layout.cardHeight;

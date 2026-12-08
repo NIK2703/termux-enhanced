@@ -771,12 +771,11 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
         // Additive append within the same sentence (or line, when sentences are off).
         boolean additive = false;
-        if (!structural && endAppendOne
-                && !mCandidates.isEmpty()
-                && mSnapshot != null
-                && lineStart == prevLineStart && lineLen == prevLineLen + 1
-                && (!mSentenceSuggestionsEnabled
-                        || tailStart == prevTailStart && tailLen == prevTailLen + 1)) {
+        final boolean lineGrew = lineStart == prevLineStart && lineLen == prevLineLen + 1;
+        final boolean tailGrew = !mSentenceSuggestionsEnabled
+                || tailStart == prevTailStart && tailLen == prevTailLen + 1;
+        final boolean appendEligible = !structural && endAppendOne && !mCandidates.isEmpty();
+        if (appendEligible && mSnapshot != null && lineGrew && tailGrew) {
             additive = true;
         }
         // A swipe changes text arbitrarily, so the filter does not apply.
@@ -786,11 +785,12 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         }
 
         // Backspace: rebuild from history; filtering the top-N cache cannot expand it.
-        if (!additive && !structural && !mCandidates.isEmpty()
-                && deletion
-                && lineStart == prevLineStart && lineLen < prevLineLen
-                && (!mSentenceSuggestionsEnabled
-                        || tailStart == prevTailStart && tailLen < prevTailLen)) {
+        final boolean baseEligible = !additive && !structural
+                && !mCandidates.isEmpty() && deletion;
+        final boolean lineShrank = lineStart == prevLineStart && lineLen < prevLineLen;
+        final boolean tailShrank = !mSentenceSuggestionsEnabled
+                || tailStart == prevTailStart && tailLen < prevTailLen;
+        if (baseEligible && lineShrank && tailShrank) {
             rebuildCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
             mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
             if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {

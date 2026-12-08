@@ -262,8 +262,9 @@ public final class TerminalBuffer {
             }
 
             boolean lineFillsWidth = lastPrintingCharIndex == x2Index - 1;
-            if ((!joinBackLines || !rowLineWrap) && (!joinFullLines || !lineFillsWidth)
-                && row < selY2 && row < mScreenRows - 1) {
+            boolean joinAllowed = (!joinBackLines || !rowLineWrap) && (!joinFullLines || !lineFillsWidth);
+            boolean rowAllowed = row < selY2 && row < mScreenRows - 1;
+            if (joinAllowed && rowAllowed) {
                 builder.append('\n');
             }
         }
@@ -721,7 +722,9 @@ public final class TerminalBuffer {
         if (w == 0) {
             return;
         }
-        if (sx < 0 || sx + w > mColumns || sy < 0 || sy + h > mScreenRows || dx < 0 || dx + w > mColumns || dy < 0 || dy + h > mScreenRows)
+        boolean sourceValid = sx >= 0 && sx + w <= mColumns && sy >= 0 && sy + h <= mScreenRows;
+        boolean targetValid = dx >= 0 && dx + w <= mColumns && dy >= 0 && dy + h <= mScreenRows;
+        if (!sourceValid || !targetValid)
         {
             throw new IllegalArgumentException();
         }
@@ -813,8 +816,10 @@ public final class TerminalBuffer {
         if (length <= 0) {
             return;
         }
-        if (row < 0 || row >= mScreenRows || column < 0 || column + length > mColumns
-                || offset < 0 || offset + length > bytes.length) {
+        boolean rowValid = row >= 0 && row < mScreenRows;
+        boolean columnValid = column >= 0 && column + length <= mColumns;
+        boolean sourceValid = offset >= 0 && offset + length <= bytes.length;
+        if (!rowValid || !columnValid || !sourceValid) {
             throw new IllegalArgumentException("TerminalBuffer.setAsciiRun(): row=" + row
                 + ", column=" + column + ", length=" + length + ", mScreenRows=" + mScreenRows
                 + ", mColumns=" + mColumns + ", offset=" + offset + ", bytes=" + bytes.length);

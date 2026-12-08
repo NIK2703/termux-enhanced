@@ -812,9 +812,10 @@ public final class TermuxActivityPopupController {
     /** Keep the popup's bottom edge above the anchor after its content gets shorter. */
     private void resizeHistoryPopupAfterDeletion() {
         if (mHistoryPopup == null || !mHistoryPopup.isShowing()
-                || mHistoryScroll == null || mHistoryAnchor == null
-                || !mHistoryAnchor.isAttachedToWindow()
-                || mHistoryPopupWidthPx <= 0) {
+                || mHistoryScroll == null || mHistoryAnchor == null) {
+            return;
+        }
+        if (!mHistoryAnchor.isAttachedToWindow() || mHistoryPopupWidthPx <= 0) {
             return;
         }
         View content = mHistoryScroll.getChildAt(0);

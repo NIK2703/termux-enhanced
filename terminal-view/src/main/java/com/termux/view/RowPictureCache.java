@@ -183,14 +183,15 @@ final class RowPictureCache {
             mSelectionX2 = selectionX2;
             return;
         }
-        if (columns == mColumns
+        final boolean sizeMatches = columns == mColumns
                 && rows == mRows
                 && reverseVideo == mReverseVideo
-                && paletteHash == mPaletteHash
-                && selectionY1 == mSelectionY1
+                && paletteHash == mPaletteHash;
+        final boolean selectionMatches = selectionY1 == mSelectionY1
                 && selectionY2 == mSelectionY2
                 && selectionX1 == mSelectionX1
-                && selectionX2 == mSelectionX2) {
+                && selectionX2 == mSelectionX2;
+        if (sizeMatches && selectionMatches) {
             return;
         }
         mEntries.clear();
@@ -228,13 +229,14 @@ final class RowPictureCache {
     /** Whether a cached picture still describes this row's current inputs. */
     boolean matches(Entry cached, TerminalRow lineObject, int columns, int cursorX,
                     int cursorStyle, int selectionX1, int selectionX2) {
-        return cached.picture != null
+        final boolean pictureMatches = cached.picture != null
                 && cached.version == lineObject.getContentVersion()
-                && cached.columns == columns
-                && cached.cursorX == cursorX
-                && cached.cursorStyle == cursorStyle
-                && cached.selectionX1 == selectionX1
+                && cached.columns == columns;
+        final boolean cursorMatches = cached.cursorX == cursorX
+                && cached.cursorStyle == cursorStyle;
+        final boolean selectionMatches = cached.selectionX1 == selectionX1
                 && cached.selectionX2 == selectionX2;
+        return pictureMatches && cursorMatches && selectionMatches;
     }
 
     /** Draw a row picture recorded in row-local coordinates. */

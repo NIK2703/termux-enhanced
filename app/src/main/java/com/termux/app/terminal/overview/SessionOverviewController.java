@@ -343,8 +343,10 @@ public final class SessionOverviewController {
         for (int i = 0; i < content.getChildCount(); i++) {
             final View child = content.getChildAt(i);
             if (child == mViews.overlay || child == mViews.addButton
-                    || child == mAnimatedExtraKeysPanel
-                    || child == mTabAddFlight.ghost()
+                    || child == mAnimatedExtraKeysPanel) {
+                continue;
+            }
+            if (child == mTabAddFlight.ghost()
                     || isFadingControl(child) || mLiveHiddenViews.contains(child)) {
                 continue;
             }
@@ -2353,7 +2355,9 @@ public final class SessionOverviewController {
     }
 
     private void closeSessionFromButton(@androidx.annotation.NonNull com.termux.app.terminal.overview.SessionOverviewCardView.Card card) {
-        if (!this.mShowing || card.render.closing || this.mTransition != null || this.mClosingTransition != null || this.mPendingClosingCard != null || this.mClosingCardAnimation != null) {
+        final boolean closing = this.mTransition != null || this.mClosingTransition != null
+                || this.mPendingClosingCard != null || this.mClosingCardAnimation != null;
+        if (!this.mShowing || card.render.closing || closing) {
             return;
         }
         if (this.mDragController != null) {
@@ -3124,7 +3128,10 @@ public final class SessionOverviewController {
         com.termux.app.terminal.overview.SessionOverviewController.Transition transition = new com.termux.app.terminal.overview.SessionOverviewController.Transition();
         com.termux.view.TerminalView terminal = this.mHost.getActiveTerminalView();
         android.graphics.Rect terminalContent = new android.graphics.Rect();
-        if (terminal != null && terminal.isAttachedToWindow() && terminal.isShown() && terminal.getWidth() > 0 && terminal.getHeight() > 0 && terminal.getTerminalContentBounds(terminalContent)) {
+        final boolean terminalReady = terminal != null && terminal.isAttachedToWindow()
+                && terminal.isShown()
+                && terminal.getWidth() > 0 && terminal.getHeight() > 0;
+        if (terminalReady && terminal.getTerminalContentBounds(terminalContent)) {
             com.termux.terminal.TerminalSession activeSession = this.mHost.getCurrentSession();
             com.termux.terminal.TerminalEmulator activeEmulator = activeSession != null ? activeSession.getEmulator() : null;
             if (activeEmulator != null) {
@@ -5699,9 +5706,9 @@ public final class SessionOverviewController {
 
     /** Track the finger, highlight the drop target and scroll the list at its edges. */
     private void updateGestureHover(float windowX, float windowY) {
-        if (!mOpeningGestureActive || !mShowing || mActivityStopped
-                || mClosingTransition != null
-                || mPendingClosingCard != null || mClosingCardAnimation != null) {
+        final boolean closing = mClosingTransition != null
+                || mPendingClosingCard != null || mClosingCardAnimation != null;
+        if (!mOpeningGestureActive || !mShowing || mActivityStopped || closing) {
             return;
         }
         // Remember the point even while recognition is delayed, so the first eligible frame can
@@ -5757,22 +5764,25 @@ public final class SessionOverviewController {
      * hover path and exclude every flight that already owns the button's pixels.
      */
     private boolean isAddButtonHoverTarget() {
-        return mShowing
+        final boolean overlayReady = mShowing
                 && !mActivityStopped
-                && !mOpeningPreparation.isPending()
-                && mViews.addButton != null
-                && mViews.addButton.getVisibility() == View.VISIBLE
-                && mViews.addButton.isShown()
-                && mViews.addButton.isEnabled()
-                && mViews.addButton.isLaidOut()
-                && mViews.addButton.getWidth() > 0
-                && mViews.addButton.getHeight() > 0
-                && !mAddButtonVisibility.isHiding()
+                && !mOpeningPreparation.isPending();
+        final ImageButton button = mViews.addButton;
+        if (!overlayReady || button == null) {
+            return false;
+        }
+        final boolean buttonReady = button.getVisibility() == View.VISIBLE
+                && button.isShown()
+                && button.isEnabled()
+                && button.isLaidOut();
+        final boolean sizeReady = button.getWidth() > 0 && button.getHeight() > 0;
+        final boolean noneActive = !mAddButtonVisibility.isHiding()
                 && !isAtSessionLimit()
                 && !isAddTabFlightActive()
-                && !isTerminalAddFlightActive()
-                && !mAddButtonMorph.isMorphActive()
+                && !isTerminalAddFlightActive();
+        final boolean morphIdle = !mAddButtonMorph.isMorphActive()
                 && !mAddButtonMorph.isReturnMorphActive();
+        return buttonReady && sizeReady && noneActive && morphIdle;
     }
 
     /** Cancel both hover targets instantly; used when the overlay closes or is torn down. */
@@ -6062,9 +6072,11 @@ public final class SessionOverviewController {
      * to fly into.</p>
      */
     private void scrollToActiveCard() {
-        if (!mShowing || mClosingTransition != null || mPendingClosingCard != null
-                || mDragController != null && mDragController.isActive()
-                || mViews.scrollView == null || mViews.grid == null || !mViews.grid.isLaidOut()) {
+        final boolean dragging = mDragController != null && mDragController.isActive();
+        final boolean closing = mClosingTransition != null || mPendingClosingCard != null;
+        final boolean viewsReady = mViews.scrollView != null && mViews.grid != null
+                && mViews.grid.isLaidOut();
+        if (!mShowing || closing || dragging || !viewsReady) {
             return;
         }
         // The add-button release opens a terminal that never occupies a grid slot. Keep the

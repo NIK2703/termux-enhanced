@@ -468,9 +468,10 @@ final class AutoCompletePopupManager {
         int historyY = calcPopupY(inputField, historyH, w, loc[0], loc[1]);
 
         // Skip update() when the position and size did not change; it causes jitter.
+        final boolean positionUnchanged = historyX == mLastPopupX && historyY == mLastPopupY;
+        final boolean sizeUnchanged = w == mLastPopupWidth && historyH == mLastPopupHeight;
         if (mHistoryPopup != null && mHistoryPopup.isShowing()
-                && historyX == mLastPopupX && historyY == mLastPopupY
-                && w == mLastPopupWidth && historyH == mLastPopupHeight) {
+                && positionUnchanged && sizeUnchanged) {
             return;
         }
 

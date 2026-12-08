@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<ruleset name="Termux PMD"
+    xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+    <description>
+        Project PMD rules. Checkstyle owns formatting, naming and size limits;
+        PMD focuses on likely bugs, unsafe practices, concurrency and obvious
+        performance mistakes.
+    </description>
+
+    <rule ref="category/java/bestpractices.xml"/>
+    <rule ref="category/java/errorprone.xml"/>
+    <rule ref="category/java/multithreading.xml"/>
+    <rule ref="category/java/performance.xml"/>
+</ruleset>

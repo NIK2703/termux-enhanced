@@ -211,8 +211,10 @@ public final class OverviewTabAddButtonFlightController {
 
         final View tabButton = mHost.tabButton();
         if (tabButton == null || tabButton.getVisibility() != View.VISIBLE
-                || tabButton.getWidth() <= 0 || tabButton.getHeight() <= 0
-                || !tabButton.isShown()
+                || tabButton.getWidth() <= 0 || tabButton.getHeight() <= 0) {
+            return false;
+        }
+        if (!tabButton.isShown()
                 || !tabButton.getGlobalVisibleRect(mScratchVisibleRect)
                 || mScratchVisibleRect.isEmpty()) {
             return false;
@@ -609,10 +611,10 @@ public final class OverviewTabAddButtonFlightController {
         final ViewParent rawParent = ghost.getParent();
         if (target == null || !(rawParent instanceof ViewGroup)
                 || target.getWidth() <= 0 || target.getHeight() <= 0
-                || !target.isAttachedToWindow()
-                || mSource.isEmpty()
-                || mGhostWidth <= 0
-                || mGhostHeight <= 0) {
+                || !target.isAttachedToWindow()) {
+            return;
+        }
+        if (mSource.isEmpty() || mGhostWidth <= 0 || mGhostHeight <= 0) {
             return;
         }
 

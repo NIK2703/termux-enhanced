@@ -36,7 +36,8 @@ local.properties
 *.log
 javac.*.args
 *.so
-config/
+# Generated Checkstyle baseline; hand-maintained configs stay tracked.
+config/checkstyle/suppressions.xml
 tmp-prootdbg/
 .cxx/
 

@@ -203,8 +203,10 @@ public final class OverviewAddTabFlightController {
             return false;
         }
         if (button.getVisibility() != View.VISIBLE || !button.isShown()
-                || !button.isEnabled() || !button.isLaidOut()
-                || button.getWidth() <= 0 || button.getHeight() <= 0) {
+                || !button.isEnabled() || !button.isLaidOut()) {
+            return false;
+        }
+        if (button.getWidth() <= 0 || button.getHeight() <= 0) {
             return false;
         }
         if (mHost.isReturnMorphActive() || mHost.isAtSessionLimit()) {

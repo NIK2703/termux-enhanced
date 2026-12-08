@@ -464,18 +464,19 @@ public final class TerminalRenderer {
                         int selectionX1, int selectionX2, boolean reverseVideo,
                         long paletteHash, int textSizePx, float fontWidth, Typeface typeface,
                         boolean cellFitted) {
-            return version == line.getContentVersion()
+            final boolean lineMatches = version == line.getContentVersion()
                 && this.columns == columns
-                && this.cursorX == cursorX
-                && this.cursorShape == cursorShape
+                && this.cursorX == cursorX;
+            final boolean cursorMatches = this.cursorShape == cursorShape
                 && this.selectionX1 == selectionX1
-                && this.selectionX2 == selectionX2
-                && this.reverseVideo == reverseVideo
-                && this.paletteHash == paletteHash
-                && this.textSizePx == textSizePx
+                && this.selectionX2 == selectionX2;
+            final boolean modeMatches = this.reverseVideo == reverseVideo
+                && this.paletteHash == paletteHash;
+            final boolean fontMatches = this.textSizePx == textSizePx
                 && this.fontWidth == fontWidth
                 && this.typeface == typeface
                 && this.cellFitted == cellFitted;
+            return lineMatches && cursorMatches && modeMatches && fontMatches;
         }
         VisualRunCacheEntry() {}
     }
@@ -1761,20 +1762,22 @@ public final class TerminalRenderer {
             // ignored because they are painted by the minifont pass. Everything else must be an
             // atomic one-column cluster: wide, emoji, combining and fallback clusters go through
             // the cluster walk, where their own span and advance determine the spacing.
-            if (!minifont && (clusterHasContinuation || codePointWcWidth != 1
-                    || emojiCluster || fontWidthMismatch || blockFill
-                    || charsForCodePoint != 1)) {
+            final boolean nonAtomicCluster = clusterHasContinuation || codePointWcWidth != 1
+                    || emojiCluster || fontWidthMismatch || blockFill;
+            if (!minifont && (nonAtomicCluster || charsForCodePoint != 1)) {
                 mRunAllSingleColumn = false;
             }
 
-            if (emojiCluster || lastRunEmojiCluster
+            final boolean runStyleBoundary = emojiCluster || lastRunEmojiCluster
                     || blockFill != lastRunBlockFill || minifont != lastRunMinifont
-                    || style != lastRunStyle
-                    || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection
-                    || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged
-                    || blockFill && minifont
-                        && (uniformBlockFill || lastRunMinifontUniform != 0)
-                        && codePoint != lastRunMinifontUniform) {
+                    || style != lastRunStyle;
+            final boolean runRangeBoundary = insideCursor != lastRunInsideCursor
+                    || insideSelection != lastRunInsideSelection
+                    || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged;
+            final boolean minifontUniformBoundary = blockFill && minifont
+                    && (uniformBlockFill || lastRunMinifontUniform != 0)
+                    && codePoint != lastRunMinifontUniform;
+            if (runStyleBoundary || runRangeBoundary || minifontUniformBoundary) {
                 if (column != 0) {
                     final int columnWidthSinceLastRun = column - lastRunStartColumn;
                     int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
@@ -2521,19 +2524,23 @@ public final class TerminalRenderer {
         final int[] runs = entry.data;
         final int firstBase = first * RUN_STRIDE;
         final int nextBase = next * RUN_STRIDE;
-        return runs[nextBase + RUN_START_CHAR] == endChar
+        final boolean jointMatches = runs[nextBase + RUN_START_CHAR] == endChar
             && runs[nextBase + RUN_START_COLUMN] == endColumn
             && runs[nextBase + RUN_CHAR_COUNT] > 0
-            && runs[nextBase + RUN_WIDTH_COLUMNS] > 0
-            && runs[nextBase + RUN_EFFECT] == runs[firstBase + RUN_EFFECT]
-            && (runs[nextBase + RUN_EFFECT] & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0
-            && runs[nextBase + RUN_FORE_COLOR] == runs[firstBase + RUN_FORE_COLOR]
-            && runs[nextBase + RUN_CURSOR_COLOR] == runs[firstBase + RUN_CURSOR_COLOR]
-            && runs[firstBase + RUN_MINIFONT] == 0 && runs[nextBase + RUN_MINIFONT] == 0
-            && runs[firstBase + RUN_BLOCK_FILL] == 0 && runs[nextBase + RUN_BLOCK_FILL] == 0
-            && runs[firstBase + RUN_EMOJI_CLUSTER] == 0 && runs[nextBase + RUN_EMOJI_CLUSTER] == 0
-            && runs[firstBase + RUN_FONT_WIDTH_MISMATCH] == 0
+            && runs[nextBase + RUN_WIDTH_COLUMNS] > 0;
+        final boolean effectMatches = runs[nextBase + RUN_EFFECT] == runs[firstBase + RUN_EFFECT]
+            && (runs[nextBase + RUN_EFFECT] & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0;
+        final boolean colorsMatch = runs[nextBase + RUN_FORE_COLOR] == runs[firstBase + RUN_FORE_COLOR]
+            && runs[nextBase + RUN_CURSOR_COLOR] == runs[firstBase + RUN_CURSOR_COLOR];
+        final boolean firstPlain = runs[firstBase + RUN_MINIFONT] == 0
+            && runs[firstBase + RUN_BLOCK_FILL] == 0
+            && runs[firstBase + RUN_EMOJI_CLUSTER] == 0
+            && runs[firstBase + RUN_FONT_WIDTH_MISMATCH] == 0;
+        final boolean nextPlain = runs[nextBase + RUN_MINIFONT] == 0
+            && runs[nextBase + RUN_BLOCK_FILL] == 0
+            && runs[nextBase + RUN_EMOJI_CLUSTER] == 0
             && runs[nextBase + RUN_FONT_WIDTH_MISMATCH] == 0;
+        return jointMatches && effectMatches && colorsMatch && firstPlain && nextPlain;
     }
 
     private void beginVisualMinifontFrame() {
@@ -2564,17 +2571,18 @@ public final class TerminalRenderer {
     private boolean runsMerge(int a, int b) {
         final int ab = a * RUN_STRIDE;
         final int bb = b * RUN_STRIDE;
-        return mRunData[ab + RUN_FORE_COLOR] == mRunData[bb + RUN_FORE_COLOR]
+        final boolean colorsMatch = mRunData[ab + RUN_FORE_COLOR] == mRunData[bb + RUN_FORE_COLOR]
             && mRunData[ab + RUN_BACK_COLOR] == mRunData[bb + RUN_BACK_COLOR]
             && mRunData[ab + RUN_REVERSE_VIDEO] == mRunData[bb + RUN_REVERSE_VIDEO]
-            && mRunData[ab + RUN_CURSOR_COLOR] == mRunData[bb + RUN_CURSOR_COLOR]
-            && mRunData[ab + RUN_BLOCK_FILL] == mRunData[bb + RUN_BLOCK_FILL]
+            && mRunData[ab + RUN_CURSOR_COLOR] == mRunData[bb + RUN_CURSOR_COLOR];
+        final boolean styleMatches = mRunData[ab + RUN_BLOCK_FILL] == mRunData[bb + RUN_BLOCK_FILL]
             && mRunData[ab + RUN_MINIFONT] == mRunData[bb + RUN_MINIFONT]
-            && mRunData[ab + RUN_MINIFONT_UNIFORM] == mRunData[bb + RUN_MINIFONT_UNIFORM]
-            && mRunData[ab + RUN_EMOJI_CLUSTER] == 0
+            && mRunData[ab + RUN_MINIFONT_UNIFORM] == mRunData[bb + RUN_MINIFONT_UNIFORM];
+        final boolean plainCells = mRunData[ab + RUN_EMOJI_CLUSTER] == 0
             && mRunData[bb + RUN_EMOJI_CLUSTER] == 0
             && mRunData[ab + RUN_FONT_WIDTH_MISMATCH] == 0
-            && mRunData[bb + RUN_FONT_WIDTH_MISMATCH] == 0
+            && mRunData[bb + RUN_FONT_WIDTH_MISMATCH] == 0;
+        return colorsMatch && styleMatches && plainCells
             && mRunData[ab + RUN_EFFECT] == mRunData[bb + RUN_EFFECT];
     }
 

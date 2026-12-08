@@ -1923,7 +1923,10 @@ public class FileUtils {
         char c0 = string.charAt(0);
         char c1 = string.charAt(1);
         char c2 = string.charAt(2);
-        return (c0 == 'r' || c0 == '-') && (c1 == 'w' || c1 == '-') && (c2 == 'x' || c2 == '-');
+        boolean read = c0 == 'r' || c0 == '-';
+        boolean write = c1 == 'w' || c1 == '-';
+        boolean execute = c2 == 'x' || c2 == '-';
+        return read && write && execute;
     }
 
     /**

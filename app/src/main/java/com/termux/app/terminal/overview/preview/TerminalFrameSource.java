@@ -177,12 +177,11 @@ public final class TerminalFrameSource {
         }
 
         final int topRow = mTopRowProvider.getTopRow();
-        if (topRow != mLastTopRow
-                || emulator.getCursorRow() != mLastCursorRow
+        final boolean cursorChanged = emulator.getCursorRow() != mLastCursorRow
                 || emulator.getCursorCol() != mLastCursorCol
-                || emulator.shouldCursorBeVisible() != mLastCursorVisible
-                || emulator.mColumns != mLastColumns
-                || emulator.mRows != mLastRows) {
+                || emulator.shouldCursorBeVisible() != mLastCursorVisible;
+        final boolean sizeChanged = emulator.mColumns != mLastColumns || emulator.mRows != mLastRows;
+        if (topRow != mLastTopRow || cursorChanged || sizeChanged) {
             markDirty();
         }
     }

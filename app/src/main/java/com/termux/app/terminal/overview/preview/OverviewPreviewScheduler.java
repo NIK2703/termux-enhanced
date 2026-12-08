@@ -101,8 +101,10 @@ public final class OverviewPreviewScheduler {
     public void requestVisible() {
         final SessionOverviewGridView grid = mHost.grid();
         final ScrollView scrollView = mHost.scrollView();
-        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null || scrollView == null
-                || mHost.cardWidth() <= 0 || mHost.cardHeight() <= 0) {
+        final boolean hostReady = mHost.isShowing() && !mHost.isActivityStopped();
+        final boolean gridReady = grid != null && scrollView != null;
+        final boolean sizeReady = mHost.cardWidth() > 0 && mHost.cardHeight() > 0;
+        if (!hostReady || !gridReady || !sizeReady) {
             return;
         }
         // A layout/scroll can land in the tap-to-flight gap. Do not swap a thumbnail under the

@@ -78,9 +78,10 @@ public class UnixConstants {
     // S_IAMB are access mode bits, therefore, calculated by taking OR of all the read, write and
     // execute permissions bits for owner, group and other.
     private static int getSIAMB() {
-        return OsConstants.S_IRUSR | OsConstants.S_IWUSR | OsConstants.S_IXUSR |
-            OsConstants.S_IRGRP | OsConstants.S_IWGRP | OsConstants.S_IXGRP |
-            OsConstants.S_IROTH | OsConstants.S_IWOTH | OsConstants.S_IXOTH;
+        int user = OsConstants.S_IRUSR | OsConstants.S_IWUSR | OsConstants.S_IXUSR;
+        int group = OsConstants.S_IRGRP | OsConstants.S_IWGRP | OsConstants.S_IXGRP;
+        int other = OsConstants.S_IROTH | OsConstants.S_IWOTH | OsConstants.S_IXOTH;
+        return user | group | other;
     }
     // END Android-changed: Use constants from android.system.OsConstants. http://b/32203242
 }

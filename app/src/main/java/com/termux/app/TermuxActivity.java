@@ -6615,15 +6615,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             //  - systemDrop: served view detached by close/create rebind — the HIDE belongs to
             //    the old session, but getCurrentSession() already points at the landed one, so
             //    recording "hidden" would clobber the landed session's keyboard memory.
-            boolean inTransition = mIsPaused
+            boolean activityTransition = mIsPaused
                     || mJustResumed
                     || mRestoringKeyboard
-                    || mPendingKeyboardRestore
-                    || isTerminalPageSwitchInProgress()
+                    || mPendingKeyboardRestore;
+            boolean uiTransition = isTerminalPageSwitchInProgress()
                     || mSessionUiChurn
                     || isSessionOverviewShowing()
-                    || isSessionOverviewRestoringFocus()
-                    || systemDrop;
+                    || isSessionOverviewRestoringFocus();
+            boolean inTransition = activityTransition || uiTransition || systemDrop;
 
             // Record keyboard INTENT only in honest foreground states — global fallback plus
             // CURRENT session memory, so returning to a tab re-opens (or hides) its keyboard.
@@ -6632,9 +6632,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mTextInputState.setSoftKeyboardIntent(getCurrentSession(), imeVisible);
             }
 
+            boolean textInputShown = isTextInputVisible() || isTextInputPanelOnScreen();
             if (!inTransition
                     && wasVisible && !imeVisible
-                    && (isTextInputVisible() || isTextInputPanelOnScreen())
+                    && textInputShown
                     && !mButtonTouchInProgress) {
                 dismissAutoCompleteSuggestions();
                 setTextInputVisible(false);
@@ -7070,15 +7071,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public View prepareExtraKeysPanelForOverview() {
         final LinearLayout panel = getTerminalToolbarContainer();
         final ExtraKeysView extraKeys = getExtraKeysView();
-        final boolean eligible = mPreferences != null
+        final boolean alwaysMode = mPreferences != null
             && ExtraKeysVisibilityPolicy.isExtraKeysAlwaysMode(
                 mPreferences.shouldShowTerminalToolbar(),
                 mPreferences.shouldHideExtraKeysWithKeyboard(),
                 mPreferences.isExtraKeysKeyboardOnlyInLandscape(),
-                isLandscape(null))
-            && panel != null && extraKeys != null
+                isLandscape(null));
+        final boolean viewsVisible = panel != null && extraKeys != null
             && panel.getVisibility() == View.VISIBLE
             && extraKeys.getVisibility() == View.VISIBLE;
+        final boolean eligible = alwaysMode && viewsVisible;
 
         if (!eligible) {
             if (mOverviewExtraKeysPanel != null) {

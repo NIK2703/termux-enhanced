@@ -287,10 +287,9 @@ public final class TabStripRenderer {
         mTitleLayout.applySidePadding(tabView, state, isSelected && state.closeButton != null);
         if ((forceTitleLayout || selectionChanged || closeVisibilityChanged)
                 && state.title != null) {
-            final boolean animateTitleShift =
-                    animateSelection && (selectionChanged || closeVisibilityChanged)
-                            || continueTitleShift
-                                && !selectionChanged && !closeVisibilityChanged;
+            final boolean wantShift = animateSelection && (selectionChanged || closeVisibilityChanged);
+            final boolean keepShift = continueTitleShift && !selectionChanged && !closeVisibilityChanged;
+            final boolean animateTitleShift = wantShift || keepShift;
             mTitleLayout.applyTitleLayoutWithShift(state, isSelected && state.closeButton != null,
                     animateTitleShift);
         }

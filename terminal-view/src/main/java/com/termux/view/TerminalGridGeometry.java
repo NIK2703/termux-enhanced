@@ -74,19 +74,22 @@ public final class TerminalGridGeometry {
      */
     static FillGeometry fill(int viewWidth, int viewHeight, int columns, int rows,
                              float naturalCellWidth, float naturalRowHeight) {
-        if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
-                || !(naturalCellWidth > 0f) || !FiniteMath.isFinite(naturalCellWidth)
-                || !(naturalRowHeight > 0f) || !FiniteMath.isFinite(naturalRowHeight)) {
+        final boolean viewValid = viewWidth > 0 && viewHeight > 0;
+        final boolean gridValid = columns > 0 && rows > 0;
+        final boolean cellValid = naturalCellWidth > 0f && FiniteMath.isFinite(naturalCellWidth);
+        final boolean rowValid = naturalRowHeight > 0f && FiniteMath.isFinite(naturalRowHeight);
+        if (!viewValid || !gridValid || !cellValid || !rowValid) {
             return null;
         }
         final float cellWidth = viewWidth / (float) columns;
         final float rowHeight = viewHeight / (float) rows;
         final float scaleX = cellWidth / naturalCellWidth;
         final float scaleY = rowHeight / naturalRowHeight;
-        if (!(cellWidth > 0f) || !FiniteMath.isFinite(cellWidth)
-                || !(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)
-                || !(scaleX > 0f) || !FiniteMath.isFinite(scaleX)
-                || !(scaleY > 0f) || !FiniteMath.isFinite(scaleY)) {
+        final boolean cellWidthValid = cellWidth > 0f && FiniteMath.isFinite(cellWidth);
+        final boolean rowHeightValid = rowHeight > 0f && FiniteMath.isFinite(rowHeight);
+        final boolean scaleXValid = scaleX > 0f && FiniteMath.isFinite(scaleX);
+        final boolean scaleYValid = scaleY > 0f && FiniteMath.isFinite(scaleY);
+        if (!cellWidthValid || !rowHeightValid || !scaleXValid || !scaleYValid) {
             return null;
         }
         return new FillGeometry(cellWidth, rowHeight, scaleX, scaleY);
@@ -128,9 +131,11 @@ public final class TerminalGridGeometry {
                                         float gridLeft, float gridTop,
                                         Rect out) {
         out.setEmpty();
-        if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0 || rows <= 0
-                || !(fontWidth > 0f) || !FiniteMath.isFinite(fontWidth)
-                || !(lineSpacing > 0f) || !FiniteMath.isFinite(lineSpacing)) {
+        final boolean viewValid = viewWidth > 0 && viewHeight > 0;
+        final boolean gridValid = columns > 0 && rows > 0;
+        final boolean fontValid = fontWidth > 0f && FiniteMath.isFinite(fontWidth);
+        final boolean spacingValid = lineSpacing > 0f && FiniteMath.isFinite(lineSpacing);
+        if (!viewValid || !gridValid || !fontValid || !spacingValid) {
             return false;
         }
 

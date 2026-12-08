@@ -2008,12 +2008,18 @@ public final class TerminalView extends View {
 
     /** True when the elastic over-drag may engage at all. */
     private boolean canOverdrag() {
-        return mEmulator != null && mRenderer != null
-                && !mScrollbarDragging && !isSelectingText()
-                // Both mean the application owns the scroll position: there is no transcript to
-                // pull against.
-                && !mEmulator.isMouseTrackingActive() && !mEmulator.isAlternateBufferActive()
-                && mEmulator.getScreen().getActiveTranscriptRows() > 0;
+        if (mEmulator == null || mRenderer == null) {
+            return false;
+        }
+        if (mScrollbarDragging || isSelectingText()) {
+            return false;
+        }
+        // Both mean the application owns the scroll position: there is no transcript to pull
+        // against.
+        if (mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive()) {
+            return false;
+        }
+        return mEmulator.getScreen().getActiveTranscriptRows() > 0;
     }
 
     private boolean isAtHistoryTop() {

@@ -330,10 +330,10 @@ public final class TerminalPreviewRenderer {
                                     int preferredTextSizePx, @Nullable Typeface typeface,
                                     int maxWidth, int maxHeight, @NonNull MetricsSource source,
                                     float referenceAdvance, int referenceLineSpacing) {
-        if (referenceColumns <= 0 || referenceRows <= 0 || preferredTextSizePx <= 0
-                || maxWidth <= 0 || maxHeight <= 0
-                || !(referenceAdvance > 0f) || !FiniteMath.isFinite(referenceAdvance)
-                || referenceLineSpacing <= 0) {
+        final boolean dimensionsValid = referenceColumns > 0 && referenceRows > 0
+                && preferredTextSizePx > 0 && maxWidth > 0 && maxHeight > 0;
+        final boolean advanceValid = referenceAdvance > 0f && FiniteMath.isFinite(referenceAdvance);
+        if (!dimensionsValid || !advanceValid || referenceLineSpacing <= 0) {
             return null;
         }
         final RasterMetrics preferred = source.measure(preferredTextSizePx);
@@ -537,10 +537,12 @@ public final class TerminalPreviewRenderer {
     }
 
     private static boolean isUsable(@Nullable RasterMetrics metrics) {
-        return metrics != null
-                && metrics.advance > 0f && FiniteMath.isFinite(metrics.advance)
-                && metrics.lineHeight > 0f && FiniteMath.isFinite(metrics.lineHeight)
-                && FiniteMath.isFinite(metrics.ascent);
+        if (metrics == null) {
+            return false;
+        }
+        final boolean advanceValid = metrics.advance > 0f && FiniteMath.isFinite(metrics.advance);
+        final boolean lineHeightValid = metrics.lineHeight > 0f && FiniteMath.isFinite(metrics.lineHeight);
+        return advanceValid && lineHeightValid && FiniteMath.isFinite(metrics.ascent);
     }
 
     @Nullable

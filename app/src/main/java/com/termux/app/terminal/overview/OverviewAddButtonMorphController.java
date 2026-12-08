@@ -235,10 +235,11 @@ public final class OverviewAddButtonMorphController {
     private boolean startReturn(@Nullable ImageButton addButton,
                                 boolean early,
                                 @Nullable TerminalSession targetSession) {
-        if (addButton == null || mAnimator != null
-                || mPending
-                || addButton.getVisibility() != View.VISIBLE
-                || addButton.getWidth() <= 0 || addButton.getHeight() <= 0) {
+        if (addButton == null || mAnimator != null || mPending
+                || addButton.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        if (addButton.getWidth() <= 0 || addButton.getHeight() <= 0) {
             return false;
         }
         final ImageButton toggle = mHost.getFloatingButton();

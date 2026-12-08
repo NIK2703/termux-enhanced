@@ -1116,8 +1116,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // the emulator with default dimensions on a background thread, then attach the
         // session to the pager once the subprocess is alive.
         androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        boolean isColdStart = allowColdStart && (pager == null || pager.getAdapter() == null
-                || pager.getAdapter().getItemCount() == 0)
+        final boolean pagerEmpty = pager == null || pager.getAdapter() == null
+                || pager.getAdapter().getItemCount() == 0;
+        boolean isColdStart = allowColdStart && pagerEmpty
                 && service.getTermuxSessionsSize() == 1
                 && newTerminalSession.getEmulator() == null;
         if (isColdStart) {

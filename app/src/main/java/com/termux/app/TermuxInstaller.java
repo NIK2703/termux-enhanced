@@ -684,11 +684,10 @@ public final class TermuxInstaller {
 
     // ── Boundary-aware string replacement ──
 
+    private static final String PATH_BOUNDARY_CHARS = "/\0: \t\r\n\"'()[]<>;,";
+
     private static boolean isPathBoundaryChar(char c) {
-        return c == '/' || c == '\0' || c == ':' || c == ' ' || c == '\t'
-            || c == '\r' || c == '\n' || c == '"' || c == '\'' || c == '('
-            || c == ')' || c == '[' || c == ']' || c == '<' || c == '>'
-            || c == ',' || c == ';';
+        return PATH_BOUNDARY_CHARS.indexOf(c) >= 0;
     }
 
     /**

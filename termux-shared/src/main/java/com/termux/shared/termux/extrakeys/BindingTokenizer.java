@@ -254,7 +254,17 @@ public class BindingTokenizer {
 
     /** Same character set as the {@code \s} class used by {@link String#split(String)}. */
     private static boolean isWhitespace(char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r';
+        switch (c) {
+            case ' ':
+            case '\t':
+            case '\n':
+            case 0x0B:
+            case '\f':
+            case '\r':
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**

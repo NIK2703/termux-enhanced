@@ -561,15 +561,26 @@ public final class WcWidth {
         return Character.isHighSurrogate(c) ? width(Character.toCodePoint(c, chars[index + 1])) : width(c);
     }
 
+    /** Code points the terminal renders as zero width regardless of the generated tables. */
+    private static boolean isZeroWidthCodePoint(int ucs) {
+        if (ucs == 0 || ucs == 0x034F) {
+            return true;
+        }
+        if (ucs == 0x2028 || ucs == 0x2029) {
+            return true;
+        }
+        if (0x200B <= ucs && ucs <= 0x200F) {
+            return true;
+        }
+        if (0x202A <= ucs && ucs <= 0x202E) {
+            return true;
+        }
+        return 0x2060 <= ucs && ucs <= 0x2063;
+    }
+
     /** Actual width computation behind {@link #width(int)}. */
     private static int computeWidth(int ucs) {
-        if (ucs == 0 ||
-            ucs == 0x034F ||
-            0x200B <= ucs && ucs <= 0x200F ||
-            ucs == 0x2028 ||
-            ucs == 0x2029 ||
-            0x202A <= ucs && ucs <= 0x202E ||
-            0x2060 <= ucs && ucs <= 0x2063) {
+        if (isZeroWidthCodePoint(ucs)) {
             return 0;
         }
 
