@@ -310,6 +310,28 @@ public class TextSelectionCursorController implements CursorController {
         terminalView.invalidate();
     }
 
+    private void updateStartHandle(int selX, int selY) {
+        if (selY > mSelY2) {
+            selY = mSelY2;
+        }
+        if (selY == mSelY2 && selX > mSelX2) {
+            selX = mSelX2;
+        }
+        mSelX1 = selX;
+        mSelY1 = selY;
+    }
+
+    private void updateEndHandle(int selX, int selY) {
+        if (selY < mSelY1) {
+            selY = mSelY1;
+        }
+        if (selY == mSelY1 && selX < mSelX1) {
+            selX = mSelX1;
+        }
+        mSelX2 = selX;
+        mSelY2 = selY;
+    }
+
     private void updateHandlePosition(TerminalBuffer screen, int scrollRows, boolean isStart, int x, int y) {
         int selX = terminalView.getCursorX(x);
         int selY = terminalView.getCursorY(y);
@@ -324,23 +346,9 @@ public class TextSelectionCursorController implements CursorController {
         }
 
         if (isStart) {
-            if (selY > mSelY2) {
-                selY = mSelY2;
-            }
-            if (selY == mSelY2 && selX > mSelX2) {
-                selX = mSelX2;
-            }
-            mSelX1 = selX;
-            mSelY1 = selY;
+            updateStartHandle(selX, selY);
         } else {
-            if (selY < mSelY1) {
-                selY = mSelY1;
-            }
-            if (selY == mSelY1 && selX < mSelX1) {
-                selX = mSelX1;
-            }
-            mSelX2 = selX;
-            mSelY2 = selY;
+            updateEndHandle(selX, selY);
         }
 
         autoScrollForHandle(selY, scrollRows);
@@ -385,31 +393,42 @@ public class TextSelectionCursorController implements CursorController {
         final int charsUsed = lineObject.getSpaceUsed();
 
         final int x1Index = lineObject.findStartOfColumn(0);
-        int x2 = cx + 1;
-        if (x2 > columns) {
-            x2 = columns;
+        final int x2Index = endIndexForColumn(lineObject, cx, columns, charsUsed);
+        final int lastPrinting = lastPrintingIndex(line, x1Index, x2Index);
+        if (lastPrinting == -1) {
+            return cx;
         }
+        final int snapped = snappedColumn(line, x1Index, lastPrinting + 1, cx);
+        return snapped == -1 ? cx : snapped;
+    }
+
+    /** End char index of the column range that the selection may snap over. */
+    private static int endIndexForColumn(TerminalRow lineObject, int cx, int columns, int charsUsed) {
+        final int x2 = Math.min(cx + 1, columns);
         int x2Index = (x2 < columns) ? lineObject.findStartOfColumn(x2) : charsUsed;
-        if (x2Index == x1Index) {
+        if (x2Index == lineObject.findStartOfColumn(0)) {
             x2Index = lineObject.findStartOfColumn(x2 + 1);
         }
+        return x2Index;
+    }
 
+    private static int lastPrintingIndex(char[] line, int from, int to) {
         int lastPrinting = -1;
-        for (int i = x1Index; i < x2Index; i++) {
+        for (int i = from; i < to; i++) {
             if (line[i] != ' ') {
                 lastPrinting = i;
             }
         }
-        if (lastPrinting == -1) {
-            return cx;
-        }
-        final int end = lastPrinting + 1;
+        return lastPrinting;
+    }
 
+    /** @return the column the x coordinate snaps to, or {@code -1} when nothing changed. */
+    private static int snappedColumn(char[] line, int from, int end, int cx) {
         int col = 0;
-        for (int i = x1Index; i < end; ) {
+        for (int i = from; i < end; ) {
             char ch1 = line[i];
             if (ch1 == 0) {
-                break;
+                return -1;
             }
 
             int wc;
@@ -433,7 +452,7 @@ public class TextSelectionCursorController implements CursorController {
             col = cend;
             i += step;
         }
-        return cx;
+        return -1;
     }
 
     public void decrementYTextSelectionCursors(int decrement) {
@@ -476,6 +495,14 @@ public class TextSelectionCursorController implements CursorController {
         terminalView.stopTextSelectionMode();
     }
 
+    private static boolean isLineBreak(char c) {
+        return c == '\n' || c == '\r';
+    }
+
+    private static boolean needsCollapsedSpace(boolean hasSpace, int outLength, int index, int length) {
+        return hasSpace && outLength > 0 && index < length;
+    }
+
     /**
      * Join a terminal selection into a single line.
      *
@@ -502,7 +529,7 @@ public class TextSelectionCursorController implements CursorController {
             boolean hasSpace = false;
             while (i < length && Character.isWhitespace(text.charAt(i))) {
                 final char whitespace = text.charAt(i);
-                if (whitespace == '\n' || whitespace == '\r') {
+                if (isLineBreak(whitespace)) {
                     hasLineBreak = true;
                 } else {
                     hasSpace = true;
@@ -511,7 +538,7 @@ public class TextSelectionCursorController implements CursorController {
             }
             if (hasLineBreak) {
                 // Only keep a space when the selection actually had one around the break.
-                if (hasSpace && out.length() > 0 && i < length) {
+                if (needsCollapsedSpace(hasSpace, out.length(), i, length)) {
                     out.append(' ');
                 }
             } else {

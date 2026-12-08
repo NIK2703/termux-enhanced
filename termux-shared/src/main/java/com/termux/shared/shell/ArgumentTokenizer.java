@@ -68,100 +68,134 @@ public abstract class ArgumentTokenizer {
      * @return A list of parsed and properly escaped arguments.
      */
     public static List<String> tokenize(String arguments, boolean stringify) {
+        final TokenizerState tokenizer = new TokenizerState();
+        final int len = arguments.length();
 
-        LinkedList<String> argList = new LinkedList<String>();
-        StringBuilder currArg = new StringBuilder();
-        boolean escaped = false;
-        int state = NO_TOKEN_STATE;
-        int len = arguments.length();
-
-        for (int i = 0; i < len; i++) {
-            char c = arguments.charAt(i);
-            if (escaped) {
-                // Escaped state: just append the next character to the current arg.
-                escaped = false;
-                currArg.append(c);
-            }
-            else {
-                switch(state) {
-                    case SINGLE_QUOTE_STATE:
-                        if (c == '\'') {
-                            // Seen the close quote; continue this arg until whitespace is seen
-                            state = NORMAL_TOKEN_STATE;
-                        }
-                        else {
-                            currArg.append(c);
-                        }
-                        break;
-                    case DOUBLE_QUOTE_STATE:
-                        if (c == '"') {
-                            // Seen the close quote; continue this arg until whitespace is seen
-                            state = NORMAL_TOKEN_STATE;
-                        }
-                        else if (c == '\\') {
-                            // Look ahead, and only escape quotes or backslashes
-                            i++;
-                            char next = arguments.charAt(i);
-                            if (next == '"' || next == '\\') {
-                                currArg.append(next);
-                            }
-                            else {
-                                currArg.append(c);
-                                currArg.append(next);
-                            }
-                        }
-                        else {
-                            currArg.append(c);
-                        }
-                        break;
-                    case NO_TOKEN_STATE:
-                    case NORMAL_TOKEN_STATE:
-                        switch(c) {
-                            case '\\':
-                                escaped = true;
-                                state = NORMAL_TOKEN_STATE;
-                                break;
-                            case '\'':
-                                state = SINGLE_QUOTE_STATE;
-                                break;
-                            case '"':
-                                state = DOUBLE_QUOTE_STATE;
-                                break;
-                            default:
-                                if (!Character.isWhitespace(c)) {
-                                    currArg.append(c);
-                                    state = NORMAL_TOKEN_STATE;
-                                }
-                                else if (state == NORMAL_TOKEN_STATE) {
-                                    // Whitespace ends the token; start a new one
-                                    argList.add(currArg.toString());
-                                    currArg = new StringBuilder();
-                                    state = NO_TOKEN_STATE;
-                                }
-                        }
-                        break;
-                    default:
-                        throw new IllegalStateException("ArgumentTokenizer state " + state + " is invalid!");
-                }
-            }
+        for (tokenizer.index = 0; tokenizer.index < len; tokenizer.index++) {
+            consume(arguments, tokenizer);
         }
 
         // If we're still escaped, put in the backslash
-        if (escaped) {
-            currArg.append('\\');
-            argList.add(currArg.toString());
+        if (tokenizer.escaped) {
+            tokenizer.currentArg.append('\\');
+            tokenizer.argList.add(tokenizer.currentArg.toString());
         }
         // Close the last argument if we haven't yet
-        else if (state != NO_TOKEN_STATE) {
-            argList.add(currArg.toString());
+        else if (tokenizer.state != NO_TOKEN_STATE) {
+            tokenizer.argList.add(tokenizer.currentArg.toString());
         }
         // Format each argument if we've been told to stringify them
         if (stringify) {
-            for (int i = 0; i < argList.size(); i++) {
-                argList.set(i, "\"" + escapeQuotesAndBackslashes(argList.get(i)) + "\"");
-            }
+            stringifyArgs(tokenizer.argList);
         }
-        return argList;
+        return tokenizer.argList;
+    }
+
+    /** Consume the character at {@code tokenizer.index}, advancing over any escaped look-ahead. */
+    private static void consume(String arguments, TokenizerState tokenizer) {
+        final char c = arguments.charAt(tokenizer.index);
+        if (tokenizer.escaped) {
+            // Escaped state: just append the next character to the current arg.
+            tokenizer.escaped = false;
+            tokenizer.currentArg.append(c);
+            return;
+        }
+        switch (tokenizer.state) {
+            case SINGLE_QUOTE_STATE:
+                consumeInSingleQuote(c, tokenizer);
+                return;
+            case DOUBLE_QUOTE_STATE:
+                consumeInDoubleQuote(arguments, c, tokenizer);
+                return;
+            case NO_TOKEN_STATE:
+            case NORMAL_TOKEN_STATE:
+                consumeUnquoted(c, tokenizer);
+                return;
+            default:
+                throw new IllegalStateException("ArgumentTokenizer state " + tokenizer.state
+                        + " is invalid!");
+        }
+    }
+
+    private static void consumeInSingleQuote(char c, TokenizerState tokenizer) {
+        if (c == '\'') {
+            // Seen the close quote; continue this arg until whitespace is seen
+            tokenizer.state = NORMAL_TOKEN_STATE;
+            return;
+        }
+        tokenizer.currentArg.append(c);
+    }
+
+    private static void consumeInDoubleQuote(String arguments, char c,
+            TokenizerState tokenizer) {
+        if (c == '"') {
+            // Seen the close quote; continue this arg until whitespace is seen
+            tokenizer.state = NORMAL_TOKEN_STATE;
+            return;
+        }
+        if (c != '\\') {
+            tokenizer.currentArg.append(c);
+            return;
+        }
+        // Look ahead, and only escape quotes or backslashes
+        tokenizer.index++;
+        final char next = arguments.charAt(tokenizer.index);
+        if (next == '"' || next == '\\') {
+            tokenizer.currentArg.append(next);
+            return;
+        }
+        tokenizer.currentArg.append(c);
+        tokenizer.currentArg.append(next);
+    }
+
+    private static void consumeUnquoted(char c, TokenizerState tokenizer) {
+        switch (c) {
+            case '\\':
+                tokenizer.escaped = true;
+                tokenizer.state = NORMAL_TOKEN_STATE;
+                return;
+            case '\'':
+                tokenizer.state = SINGLE_QUOTE_STATE;
+                return;
+            case '"':
+                tokenizer.state = DOUBLE_QUOTE_STATE;
+                return;
+            default:
+                consumeUnquotedCharacter(c, tokenizer);
+                return;
+        }
+    }
+
+    private static void consumeUnquotedCharacter(char c, TokenizerState tokenizer) {
+        if (!Character.isWhitespace(c)) {
+            tokenizer.currentArg.append(c);
+            tokenizer.state = NORMAL_TOKEN_STATE;
+            return;
+        }
+        if (tokenizer.state == NORMAL_TOKEN_STATE) {
+            // Whitespace ends the token; start a new one
+            tokenizer.argList.add(tokenizer.currentArg.toString());
+            tokenizer.currentArg = new StringBuilder();
+            tokenizer.state = NO_TOKEN_STATE;
+        }
+    }
+
+    private static void stringifyArgs(LinkedList<String> argList) {
+        for (int i = 0; i < argList.size(); i++) {
+            argList.set(i, "\"" + escapeQuotesAndBackslashes(argList.get(i)) + "\"");
+        }
+    }
+
+    /** Mutable tokenizer position shared by the consume helpers. */
+    private static final class TokenizerState {
+        final LinkedList<String> argList = new LinkedList<String>();
+        StringBuilder currentArg = new StringBuilder();
+        boolean escaped;
+        int state = NO_TOKEN_STATE;
+        int index;
+
+        private TokenizerState() {
+        }
     }
 
     /** Inserts backslashes before any occurrences of a backslash or

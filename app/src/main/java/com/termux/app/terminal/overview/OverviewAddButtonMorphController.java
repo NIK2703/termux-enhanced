@@ -235,29 +235,8 @@ public final class OverviewAddButtonMorphController {
     private boolean startReturn(@Nullable ImageButton addButton,
                                 boolean early,
                                 @Nullable TerminalSession targetSession) {
-        if (addButton == null || mAnimator != null || mPending
-                || addButton.getVisibility() != View.VISIBLE) {
-            return false;
-        }
-        if (addButton.getWidth() <= 0 || addButton.getHeight() <= 0) {
-            return false;
-        }
         final ImageButton toggle = mHost.getFloatingButton();
-        if (toggle == null || !mHost.isTextInputToggleButtonEnabled()
-                || toggle.getParent() != addButton.getParent()) {
-            return false;
-        }
-        // A normal close can only fly into a pencil that was on screen. The early start runs
-        // while the overview still hides it as GONE, so accept the already-measured bounds it
-        // kept from before the overview opened. A panel floating over the terminal owns that
-        // spot; there is no pencil to land on then, even though the old bounds still exist.
-        if (!early && toggle.getVisibility() != View.VISIBLE) {
-            return false;
-        }
-        if (early && mHost.isTextInputVisible() && mHost.isTextInputPanelOverTerminal()) {
-            return false;
-        }
-        if (early && toggle.getVisibility() == View.GONE && !toggle.isLaidOut()) {
+        if (!canStartReturn(addButton, toggle, early)) {
             return false;
         }
         final Drawable icon = toggle.getDrawable();
@@ -293,20 +272,62 @@ public final class OverviewAddButtonMorphController {
         return true;
     }
 
+    private boolean canStartReturn(@Nullable ImageButton addButton, @Nullable ImageButton toggle,
+                                   boolean early) {
+        if (!isAddButtonEligible(addButton)) {
+            return false;
+        }
+        return isToggleEligible(toggle, addButton, early);
+    }
+
+    private boolean isAddButtonEligible(@Nullable ImageButton addButton) {
+        if (addButton == null || mAnimator != null || mPending
+                || addButton.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        return addButton.getWidth() > 0 && addButton.getHeight() > 0;
+    }
+
+    private boolean isToggleEligible(@Nullable ImageButton toggle, @NonNull ImageButton addButton,
+                                     boolean early) {
+        if (!isToggleInRightParent(toggle, addButton)) {
+            return false;
+        }
+        if (isPanelOverToggle(early)) {
+            return false;
+        }
+        return isToggleAvailable(toggle, early);
+    }
+
+    private boolean isToggleInRightParent(@Nullable ImageButton toggle,
+                                          @NonNull ImageButton addButton) {
+        return toggle != null && mHost.isTextInputToggleButtonEnabled()
+                && toggle.getParent() == addButton.getParent();
+    }
+
+    private boolean isToggleAvailable(@NonNull ImageButton toggle, boolean early) {
+        // A normal close can only fly into a pencil that was on screen. The early start runs
+        // while the overview still hides it as GONE, so accept the already-measured bounds it
+        // kept from before the overview opened.
+        if (!early) {
+            return toggle.getVisibility() == View.VISIBLE;
+        }
+        return toggle.getVisibility() != View.GONE || toggle.isLaidOut();
+    }
+
+    private boolean isPanelOverToggle(boolean early) {
+        // A panel floating over the terminal owns that spot; there is no pencil to land on
+        // then, even though the old bounds still exist.
+        return early && mHost.isTextInputVisible() && mHost.isTextInputPanelOverTerminal();
+    }
+
     private void startReturnWhenLaidOut(
             @NonNull ImageButton addButton, @NonNull ImageButton toggle,
             @Nullable TerminalSession targetSession, int attemptsLeft) {
-        if (!mPending || !mReturning || mAnimator != null) {
+        if (!canStartFlight(true)) {
             return;
         }
-        final boolean addReady = addButton.getVisibility() == View.VISIBLE
-                && addButton.getWidth() > 0 && addButton.getHeight() > 0
-                && addButton.isLaidOut();
-        final boolean toggleReady = toggle.getVisibility() == View.INVISIBLE
-                && toggle.getWidth() > 0 && toggle.getHeight() > 0
-                && toggle.isLaidOut()
-                && toggle.getParent() == addButton.getParent();
-        if (addReady && toggleReady) {
+        if (isAddButtonReady(addButton) && isToggleReady(toggle, addButton)) {
             startReturnNow(addButton, toggle, targetSession);
         } else if (attemptsLeft > 0) {
             addButton.postOnAnimation(() -> startReturnWhenLaidOut(
@@ -314,6 +335,30 @@ public final class OverviewAddButtonMorphController {
         } else {
             cancel();
         }
+    }
+
+    private boolean canStartFlight(boolean returning) {
+        return mPending && (returning ? mReturning : !mReturning) && mAnimator == null;
+    }
+
+    private static boolean isAddButtonReady(ImageButton addButton) {
+        if (addButton.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        if (addButton.getWidth() <= 0 || addButton.getHeight() <= 0) {
+            return false;
+        }
+        return addButton.isLaidOut();
+    }
+
+    private static boolean isToggleReady(ImageButton toggle, ImageButton addButton) {
+        if (toggle.getVisibility() != View.INVISIBLE) {
+            return false;
+        }
+        if (toggle.getWidth() <= 0 || toggle.getHeight() <= 0) {
+            return false;
+        }
+        return toggle.isLaidOut() && toggle.getParent() == addButton.getParent();
     }
 
     private void startReturnNow(@NonNull ImageButton addButton,
@@ -417,19 +462,7 @@ public final class OverviewAddButtonMorphController {
         ghost.setClickable(false);
         ghost.setFocusable(false);
         ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        if (toggle != null) {
-            ghost.setScaleType(toggle.getScaleType());
-            ghost.setImageTintList(toggle.getImageTintList());
-            // The floating-button style tints its icon with a ColorFilter, not an ImageTintList,
-            // so copy that too or the ghost would show the vector's fallback white.
-            ghost.setColorFilter(toggle.getColorFilter());
-            ghost.setPadding(toggle.getPaddingLeft(), toggle.getPaddingTop(),
-                    toggle.getPaddingRight(), toggle.getPaddingBottom());
-        } else {
-            final int padding = TermuxActivityUtils.dpToPx(mHost.getContext(), 12);
-            ghost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            ghost.setPadding(padding, padding, padding, padding);
-        }
+        configureGhost(ghost, toggle);
         ghost.setAlpha(returning ? 0f : 1f);
         // The add button carries the floating-control elevation and would otherwise be drawn
         // after this zero-elevation ghost, covering the pencil with its opaque oval.
@@ -452,9 +485,7 @@ public final class OverviewAddButtonMorphController {
         ghost.setX(addButton.getX());
         ghost.setY(addButton.getY());
         if (toggle != null) {
-            toggle.animate().cancel();
-            toggle.setAlpha(returning ? 0f : 1f);
-            toggle.setVisibility(returning ? View.INVISIBLE : View.GONE);
+            updateToggleForFlight(toggle, returning);
         }
         // The opening flight now owns the pencil's pixels; the hidden controls can return to
         // their resting layout position behind the overview.
@@ -466,52 +497,104 @@ public final class OverviewAddButtonMorphController {
         mAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
         animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation -> {
-            final float progress = (float) animation.getAnimatedValue();
-            // On the way back, keep following the destination. Y still tracks the live toggle
-            // (the keyboard or extra-keys strip can move it); X comes from the target session's
-            // scrollbar state, because the live toggle still belongs to the leaving session
-            // until the pager lands after this flight.
-            final float targetTranslationX = returning && toggle != null
-                    ? getFloatingButtonTargetX(toggle, returnTargetSession)
-                            - addButton.getLeft()
-                    : endTranslationX;
-            final float targetTranslationY = returning && toggle != null
-                    ? toggle.getY() - addButton.getTop() : endTranslationY;
-            addButton.setTranslationX(
-                    startTranslationX + (targetTranslationX - startTranslationX) * progress);
-            addButton.setTranslationY(
-                    startTranslationY + (targetTranslationY - startTranslationY) * progress);
-            ghost.setX(addButton.getX());
-            ghost.setY(addButton.getY());
-            if (returning) {
-                addButton.setImageAlpha(Math.round(
-                        plusStartAlpha * (progress <= 0.5f ? 1f - progress * 2f : 0f)));
-                ghost.setAlpha(progress <= 0.5f ? 0f : (progress - 0.5f) * 2f);
-            } else {
-                ghost.setAlpha(progress <= 0.5f ? 1f - progress * 2f : 0f);
-                addButton.setImageAlpha(Math.round(
-                        (progress <= 0.5f ? 0f : (progress - 0.5f) * 2f) * 255f));
-            }
-        });
+        animator.addUpdateListener(animation -> applyFlightProgress(addButton, ghost, returning,
+                toggle, returnTargetSession, startTranslationX, startTranslationY,
+                endTranslationX, endTranslationY, plusStartAlpha,
+                (float) animation.getAnimatedValue()));
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (mAnimator != animation) {
                     return;
                 }
-                final float finalEndTranslationX = returning && toggle != null
-                        ? getFloatingButtonTargetX(toggle, returnTargetSession)
-                                - addButton.getLeft()
-                        : endTranslationX;
-                final float finalEndTranslationY = returning && toggle != null
-                        ? toggle.getY() - addButton.getTop() : endTranslationY;
+                final float finalEndTranslationX = resolveTargetTranslationX(addButton, returning,
+                        toggle, returnTargetSession, endTranslationX);
+                final float finalEndTranslationY = resolveTargetTranslationY(addButton, returning,
+                        toggle, endTranslationY);
                 finish(addButton, ghost,
                         finalEndTranslationX, finalEndTranslationY, returning,
                         returnTargetSession);
             }
         });
         animator.start();
+    }
+
+    private void configureGhost(@NonNull ImageView ghost, @Nullable ImageButton toggle) {
+        if (toggle != null) {
+            ghost.setScaleType(toggle.getScaleType());
+            ghost.setImageTintList(toggle.getImageTintList());
+            // The floating-button style tints its icon with a ColorFilter, not an ImageTintList,
+            // so copy that too or the ghost would show the vector's fallback white.
+            ghost.setColorFilter(toggle.getColorFilter());
+            ghost.setPadding(toggle.getPaddingLeft(), toggle.getPaddingTop(),
+                    toggle.getPaddingRight(), toggle.getPaddingBottom());
+            return;
+        }
+        final int padding = TermuxActivityUtils.dpToPx(mHost.getContext(), 12);
+        ghost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        ghost.setPadding(padding, padding, padding, padding);
+    }
+
+    private static void updateToggleForFlight(@NonNull ImageButton toggle, boolean returning) {
+        toggle.animate().cancel();
+        toggle.setAlpha(returning ? 0f : 1f);
+        toggle.setVisibility(returning ? View.INVISIBLE : View.GONE);
+    }
+
+    private void applyFlightProgress(@NonNull ImageButton addButton, @NonNull ImageView ghost,
+                                     boolean returning, @Nullable ImageButton toggle,
+                                     @Nullable TerminalSession returnTargetSession,
+                                     float startTranslationX, float startTranslationY,
+                                     float endTranslationX, float endTranslationY,
+                                     int plusStartAlpha, float progress) {
+        final float targetTranslationX = resolveTargetTranslationX(addButton, returning, toggle,
+                returnTargetSession, endTranslationX);
+        final float targetTranslationY = resolveTargetTranslationY(addButton, returning, toggle,
+                endTranslationY);
+        addButton.setTranslationX(
+                startTranslationX + (targetTranslationX - startTranslationX) * progress);
+        addButton.setTranslationY(
+                startTranslationY + (targetTranslationY - startTranslationY) * progress);
+        ghost.setX(addButton.getX());
+        ghost.setY(addButton.getY());
+        if (returning) {
+            addButton.setImageAlpha(Math.round(plusStartAlpha * fadeOut(progress)));
+            ghost.setAlpha(fadeIn(progress));
+        } else {
+            ghost.setAlpha(fadeOut(progress));
+            addButton.setImageAlpha(Math.round(fadeIn(progress) * 255f));
+        }
+    }
+
+    private float resolveTargetTranslationX(@NonNull ImageButton addButton, boolean returning,
+                                            @Nullable ImageButton toggle,
+                                            @Nullable TerminalSession returnTargetSession,
+                                            float fallback) {
+        // On the way back, X comes from the target session's scrollbar state, because the live
+        // toggle still belongs to the leaving session until the pager lands after this flight.
+        if (returning && toggle != null) {
+            return getFloatingButtonTargetX(toggle, returnTargetSession) - addButton.getLeft();
+        }
+        return fallback;
+    }
+
+    private static float resolveTargetTranslationY(@NonNull ImageButton addButton,
+                                                   boolean returning,
+                                                   @Nullable ImageButton toggle,
+                                                   float fallback) {
+        // Y still tracks the live toggle: the keyboard or extra-keys strip can move it.
+        if (returning && toggle != null) {
+            return toggle.getY() - addButton.getTop();
+        }
+        return fallback;
+    }
+
+    private static float fadeIn(float progress) {
+        return progress <= 0.5f ? 0f : (progress - 0.5f) * 2f;
+    }
+
+    private static float fadeOut(float progress) {
+        return progress <= 0.5f ? 1f - progress * 2f : 0f;
     }
 
     private void finish(@NonNull ImageButton addButton,
@@ -569,42 +652,14 @@ public final class OverviewAddButtonMorphController {
         mReturning = false;
         mIcon = null;
 
-        final ValueAnimator animator = mAnimator;
-        mAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
-
-        final ImageView ghost = mGhost;
-        mGhost = null;
-        if (ghost != null && ghost.getParent() instanceof ViewGroup) {
-            ((ViewGroup) ghost.getParent()).removeView(ghost);
-        }
+        releaseAnimator();
+        releaseGhost();
 
         final ImageButton addButton = mAddButton;
-        if (addButton != null) {
-            addButton.animate().cancel();
-            OverviewAppearanceAnimation.reset(addButton);
-            addButton.setImageAlpha(255);
-            addButton.setEnabled(true);
-            addButton.setPressed(false);
-            addButton.setSelected(false);
-            addButton.setTranslationX(getAddButtonRestTranslationX());
-            addButton.setTranslationY(0f);
-            syncIconFromToggle();
-        }
+        resetAddButton(addButton);
 
         if (wasReturning) {
-            final ImageButton toggle = mHost.getFloatingButton();
-            if (toggle != null) {
-                toggle.setAlpha(1f);
-            }
-            if (!mHost.isSessionOverviewShowing() && addButton != null) {
-                addButton.setVisibility(View.GONE);
-            }
-            mHost.updateToggleTextInputButtonIcon();
+            finishReturnCancel(addButton);
             return;
         }
 
@@ -613,6 +668,50 @@ public final class OverviewAddButtonMorphController {
         if (wasMorph && mHost.isSessionOverviewShowing()) {
             mHost.updateToggleTextInputButtonIcon();
         }
+    }
+
+    private void releaseAnimator() {
+        final ValueAnimator animator = mAnimator;
+        mAnimator = null;
+        if (animator != null) {
+            animator.removeAllUpdateListeners();
+            animator.removeAllListeners();
+            animator.cancel();
+        }
+    }
+
+    private void releaseGhost() {
+        final ImageView ghost = mGhost;
+        mGhost = null;
+        if (ghost != null && ghost.getParent() instanceof ViewGroup) {
+            ((ViewGroup) ghost.getParent()).removeView(ghost);
+        }
+    }
+
+    private void resetAddButton(@Nullable ImageButton addButton) {
+        if (addButton == null) {
+            return;
+        }
+        addButton.animate().cancel();
+        OverviewAppearanceAnimation.reset(addButton);
+        addButton.setImageAlpha(255);
+        addButton.setEnabled(true);
+        addButton.setPressed(false);
+        addButton.setSelected(false);
+        addButton.setTranslationX(getAddButtonRestTranslationX());
+        addButton.setTranslationY(0f);
+        syncIconFromToggle();
+    }
+
+    private void finishReturnCancel(@Nullable ImageButton addButton) {
+        final ImageButton toggle = mHost.getFloatingButton();
+        if (toggle != null) {
+            toggle.setAlpha(1f);
+        }
+        if (!mHost.isSessionOverviewShowing() && addButton != null) {
+            addButton.setVisibility(View.GONE);
+        }
+        mHost.updateToggleTextInputButtonIcon();
     }
 
     /**

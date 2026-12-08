@@ -150,6 +150,11 @@ public final class TopCropImageView extends ImageView {
      * the top. The stretched-glyph-grid path uses independent x/y scales instead; center-crop
      * remains the special add-button mapping and takes precedence.</p>
      */
+    /** Both the drawable and the padded view area must have a positive size. */
+    private static boolean hasDrawableSize(int drawableWidth, int availableWidth, int availableHeight) {
+        return drawableWidth > 0 && availableWidth > 0 && availableHeight > 0;
+    }
+
     private void updateScaleMatrix() {
         // The ImageView constructor can call setImageDrawable() through an android:src attribute
         // before this subclass's field initializer has run. There is no image content to size yet
@@ -165,7 +170,7 @@ public final class TopCropImageView extends ImageView {
                 getWidth() - getPaddingLeft() - getPaddingRight());
         final int availableHeight = Math.max(0,
                 getHeight() - getPaddingTop() - getPaddingBottom());
-        if (drawableWidth <= 0 || availableWidth <= 0 || availableHeight <= 0) {
+        if (!hasDrawableSize(drawableWidth, availableWidth, availableHeight)) {
             mScaleMatrix.reset();
             setImageMatrix(mScaleMatrix);
             return;

@@ -383,11 +383,7 @@ public final class TermuxInstaller {
     static void enforceWorkingProotStatic(File nixRoot, File filesDir) {
         try {
             File proot = new File(nixRoot, NIX_PROOT_REL_PATH);
-            File prootNew = new File(nixRoot, NIX_PROOT_NEW_REL_PATH);
-            if (prootNew.isFile()) {
-                FileUtils.deleteFile("staged proot-static.new", prootNew.getAbsolutePath(), true);
-                debugLog("removed staged " + NIX_PROOT_NEW_REL_PATH + " (self-update disabled)");
-            }
+            removeStagedProot(nixRoot);
             File backup = new File(filesDir, NIX_PROOT_BACKUP_NAME);
             if (!backup.isFile()) {
                 return;
@@ -396,21 +392,13 @@ public final class TermuxInstaller {
             // Hashing proot-static (several MB) on every session start — while the caller holds
             // the service lock — is pointless when the binary has not changed since the last
             // successful check. Key the cache on (mtime, size).
-            if (proot.isFile()) {
-                String prootKey = prootIdentity(proot);
-                if (prootKey.equals(sProotVerifiedKey)) {
-                    return;
-                }
-                if (prootShaMatches(proot, filesDir)) {
-                    sProotVerifiedKey = prootKey;
-                    return;
-                }
+            if (isProotAlreadyVerified(proot, filesDir)) {
+                return;
             }
 
             String expectedSha1 = readTrimmed(new File(filesDir, NIX_PROOT_BACKUP_SHA1_NAME));
             String currentSha1 = proot.isFile() ? sha1Hex(proot) : null;
-            if (proot.isFile() && expectedSha1 != null && currentSha1 != null
-                    && expectedSha1.equals(currentSha1)) {
+            if (matchesBackupSha1(proot, expectedSha1, currentSha1)) {
                 sProotVerifiedKey = prootIdentity(proot);
                 return;
             }
@@ -422,6 +410,36 @@ public final class TermuxInstaller {
         } catch (Exception e) {
             debugLogError("enforceWorkingProotStatic failed", e);
         }
+    }
+
+    private static void removeStagedProot(File nixRoot) throws IOException {
+        final File prootNew = new File(nixRoot, NIX_PROOT_NEW_REL_PATH);
+        if (!prootNew.isFile()) {
+            return;
+        }
+        FileUtils.deleteFile("staged proot-static.new", prootNew.getAbsolutePath(), true);
+        debugLog("removed staged " + NIX_PROOT_NEW_REL_PATH + " (self-update disabled)");
+    }
+
+    private static boolean isProotAlreadyVerified(File proot, File filesDir) throws IOException {
+        if (!proot.isFile()) {
+            return false;
+        }
+        final String prootKey = prootIdentity(proot);
+        if (prootKey.equals(sProotVerifiedKey)) {
+            return true;
+        }
+        if (!prootShaMatches(proot, filesDir)) {
+            return false;
+        }
+        sProotVerifiedKey = prootKey;
+        return true;
+    }
+
+    private static boolean matchesBackupSha1(File proot, String expectedSha1,
+                                             String currentSha1) {
+        return proot.isFile() && expectedSha1 != null && currentSha1 != null
+                && expectedSha1.equals(currentSha1);
     }
 
     /** Save the working bootstrap proot-static binary before it can be replaced. */
@@ -881,7 +899,33 @@ public final class TermuxInstaller {
             return;
         }
 
-        byte[] content;
+        final byte[] content = readFileContent(file, fileLen);
+        if (content == null) {
+            return;
+        }
+
+        final byte[] patched;
+        if (isTextContent(content)) {
+            patched = patchTextContent(content, textOldFilesDir, textNewFilesDir,
+                textOldDataDir, textNewDataDir);
+            if (patched == null) {
+                return;
+            }
+        } else {
+            // ELF binaries: same-length byte replacement only
+            patched = patchElfContent(content, elfOldFilesDir, elfNewFilesDir);
+        }
+
+        if (!Arrays.equals(content, patched)) {
+            debugLog("patchFile: fixed " + file.getAbsolutePath() + " (" + fileLen + " bytes)");
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(patched);
+            }
+        }
+    }
+
+    @Nullable
+    private static byte[] readFileContent(File file, long fileLen) {
         try (FileInputStream in = new FileInputStream(file);
              ByteArrayOutputStream bout = new ByteArrayOutputStream((int) Math.min(fileLen, Integer.MAX_VALUE))) {
             byte[] buf = new byte[8192];
@@ -895,49 +939,43 @@ public final class TermuxInstaller {
             {
                 Logger.logDebug(LOG_TAG, "patchFile: read " + totalRead + " bytes from " + file.getAbsolutePath());
             }
-            content = bout.toByteArray();
+            return bout.toByteArray();
         } catch (Exception e) {
             Logger.logError(LOG_TAG, "patchFile: failed to read " + file.getAbsolutePath() + ": " + e.getMessage());
-            return;
+            return null;
         }
+    }
 
-        boolean isText = isTextContent(content);
-        byte[] patched;
-
-        if (isText) {
-            // Fast reject: the vast majority of files do not reference the old prefix. Without
-            // this each of them paid for a UTF-8 decode plus three full-content String copies.
-            byte[] oldFilesBytes = textOldFilesDir == null ? null : textOldFilesDir.getBytes(StandardCharsets.UTF_8);
-            byte[] oldDataBytes = textOldDataDir == null ? null : textOldDataDir.getBytes(StandardCharsets.UTF_8);
-            boolean hasPattern = oldFilesBytes != null && oldFilesBytes.length > 0
-                || oldDataBytes != null && oldDataBytes.length > 0;
-            if (hasPattern
-                    && indexOfBytes(content, oldFilesBytes) < 0
-                    && indexOfBytes(content, oldDataBytes) < 0) {
-                return;
-            }
-            // Text files: use real runtime paths (any length)
-            String text = new String(content, StandardCharsets.UTF_8);
-            text = replacePathPrefix(text, textOldFilesDir + "/usr", textNewFilesDir + "/usr");
-            text = replacePathPrefix(text, textOldFilesDir, textNewFilesDir);
-            text = replacePathPrefix(text, textOldDataDir, textNewDataDir);
-            patched = text.getBytes(StandardCharsets.UTF_8);
-        } else {
-            // ELF binaries: same-length byte replacement only
-            patched = content;
-            if (elfOldFilesDir != null && elfNewFilesDir != null
-                    && elfOldFilesDir.length == elfNewFilesDir.length)
-            {
-                patched = replaceBytesSameLength(patched, elfOldFilesDir, elfNewFilesDir);
-            }
+    @Nullable
+    private static byte[] patchTextContent(byte[] content, String textOldFilesDir,
+                                           String textNewFilesDir, String textOldDataDir,
+                                           String textNewDataDir) {
+        // Fast reject: the vast majority of files do not reference the old prefix. Without
+        // this each of them paid for a UTF-8 decode plus three full-content String copies.
+        byte[] oldFilesBytes = textOldFilesDir == null ? null : textOldFilesDir.getBytes(StandardCharsets.UTF_8);
+        byte[] oldDataBytes = textOldDataDir == null ? null : textOldDataDir.getBytes(StandardCharsets.UTF_8);
+        boolean hasPattern = oldFilesBytes != null && oldFilesBytes.length > 0
+            || oldDataBytes != null && oldDataBytes.length > 0;
+        if (hasPattern
+                && indexOfBytes(content, oldFilesBytes) < 0
+                && indexOfBytes(content, oldDataBytes) < 0) {
+            return null;
         }
+        // Text files: use real runtime paths (any length)
+        String text = new String(content, StandardCharsets.UTF_8);
+        text = replacePathPrefix(text, textOldFilesDir + "/usr", textNewFilesDir + "/usr");
+        text = replacePathPrefix(text, textOldFilesDir, textNewFilesDir);
+        text = replacePathPrefix(text, textOldDataDir, textNewDataDir);
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
 
-        if (!Arrays.equals(content, patched)) {
-            debugLog("patchFile: fixed " + file.getAbsolutePath() + " (" + fileLen + " bytes)");
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                out.write(patched);
-            }
+    private static byte[] patchElfContent(byte[] content, byte[] elfOldFilesDir,
+                                          byte[] elfNewFilesDir) {
+        if (elfOldFilesDir == null || elfNewFilesDir == null
+                || elfOldFilesDir.length != elfNewFilesDir.length) {
+            return content;
         }
+        return replaceBytesSameLength(content, elfOldFilesDir, elfNewFilesDir);
     }
 
     /** Patch absolute symlink targets under dir (recursive). */
@@ -954,25 +992,31 @@ public final class TermuxInstaller {
         }
         for (File f : children) {
             if (isSymlink(f)) {
-                try {
-                    String target = Os.readlink(f.getAbsolutePath());
-                    String newTarget = replacePrefixInString(target,
-                        oldFilesDir + "/usr", newFilesDir + "/usr",
-                        oldDataDir, newDataDir);
-                    newTarget = replacePathPrefix(newTarget, oldFilesDir, newFilesDir);
-                    if (!newTarget.equals(target)) {
-                        if (!f.delete()) {
-                            throw new IOException("Failed to delete symlink for retargeting: " + f);
-                        }
-                        Os.symlink(newTarget, f.getAbsolutePath());
-                        Logger.logDebug(LOG_TAG, "Patched symlink: " + f + " -> " + newTarget);
-                    }
-                } catch (ErrnoException e) {
-                    throw new IOException("Failed to patch symlink: " + f, e);
-                }
+                patchSymlink(f, oldFilesDir, newFilesDir, oldDataDir, newDataDir);
             } else if (f.isDirectory()) {
                 patchSymlinksInDirectory(f, oldFilesDir, newFilesDir, oldDataDir, newDataDir, depth + 1);
             }
+        }
+    }
+
+    private static void patchSymlink(File f, String oldFilesDir, String newFilesDir,
+                                     String oldDataDir, String newDataDir) throws IOException {
+        try {
+            String target = Os.readlink(f.getAbsolutePath());
+            String newTarget = replacePrefixInString(target,
+                oldFilesDir + "/usr", newFilesDir + "/usr",
+                oldDataDir, newDataDir);
+            newTarget = replacePathPrefix(newTarget, oldFilesDir, newFilesDir);
+            if (newTarget.equals(target)) {
+                return;
+            }
+            if (!f.delete()) {
+                throw new IOException("Failed to delete symlink for retargeting: " + f);
+            }
+            Os.symlink(newTarget, f.getAbsolutePath());
+            Logger.logDebug(LOG_TAG, "Patched symlink: " + f + " -> " + newTarget);
+        } catch (ErrnoException e) {
+            throw new IOException("Failed to patch symlink: " + f, e);
         }
     }
 
@@ -1002,32 +1046,37 @@ public final class TermuxInstaller {
         }
         File filesDir = context.getFilesDir();
         for (String name : new String[]{"usr", "home", "apps"}) {
-            File target = new File(filesDir, name);
-            if (!target.exists()) {
-                continue;
-            }
-            File link = new File(compatRoot, name);
-            try {
-                if (isSymlink(link)) {
-                    String current = Os.readlink(link.getAbsolutePath());
-                    if (target.getAbsolutePath().equals(current)) {
-                        continue;
-                    }
-                    if (!link.delete()) {
-                        throw new IOException("Failed to delete stale symlink: " + link);
-                    }
-                } else if (link.exists()) {
-                    deleteRecursive(link);
+            ensureCompatSymlink(compatRoot, filesDir, name);
+        }
+    }
+
+    private static void ensureCompatSymlink(File compatRoot, File filesDir, String name)
+            throws IOException {
+        File target = new File(filesDir, name);
+        if (!target.exists()) {
+            return;
+        }
+        File link = new File(compatRoot, name);
+        try {
+            if (isSymlink(link)) {
+                String current = Os.readlink(link.getAbsolutePath());
+                if (target.getAbsolutePath().equals(current)) {
+                    return;
                 }
-                File parent = link.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                    throw new IOException("Failed to create symlink parent: " + parent);
+                if (!link.delete()) {
+                    throw new IOException("Failed to delete stale symlink: " + link);
                 }
-                Os.symlink(target.getAbsolutePath(), link.getAbsolutePath());
-                Logger.logInfo(LOG_TAG, "Created compat symlink: " + link + " -> " + target);
-            } catch (ErrnoException e) {
-                throw new IOException("Failed to create compat symlink: " + link, e);
+            } else if (link.exists()) {
+                deleteRecursive(link);
             }
+            File parent = link.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                throw new IOException("Failed to create symlink parent: " + parent);
+            }
+            Os.symlink(target.getAbsolutePath(), link.getAbsolutePath());
+            Logger.logInfo(LOG_TAG, "Created compat symlink: " + link + " -> " + target);
+        } catch (ErrnoException e) {
+            throw new IOException("Failed to create compat symlink: " + link, e);
         }
     }
 
@@ -1653,6 +1702,20 @@ public final class TermuxInstaller {
         }
     }
 
+    /** Make the two launcher binaries executable even if EXECUTABLES.txt is missing or stale. */
+    private static void ensureLauncherExecutables(File destDir) {
+        for (String rel : new String[]{"bin/login", "bin/proot-static"}) {
+            File f = new File(destDir, rel);
+            if (f.isFile()) {
+                try {
+                    Os.chmod(f.getAbsolutePath(), 0700);
+                } catch (Exception e) {
+                    Logger.logDebug(LOG_TAG, "chmod 0700 failed for " + rel + ": " + e.getMessage());
+                }
+            }
+        }
+    }
+
     /** EXECUTABLES.txt -> chmod 0700 (official flow), skipping symlinks. */
     private static void setupNixExecutables(File destDir) throws IOException {
         File executablesFile = new File(destDir, "EXECUTABLES.txt");
@@ -1692,16 +1755,7 @@ public final class TermuxInstaller {
 
         // Explicitly ensure the two launcher binaries are executable even if
         // EXECUTABLES.txt is missing or stale.
-        for (String rel : new String[]{"bin/login", "bin/proot-static"}) {
-            File f = new File(destDir, rel);
-            if (f.isFile()) {
-                try {
-                    Os.chmod(f.getAbsolutePath(), 0700);
-                } catch (Exception e) {
-                    Logger.logDebug(LOG_TAG, "chmod 0700 failed for " + rel + ": " + e.getMessage());
-                }
-            }
-        }
+        ensureLauncherExecutables(destDir);
         debugLog("setupNixExecutables: " + count + " files from EXECUTABLES.txt");
     }
 
@@ -1722,44 +1776,60 @@ public final class TermuxInstaller {
                 if (line.isEmpty()) {
                     continue;
                 }
-
-                int idx = line.indexOf('\u2190');
-                if (idx <= 0 || idx == line.length() - 1) {
-                    throw new BootstrapException("Malformed symlink line: " + line);
-                }
-                String target = line.substring(0, idx).trim();
-                String linkPath = line.substring(idx + 1).trim();
-
-                File linkFile = new File(destDir, linkPath);
-                String canonicalLink;
-                try {
-                    canonicalLink = linkFile.getCanonicalPath();
-                } catch (IOException e) {
-                    throw new IOException("Unable to canonicalize symlink path: " + linkPath, e);
-                }
-                if (!canonicalLink.startsWith(stagingPath)) {
-                    throw new IOException("Symlink outside staging dir: " + linkPath);
-                }
-
-                File parent = linkFile.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                    throw new IOException("Unable to create symlink parent directory: " + parent);
-                }
-
-                if (linkFile.exists() || isSymlink(linkFile)) {
-                    if (!linkFile.delete()) {
-                        throw new IOException("Unable to delete existing symlink/file: " + linkFile);
-                    }
-                }
-                try {
-                    Os.symlink(target, linkFile.getAbsolutePath());
-                } catch (ErrnoException e) {
-                    throw new IOException("Unable to create symlink " + linkPath + " -> " + target, e);
-                }
+                createNixSymlink(destDir, stagingPath, line);
                 count++;
             }
         }
         debugLog("setupNixSymlinks: " + count + " symlinks created");
+    }
+
+    private static void createNixSymlink(File destDir, String stagingPath, String line)
+            throws IOException, BootstrapException {
+        int idx = line.indexOf('\u2190');
+        if (idx <= 0 || idx == line.length() - 1) {
+            throw new BootstrapException("Malformed symlink line: " + line);
+        }
+        String target = line.substring(0, idx).trim();
+        String linkPath = line.substring(idx + 1).trim();
+
+        File linkFile = new File(destDir, linkPath);
+        String canonicalLink;
+        try {
+            canonicalLink = linkFile.getCanonicalPath();
+        } catch (IOException e) {
+            throw new IOException("Unable to canonicalize symlink path: " + linkPath, e);
+        }
+        if (!canonicalLink.startsWith(stagingPath)) {
+            throw new IOException("Symlink outside staging dir: " + linkPath);
+        }
+
+        File parent = linkFile.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("Unable to create symlink parent directory: " + parent);
+        }
+
+        replaceWithSymlink(target, linkFile);
+    }
+
+    private static void replaceWithSymlink(String target, File linkFile) throws IOException {
+        if ((linkFile.exists() || isSymlink(linkFile)) && !linkFile.delete()) {
+            throw new IOException("Unable to delete existing symlink/file: " + linkFile);
+        }
+        try {
+            Os.symlink(target, linkFile.getAbsolutePath());
+        } catch (ErrnoException e) {
+            throw new IOException("Unable to create symlink " + linkFile + " -> " + target, e);
+        }
+    }
+
+    private static void requireEntries(File destDir, String[] rels, boolean files) throws IOException {
+        for (String rel : rels) {
+            File entry = new File(destDir, rel);
+            if (files ? !entry.isFile() : !entry.isDirectory()) {
+                throw new IOException("Nix bootstrap missing required "
+                        + (files ? "file: " : "directory: ") + rel);
+            }
+        }
     }
 
     /**
@@ -1770,19 +1840,9 @@ public final class TermuxInstaller {
      */
     private static void verifyNixBootstrap(File destDir) throws IOException {
         String[] requiredFiles = {"bin/login", "bin/proot-static", "usr/lib/login-inner"};
-        for (String rel : requiredFiles) {
-            File f = new File(destDir, rel);
-            if (!f.isFile()) {
-                throw new IOException("Nix bootstrap missing required file: " + rel);
-            }
-        }
+        requireEntries(destDir, requiredFiles, true);
         String[] requiredDirs = {"nix/store", "etc", "tmp", ".l2s", "dev/shm"};
-        for (String rel : requiredDirs) {
-            File dir = new File(destDir, rel);
-            if (!dir.isDirectory()) {
-                throw new IOException("Nix bootstrap missing required directory: " + rel);
-            }
-        }
+        requireEntries(destDir, requiredDirs, false);
         if (!isSymlink(new File(destDir, "bin/sh"))) {
             throw new IOException("Nix bootstrap bin/sh is not a symlink");
         }
@@ -1816,6 +1876,22 @@ public final class TermuxInstaller {
         Logger.logInfo(LOG_TAG, "Nix bootstrap verification passed for " + destDir);
     }
 
+    private static boolean isAbsoluteTargetAllowed(String target, @Nullable String allowedPrefixPath,
+                                                   TermuxBootstrapType bootstrapType, String linkName) {
+        if (bootstrapType == TermuxBootstrapType.NIX) {
+            if (!target.startsWith("/nix/store/")) {
+                Logger.logDebug(LOG_TAG, "NIX absolute symlink (non-store): "
+                    + linkName + " -> " + target);
+            }
+            return true;
+        }
+        if (allowedPrefixPath == null) {
+            return false;
+        }
+        String prefixPath = allowedPrefixPath.endsWith("/") ? allowedPrefixPath : allowedPrefixPath + "/";
+        return target.startsWith(prefixPath) || target.equals(allowedPrefixPath);
+    }
+
     private static void validateSymlinkTarget(Context context, File extractRoot, String linkName, String target,
             @Nullable String allowedPrefixPath, TermuxBootstrapType bootstrapType) throws IOException {
         if (target.isEmpty()) {
@@ -1828,23 +1904,7 @@ public final class TermuxInstaller {
         }
 
         if (target.startsWith("/")) {
-            boolean allowed = false;
-
-            if (bootstrapType == TermuxBootstrapType.NIX) {
-                allowed = true;
-                if (!target.startsWith("/nix/store/")) {
-                    Logger.logDebug(LOG_TAG, "NIX absolute symlink (non-store): "
-                        + linkName + " -> " + target);
-                }
-            } else if (allowedPrefixPath != null) {
-                String prefixPath = allowedPrefixPath;
-                if (!prefixPath.endsWith("/")) {
-                    prefixPath += "/";
-                }
-                if (target.startsWith(prefixPath) || target.equals(allowedPrefixPath)) {
-                    allowed = true;
-                }
-            }
+            boolean allowed = isAbsoluteTargetAllowed(target, allowedPrefixPath, bootstrapType, linkName);
 
             if (allowed) {
                 Logger.logInfo(LOG_TAG, "Allowing absolute symlink (" + bootstrapType + "): "
@@ -2282,43 +2342,65 @@ public final class TermuxInstaller {
     }
 
     private static void copyRecursive(File src, File dest) throws IOException {
-        try {
-            StructStat st = Os.lstat(src.getAbsolutePath());
-            if (OsConstants.S_ISLNK(st.st_mode)) {
-                String target = Os.readlink(src.getAbsolutePath());
-                Os.symlink(target, dest.getAbsolutePath());
-                return;
-            }
-        } catch (ErrnoException e) {
-            // Ignored.
+        if (copySymlink(src, dest)) {
+            return;
         }
 
         if (src.isDirectory()) {
-            if (!dest.isDirectory() && !dest.mkdirs()) {
-                throw new IOException("Failed to create directory: " + dest);
-            }
-            File[] children = src.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    copyRecursive(child, new File(dest, child.getName()));
-                }
-            }
+            copyDirectoryContents(src, dest);
         } else if (src.isFile()) {
-            File parent = dest.getParentFile();
-            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                throw new IOException("Failed to create directory: " + parent);
-            }
-            try (InputStream in = new BufferedInputStream(new FileInputStream(src));
-                 OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
-                copyStream(in, out);
-            }
-            try {
-                StructStat st = Os.stat(src.getAbsolutePath());
-                chmodQuietly(dest, st.st_mode & 0777);
-            } catch (Exception ignored) { /* Ignored. */ }
+            copyFileContents(src, dest);
         } else if (src.exists()) {
             throw new IOException("Unsupported file type: " + src);
         }
+    }
+
+    /** @return {@code true} if {@code src} was a symlink and was recreated at {@code dest}. */
+    private static boolean copySymlink(File src, File dest) throws IOException {
+        try {
+            StructStat st = Os.lstat(src.getAbsolutePath());
+            if (!OsConstants.S_ISLNK(st.st_mode)) {
+                return false;
+            }
+            String target = Os.readlink(src.getAbsolutePath());
+            Os.symlink(target, dest.getAbsolutePath());
+            return true;
+        } catch (ErrnoException e) {
+            // Ignored.
+            return false;
+        }
+    }
+
+    private static void copyDirectoryContents(File src, File dest) throws IOException {
+        if (!dest.isDirectory() && !dest.mkdirs()) {
+            throw new IOException("Failed to create directory: " + dest);
+        }
+        File[] children = src.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            copyRecursive(child, new File(dest, child.getName()));
+        }
+    }
+
+    private static void copyFileContents(File src, File dest) throws IOException {
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("Failed to create directory: " + parent);
+        }
+        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+            copyStream(in, out);
+        }
+        copyPermissions(src, dest);
+    }
+
+    private static void copyPermissions(File src, File dest) {
+        try {
+            StructStat st = Os.stat(src.getAbsolutePath());
+            chmodQuietly(dest, st.st_mode & 0777);
+        } catch (Exception ignored) { /* Ignored. */ }
     }
 
     private static void deleteRecursive(File f) {

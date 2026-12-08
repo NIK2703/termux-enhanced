@@ -63,6 +63,34 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
             configureNeverDisablesSection(extraKeysVisibility, "never");
         }
 
+        configureSwitchListeners(context);
+
+        final TermuxAppSharedPreferences appPrefs = TermuxAppSharedPreferences.build(context, true);
+
+        configureHistorySlider(TermuxAppConstants.Preferences.MESSAGE_HISTORY_MAX, HISTORY_MAX_MIN,
+            MessageHistoryController.MESSAGE_HISTORY_MAX_LIMIT, HISTORY_MAX_STEP);
+
+        // Session shortcuts are combinations, not free text, so they are picked with the same
+        // dialog the extra-keys editor uses (minus the delay entry) instead of being typed.
+        for (String key : SESSION_SHORTCUT_KEYS) {
+            Preference shortcutPref = findPreference(key);
+            if (shortcutPref == null || appPrefs == null) {
+                continue;
+            }
+            shortcutPref.setPersistent(false);
+            shortcutPref.setSummary(sessionShortcutSummary(appPrefs, key));
+            shortcutPref.setOnPreferenceClickListener(pref -> {
+                showSessionShortcutPicker(appPrefs, key, pref.getTitle());
+                return true;
+            });
+        }
+    }
+
+    /**
+     * Wire the switches whose change only needs to rebroadcast a preference to the terminal
+     * window. Each is looked up defensively because the XML layout is the source of truth.
+     */
+    private void configureSwitchListeners(@NonNull Context context) {
         SwitchPreferenceCompat textInputPref = findPreference(
                 TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED);
         if (textInputPref != null) {
@@ -101,26 +129,6 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
                     new android.content.Intent(TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED);
                 intent.setPackage(context.getPackageName());
                 context.sendBroadcast(intent);
-                return true;
-            });
-        }
-
-        final TermuxAppSharedPreferences appPrefs = TermuxAppSharedPreferences.build(context, true);
-
-        configureHistorySlider(TermuxAppConstants.Preferences.MESSAGE_HISTORY_MAX, HISTORY_MAX_MIN,
-            MessageHistoryController.MESSAGE_HISTORY_MAX_LIMIT, HISTORY_MAX_STEP);
-
-        // Session shortcuts are combinations, not free text, so they are picked with the same
-        // dialog the extra-keys editor uses (minus the delay entry) instead of being typed.
-        for (String key : SESSION_SHORTCUT_KEYS) {
-            Preference shortcutPref = findPreference(key);
-            if (shortcutPref == null || appPrefs == null) {
-                continue;
-            }
-            shortcutPref.setPersistent(false);
-            shortcutPref.setSummary(sessionShortcutSummary(appPrefs, key));
-            shortcutPref.setOnPreferenceClickListener(pref -> {
-                showSessionShortcutPicker(appPrefs, key, pref.getTitle());
                 return true;
             });
         }

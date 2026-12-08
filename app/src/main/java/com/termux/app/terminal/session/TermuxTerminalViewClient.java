@@ -157,6 +157,47 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
     }
 
+    private boolean isColdStartResume() {
+        return mActivity.isOnResumeAfterOnCreate() && !mActivity.isActivityRecreated();
+    }
+
+    private void applyBubbleStartupImeSuppression() {
+        if (!mActivity.isBubbleWindow()) {
+            return;
+        }
+        if (!isColdStartResume()) {
+            mBubbleStartupImeSuppressed = false;
+            return;
+        }
+        mBubbleStartupImeSuppressed = true;
+        // Pre-empt the platform's own show: a fresh focused window with STATE_UNSPECIFIED gets
+        // the IME even with all our shows suppressed (measured: up with
+        // mShowExplicitlyRequested=false). Same pre-emption as the main window's startup hide;
+        // ADJUST_RESIZE is OR'd in deliberately — see the helper's javadoc.
+        KeyboardUtils.setSoftKeyboardAlwaysHiddenAndAdjustResize(mActivity);
+        mActivity.applyExtraKeysToKeyboardVisibility();   // no keyboard here, so no transition
+        Logger.logInfo(LOG_TAG, "Bubble cold start: suppressing automatic soft keyboard shows");
+    }
+
+    private void applyStartupKeyboardPending() {
+        if (!isColdStartResume() || shouldSoftKeyboardBeDisabled()) {
+            return;
+        }
+        if (mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup()) {
+            mStartupSoftKeyboardPending = true;
+            // Pre-set the window flag now (view-independent): stops the platform's IME
+            // auto-show on window-focus-gain before page 0 binds, so there is no keyboard
+            // flash. The actual hideSoftKeyboard() is applied once the TerminalView exists.
+            KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
+            mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
+            return;
+        }
+        // A bubble is excluded: it is not a user launch.
+        if (!mActivity.isBubbleWindow()) {
+            mStartupSoftKeyboardShowPending = true;
+        }
+    }
+
     /**
      * Should be called when mActivity.onResume() is called
      */
@@ -164,44 +205,15 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // A bubble cold start must not pull up the IME. Raised here because onResume() is the first
         // point the window exists; cleared on a later resume (returning to an existing bubble is a
         // normal window).
-        if (mActivity.isBubbleWindow()) {
-            if (mActivity.isOnResumeAfterOnCreate() && !mActivity.isActivityRecreated()) {
-                mBubbleStartupImeSuppressed = true;
-                // Pre-empt the platform's own show: a fresh focused window with STATE_UNSPECIFIED
-                // gets the IME even with all our shows suppressed (measured: up with
-                // mShowExplicitlyRequested=false). Same pre-emption as the main window's startup
-                // hide; ADJUST_RESIZE is OR'd in deliberately — see the helper's javadoc.
-                KeyboardUtils.setSoftKeyboardAlwaysHiddenAndAdjustResize(mActivity);
-                mActivity.applyExtraKeysToKeyboardVisibility();   // no keyboard here, so no transition
-                Logger.logInfo(LOG_TAG, "Bubble cold start: suppressing automatic soft keyboard shows");
-            } else {
-                mBubbleStartupImeSuppressed = false;
-            }
-        }
+        applyBubbleStartupImeSuppression();
 
         // Cold start + "hide soft keyboard on startup": defer the hide until the pager binds
         // page 0, and record the visible intent as hidden so the per-session IME reconcile that
         // runs AFTER the hide cannot re-show. A real user action (tap, toggle) overwrites it again.
-        if (mActivity.isOnResumeAfterOnCreate() && !mActivity.isActivityRecreated()
-                && !shouldSoftKeyboardBeDisabled()
-                && mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup()) {
-            mStartupSoftKeyboardPending = true;
-            // Pre-set the window flag now (view-independent): stops the platform's IME auto-show on
-            // window-focus-gain before page 0 binds, so there is no keyboard flash. The actual
-            // hideSoftKeyboard() is applied once the TerminalView exists.
-            KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
-            mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
-        }
-
         // Cold start with "hide on startup" OFF: the keyboard must still come up, but the show in
         // setSoftKeyboardState() cannot be relied on (no page bound yet, no window focus), so redo
-        // it once the page is live. A bubble is excluded: it is not a user launch.
-        if (!mActivity.isBubbleWindow()
-                && mActivity.isOnResumeAfterOnCreate() && !mActivity.isActivityRecreated()
-                && !shouldSoftKeyboardBeDisabled()
-                && !mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup()) {
-            mStartupSoftKeyboardShowPending = true;
-        }
+        // it once the page is live.
+        applyStartupKeyboardPending();
 
         setSoftKeyboardState(true, mActivity.isActivityRecreated());
 
@@ -442,10 +454,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // ESC, TAB, ...) only arrive here — by inputCodePoint() they are already escape sequences.
         // Extra-keys modifiers are peeked, never spent, so a non-binding key still reaches the
         // terminal with its one-shot modifier applied.
-        if (handleSessionShortcut(keyTokenForEvent(keyCode, e),
-                e.isCtrlPressed() || peekControlKey(), e.isAltPressed() || peekAltKey(),
-                e.isShiftPressed() || peekShiftKey(), e.isFunctionPressed() || peekFnKey()))
-        {
+        if (handleSessionShortcutForEvent(keyCode, e)) {
             return true;
         }
 
@@ -456,45 +465,85 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (keyCode == KeyEvent.KEYCODE_ENTER && !currentSession.isRunning()) {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
             return true;
-        } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
-            e.isCtrlPressed() && e.isAltPressed()) {
-            // Get the unmodified code point:
-            int unicodeChar = e.getUnicodeChar(0);
-
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || unicodeChar == 'n'/* next */) {
-                mTermuxTerminalSessionActivityClient.switchToSession(true);
-            } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
-                mTermuxTerminalSessionActivityClient.switchToSession(false);
-            } else if (unicodeChar == 'k'/* keyboard */) {
-                onToggleSoftKeyboardRequest();
-            } else if (unicodeChar == 'm'/* menu */) {
-                TerminalView tv = mActivity.getTerminalView();
-                if (tv != null) {
-                    tv.showContextMenu();
-                }
-            } else if (unicodeChar == 'r'/* rename */) {
-                mTermuxTerminalSessionActivityClient.renameSession(currentSession);
-            } else if (unicodeChar == 'c'/* create */) {
-                mTermuxTerminalSessionActivityClient.addNewSession(false, null);
-            } else if (unicodeChar == 'u' /* urls */) {
-                showUrlSelection();
-            } else if (unicodeChar == 'v') {
-                doPaste();
-            } else if (unicodeChar == '+' || e.getUnicodeChar(KeyEvent.META_SHIFT_ON) == '+') {
-                // We also check for the shifted char here since shift may be required to produce '+',
-                // see https://github.com/termux/termux-api/issues/2
-                changeFontSize(true);
-            } else if (unicodeChar == '-') {
-                changeFontSize(false);
-            } else if (unicodeChar >= '1' && unicodeChar <= '9') {
-                int index = unicodeChar - '1';
-                mTermuxTerminalSessionActivityClient.switchToSession(index);
-            }
-            return true;
         }
 
-        return false;
+        if (!isCtrlAltShortcut(e)) {
+            return false;
+        }
+        return handleCtrlAltShortcut(keyCode, e, currentSession);
+    }
 
+    private boolean handleSessionShortcutForEvent(int keyCode, @NonNull KeyEvent e) {
+        return handleSessionShortcut(keyTokenForEvent(keyCode, e),
+                e.isCtrlPressed() || peekControlKey(), e.isAltPressed() || peekAltKey(),
+                e.isShiftPressed() || peekShiftKey(), e.isFunctionPressed() || peekFnKey());
+    }
+
+    private boolean isCtrlAltShortcut(@NonNull KeyEvent e) {
+        return !mActivity.getProperties().areHardwareKeyboardShortcutsDisabled()
+                && e.isCtrlPressed() && e.isAltPressed();
+    }
+
+    private boolean handleCtrlAltShortcut(int keyCode, @NonNull KeyEvent e,
+                                          @NonNull TerminalSession currentSession) {
+        // Get the unmodified code point:
+        int unicodeChar = e.getUnicodeChar(0);
+        return handleCtrlAltSessionCommand(keyCode, unicodeChar, currentSession)
+                || handleCtrlAltUiCommand(unicodeChar, e);
+    }
+
+    private boolean handleCtrlAltSessionCommand(int keyCode, int unicodeChar,
+                                                @NonNull TerminalSession currentSession) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || unicodeChar == 'n'/* next */) {
+            mTermuxTerminalSessionActivityClient.switchToSession(true);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
+            mTermuxTerminalSessionActivityClient.switchToSession(false);
+            return true;
+        }
+        if (unicodeChar == 'r'/* rename */) {
+            mTermuxTerminalSessionActivityClient.renameSession(currentSession);
+            return true;
+        }
+        if (unicodeChar == 'c'/* create */) {
+            mTermuxTerminalSessionActivityClient.addNewSession(false, null);
+            return true;
+        }
+        if (unicodeChar >= '1' && unicodeChar <= '9') {
+            mTermuxTerminalSessionActivityClient.switchToSession(unicodeChar - '1');
+            return true;
+        }
+        return false;
+    }
+
+    private boolean handleCtrlAltUiCommand(int unicodeChar, @NonNull KeyEvent e) {
+        boolean handled = true;
+        if (unicodeChar == 'k'/* keyboard */) {
+            onToggleSoftKeyboardRequest();
+        } else if (unicodeChar == 'm'/* menu */) {
+            showContextMenuOfTerminalView();
+        } else if (unicodeChar == 'u' /* urls */) {
+            showUrlSelection();
+        } else if (unicodeChar == 'v') {
+            doPaste();
+        } else if (unicodeChar == '+' || e.getUnicodeChar(KeyEvent.META_SHIFT_ON) == '+') {
+            // We also check for the shifted char here since shift may be required to produce '+',
+            // see https://github.com/termux/termux-api/issues/2
+            changeFontSize(true);
+        } else if (unicodeChar == '-') {
+            changeFontSize(false);
+        } else {
+            handled = false;
+        }
+        return handled;
+    }
+
+    private void showContextMenuOfTerminalView() {
+        TerminalView tv = mActivity.getTerminalView();
+        if (tv != null) {
+            tv.showContextMenu();
+        }
     }
 
     @Override
@@ -632,109 +681,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
 
         if (mVirtualFnKeyDown) {
-            int resultingKeyCode = -1;
-            int resultingCodePoint = -1;
-            // Whether the resulting code point is to be sent with an Alt (ESC) prefix, e.g. for the
-            // readline Alt+B/Alt+F motions. Not the incoming modifier state of the same name.
-            boolean altPrefix = false;
-            int lowerCase = Character.toLowerCase(codePoint);
-            switch (lowerCase) {
-                // Arrow keys.
-                case 'w':
-                    resultingKeyCode = KeyEvent.KEYCODE_DPAD_UP;
-                    break;
-                case 'a':
-                    resultingKeyCode = KeyEvent.KEYCODE_DPAD_LEFT;
-                    break;
-                case 's':
-                    resultingKeyCode = KeyEvent.KEYCODE_DPAD_DOWN;
-                    break;
-                case 'd':
-                    resultingKeyCode = KeyEvent.KEYCODE_DPAD_RIGHT;
-                    break;
-
-                // Page up and down.
-                case 'p':
-                    resultingKeyCode = KeyEvent.KEYCODE_PAGE_UP;
-                    break;
-                case 'n':
-                    resultingKeyCode = KeyEvent.KEYCODE_PAGE_DOWN;
-                    break;
-
-                // Some special keys:
-                case 't':
-                    resultingKeyCode = KeyEvent.KEYCODE_TAB;
-                    break;
-                case 'i':
-                    resultingKeyCode = KeyEvent.KEYCODE_INSERT;
-                    break;
-                case 'h':
-                    resultingCodePoint = '~';
-                    break;
-
-                // Special characters to input.
-                case 'u':
-                    resultingCodePoint = '_';
-                    break;
-                case 'l':
-                    resultingCodePoint = '|';
-                    break;
-
-                // Function keys.
-                case '1':
-                case '2':
-                case '3':
-                case '4':
-                case '5':
-                case '6':
-                case '7':
-                case '8':
-                case '9':
-                    resultingKeyCode = (codePoint - '1') + KeyEvent.KEYCODE_F1;
-                    break;
-                case '0':
-                    resultingKeyCode = KeyEvent.KEYCODE_F10;
-                    break;
-
-                // Other special keys.
-                case 'e':
-                    resultingCodePoint = /*Escape*/ 27;
-                    break;
-                case '.':
-                    resultingCodePoint = /*^.*/ 28;
-                    break;
-
-                case 'b': // alt+b, jumping backward in readline.
-                case 'f': // alf+f, jumping forward in readline.
-                case 'x': // alt+x, common in emacs.
-                    resultingCodePoint = lowerCase;
-                    altPrefix = true;
-                    break;
-
-                // Volume control.
-                case 'v':
-                    resultingCodePoint = -1;
-                    AudioManager audio = (AudioManager) mActivity.getSystemService(Context.AUDIO_SERVICE);
-                    audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_SAME, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
-                    break;
-
-                // Writing mode:
-                case 'q':
-                case 'k':
-                    mActivity.toggleTerminalToolbar();
-                    mVirtualFnKeyDown=false; // force disable fn key down to restore keyboard input into terminal view, fixes termux/termux-app#1420
-                    break;
-                default: break;
-            }
-
-            if (resultingKeyCode != -1) {
-                TerminalEmulator term = session.getEmulator();
-                session.write(KeyHandler.getCode(resultingKeyCode, 0, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode()));
-            } else if (resultingCodePoint != -1) {
-                session.writeCodePoint(altPrefix, resultingCodePoint);
-            }
+            handleFnCodePoint(codePoint, session);
             return true;
         } else if (ctrlDown) {
+
             if (codePoint == 106 /* Ctrl+j or \n */ && !session.isRunning()) {
                 mTermuxTerminalSessionActivityClient.removeFinishedSession(session);
                 return true;
@@ -742,6 +692,147 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
 
         return false;
+    }
+
+    private void handleFnCodePoint(int codePoint, @NonNull TerminalSession session) {
+        // Whether the resulting code point is to be sent with an Alt (ESC) prefix, e.g. for the
+        // readline Alt+B/Alt+F motions. Not the incoming modifier state of the same name.
+        final int lowerCase = Character.toLowerCase(codePoint);
+        final int resultingKeyCode = resolveFnKeyCode(lowerCase, codePoint);
+        if (resultingKeyCode != -1) {
+            TerminalEmulator term = session.getEmulator();
+            session.write(KeyHandler.getCode(resultingKeyCode, 0,
+                    term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode()));
+            return;
+        }
+        if (runFnSideEffect(lowerCase)) {
+            return;
+        }
+        final int resultingCodePoint = resolveFnCodePoint(lowerCase);
+        if (resultingCodePoint != -1) {
+            session.writeCodePoint(needsAltPrefix(lowerCase), resultingCodePoint);
+        }
+    }
+
+    private static int resolveFnKeyCode(int lowerCase, int codePoint) {
+        int keyCode = resolveFnArrowKeyCode(lowerCase);
+        if (keyCode != -1) {
+            return keyCode;
+        }
+        keyCode = resolveFnSpecialKeyCode(lowerCase);
+        if (keyCode != -1) {
+            return keyCode;
+        }
+        return resolveFnFunctionKeyCode(lowerCase, codePoint);
+    }
+
+    private static int resolveFnArrowKeyCode(int lowerCase) {
+        int keyCode;
+        switch (lowerCase) {
+            // Arrow keys.
+            case 'w':
+                keyCode = KeyEvent.KEYCODE_DPAD_UP;
+                break;
+            case 'a':
+                keyCode = KeyEvent.KEYCODE_DPAD_LEFT;
+                break;
+            case 's':
+                keyCode = KeyEvent.KEYCODE_DPAD_DOWN;
+                break;
+            case 'd':
+                keyCode = KeyEvent.KEYCODE_DPAD_RIGHT;
+                break;
+            // Page up and down.
+            case 'p':
+                keyCode = KeyEvent.KEYCODE_PAGE_UP;
+                break;
+            case 'n':
+                keyCode = KeyEvent.KEYCODE_PAGE_DOWN;
+                break;
+            default:
+                keyCode = -1;
+                break;
+        }
+        return keyCode;
+    }
+
+    private static int resolveFnSpecialKeyCode(int lowerCase) {
+        switch (lowerCase) {
+            // Some special keys:
+            case 't':
+                return KeyEvent.KEYCODE_TAB;
+            case 'i':
+                return KeyEvent.KEYCODE_INSERT;
+            default:
+                return -1;
+        }
+    }
+
+    private static int resolveFnFunctionKeyCode(int lowerCase, int codePoint) {
+        if (lowerCase >= '1' && lowerCase <= '9') {
+            return (codePoint - '1') + KeyEvent.KEYCODE_F1;
+        }
+        if (lowerCase == '0') {
+            return KeyEvent.KEYCODE_F10;
+        }
+        return -1;
+    }
+
+    private static int resolveFnCodePoint(int lowerCase) {
+        int codePoint;
+        switch (lowerCase) {
+            // Special characters to input.
+            case 'h':
+                codePoint = '~';
+                break;
+            case 'u':
+                codePoint = '_';
+                break;
+            case 'l':
+                codePoint = '|';
+                break;
+            // Other special keys.
+            case 'e':
+                codePoint = /*Escape*/ 27;
+                break;
+            case '.':
+                codePoint = /*^.*/ 28;
+                break;
+            case 'b': // alt+b, jumping backward in readline.
+            case 'f': // alf+f, jumping forward in readline.
+            case 'x': // alt+x, common in emacs.
+                codePoint = lowerCase;
+                break;
+            default:
+                codePoint = -1;
+                break;
+        }
+        return codePoint;
+    }
+
+    private static boolean needsAltPrefix(int lowerCase) {
+        return lowerCase == 'b' || lowerCase == 'f' || lowerCase == 'x';
+    }
+
+    private boolean runFnSideEffect(int lowerCase) {
+        switch (lowerCase) {
+            case 'v':
+                // Volume control.
+                AudioManager audio = (AudioManager) mActivity.getSystemService(
+                        Context.AUDIO_SERVICE);
+                audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_SAME,
+                        AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+                return true;
+            case 'q':
+            case 'k':
+                // Writing mode: force disable fn key down to restore keyboard input into
+                // terminal view, fixes termux/termux-app#1420
+                mActivity.toggleTerminalToolbar();
+                mVirtualFnKeyDown = false;
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**
@@ -770,24 +861,28 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             }
 
             consumeShortcutModifiers(ctrl, alt, shift, fn);
-
-            switch (shortcut.shortcutAction) {
-                case TermuxPropertyConstants.ACTION_SHORTCUT_CREATE_SESSION:
-                    mTermuxTerminalSessionActivityClient.addNewSession(false, null);
-                    return true;
-                case TermuxPropertyConstants.ACTION_SHORTCUT_NEXT_SESSION:
-                    mTermuxTerminalSessionActivityClient.switchToSession(true);
-                    return true;
-                case TermuxPropertyConstants.ACTION_SHORTCUT_PREVIOUS_SESSION:
-                    mTermuxTerminalSessionActivityClient.switchToSession(false);
-                    return true;
-                case TermuxPropertyConstants.ACTION_SHORTCUT_RENAME_SESSION:
-                    mTermuxTerminalSessionActivityClient.renameSession(mActivity.getCurrentSession());
-                    return true;
-                default: break;
-            }
+            return runShortcutAction(shortcut);
         }
         return false;
+    }
+
+    private boolean runShortcutAction(@NonNull KeyboardShortcut shortcut) {
+        switch (shortcut.shortcutAction) {
+            case TermuxPropertyConstants.ACTION_SHORTCUT_CREATE_SESSION:
+                mTermuxTerminalSessionActivityClient.addNewSession(false, null);
+                return true;
+            case TermuxPropertyConstants.ACTION_SHORTCUT_NEXT_SESSION:
+                mTermuxTerminalSessionActivityClient.switchToSession(true);
+                return true;
+            case TermuxPropertyConstants.ACTION_SHORTCUT_PREVIOUS_SESSION:
+                mTermuxTerminalSessionActivityClient.switchToSession(false);
+                return true;
+            case TermuxPropertyConstants.ACTION_SHORTCUT_RENAME_SESSION:
+                mTermuxTerminalSessionActivityClient.renameSession(mActivity.getCurrentSession());
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**
@@ -943,53 +1038,75 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             return;
         }
 
-        boolean noShowKeyboard = false;
-
+        final boolean noShowKeyboard;
         // Focus is needed whether or not the keyboard will be shown: with a hardware keyboard,
         // typing without tapping the terminal first would add a colour tint as the focus highlight
         // (test with a light theme; defaultFocusHighlightEnabled is also false in TerminalView).
         if (shouldSoftKeyboardBeDisabled()) {
-            Logger.logVerbose(LOG_TAG, "Maintaining disabled soft keyboard");
-            KeyboardUtils.disableSoftKeyboard(mActivity, terminalView);
-            terminalView.requestFocus();
-            noShowKeyboard = true;
-            // Delay only needed when onCreate() runs (exit via double back), not when merely
-            // switching back from another app and re-enabling via the toggle.
-            if (isStartup && mActivity.isOnResumeAfterOnCreate())
-            {
-                mShowSoftKeyboardOnTogglePending = true;
-            }
+            noShowKeyboard = applyDisabledSoftKeyboard(terminalView, isStartup);
         } else {
-            // Push the TerminalView up when the keyboard opens instead of showing over it.
-            KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
-
-            // Clear any previous flags to disable soft keyboard in case setting updated.
-            // Guarded: Window.clearFlags() dispatches window attributes even when the bit is
-            // already clear, and this runs on every single resume.
-            if (KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity))
-            {
-                KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
-            }
-
-            // Hide-on-startup applies ONLY to a true cold start (first resume after onCreate, not a
-            // recreate): on resume-from-background / recreate the keyboard-restore path
-            // (runKeyboardRestore) is the single authority and honours the persisted intent. Forcing
-            // SOFT_INPUT_STATE_ALWAYS_HIDDEN here on every resume would fight that restore (the
-            // "hidden on startup vs showWithRetry" conflict).
-            if (isStartup && mActivity.isOnResumeAfterOnCreate() && !mActivity.isActivityRecreated()
-                && mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup()) {
-                Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on startup");
-                // Required to keep keyboard hidden at app startup while the window gains focus
-                KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
-
-                KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
-                terminalView.requestFocus();
-                noShowKeyboard = true;
-                // Record the intent as hidden so later startup reconciles agree with the hide.
-                mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
-            }
+            noShowKeyboard = applySoftKeyboardPolicy(terminalView, isStartup);
         }
 
+        maybeShowSoftKeyboard(terminalView, isReloadTermuxProperties, noShowKeyboard);
+    }
+
+    private boolean applyDisabledSoftKeyboard(@NonNull TerminalView terminalView,
+                                              boolean isStartup) {
+        Logger.logVerbose(LOG_TAG, "Maintaining disabled soft keyboard");
+        KeyboardUtils.disableSoftKeyboard(mActivity, terminalView);
+        terminalView.requestFocus();
+        // Delay only needed when onCreate() runs (exit via double back), not when merely
+        // switching back from another app and re-enabling via the toggle.
+        if (isStartup && mActivity.isOnResumeAfterOnCreate()) {
+            mShowSoftKeyboardOnTogglePending = true;
+        }
+        return true;
+    }
+
+    private boolean applySoftKeyboardPolicy(@NonNull TerminalView terminalView, boolean isStartup) {
+        // Push the TerminalView up when the keyboard opens instead of showing over it.
+        KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
+
+        // Clear any previous flags to disable soft keyboard in case setting updated.
+        // Guarded: Window.clearFlags() dispatches window attributes even when the bit is
+        // already clear, and this runs on every single resume.
+        if (KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)) {
+            KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
+        }
+
+        // Hide-on-startup applies ONLY to a true cold start (first resume after onCreate, not a
+        // recreate): on resume-from-background / recreate the keyboard-restore path
+        // (runKeyboardRestore) is the single authority and honours the persisted intent. Forcing
+        // SOFT_INPUT_STATE_ALWAYS_HIDDEN here on every resume would fight that restore (the
+        // "hidden on startup vs showWithRetry" conflict).
+        if (!shouldHideKeyboardOnStartup(isStartup)) {
+            return false;
+        }
+        return hideKeyboardOnStartup(terminalView);
+    }
+
+    private boolean shouldHideKeyboardOnStartup(boolean isStartup) {
+        return isStartup && mActivity.isOnResumeAfterOnCreate()
+                && !mActivity.isActivityRecreated()
+                && mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup();
+    }
+
+    private boolean hideKeyboardOnStartup(@NonNull TerminalView terminalView) {
+        Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on startup");
+        // Required to keep keyboard hidden at app startup while the window gains focus
+        KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
+
+        KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
+        terminalView.requestFocus();
+        // Record the intent as hidden so later startup reconciles agree with the hide.
+        mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
+        return true;
+    }
+
+    private void maybeShowSoftKeyboard(@NonNull TerminalView terminalView,
+                                       boolean isReloadTermuxProperties,
+                                       boolean noShowKeyboard) {
         // Do not force show soft keyboard if termux-reload-settings ran with a hardware keyboard,
         // or the soft keyboard is to be hidden/disabled.
         //
@@ -1000,21 +1117,25 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // toggle ({@link #onToggleSoftKeyboardRequest}) still request the IME explicitly.
         if (mActivity.isBubbleWindow()) {
             Logger.logInfo(LOG_TAG, "Not showing soft keyboard: bubble window");
-        } else if (!isReloadTermuxProperties && !noShowKeyboard) {
-            // On resume/recreate this requestFocus() may fire the per-page focus listener, but
-            // onResume() raises mRestoringKeyboard BEFORE this method, so the listener early-returns.
-            Logger.logVerbose(LOG_TAG, "Requesting TerminalView focus and showing soft keyboard");
-            boolean restoreFromState = !mActivity.isOnResumeAfterOnCreate() || mActivity.isActivityRecreated();
-            terminalView.requestFocus();
-            // On resume-after-background / recreate the keyboard RESTORE path (runKeyboardRestore)
-            // is the single authority — no show is requested here. Cold start keeps the historical
-            // always-show (also covers opening a URL via "Select URL" long press and returning:
-            // #2111). Ask immediately and re-ask only while the IME is genuinely still down (the
-            // window may not be focused yet on a cold start): no blind delay.
-            if (!restoreFromState) {
-                com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(terminalView,
-                        mActivity::computeImeVisibility);
-            }
+            return;
+        }
+        if (isReloadTermuxProperties || noShowKeyboard) {
+            return;
+        }
+        // On resume/recreate this requestFocus() may fire the per-page focus listener, but
+        // onResume() raises mRestoringKeyboard BEFORE this method, so the listener early-returns.
+        Logger.logVerbose(LOG_TAG, "Requesting TerminalView focus and showing soft keyboard");
+        boolean restoreFromState = !mActivity.isOnResumeAfterOnCreate()
+                || mActivity.isActivityRecreated();
+        terminalView.requestFocus();
+        // On resume-after-background / recreate the keyboard RESTORE path (runKeyboardRestore)
+        // is the single authority — no show is requested here. Cold start keeps the historical
+        // always-show (also covers opening a URL via "Select URL" long press and returning:
+        // #2111). Ask immediately and re-ask only while the IME is genuinely still down (the
+        // window may not be focused yet on a cold start): no blind delay.
+        if (!restoreFromState) {
+            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(terminalView,
+                    mActivity::computeImeVisibility);
         }
     }
 
@@ -1197,9 +1318,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 // the restore's requestFocus(), must not pop the keyboard, close the panel, or
                 // clobber the per-session focus flag — kills the +500ms show leak and the
                 // panel/focus clobber on resume. (Fixes #InputPanel6, keeps #InputPanel5 intact.)
-                if (mActivity.isTerminalPageSwitchInProgress() || mActivity.isRestoringKeyboard()
-                        || mActivity.isSessionOverviewRestoringFocus()
-                        || mActivity.isSessionOverviewShowing()) {
+                if (shouldSuppressFocusChurn()) {
                     Logger.logVerbose(LOG_TAG, "Suppressing soft keyboard churn: switch/restore in progress");
                     return;
                 }
@@ -1210,26 +1329,13 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 // closed the panel. Every show is now requested explicitly by the path that owns
                 // the intent (panel open, terminal tap, tab-switch reconcile, resume restore,
                 // KEYBOARD toggle).
-                boolean textInputViewHasFocus = false;
-                final EditText textInputView =  mActivity.findViewById(R.id.terminal_toolbar_text_input);
-                if (textInputView != null) {
-                    textInputViewHasFocus = textInputView.hasFocus();
-                }
+                final boolean textInputViewHasFocus = isTextInputViewFocused();
 
                 if (hasFocus || textInputViewHasFocus) {
-                    // Terminal got focus (not the panel): remember input goes to terminal.
-                    if (hasFocus && !textInputViewHasFocus) {
-                        mActivity.setFocusOnInputForCurrentSession(false);
-                        View container = mActivity.findViewById(
-                                com.termux.R.id.terminal_toolbar_text_input_container);
-                        if (!mActivity.isTextInputPanelOverTerminal()
-                                && container != null
-                                && container.getVisibility() == View.VISIBLE) {
-                            mActivity.setTextInputVisible(false);
-                        }
-                    }
-                    Logger.logVerbose(LOG_TAG, "Focus moved to the terminal or the input panel");
-                } else if (mActivity.isKbStateCreateInProgress()) {
+                    handleTerminalFocusGained(hasFocus, textInputViewHasFocus);
+                    return;
+                }
+                if (mActivity.isKbStateCreateInProgress()) {
                     // A tab is being created: rebuilding the adapter detaches the served IME target
                     // and makes the replaced page lose focus — a spurious change that must NOT hide
                     // the keyboard (the create inherits the live keyboard state on purpose, see
@@ -1241,16 +1347,44 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     // targeting the hidden panel EditText, so the keyboard stayed down on every
                     // "+"-created tab.
                     Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide: tab create in progress");
-                } else if (terminalView != mActivity.getTerminalView()) {
+                    return;
+                }
+                if (terminalView != mActivity.getTerminalView()) {
                     // Fallback for the non-switching case (detached/recycled page losing focus
                     // outside a tracked switch): skip the hide when the losing view is no longer active.
                     Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide on focus change: page no longer active (switched)");
-                } else {
-                    Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
-                    KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
+                    return;
                 }
+                Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
+                KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
             }
         });
+    }
+
+    private boolean shouldSuppressFocusChurn() {
+        return mActivity.isTerminalPageSwitchInProgress() || mActivity.isRestoringKeyboard()
+                || mActivity.isSessionOverviewRestoringFocus()
+                || mActivity.isSessionOverviewShowing();
+    }
+
+    private boolean isTextInputViewFocused() {
+        final EditText textInputView = mActivity.findViewById(R.id.terminal_toolbar_text_input);
+        return textInputView != null && textInputView.hasFocus();
+    }
+
+    private void handleTerminalFocusGained(boolean hasFocus, boolean textInputViewHasFocus) {
+        // Terminal got focus (not the panel): remember input goes to terminal.
+        if (hasFocus && !textInputViewHasFocus) {
+            mActivity.setFocusOnInputForCurrentSession(false);
+            View container = mActivity.findViewById(
+                    com.termux.R.id.terminal_toolbar_text_input_container);
+            if (!mActivity.isTextInputPanelOverTerminal()
+                    && container != null
+                    && container.getVisibility() == View.VISIBLE) {
+                mActivity.setTextInputVisible(false);
+            }
+        }
+        Logger.logVerbose(LOG_TAG, "Focus moved to the terminal or the input panel");
     }
 
     /**

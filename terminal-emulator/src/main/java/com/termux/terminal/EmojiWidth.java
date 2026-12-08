@@ -37,27 +37,17 @@ public final class EmojiWidth {
      * cluster is never empty, so callers can always make progress.</p>
      */
     public static int clusterEnd(char[] chars, int start, int limit) {
-        if (start < 0) {
-            start = 0;
-        }
-        if (limit > chars.length) {
-            limit = chars.length;
-        }
-        if (start >= limit) {
-            return limit;
+        final int from = Math.max(start, 0);
+        final int to = Math.min(limit, chars.length);
+        if (from >= to) {
+            return to;
         }
 
-        final int base = codePointAt(chars, start, limit);
-        int end = start + Character.charCount(base);
+        final int base = codePointAt(chars, from, to);
+        final int end = from + Character.charCount(base);
 
         if (EmojiWidthData.isRegionalIndicator(base)) {
-            if (end < limit) {
-                final int next = codePointAt(chars, end, limit);
-                if (EmojiWidthData.isRegionalIndicator(next)) {
-                    return end + Character.charCount(next);
-                }
-            }
-            return end;
+            return regionalPairEnd(chars, end, to);
         }
 
         // A leading combining mark is its own (zero-width) cluster. It cannot
@@ -66,19 +56,34 @@ public final class EmojiWidth {
             return end;
         }
 
-        while (end < limit) {
-            final int codePoint = codePointAt(chars, end, limit);
+        return clusterTailEnd(chars, end, to);
+    }
+
+    private static int regionalPairEnd(char[] chars, int end, int limit) {
+        if (end < limit) {
+            final int next = codePointAt(chars, end, limit);
+            if (EmojiWidthData.isRegionalIndicator(next)) {
+                return end + Character.charCount(next);
+            }
+        }
+        return end;
+    }
+
+    private static int clusterTailEnd(char[] chars, int end, int limit) {
+        int index = end;
+        while (index < limit) {
+            final int codePoint = codePointAt(chars, index, limit);
             final int width = WcWidth.width(codePoint);
 
             if (codePoint == ZWJ) {
-                final int afterJoiner = end + Character.charCount(codePoint);
+                final int afterJoiner = index + Character.charCount(codePoint);
                 if (afterJoiner < limit) {
                     final int joined = codePointAt(chars, afterJoiner, limit);
                     if (isJoinTarget(joined)) {
                         // Consume the joiner and the joined base. The loop
                         // then keeps consuming modifiers, VS16 and further
                         // joiners that belong to the same cluster.
-                        end = afterJoiner + Character.charCount(joined);
+                        index = afterJoiner + Character.charCount(joined);
                         continue;
                     }
                 }
@@ -87,13 +92,12 @@ public final class EmojiWidth {
                 return afterJoiner;
             }
 
-            if (width <= 0) {
-                end += Character.charCount(codePoint);
-                continue;
+            if (width > 0) {
+                break;
             }
-            break;
+            index += Character.charCount(codePoint);
         }
-        return end;
+        return index;
     }
 
     /**
@@ -114,89 +118,124 @@ public final class EmojiWidth {
      * {@link #clusterWidth(char[], int, int)}, without scanning the cluster twice.</p>
      */
     public static int clusterWidthAtEnd(char[] chars, int start, int end) {
-        if (start < 0 || start >= end || start >= chars.length) {
-            return 0;
-        }
-        if (end > chars.length) {
-            end = chars.length;
-        }
-        if (start >= end) {
+        final int from = Math.max(start, 0);
+        final int to = Math.min(Math.max(end, from), chars.length);
+        if (from >= to) {
             return 0;
         }
 
-        final int base = codePointAt(chars, start, end);
+        final int base = codePointAt(chars, from, to);
         final int baseWidth = WcWidth.width(base);
         if (baseWidth <= 0) {
             return 0;
         }
 
         if (EmojiWidthData.isRegionalIndicator(base)) {
-            final int afterBase = start + Character.charCount(base);
-            if (afterBase < end) {
-                final int next = codePointAt(chars, afterBase, end);
-                if (EmojiWidthData.isRegionalIndicator(next)) {
-                    return 2;
-                }
-            }
-            return baseWidth;
+            return regionalWidth(chars, from, to, base, baseWidth);
         }
 
-        boolean hasVs16 = false;
-        boolean hasVs15 = false;
-        boolean hasKeycap = false;
-        boolean hasModifier = false;
-        boolean hasJoiner = false;
-        boolean hasPictographic = EmojiWidthData.isExtendedPictographic(base)
-            || EmojiWidthData.isEmoji(base);
+        final int flags = scanClusterFlags(chars, from, to, base);
+        return emojiClusterWidth(base, baseWidth, flags);
+    }
 
+    private static int regionalWidth(char[] chars, int start, int end, int base, int baseWidth) {
+        final int afterBase = start + Character.charCount(base);
+        if (afterBase < end) {
+            final int next = codePointAt(chars, afterBase, end);
+            if (EmojiWidthData.isRegionalIndicator(next)) {
+                return 2;
+            }
+        }
+        return baseWidth;
+    }
+
+    private static final int FLAG_VS16 = 1;
+    private static final int FLAG_VS15 = 1 << 1;
+    private static final int FLAG_KEYCAP = 1 << 2;
+    private static final int FLAG_MODIFIER = 1 << 3;
+    private static final int FLAG_JOINER = 1 << 4;
+    private static final int FLAG_PICTOGRAPHIC = 1 << 5;
+
+    private static int scanClusterFlags(char[] chars, int start, int end, int base) {
+        int flags = isJoinTarget(base) ? FLAG_PICTOGRAPHIC : 0;
         for (int index = start + Character.charCount(base); index < end; ) {
             final int codePoint = codePointAt(chars, index, end);
-            if (codePoint == VS16) {
-                hasVs16 = true;
-            } else if (codePoint == VS15) {
-                hasVs15 = true;
-            } else if (codePoint == KEYCAP) {
-                hasKeycap = true;
-            } else if (EmojiWidthData.isEmojiModifier(codePoint)) {
-                hasModifier = true;
-            } else if (codePoint == ZWJ) {
-                hasJoiner = true;
-            } else if (EmojiWidthData.isExtendedPictographic(codePoint)
-                    || EmojiWidthData.isEmoji(codePoint)) {
-                hasPictographic = true;
-            }
+            flags |= flagForClusterCodePoint(codePoint);
             index += Character.charCount(codePoint);
         }
+        return flags;
+    }
 
-        if (EmojiWidthData.isKeycapBase(base) && hasKeycap) {
-            // The keycap mark is what makes a digit/#/* a keycap. A bare VS16
-            // after a digit is not enough.
+    private static int flagForClusterCodePoint(int codePoint) {
+        if (codePoint == VS16) {
+            return FLAG_VS16;
+        }
+        if (codePoint == VS15) {
+            return FLAG_VS15;
+        }
+        if (codePoint == KEYCAP) {
+            return FLAG_KEYCAP;
+        }
+        if (EmojiWidthData.isEmojiModifier(codePoint)) {
+            return FLAG_MODIFIER;
+        }
+        if (codePoint == ZWJ) {
+            return FLAG_JOINER;
+        }
+        return isJoinTarget(codePoint) ? FLAG_PICTOGRAPHIC : 0;
+    }
+
+    private static int emojiClusterWidth(int base, int baseWidth, int flags) {
+        if (isWideCluster(base, baseWidth, flags)) {
             return 2;
         }
-        if (hasModifier
-                && (EmojiWidthData.isEmojiModifierBase(base)
-                    || baseWidth == 2
-                    || hasPictographic)) {
-            // ✌🏿 is text-default by code point, but with a skin tone it is
-            // rendered as an emoji and must own both cells.
-            return 2;
-        }
-        if (hasVs16 && (EmojiWidthData.isEmoji(base) || hasPictographic)) {
-            // ❤️, ☀️, ☁️, 🏳️ and the other text-default symbols.
-            return 2;
-        }
-        if (hasVs15 && EmojiWidthData.isEmojiVariationBase(base)) {
+        if (hasFlag(flags, FLAG_VS15) && EmojiWidthData.isEmojiVariationBase(base)) {
             // U+FE0E asks for text presentation. This matters for symbols
             // whose default is emoji presentation (⌚, ⏩, ⚡): without this
             // branch they keep their two-cell default and the renderer
             // stretches a one-cell text glyph across both cells.
             return 1;
         }
-        if (hasJoiner && (baseWidth == 2 || hasPictographic)) {
-            // Family, couple, profession and other ZWJ sequences.
-            return 2;
-        }
         return baseWidth;
+    }
+
+    private static boolean isWideCluster(int base, int baseWidth, int flags) {
+        return isKeycapWide(base, flags)
+            || isModifierWide(base, baseWidth, flags)
+            || isVs16Wide(base, flags)
+            || isJoinerWide(baseWidth, flags);
+    }
+
+    private static boolean isKeycapWide(int base, int flags) {
+        // The keycap mark is what makes a digit/#/* a keycap. A bare VS16
+        // after a digit is not enough.
+        return hasFlag(flags, FLAG_KEYCAP) && EmojiWidthData.isKeycapBase(base);
+    }
+
+    private static boolean isModifierWide(int base, int baseWidth, int flags) {
+        // ✌🏿 is text-default by code point, but with a skin tone it is
+        // rendered as an emoji and must own both cells.
+        return hasFlag(flags, FLAG_MODIFIER)
+            && (EmojiWidthData.isEmojiModifierBase(base)
+                || baseWidth == 2
+                || hasFlag(flags, FLAG_PICTOGRAPHIC));
+    }
+
+    private static boolean isVs16Wide(int base, int flags) {
+        // ❤️, ☀️, ☁️, 🏳️ and the other text-default symbols.
+        return hasFlag(flags, FLAG_VS16)
+            && (EmojiWidthData.isEmoji(base) || hasFlag(flags, FLAG_PICTOGRAPHIC));
+    }
+
+    private static boolean isJoinerWide(int baseWidth, int flags) {
+        // Family, couple, profession and other ZWJ sequences.
+        return hasFlag(flags, FLAG_JOINER)
+            && (baseWidth == 2 || hasFlag(flags, FLAG_PICTOGRAPHIC));
+    }
+
+    /** Whether a scanned flag bit is set. Keeps bitwise tests out of boolean expressions. */
+    private static boolean hasFlag(int flags, int flag) {
+        return (flags & flag) != 0;
     }
 
     /** Whether a code point can follow ZWJ inside an emoji cluster. */

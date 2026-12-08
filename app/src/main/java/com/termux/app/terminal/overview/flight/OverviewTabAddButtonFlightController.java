@@ -204,44 +204,15 @@ public final class OverviewTabAddButtonFlightController {
         if (!returning) {
             mMorphedFromStrip = false;
         }
-        if (!mHost.isTabPanelAtBottom() || mHost.addButton() == null
-                || !(mHost.contentArea() instanceof ViewGroup)) {
-            return false;
-        }
-
         final View tabButton = mHost.tabButton();
-        if (tabButton == null || tabButton.getVisibility() != View.VISIBLE
-                || tabButton.getWidth() <= 0 || tabButton.getHeight() <= 0) {
-            return false;
-        }
-        if (!tabButton.isShown()
-                || !tabButton.getGlobalVisibleRect(mScratchVisibleRect)
-                || mScratchVisibleRect.isEmpty()) {
-            return false;
-        }
-        // The strip disables clipChildren, so its own visible rect is not enough: a tab scrolled
-        // out of the horizontal viewport can still report a non-empty global rect. Intersect
-        // with the content area so only a button that really lands on screen is animated.
-        if (!mHost.contentArea().getGlobalVisibleRect(mScratchContentRect)
-                || !mScratchVisibleRect.intersect(mScratchContentRect)
-                || mScratchVisibleRect.isEmpty()) {
-            return false;
-        }
-        if (!returning && mHost.isAtSessionLimit()) {
-            return false;
-        }
-        if (returning && (mHost.addButton().getVisibility() != View.VISIBLE
-                || mHost.addButton().getWidth() <= 0 || mHost.addButton().getHeight() <= 0
-                || !mHost.addButton().isLaidOut())) {
+        if (!isFlightPossible(returning, tabButton)) {
             return false;
         }
 
-        final ImageView sourceButton = tabButton instanceof ImageView
-                ? (ImageView) tabButton : null;
-        if (sourceButton == null) {
-            return false;
-        }
-        final Rect source = returning ? OverviewGhostGeometry.windowRectOf(mHost.addButton()) : OverviewGhostGeometry.windowRectOf(tabButton);
+        final ImageView sourceButton = (ImageView) tabButton;
+        final Rect source = returning
+                ? OverviewGhostGeometry.windowRectOf(mHost.addButton())
+                : OverviewGhostGeometry.windowRectOf(tabButton);
         if (source.isEmpty()) {
             return false;
         }
@@ -256,27 +227,79 @@ public final class OverviewTabAddButtonFlightController {
         // no pencil and the strip plus must supply the animation. On the way out, use the same
         // choice that was made on the way in, so the overview plus gives its paint back to the
         // same source instead of starting a second, overlapping flight.
-        final boolean useStripMorph = SessionOverviewTransitionMath.usesStripAddButtonMorph(
-                returning, mHost.isAddButtonMorphPrepared(),
-                mMorphedFromStrip,
-                mHost.isTextInputToggleButtonEnabled());
-        // Draw the whole paint on a full-screen ghost instead of scaling a copied ImageView,
-        // because the icon must change size independently of its growing background. The return
-        // flight uses the same ghost with the endpoints reversed, so the button gives the strip
-        // paint back in the exact reverse order.
-        if (useStripMorph) {
-            final boolean prepared = prepareMorph(returning, sourceButton,
-                    tabButton, source, parent, parentLocation);
-            if (prepared && !returning) {
-                mMorphedFromStrip = true;
-            }
-            return prepared;
+        if (useStripMorph(returning)) {
+            return prepareMorphFlight(returning, sourceButton, tabButton, source, parent,
+                parentLocation);
         }
 
         // Lay the plain ghost out at the copied button's size, not at the flight rect. The
         // flight scales the whole ghost to that rect, so the plus icon keeps the same proportion
         // to its background as in the strip. Laying it out at the destination size instead made
         // the returning icon shrink with the view and land visibly smaller than the real one.
+        return installPlainGhost(returning, sourceButton, tabButton, source, parent,
+            parentLocation);
+    }
+
+    private boolean isFlightPossible(boolean returning, @Nullable View tabButton) {
+        if (!mHost.isTabPanelAtBottom() || mHost.addButton() == null
+                || !(mHost.contentArea() instanceof ViewGroup)) {
+            return false;
+        }
+        if (!(tabButton instanceof ImageView) || !isUsableTabButton(tabButton)) {
+            return false;
+        }
+        if (!returning) {
+            return !mHost.isAtSessionLimit();
+        }
+        return isUsableAddButton();
+    }
+
+    private boolean isUsableTabButton(@NonNull View tabButton) {
+        if (tabButton.getVisibility() != View.VISIBLE
+                || tabButton.getWidth() <= 0 || tabButton.getHeight() <= 0) {
+            return false;
+        }
+        if (!tabButton.isShown()
+                || !tabButton.getGlobalVisibleRect(mScratchVisibleRect)
+                || mScratchVisibleRect.isEmpty()) {
+            return false;
+        }
+        // The strip disables clipChildren, so its own visible rect is not enough: a tab scrolled
+        // out of the horizontal viewport can still report a non-empty global rect. Intersect
+        // with the content area so only a button that really lands on screen is animated.
+        return mHost.contentArea().getGlobalVisibleRect(mScratchContentRect)
+                && mScratchVisibleRect.intersect(mScratchContentRect)
+                && !mScratchVisibleRect.isEmpty();
+    }
+
+    private boolean isUsableAddButton() {
+        final View addButton = mHost.addButton();
+        return addButton != null && addButton.getVisibility() == View.VISIBLE
+                && addButton.getWidth() > 0 && addButton.getHeight() > 0
+                && addButton.isLaidOut();
+    }
+
+    private boolean useStripMorph(boolean returning) {
+        return SessionOverviewTransitionMath.usesStripAddButtonMorph(
+                returning, mHost.isAddButtonMorphPrepared(),
+                mMorphedFromStrip,
+                mHost.isTextInputToggleButtonEnabled());
+    }
+
+    private boolean prepareMorphFlight(boolean returning, @NonNull ImageView sourceButton,
+                                       @NonNull View tabButton, @NonNull Rect source,
+                                       @NonNull ViewGroup parent, @NonNull int[] parentLocation) {
+        final boolean prepared = prepareMorph(returning, sourceButton, tabButton, source, parent,
+            parentLocation);
+        if (prepared && !returning) {
+            mMorphedFromStrip = true;
+        }
+        return prepared;
+    }
+
+    private boolean installPlainGhost(boolean returning, @NonNull ImageView sourceButton,
+                                      @NonNull View tabButton, @NonNull Rect source,
+                                      @NonNull ViewGroup parent, @NonNull int[] parentLocation) {
         final int ghostWidth = Math.max(1, sourceButton.getWidth());
         final int ghostHeight = Math.max(1, sourceButton.getHeight());
         final ImageView ghost = OverviewGhostStyle.directTabPlusGhost(mHost.context(), sourceButton);
@@ -295,12 +318,7 @@ public final class OverviewTabAddButtonFlightController {
                 new RelativeLayout.LayoutParams(ghostWidth, ghostHeight);
         // Insert before the real add button, which carries the floating-control elevation:
         // the ghost then paints above the overlay and strip but below the add button/pencil.
-        final int addIndex = parent.indexOfChild(mHost.addButton());
-        if (addIndex >= 0) {
-            parent.addView(ghost, addIndex, params);
-        } else {
-            parent.addView(ghost, params);
-        }
+        addViewBefore(parent, ghost, mHost.addButton(), params);
         ghost.setX(source.left - parentLocation[0]);
         ghost.setY(source.top - parentLocation[1]);
 
@@ -360,9 +378,7 @@ public final class OverviewTabAddButtonFlightController {
         final int intrinsicWidth = plus.getIntrinsicWidth();
         final int intrinsicHeight = plus.getIntrinsicHeight();
         final float stripIconSize = Math.max(1f,
-                intrinsicWidth > 0 && intrinsicHeight > 0
-                        ? Math.min(intrinsicWidth, intrinsicHeight)
-                        : Math.min(source.width(), source.height()));
+                resolveIntrinsicIconSize(intrinsicWidth, intrinsicHeight, source));
         final int stripFill = OverviewGhostStyle.stripPlusFill(stripButton, mHost.buttonBg());
 
         final Resources res = mHost.resources();
@@ -388,23 +404,23 @@ public final class OverviewTabAddButtonFlightController {
                 FloatingShadow.color(res, mHost.isCachedSchemeLight(),
                         R.fraction.floating_shadow_alpha));
 
-        final int startFill = returning ? overviewFill : stripFill;
-        final int startIconTint = returning ? overviewIconTint : stripIconTint;
-        final float startIconSize = returning ? overviewIconSize : stripIconSize;
-        final int endFill = returning ? stripFill : overviewFill;
-        final int endIconTint = returning ? stripIconTint : overviewIconTint;
-        final float endIconSize = returning ? stripIconSize : overviewIconSize;
+        final int startFill = pickInt(returning, overviewFill, stripFill);
+        final int startIconTint = pickInt(returning, overviewIconTint, stripIconTint);
+        final float startIconSize = pickFloat(returning, overviewIconSize, stripIconSize);
+        final int endFill = pickInt(returning, stripFill, overviewFill);
+        final int endIconTint = pickInt(returning, stripIconTint, overviewIconTint);
+        final float endIconSize = pickFloat(returning, stripIconSize, overviewIconSize);
         final int startShadowElevation =
-                returning ? overviewShadowElevation : stripShadowElevation;
-        final int startShadowColor = returning ? overviewShadowColor : stripShadowColor;
+                pickInt(returning, overviewShadowElevation, stripShadowElevation);
+        final int startShadowColor = pickInt(returning, overviewShadowColor, stripShadowColor);
         final int endShadowElevation =
-                returning ? stripShadowElevation : overviewShadowElevation;
-        final int endShadowColor = returning ? stripShadowColor : overviewShadowColor;
+                pickInt(returning, stripShadowElevation, overviewShadowElevation);
+        final int endShadowColor = pickInt(returning, stripShadowColor, overviewShadowColor);
 
         plus.setTintList(ColorStateList.valueOf(startIconTint));
         final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mHost.context());
         ghost.setPlusIcon(plus, startIconSize);
-        ghost.setStroke(returning ? overviewStrokeWidth : 0f, overviewStroke);
+        ghost.setStroke(pickFloat(returning, overviewStrokeWidth, 0f), overviewStroke);
         ghost.setFlightFrame(
                 source.left - parentLocation[0], source.top - parentLocation[1],
                 source.right - parentLocation[0], source.bottom - parentLocation[1],
@@ -413,12 +429,7 @@ public final class OverviewTabAddButtonFlightController {
         ghost.setFlightShadow(startShadowElevation, startShadowColor);
         final RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        final int addIndex = parent.indexOfChild(addButton);
-        if (addIndex >= 0) {
-            parent.addView(ghost, addIndex, params);
-        } else {
-            parent.addView(ghost, params);
-        }
+        addViewBefore(parent, ghost, addButton, params);
 
         mGhost = ghost;
         mTabButton = tabButton;
@@ -445,19 +456,50 @@ public final class OverviewTabAddButtonFlightController {
         // until the ghost lands.
         tabButton.setVisibility(View.INVISIBLE);
         if (returning) {
-            // The ghost already paints the button's exact source frame. Hide the real button
-            // in the same frame so a shrinking copy cannot appear underneath the morph. GONE
-            // also keeps the close path from starting its own hide animation or a second
-            // return flight over the next layout pass.
-            addButton.animate().cancel();
-            mHost.cancelHideAddButton();
-            mHost.resetAddButtonHover();
-            addButton.setEnabled(false);
-            addButton.setSelected(false);
-            addButton.setPressed(false);
-            addButton.setVisibility(View.GONE);
+            hideOverviewButtonForReturn(addButton);
         }
         return true;
+    }
+
+    private void hideOverviewButtonForReturn(@NonNull ImageButton addButton) {
+        // The ghost already paints the button's exact source frame. Hide the real button
+        // in the same frame so a shrinking copy cannot appear underneath the morph. GONE
+        // also keeps the close path from starting its own hide animation or a second
+        // return flight over the next layout pass.
+        addButton.animate().cancel();
+        mHost.cancelHideAddButton();
+        mHost.resetAddButtonHover();
+        addButton.setEnabled(false);
+        addButton.setSelected(false);
+        addButton.setPressed(false);
+        addButton.setVisibility(View.GONE);
+    }
+
+    private static void addViewBefore(@NonNull ViewGroup parent, @NonNull View child,
+                                      @Nullable View anchor,
+                                      @NonNull ViewGroup.LayoutParams params) {
+        final int index = anchor != null ? parent.indexOfChild(anchor) : -1;
+        if (index >= 0) {
+            parent.addView(child, index, params);
+        } else {
+            parent.addView(child, params);
+        }
+    }
+
+    private static float resolveIntrinsicIconSize(int intrinsicWidth, int intrinsicHeight,
+                                                  @NonNull Rect source) {
+        if (intrinsicWidth > 0 && intrinsicHeight > 0) {
+            return Math.min(intrinsicWidth, intrinsicHeight);
+        }
+        return Math.min(source.width(), source.height());
+    }
+
+    private static int pickInt(boolean returning, int ifReturning, int otherwise) {
+        return returning ? ifReturning : otherwise;
+    }
+
+    private static float pickFloat(boolean returning, float ifReturning, float otherwise) {
+        return returning ? ifReturning : otherwise;
     }
 
     /** Start the opening tab-strip + alongside the pencil-to-plus morph. */
@@ -516,32 +558,49 @@ public final class OverviewTabAddButtonFlightController {
             return;
         }
         mStartPosted = false;
-        if (mGhost == null || mAnimator != null
-                || opening == mReturning) {
+        if (!canAttemptStart(opening)) {
             return;
         }
 
         if (opening) {
-            // The strip can move while the input panel fades. Keep the source current until
-            // the flight actually starts instead of leaving the ghost at a stale slot.
-            final View tabButton = mTabButton;
-            if (tabButton != null && tabButton.isAttachedToWindow()) {
-                final Rect live = OverviewGhostGeometry.windowRectOf(tabButton);
-                if (!live.isEmpty()) {
-                    mSource.set(live);
-                    applyProgress(0f);
-                }
-            }
+            refreshSourceFromTab();
         }
 
         final View target = mReturning
                 ? mTabButton : mHost.addButton();
-        final boolean ready = target != null && target.isAttachedToWindow()
-                && target.getWidth() > 0 && target.getHeight() > 0 && target.isLaidOut();
-        if (ready) {
+        if (isTargetReady(target)) {
             startNow();
+        } else {
+            scheduleRetry(opening, attemptsLeft, generation);
+        }
+    }
+
+    private boolean canAttemptStart(boolean opening) {
+        return mGhost != null && mAnimator == null && opening != mReturning;
+    }
+
+    private void refreshSourceFromTab() {
+        // The strip can move while the input panel fades. Keep the source current until
+        // the flight actually starts instead of leaving the ghost at a stale slot.
+        final View tabButton = mTabButton;
+        if (tabButton == null || !tabButton.isAttachedToWindow()) {
             return;
         }
+        final Rect live = OverviewGhostGeometry.windowRectOf(tabButton);
+        if (!live.isEmpty()) {
+            mSource.set(live);
+            applyProgress(0f);
+        }
+    }
+
+    private static boolean isTargetReady(@Nullable View target) {
+        if (target == null || !target.isAttachedToWindow()) {
+            return false;
+        }
+        return target.getWidth() > 0 && target.getHeight() > 0 && target.isLaidOut();
+    }
+
+    private void scheduleRetry(boolean opening, int attemptsLeft, int generation) {
         if (attemptsLeft <= 0) {
             cancel();
             return;
@@ -602,23 +661,17 @@ public final class OverviewTabAddButtonFlightController {
         // A session-list refresh can restore the real strip button while the ghost is still on
         // its way back. Keep the slot empty until the ghost lands, or the plus would be drawn
         // twice for the last frames of the flight.
-        if (mReturning && mTabButton != null
-                && mTabButton.getVisibility() == View.VISIBLE) {
-            mTabButton.setVisibility(View.INVISIBLE);
-        }
+        hideTabButtonWhileReturning();
         final View target = mReturning
                 ? mTabButton : addButton;
-        final ViewParent rawParent = ghost.getParent();
-        if (target == null || !(rawParent instanceof ViewGroup)
-                || target.getWidth() <= 0 || target.getHeight() <= 0
-                || !target.isAttachedToWindow()) {
+        final ViewGroup parent = resolveGhostParent(ghost, target);
+        if (parent == null) {
             return;
         }
         if (mSource.isEmpty() || mGhostWidth <= 0 || mGhostHeight <= 0) {
             return;
         }
 
-        final ViewGroup parent = (ViewGroup) rawParent;
         parent.getLocationInWindow(mParentLocation);
         target.getLocationInWindow(mLocation);
         final Rect source = mSource;
@@ -641,6 +694,28 @@ public final class OverviewTabAddButtonFlightController {
                     ghost, target, left, top, width, height, p);
             return;
         }
+        applyPlainProgress(ghost, left, top, width, height, p);
+    }
+
+    private void hideTabButtonWhileReturning() {
+        if (mReturning && mTabButton != null && mTabButton.getVisibility() == View.VISIBLE) {
+            mTabButton.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    @Nullable
+    private static ViewGroup resolveGhostParent(View ghost, @Nullable View target) {
+        final ViewParent rawParent = ghost.getParent();
+        if (target == null || !(rawParent instanceof ViewGroup)
+                || target.getWidth() <= 0 || target.getHeight() <= 0
+                || !target.isAttachedToWindow()) {
+            return null;
+        }
+        return (ViewGroup) rawParent;
+    }
+
+    private void applyPlainProgress(View ghost, float left, float top, float width,
+                                    float height, float p) {
         ghost.setX(left);
         ghost.setY(top);
         ghost.setScaleX(width / mGhostWidth);

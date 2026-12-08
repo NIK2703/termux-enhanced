@@ -474,24 +474,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                 if (mSwipeSuppressed && !mSwipeHandler.isEngaged() && !mSwipeHandler.isPointerDown()) {
                     mSwipeHandler.resetIfEngaged();
                 }
-                final EditText f = mInputField;
-                final boolean isDeletion = mComposingChangePending
-                        && mAutoCompleteChangeBefore > mAutoCompleteChangeCount;
-                // Only a length-changing edit can carry a composing span.
-                final boolean composingAtEvent = f != null && mComposingChangePending
-                        && !isDeletion && hasComposingSpan(f);
-                if (composingAtEvent) {
-                    if (mComposingCoalesce != null) {
-                        mImeHandler.removeCallbacks(mComposingCoalesce);
-                    }
-                    mComposingCoalesce = () -> {
-                        mComposingCoalesce = null;
-                        if (mSuppressAutoComplete || mSwipeSuppressed) {
-                            return;
-                        }
-                        updateAutoCompleteSuggestions();
-                    };
-                    mImeHandler.post(mComposingCoalesce);
+                if (handleComposingChange()) {
                     return;
                 }
                 if (mComposingCoalesce != null) { mImeHandler.removeCallbacks(mComposingCoalesce);
@@ -500,6 +483,33 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                 if (mInputField != null) {
                     mLastCaretPosition = mInputField.getSelectionStart();
                 }
+            }
+
+            /** @return true when the edit only updates a pending composing span. */
+            private boolean handleComposingChange() {
+                final boolean isDeletion = mComposingChangePending
+                        && mAutoCompleteChangeBefore > mAutoCompleteChangeCount;
+                if (!canCarryComposingSpan(isDeletion)) {
+                    return false;
+                }
+                if (mComposingCoalesce != null) {
+                    mImeHandler.removeCallbacks(mComposingCoalesce);
+                }
+                mComposingCoalesce = () -> {
+                    mComposingCoalesce = null;
+                    if (mSuppressAutoComplete || mSwipeSuppressed) {
+                        return;
+                    }
+                    updateAutoCompleteSuggestions();
+                };
+                mImeHandler.post(mComposingCoalesce);
+                return true;
+            }
+
+            private boolean canCarryComposingSpan(boolean isDeletion) {
+                // Only a length-changing edit can carry a composing span.
+                return mInputField != null && mComposingChangePending
+                        && !isDeletion && hasComposingSpan(mInputField);
             }
         });
 
@@ -566,23 +576,11 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     private void updateAutoCompleteSuggestions() {
         // Safety net: force-clear stuck swipe suppression if the gesture ended
         // without delivering UP/CANCEL (e.g. app backgrounded mid-swipe).
-        if (mSwipeSuppressed && !mSwipeHandler.isEngaged() && !mSwipeHandler.isPointerDown()) {
-            mSwipeHandler.resetIfEngaged();
-        }
-        if (mSuppressAutoComplete || mSwipeSuppressed) {
+        if (shouldSkipUpdate()) {
             return;
         }
 
         final EditText inputField = mInputField;
-        if (inputField == null) {
-            return;
-        }
-
-        // A deferred IME update can outlive the restore's afterTextChanged mute.
-        if (mRestoringInput) {
-            return;
-        }
-
         final int prevLen = mAutoCompletePrevLen;
         final int changeStart = mAutoCompleteChangeStart;
         final int changeBefore = mAutoCompleteChangeBefore;
@@ -595,7 +593,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                 ? mSwipeDismissedCandidateCount : mCandidates.size();
 
         final Editable editable = inputField.getText();
-        if (editable == null || editable.length() == 0) {
+        if (isEmptyEditable(editable)) {
             mAutoCompletePrevLen = 0;
             dismissAutoCompleteSuggestions();
             resetScanState();
@@ -606,24 +604,17 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mAutoCompletePrevLen = textLen;
 
         // A deletion can leave the caret inside the composing span; do not dismiss it.
-        final boolean deletion = textChanged && prevLen >= 0 && changeCount == 0
-                && changeBefore > 0 && changeStart + changeBefore == prevLen;
+        final boolean deletion = isDeletion(prevLen, changeStart, changeBefore, changeCount,
+                textChanged);
 
         // Suggestions only show at the end of the field, except during a swipe that
         // deliberately holds a selection mid-text.
         final int caret = inputField.getSelectionStart();
-        final boolean caretAtEnd = caret == textLen
-                || deletion && inputField.getSelectionEnd() == textLen;
-        if (caret < 0 || !caretAtEnd) {
-            if (isSwipeActive()) {
-                return;
+        if (!isCaretAtEnd(caret, textLen, deletion, inputField.getSelectionEnd())) {
+            if (!shouldKeepPopupAtCaret(editable, caret, textLen, deletion)) {
+                dismissAutoCompleteSuggestions();
+                resetScanState();
             }
-            if (!deletion && isShowing() && inputField != null && hasComposingSpan(inputField)
-                    && suggestionsMatchTail(text, caret)) {
-                return;
-            }
-            dismissAutoCompleteSuggestions();
-            resetScanState();
             return;
         }
 
@@ -635,14 +626,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         }
 
         // IME re-compose of the same text.
-        final boolean unchanged = !textChanged && prevLen == textLen;
-        if (unchanged && !mForceRescanOnNextUpdate) {
-            if (mMessageHistoryCtrl.getHistoryVersion() == mLastBuiltHistoryVersion
-                    && isShowing()
-                    && !mCandidates.isEmpty()
-                    && suggestionsMatchTail(text, caret)) {
-                return;
-            }
+        if (shouldKeepUnchangedPopup(text, caret, textChanged, prevLen, textLen)) {
+            return;
         }
         mForceRescanOnNextUpdate = false;
 
@@ -650,91 +635,75 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         // sentence boundary. The single-character append path updates both in O(1).
         // With sentence suggestions off, the line is the only base: sentence state
         // and its incremental updates are skipped entirely.
-        final boolean endAppendOne = textChanged && prevLen >= 0 && changeBefore == 0
-                && changeCount == 1 && changeStart == prevLen;
+        final boolean endAppendOne = isEndAppendOne(prevLen, changeStart, changeBefore,
+                changeCount, textChanged);
         final int prevLineStart = mTypedLineStart;
         final int prevLineLen = mTypedLineLen;
         final int prevTailStart = mTypedTailStart;
         final int prevTailLen = mTypedTailLen;
-        final int lineStart;
-        final int lineLen;
-        final int tailStart;
-        final int tailLen;
-        if (!textChanged && mBasesValid) {
-            lineStart = prevLineStart;
-            lineLen = prevLineLen;
-            tailStart = prevTailStart;
-            tailLen = prevTailLen;
-        } else if (endAppendOne && mBasesValid) {
-            final char c = text.charAt(caret - 1);
-            if (c == '\n') {
-                lineStart = caret;
-                lineLen = 0;
-                tailStart = caret;
-                tailLen = 0;
-                mPendingTerminator = -1;
-                mTailCandidateStart = -1;
-                mBoundaryRun = false;
-            } else {
-                lineStart = prevLineStart;
-                lineLen = prevLineLen + 1;
-                if (!mSentenceSuggestionsEnabled) {
-                    tailStart = lineStart;
-                    tailLen = lineLen;
-                    mPendingTerminator = -1;
-                    mTailCandidateStart = -1;
-                    mBoundaryRun = false;
-                } else if (HistorySnapshot.isSentenceEnd(c)) {
-                    mTailCandidateStart = (mPendingTerminator >= 0)
-                            ? mTailCandidateStart : prevTailStart;
-                    mPendingTerminator = caret - 1;
-                    mBoundaryRun = false;
-                    tailStart = caret;
-                    tailLen = 0;
-                } else if (HistorySnapshot.isBoundaryWhitespace(c)) {
-                    if (mPendingTerminator >= 0) {
-                        mPendingTerminator = -1;
-                        mBoundaryRun = true;
-                        tailStart = caret;
-                        tailLen = 0;
-                    } else if (mBoundaryRun) {
-                        tailStart = caret;
-                        tailLen = 0;
-                    } else {
-                        tailStart = prevTailStart;
-                        tailLen = prevTailLen + 1;
-                    }
-                } else if (mPendingTerminator >= 0) {
-                    tailStart = mTailCandidateStart;
-                    tailLen = caret - tailStart;
-                    mPendingTerminator = -1;
-                    mTailCandidateStart = -1;
-                    mBoundaryRun = false;
-                } else {
-                    tailStart = prevTailStart;
-                    tailLen = prevTailLen + 1;
-                    mBoundaryRun = false;
-                }
-            }
-        } else {
-            lineStart = SuggestionEngine.activeLineStart(text, caret);
-            lineLen = caret - lineStart;
-            if (mSentenceSuggestionsEnabled) {
-                tailStart = SuggestionEngine.activeSentenceStart(text, caret);
-                tailLen = caret - tailStart;
-            } else {
-                tailStart = lineStart;
-                tailLen = lineLen;
-            }
-            mPendingTerminator = -1;
-            mTailCandidateStart = -1;
-            mBoundaryRun = false;
-        }
+        final int[] bases = computeBases(text, caret, textChanged, endAppendOne,
+                prevLineStart, prevLineLen, prevTailStart, prevTailLen);
+        final int lineStart = bases[0];
+        final int lineLen = bases[1];
+        final int tailStart = bases[2];
+        final int tailLen = bases[3];
         mTypedLineStart = lineStart;
         mTypedLineLen = lineLen;
         mTypedTailStart = tailStart;
         mTypedTailLen = tailLen;
         mBasesValid = true;
+        updateRowBases(text, textLen, lineStart, tailStart);
+        bumpPrefixVersionIfChanged(textChanged, lineStart, lineLen, prevLineStart, prevLineLen,
+                tailStart, tailLen, prevTailStart, prevTailLen);
+        final int scanLen = toScanLength(lineLen, tailLen);
+        if (scanLen < mMinPrefix) {
+            dismissAutoCompleteSuggestions();
+            resetCandidates();
+            return;
+        }
+
+        runCompletion(text, inputField, caret, lineStart, lineLen, tailStart, tailLen,
+                prevLineStart, prevLineLen, prevTailStart, prevTailLen, maxCount,
+                candidateCountBefore, endAppendOne, deletion);
+    }
+
+    private void runCompletion(@NonNull CharSequence text, @NonNull EditText inputField, int caret,
+                               int lineStart, int lineLen, int tailStart, int tailLen,
+                               int prevLineStart, int prevLineLen, int prevTailStart,
+                               int prevTailLen, int maxCount, int candidateCountBefore,
+                               boolean endAppendOne, boolean deletion) {
+        // A new line or sentence boundary invalidates the old candidate set.
+        final boolean structural = isStructuralChange(lineStart, prevLineStart, tailStart,
+                prevTailStart);
+        if (structural) {
+            resetCandidates();
+            dismissAutoCompleteSuggestions();
+        }
+
+        final boolean additive = resolveAdditive(endAppendOne, structural, lineStart,
+                prevLineStart, lineLen, prevLineLen, tailStart, tailLen, prevTailStart,
+                prevTailLen);
+
+        // Backspace: rebuild from history; filtering the top-N cache cannot expand it.
+        if (shouldRebuildOnDeletion(additive, structural, deletion, lineStart, prevLineStart,
+                lineLen, prevLineLen, tailStart, tailLen, prevTailStart, prevTailLen)) {
+            rebuildAndFinish(text, inputField, lineStart, lineLen, tailStart, tailLen,
+                maxCount, candidateCountBefore, false);
+        } else if (needsFullRebuild(additive)) {
+            rebuildAndFinish(text, inputField, lineStart, lineLen, tailStart, tailLen,
+                maxCount, candidateCountBefore, true);
+        } else {
+            filterAdditiveChange(text, inputField, caret, lineLen, tailLen, maxCount,
+                prevLineLen, prevTailLen, candidateCountBefore);
+        }
+    }
+
+    private static boolean isEmptyEditable(@Nullable Editable editable) {
+        return editable == null || editable.length() == 0;
+    }
+
+    private void updateRowBases(@NonNull CharSequence text, int textLen, int lineStart,
+                                int tailStart) {
         // The popup rebinds up to displayMax rows, so compute both prefixes and their
         // word starts once per update.
         mRowLinePrefix = text.subSequence(lineStart, textLen).toString();
@@ -747,77 +716,223 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             mRowTail = mRowLinePrefix;
             mRowTailWordStart = mRowLineWordStart;
         }
-        final boolean lineBaseChanged = textChanged
-                || lineStart != prevLineStart || lineLen != prevLineLen;
-        final boolean tailBaseChanged = mSentenceSuggestionsEnabled
-                && (tailStart != prevTailStart || tailLen != prevTailLen);
-        if (lineBaseChanged || tailBaseChanged) {
-            mPrefixVersion++;
-        }
-        final int scanLen = mSentenceSuggestionsEnabled ? tailLen : lineLen;
-        if (scanLen < mMinPrefix) {
-            dismissAutoCompleteSuggestions();
-            resetCandidates();
-            return;
-        }
+    }
 
-        // A new line or sentence boundary invalidates the old candidate set.
-        final boolean structural = lineStart != prevLineStart
+    private static boolean isDeletion(int prevLen, int changeStart, int changeBefore,
+                                      int changeCount, boolean textChanged) {
+        return textChanged && prevLen >= 0 && changeCount == 0
+                && changeBefore > 0 && changeStart + changeBefore == prevLen;
+    }
+
+    private static boolean isCaretAtEnd(int caret, int textLen, boolean deletion, int selectionEnd) {
+        return caret == textLen || deletion && selectionEnd == textLen;
+    }
+
+    private static boolean isEndAppendOne(int prevLen, int changeStart, int changeBefore,
+                                          int changeCount, boolean textChanged) {
+        return textChanged && prevLen >= 0 && changeBefore == 0
+                && changeCount == 1 && changeStart == prevLen;
+    }
+
+    private boolean shouldKeepUnchangedPopup(@NonNull CharSequence text, int caret,
+                                             boolean textChanged, int prevLen, int textLen) {
+        return !textChanged && prevLen == textLen && !mForceRescanOnNextUpdate
+                && popupMatchesCurrentState(text, caret);
+    }
+
+    private int toScanLength(int lineLen, int tailLen) {
+        return mSentenceSuggestionsEnabled ? tailLen : lineLen;
+    }
+
+    private boolean isStructuralChange(int lineStart, int prevLineStart, int tailStart,
+                                       int prevTailStart) {
+        return lineStart != prevLineStart
                 || mSentenceSuggestionsEnabled && tailStart != prevTailStart;
-        if (structural) {
-            resetCandidates();
-            dismissAutoCompleteSuggestions();
-        }
+    }
 
-        // Additive append within the same sentence (or line, when sentences are off).
-        boolean additive = false;
-        final boolean lineGrew = lineStart == prevLineStart && lineLen == prevLineLen + 1;
-        final boolean tailGrew = !mSentenceSuggestionsEnabled
-                || tailStart == prevTailStart && tailLen == prevTailLen + 1;
-        final boolean appendEligible = !structural && endAppendOne && !mCandidates.isEmpty();
-        if (appendEligible && mSnapshot != null && lineGrew && tailGrew) {
-            additive = true;
-        }
+    private boolean resolveAdditive(boolean endAppendOne, boolean structural, int lineStart,
+                                    int prevLineStart, int lineLen, int prevLineLen,
+                                    int tailStart, int tailLen, int prevTailStart,
+                                    int prevTailLen) {
         // A swipe changes text arbitrarily, so the filter does not apply.
-        if (mForceFullRescan) {
-            additive = false;
-            mForceFullRescan = false;
-        }
+        final boolean forceFullRescan = mForceFullRescan;
+        mForceFullRescan = false;
+        return !forceFullRescan && isAdditiveAppend(endAppendOne, structural, lineStart,
+                prevLineStart, lineLen, prevLineLen, tailStart, tailLen, prevTailStart,
+                prevTailLen);
+    }
 
-        // Backspace: rebuild from history; filtering the top-N cache cannot expand it.
-        final boolean baseEligible = !additive && !structural
-                && !mCandidates.isEmpty() && deletion;
+    private boolean shouldRebuildOnDeletion(boolean additive, boolean structural,
+                                            boolean deletion, int lineStart, int prevLineStart,
+                                            int lineLen, int prevLineLen, int tailStart,
+                                            int tailLen, int prevTailStart, int prevTailLen) {
+        if (additive || structural || mCandidates.isEmpty() || !deletion) {
+            return false;
+        }
         final boolean lineShrank = lineStart == prevLineStart && lineLen < prevLineLen;
         final boolean tailShrank = !mSentenceSuggestionsEnabled
                 || tailStart == prevTailStart && tailLen < prevTailLen;
-        if (baseEligible && lineShrank && tailShrank) {
-            rebuildCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
-            mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
-            if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {
-                return;
-            }
-            if (mCandidates.isEmpty()) {
-                dismissAutoCompleteSuggestions();
-            } else {
-                updatePopupContent(mRowTail, inputField);
-            }
+        return lineShrank && tailShrank;
+    }
+
+    private boolean needsFullRebuild(boolean additive) {
+        return !additive || mMessageHistoryCtrl.getHistoryVersion() != mLastBuiltHistoryVersion;
+    }
+
+    private boolean shouldSkipUpdate() {
+        // Safety net: force-clear stuck swipe suppression if the gesture ended
+        // without delivering UP/CANCEL (e.g. app backgrounded mid-swipe).
+        if (mSwipeSuppressed && !mSwipeHandler.isEngaged() && !mSwipeHandler.isPointerDown()) {
+            mSwipeHandler.resetIfEngaged();
+        }
+        return mSuppressAutoComplete || mSwipeSuppressed
+                || mInputField == null || mRestoringInput;
+    }
+
+    private boolean shouldKeepPopupAtCaret(@NonNull CharSequence text, int caret, int textLen,
+                                           boolean deletion) {
+        if (isSwipeActive()) {
+            return true;
+        }
+        return !deletion && isShowing() && mInputField != null
+                && hasComposingSpan(mInputField) && suggestionsMatchTail(text, caret);
+    }
+
+    private boolean popupMatchesCurrentState(@NonNull CharSequence text, int caret) {
+        return mMessageHistoryCtrl.getHistoryVersion() == mLastBuiltHistoryVersion
+                && isShowing()
+                && !mCandidates.isEmpty()
+                && suggestionsMatchTail(text, caret);
+    }
+
+    private void bumpPrefixVersionIfChanged(boolean textChanged, int lineStart, int lineLen,
+                                            int prevLineStart, int prevLineLen, int tailStart,
+                                            int tailLen, int prevTailStart, int prevTailLen) {
+        if (lineBaseChanged(textChanged, lineStart, lineLen, prevLineStart, prevLineLen,
+                tailStart, tailLen, prevTailStart, prevTailLen)) {
+            mPrefixVersion++;
+        }
+    }
+
+    private static boolean lineBaseChanged(boolean textChanged, int lineStart, int lineLen,
+                                           int prevLineStart, int prevLineLen, int tailStart,
+                                           int tailLen, int prevTailStart, int prevTailLen) {
+        return textChanged
+                || lineStart != prevLineStart || lineLen != prevLineLen
+                || tailStart != prevTailStart || tailLen != prevTailLen;
+    }
+
+    private boolean isAdditiveAppend(boolean endAppendOne, boolean structural, int lineStart,
+                                     int prevLineStart, int lineLen, int prevLineLen,
+                                     int tailStart, int tailLen, int prevTailStart,
+                                     int prevTailLen) {
+        if (!endAppendOne || structural || mCandidates.isEmpty() || mSnapshot == null) {
+            return false;
+        }
+        final boolean lineGrew = lineStart == prevLineStart && lineLen == prevLineLen + 1;
+        final boolean tailGrew = !mSentenceSuggestionsEnabled
+                || tailStart == prevTailStart && tailLen == prevTailLen + 1;
+        return lineGrew && tailGrew;
+    }
+
+    private int[] computeBases(@NonNull CharSequence text, int caret, boolean textChanged,
+                               boolean endAppendOne, int prevLineStart, int prevLineLen,
+                               int prevTailStart, int prevTailLen) {
+        if (!textChanged && mBasesValid) {
+            return new int[]{ prevLineStart, prevLineLen, prevTailStart, prevTailLen };
+        }
+        if (endAppendOne && mBasesValid) {
+            return appendOneBases(text, caret, prevLineStart, prevLineLen);
+        }
+        mPendingTerminator = -1;
+        mTailCandidateStart = -1;
+        mBoundaryRun = false;
+        final int lineStart = SuggestionEngine.activeLineStart(text, caret);
+        final int lineLen = caret - lineStart;
+        if (!mSentenceSuggestionsEnabled) {
+            return new int[]{ lineStart, lineLen, lineStart, lineLen };
+        }
+        final int tailStart = SuggestionEngine.activeSentenceStart(text, caret);
+        return new int[]{ lineStart, lineLen, tailStart, caret - tailStart };
+    }
+
+    private int[] appendOneBases(@NonNull CharSequence text, int caret, int prevLineStart,
+                                 int prevLineLen) {
+        final char c = text.charAt(caret - 1);
+        if (c == '\n') {
+            mPendingTerminator = -1;
+            mTailCandidateStart = -1;
+            mBoundaryRun = false;
+            return new int[]{ caret, 0, caret, 0 };
+        }
+        final int lineStart = prevLineStart;
+        final int lineLen = prevLineLen + 1;
+        if (!mSentenceSuggestionsEnabled) {
+            mPendingTerminator = -1;
+            mTailCandidateStart = -1;
+            mBoundaryRun = false;
+            return new int[]{ lineStart, lineLen, lineStart, lineLen };
+        }
+        return appendOneTailBases(c, caret, lineStart, lineLen);
+    }
+
+    private int[] appendOneTailBases(char c, int caret, int lineStart, int lineLen) {
+        if (HistorySnapshot.isSentenceEnd(c)) {
+            mTailCandidateStart = (mPendingTerminator >= 0)
+                    ? mTailCandidateStart : mTypedTailStart;
+            mPendingTerminator = caret - 1;
+            mBoundaryRun = false;
+            return new int[]{ lineStart, lineLen, caret, 0 };
+        }
+        if (HistorySnapshot.isBoundaryWhitespace(c)) {
+            return boundaryWhitespaceBases(caret, lineStart, lineLen);
+        }
+        if (mPendingTerminator >= 0) {
+            final int tailStart = mTailCandidateStart;
+            mPendingTerminator = -1;
+            mTailCandidateStart = -1;
+            mBoundaryRun = false;
+            return new int[]{ lineStart, lineLen, tailStart, caret - tailStart };
+        }
+        mBoundaryRun = false;
+        return new int[]{ lineStart, lineLen, mTypedTailStart, mTypedTailLen + 1 };
+    }
+
+    private int[] boundaryWhitespaceBases(int caret, int lineStart, int lineLen) {
+        if (mPendingTerminator >= 0) {
+            mPendingTerminator = -1;
+            mBoundaryRun = true;
+            return new int[]{ lineStart, lineLen, caret, 0 };
+        }
+        if (mBoundaryRun) {
+            return new int[]{ lineStart, lineLen, caret, 0 };
+        }
+        return new int[]{ lineStart, lineLen, mTypedTailStart, mTypedTailLen + 1 };
+    }
+
+    private void rebuildAndFinish(@NonNull CharSequence text, @NonNull EditText inputField,
+                                  int lineStart, int lineLen, int tailStart, int tailLen,
+                                  int maxCount, int candidateCountBefore, boolean showPopup) {
+        rebuildCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
+        mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
+        if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {
             return;
         }
-
-        if (!additive || mMessageHistoryCtrl.getHistoryVersion() != mLastBuiltHistoryVersion) {
-            rebuildCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
-            mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
-            if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {
-                return;
-            }
-            if (mCandidates.isEmpty()) {
-                dismissAutoCompleteSuggestions();
-            } else {
-                showAutoCompletePopup(inputField, mRowTail);
-            }
+        if (mCandidates.isEmpty()) {
+            dismissAutoCompleteSuggestions();
             return;
         }
+        if (showPopup) {
+            showAutoCompletePopup(inputField, mRowTail);
+        } else {
+            updatePopupContent(mRowTail, inputField);
+        }
+    }
 
+    private void filterAdditiveChange(@NonNull CharSequence text, @NonNull EditText inputField,
+                                      int caret, int lineLen, int tailLen, int maxCount,
+                                      int prevLineLen, int prevTailLen,
+                                      int candidateCountBefore) {
         // Path B: filter the additive change. The longer-prefix candidates are a
         // subset of the current ones, so this costs O(maxCount) with no allocations.
         final char newChar = text.charAt(caret - 1);
@@ -829,24 +944,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mTypedTailLen = tailLen;
 
         // Top up from the saved scan position if the filter left free slots.
-        final int beforeTopUp = mCandidates.size();
-        if (!mScannedAll && mCandidates.size() < maxCount) {
-            mSeenSet.clear();
-            // Keep every surviving candidate's folded key so a later sentence with the
-            // same text is not added twice.
-            for (int i = 0; i < mCandidates.size(); i++) {
-                mSeenSet.add(SuggestionEngine.foldedKey(mCandidates.get(i).text));
-            }
-            if (mSentenceSuggestionsEnabled) {
-                SuggestionEngine.scan(mSnapshot, text, lineStart, lineLen, tailStart, tailLen,
-                        maxCount, mScanPos, mCandidates, mSeenSet);
-            } else {
-                SuggestionEngine.scanFullOnly(mSnapshot, text, lineStart, lineLen,
-                        maxCount, mScanPos, mCandidates, mSeenSet);
-            }
-            mScannedAll = mScanPos.atEnd;
-        }
-        final boolean topUpAdded = mCandidates.size() != beforeTopUp;
+        final boolean topUpAdded = topUpCandidates(text, lineLen, tailLen, maxCount);
 
         // A prefix-only update keeps the candidate set, so only bump the list version
         // when it actually changed.
@@ -867,6 +965,29 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             return;
         }
         updatePopupContent(mRowTail, inputField);
+    }
+
+    private boolean topUpCandidates(@NonNull CharSequence text, int lineLen, int tailLen,
+                                    int maxCount) {
+        if (mScannedAll || mCandidates.size() >= maxCount) {
+            return false;
+        }
+        final int beforeTopUp = mCandidates.size();
+        mSeenSet.clear();
+        // Keep every surviving candidate's folded key so a later sentence with the
+        // same text is not added twice.
+        for (int i = 0; i < mCandidates.size(); i++) {
+            mSeenSet.add(SuggestionEngine.foldedKey(mCandidates.get(i).text));
+        }
+        if (mSentenceSuggestionsEnabled) {
+            SuggestionEngine.scan(mSnapshot, text, mTypedLineStart, lineLen,
+                    mTypedTailStart, tailLen, maxCount, mScanPos, mCandidates, mSeenSet);
+        } else {
+            SuggestionEngine.scanFullOnly(mSnapshot, text, mTypedLineStart, lineLen,
+                    maxCount, mScanPos, mCandidates, mSeenSet);
+        }
+        mScannedAll = mScanPos.atEnd;
+        return mCandidates.size() != beforeTopUp;
     }
 
     /** Rebuild the candidate list from scratch for the line prefix and active sentence. */
@@ -952,26 +1073,33 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                 || mSnapshotVersion != mMessageHistoryCtrl.getHistoryVersion()) {
             return false;
         }
-        if (!mSentenceSuggestionsEnabled) {
-            // Only full entries are shown, so the line prefix is the whole base.
-            final boolean cached = caret == text.length() && mBasesValid;
-            final int start = cached
-                    ? mTypedLineStart : SuggestionEngine.activeLineStart(text, caret);
-            final int len = caret - start;
-            if (len < 1) {
+        return mSentenceSuggestionsEnabled
+                ? suggestionsMatchSentence(text, caret)
+                : suggestionsMatchLine(text, caret);
+    }
+
+    private boolean suggestionsMatchLine(@NonNull CharSequence text, int caret) {
+        // Only full entries are shown, so the line prefix is the whole base.
+        final boolean cached = caret == text.length() && mBasesValid;
+        final int start = cached
+                ? mTypedLineStart : SuggestionEngine.activeLineStart(text, caret);
+        final int len = caret - start;
+        if (len < 1) {
+            return false;
+        }
+        final char[] folded = SuggestionEngine.fold(text, start, len);
+        for (int i = 0; i < mCandidates.size(); i++) {
+            final SuggestionEngine.Candidate c = mCandidates.get(i);
+            if (c.kind != SuggestionEngine.Kind.FULL
+                    || !SuggestionEngine.matchesFull(
+                            mSnapshot, c.entryIndex, folded, len)) {
                 return false;
             }
-            final char[] folded = SuggestionEngine.fold(text, start, len);
-            for (int i = 0; i < mCandidates.size(); i++) {
-                final SuggestionEngine.Candidate c = mCandidates.get(i);
-                if (c.kind != SuggestionEngine.Kind.FULL
-                        || !SuggestionEngine.matchesFull(
-                                mSnapshot, c.entryIndex, folded, len)) {
-                    return false;
-                }
-            }
-            return true;
         }
+        return true;
+    }
+
+    private boolean suggestionsMatchSentence(@NonNull CharSequence text, int caret) {
         // At the end of unchanged text the incrementally maintained bases are exact;
         // otherwise (caret inside the text) recompute from the text.
         final boolean useCachedBases = caret == text.length() && mBasesValid;
@@ -987,31 +1115,29 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         final char[] foldedLine = SuggestionEngine.fold(text, lineStart, lineLen);
         // The active sentence is a suffix of the active line: reuse the fold.
         final int tailOffset = tailStart - lineStart;
-        final char[] foldedTail;
-        final int foldedTailStart;
-        if (tailOffset >= 0 && tailOffset + tailLen <= lineLen) {
-            foldedTail = foldedLine;
-            foldedTailStart = tailOffset;
-        } else {
-            foldedTail = SuggestionEngine.fold(text, tailStart, tailLen);
-            foldedTailStart = 0;
-        }
+        final boolean reuseLineFold = tailOffset >= 0 && tailOffset + tailLen <= lineLen;
+        final char[] foldedTail = reuseLineFold
+                ? foldedLine : SuggestionEngine.fold(text, tailStart, tailLen);
+        final int foldedTailStart = reuseLineFold ? tailOffset : 0;
         for (int i = 0; i < mCandidates.size(); i++) {
-            final SuggestionEngine.Candidate c = mCandidates.get(i);
-            final boolean matches;
-            if (c.kind == SuggestionEngine.Kind.FULL) {
-                matches = SuggestionEngine.matchesFull(mSnapshot, c.entryIndex,
-                        foldedLine, lineLen);
-            } else {
-                matches = c.windowEnd - c.windowStart > tailLen
-                        && SuggestionEngine.foldedMatches(mSnapshot.fold(c.entryIndex),
-                                c.windowStart, foldedTail, foldedTailStart, tailLen);
-            }
-            if (!matches) {
+            if (!candidateMatchesSentence(mCandidates.get(i), foldedLine, lineLen,
+                    foldedTail, foldedTailStart, tailLen)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private boolean candidateMatchesSentence(@NonNull SuggestionEngine.Candidate c,
+                                             char[] foldedLine, int lineLen,
+                                             char[] foldedTail, int foldedTailStart,
+                                             int tailLen) {
+        if (c.kind == SuggestionEngine.Kind.FULL) {
+            return SuggestionEngine.matchesFull(mSnapshot, c.entryIndex, foldedLine, lineLen);
+        }
+        return c.windowEnd - c.windowStart > tailLen
+                && SuggestionEngine.foldedMatches(mSnapshot.fold(c.entryIndex),
+                        c.windowStart, foldedTail, foldedTailStart, tailLen);
     }
 
     private void updatePopupContent(@NonNull String newText, @NonNull EditText inputField) {
@@ -1045,191 +1171,276 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             dismissAutoCompleteSuggestions();
         });
 
-        // Per-row gesture state. A right swipe still restores words; a left swipe
-        // deletes the suggestion with the same underlay, icon, threshold, haptics
-        // and timings as a left swipe on an input-history row.
-        final float[] down = new float[2];
-        final boolean[] deleteEngaged = { false };
-        final boolean[] deleteRejected = { false };
-        final boolean[] deleteArmed = { false };
-        // Tag captured on DOWN. A rebuild can reuse this row for different text
-        // between events; a swipe must never delete the new text.
-        final String[] gestureTag = { null };
-        tv.setOnTouchListener((v, event) -> {
-            Object tag = v.getTag();
-            final String current = (tag instanceof String) ? (String) tag : null;
-            final SuggestionEngine.Candidate touchCandidate =
-                    current != null ? findCandidate(current) : null;
-            // A stale row (already rebuilt) keeps the old word-swipe-only behaviour.
-            if (touchCandidate == null) {
-                return mSwipeHandler.onTouch(v, event, current, false, null,
-                        AutoCompleteSwipeHandler.BASE_SENTENCE);
-            }
-
-            final int action = event.getActionMasked();
-            final boolean gestureEnd = action == MotionEvent.ACTION_UP
-                    || action == MotionEvent.ACTION_CANCEL;
-            final SuggestionRowHolder holder =
-                    v.getParent() instanceof SuggestionRowHolder
-                            ? (SuggestionRowHolder) v.getParent() : null;
-
-            if (action != MotionEvent.ACTION_DOWN
-                    && gestureTag[0] != null && !gestureTag[0].equals(current)) {
-                // The row was rebound during the gesture. Restore the visual state and
-                // let the new row handle its own tap; do not act on the new text.
-                gestureTag[0] = null;
-                if (deleteEngaged[0]) {
-                    v.animate().cancel();
-                    v.setTranslationX(0f);
-                }
-                v.setPressed(false);
-                v.setBackgroundColor(Color.TRANSPARENT);
-                if (holder != null) {
-                    holder.hideDeleteUnderlay();
-                }
-                return false;
-            }
-
-            if (action == MotionEvent.ACTION_DOWN) {
-                v.animate().cancel();
-                v.setTranslationX(0f);
-                v.setPressed(true);
-                // Opaque, so the red underlay is hidden behind the row until it moves.
-                v.setBackgroundColor(mSuggestionHighlightBg);
-                down[0] = event.getRawX();
-                down[1] = event.getRawY();
-                deleteEngaged[0] = false;
-                deleteRejected[0] = false;
-                deleteArmed[0] = false;
-                gestureTag[0] = current;
-                if (holder != null) {
-                    holder.hideDeleteUnderlay();
-                }
-            }
-
-            // Rightward word restore. rightOnly leaves leftward motion to the delete
-            // gesture below.
-            if (!deleteEngaged[0] && (!deleteRejected[0] || gestureEnd)) {
-                final int baseMode =
-                        touchCandidate.kind == SuggestionEngine.Kind.FULL
-                                ? AutoCompleteSwipeHandler.BASE_FULL
-                                : AutoCompleteSwipeHandler.BASE_SENTENCE;
-                if (mSwipeHandler.onTouch(v, event, current, true, null, baseMode)) {
-                    if (gestureEnd) {
-                        v.setPressed(false);
-                        v.setBackgroundColor(Color.TRANSPARENT);
-                        if (holder != null) {
-                            holder.hideDeleteUnderlay();
-                        }
-                    }
-                    return true;
-                }
-            }
-
-            switch (action) {
-                case MotionEvent.ACTION_DOWN:
-                    return false;
-                case MotionEvent.ACTION_MOVE: {
-                    if (deleteRejected[0]) {
-                        return false;
-                    }
-                    final float dx = event.getRawX() - down[0];
-                    final float dy = event.getRawY() - down[1];
-                    if (!deleteEngaged[0]) {
-                        if (Math.abs(dy) > mSuggestionTouchSlop
-                                && Math.abs(dy) >= Math.abs(dx)) {
-                            // Vertical drag: let the popup's ScrollView scroll.
-                            deleteRejected[0] = true;
-                            v.cancelLongPress();
-                            return false;
-                        }
-                        if (dx >= -mSuggestionTouchSlop || Math.abs(dx) <= Math.abs(dy)) {
-                            return false;
-                        }
-                        deleteEngaged[0] = true;
-                        v.cancelLongPress();
-                        // The word handler only saw the down; nothing to undo.
-                        mSwipeHandler.resetSwipeState();
-                        v.setPressed(true);
-                        v.setBackgroundColor(mSuggestionHighlightBg);
-                        if (holder != null) {
-                            holder.showDeleteUnderlay();
-                        }
-                        if (v.getParent() != null) {
-                            v.getParent().requestDisallowInterceptTouchEvent(true);
-                        }
-                    }
-                    final float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
-                    v.setTranslationX(translation);
-                    final boolean nowArmed =
-                            -translation >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
-                    if (nowArmed != deleteArmed[0]) {
-                        deleteArmed[0] = nowArmed;
-                        if (nowArmed) {
-                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        }
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    if (v.getParent() != null) {
-                        v.getParent().requestDisallowInterceptTouchEvent(false);
-                    }
-                    if (!deleteEngaged[0]) {
-                        // Plain tap or vertical scroll: restore the idle look and let
-                        // the row's OnClickListener run.
-                        v.setPressed(false);
-                        v.setBackgroundColor(Color.TRANSPARENT);
-                        if (holder != null) {
-                            holder.hideDeleteUnderlay();
-                        }
-                        return false;
-                    }
-                    v.setPressed(false);
-                    // Opaque normal row while it slides, so the red is revealed only
-                    // to the right of the row (matching the history-row animation).
-                    v.setBackgroundColor(mSuggestionNormalBg);
-                    final boolean remove = action == MotionEvent.ACTION_UP
-                            && gestureTag[0] != null && gestureTag[0].equals(current)
-                            && -v.getTranslationX()
-                            >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
-                    if (remove && deleteSuggestion(touchCandidate)) {
-                        // Keep the finishing row out of the next rebuild; otherwise it
-                        // could be rebound to another candidate before its 140 ms
-                        // slide-out ends.
-                        if (holder != null) {
-                            holder.markDeleting();
-                        }
-                        v.setOnTouchListener(null);
-                        v.setOnClickListener(null);
-                        v.setClickable(false);
-                        final View rowToRemove = holder != null ? holder : v;
-                        v.animate().translationX(-v.getWidth())
-                                .setDuration(TermuxAppConstants.SwipeDelete.ANIM_MS)
-                                .withEndAction(() -> finishSuggestionDelete(rowToRemove))
-                                .start();
-                    } else {
-                        // Not far enough (or the source row was already gone): slide
-                        // back, then return to the transparent idle background.
-                        v.animate().translationX(0f)
-                                .setDuration(TermuxAppConstants.SwipeDelete.RESTORE_ANIM_MS)
-                                .withEndAction(() -> {
-                                    v.setBackgroundColor(Color.TRANSPARENT);
-                                    if (holder != null) {
-                                        holder.hideDeleteUnderlay();
-                                    }
-                                })
-                                .start();
-                    }
-                    return true;
-                }
-                default: break;
-            }
-            return false;
-        });
+        final SuggestionSwipeState swipeState = new SuggestionSwipeState();
+        tv.setOnTouchListener((v, event) -> handleSuggestionRowTouch(swipeState, v, event));
         rebindSuggestionTextViewInternal(tv, suggestion, input, candidate, useCachedPrefix);
         return tv;
+    }
+
+    /**
+     * Per-row gesture state. A right swipe restores words; a left swipe deletes the suggestion
+     * with the same underlay, icon, threshold, haptics and timings as a left swipe on an
+     * input-history row.
+     */
+    static final class SuggestionSwipeState {
+        final float[] down = new float[2];
+        boolean deleteEngaged;
+        boolean deleteRejected;
+        boolean deleteArmed;
+        /** Tag captured on DOWN. A rebuild can reuse the row for different text between events,
+         * so a swipe must never delete the new text. */
+        String gestureTag;
+
+        SuggestionSwipeState() {
+        }
+    }
+
+    private boolean handleSuggestionRowTouch(@NonNull SuggestionSwipeState state,
+                                             @NonNull View v,
+                                             @NonNull MotionEvent event) {
+        final String current = suggestionTagOf(v);
+        final SuggestionEngine.Candidate candidate =
+                current != null ? findCandidate(current) : null;
+        if (candidate == null) {
+            // A stale row (already rebuilt) keeps the old word-swipe-only behaviour.
+            return mSwipeHandler.onTouch(v, event, current, false, null,
+                    AutoCompleteSwipeHandler.BASE_SENTENCE);
+        }
+
+        final int action = event.getActionMasked();
+        final boolean gestureEnd = action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL;
+        final SuggestionRowHolder holder = rowHolderOf(v);
+
+        if (isStaleGestureRow(state, action, current)) {
+            releaseStaleGestureRow(state, v, holder);
+            return false;
+        }
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            beginSuggestionGesture(state, v, event, current, holder);
+        }
+
+        if (tryRestoreSuggestionWord(state, v, event, current, candidate, gestureEnd, holder)) {
+            return true;
+        }
+        return dispatchSuggestionGesture(state, v, event, current, candidate, holder);
+    }
+
+    @Nullable
+    private static String suggestionTagOf(@NonNull View v) {
+        final Object tag = v.getTag();
+        return tag instanceof String ? (String) tag : null;
+    }
+
+    @Nullable
+    private static SuggestionRowHolder rowHolderOf(@NonNull View v) {
+        return v.getParent() instanceof SuggestionRowHolder
+                ? (SuggestionRowHolder) v.getParent() : null;
+    }
+
+    private static boolean isStaleGestureRow(@NonNull SuggestionSwipeState state, int action,
+                                             @NonNull String current) {
+        return action != MotionEvent.ACTION_DOWN && state.gestureTag != null
+                && !state.gestureTag.equals(current);
+    }
+
+    /** The row was rebound during the gesture. Restore the visuals and let the new row handle
+     * its own tap; do not act on the new text. */
+    private void releaseStaleGestureRow(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                        @Nullable SuggestionRowHolder holder) {
+        state.gestureTag = null;
+        if (state.deleteEngaged) {
+            v.animate().cancel();
+            v.setTranslationX(0f);
+        }
+        restoreIdleRow(v, holder);
+    }
+
+    private void beginSuggestionGesture(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                        @NonNull MotionEvent event, @NonNull String current,
+                                        @Nullable SuggestionRowHolder holder) {
+        v.animate().cancel();
+        v.setTranslationX(0f);
+        v.setPressed(true);
+        // Opaque, so the red underlay is hidden behind the row until it moves.
+        v.setBackgroundColor(mSuggestionHighlightBg);
+        state.down[0] = event.getRawX();
+        state.down[1] = event.getRawY();
+        state.deleteEngaged = false;
+        state.deleteRejected = false;
+        state.deleteArmed = false;
+        state.gestureTag = current;
+        if (holder != null) {
+            holder.hideDeleteUnderlay();
+        }
+    }
+
+    /**
+     * Rightward word restore. rightOnly leaves leftward motion to the delete gesture that runs
+     * after it; a rejected vertical drag gives the word handler one last look on release.
+     */
+    private boolean tryRestoreSuggestionWord(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                             @NonNull MotionEvent event, @NonNull String current,
+                                             @NonNull SuggestionEngine.Candidate candidate,
+                                             boolean gestureEnd,
+                                             @Nullable SuggestionRowHolder holder) {
+        if (state.deleteEngaged || state.deleteRejected && !gestureEnd) {
+            return false;
+        }
+        final int baseMode = candidate.kind == SuggestionEngine.Kind.FULL
+                ? AutoCompleteSwipeHandler.BASE_FULL
+                : AutoCompleteSwipeHandler.BASE_SENTENCE;
+        if (!mSwipeHandler.onTouch(v, event, current, true, null, baseMode)) {
+            return false;
+        }
+        if (gestureEnd) {
+            restoreIdleRow(v, holder);
+        }
+        return true;
+    }
+
+    private boolean dispatchSuggestionGesture(@NonNull SuggestionSwipeState state,
+                                              @NonNull View v, @NonNull MotionEvent event,
+                                              @NonNull String current,
+                                              @NonNull SuggestionEngine.Candidate candidate,
+                                              @Nullable SuggestionRowHolder holder) {
+        final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_MOVE) {
+            return handleSuggestionMove(state, v, event, holder);
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            return handleSuggestionRelease(state, v, action, current, candidate, holder);
+        }
+        return false;
+    }
+
+    private boolean handleSuggestionMove(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                         @NonNull MotionEvent event,
+                                         @Nullable SuggestionRowHolder holder) {
+        if (state.deleteRejected) {
+            return false;
+        }
+        final float dx = event.getRawX() - state.down[0];
+        final float dy = event.getRawY() - state.down[1];
+        if (!state.deleteEngaged && !beginDeleteSwipe(state, v, dx, dy, holder)) {
+            return false;
+        }
+        final float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
+        v.setTranslationX(translation);
+        updateDeleteArm(state, v, translation);
+        return true;
+    }
+
+    private boolean beginDeleteSwipe(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                     float dx, float dy,
+                                     @Nullable SuggestionRowHolder holder) {
+        if (Math.abs(dy) > mSuggestionTouchSlop && Math.abs(dy) >= Math.abs(dx)) {
+            // Vertical drag: let the popup's ScrollView scroll.
+            state.deleteRejected = true;
+            v.cancelLongPress();
+            return false;
+        }
+        if (dx >= -mSuggestionTouchSlop || Math.abs(dx) <= Math.abs(dy)) {
+            return false;
+        }
+        state.deleteEngaged = true;
+        v.cancelLongPress();
+        // The word handler only saw the down; nothing to undo.
+        mSwipeHandler.resetSwipeState();
+        v.setPressed(true);
+        v.setBackgroundColor(mSuggestionHighlightBg);
+        if (holder != null) {
+            holder.showDeleteUnderlay();
+        }
+        if (v.getParent() != null) {
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+        }
+        return true;
+    }
+
+    private void updateDeleteArm(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                 float translation) {
+        final boolean nowArmed =
+                -translation >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
+        if (nowArmed == state.deleteArmed) {
+            return;
+        }
+        state.deleteArmed = nowArmed;
+        if (nowArmed) {
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        }
+    }
+
+    private boolean handleSuggestionRelease(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                            int action, @NonNull String current,
+                                            @NonNull SuggestionEngine.Candidate candidate,
+                                            @Nullable SuggestionRowHolder holder) {
+        if (v.getParent() != null) {
+            v.getParent().requestDisallowInterceptTouchEvent(false);
+        }
+        if (!state.deleteEngaged) {
+            // Plain tap or vertical scroll: restore the idle look and let the row's
+            // OnClickListener run.
+            restoreIdleRow(v, holder);
+            return false;
+        }
+        v.setPressed(false);
+        // Opaque normal row while it slides, so the red is revealed only to the right of the
+        // row (matching the history-row animation).
+        v.setBackgroundColor(mSuggestionNormalBg);
+        if (shouldRemoveRow(state, v, action, current) && deleteSuggestion(candidate)) {
+            removeDeletedRow(v, holder);
+            return true;
+        }
+        // Not far enough (or the source row was already gone): slide back, then return to the
+        // transparent idle background.
+        slideRowBack(v, holder);
+        return true;
+    }
+
+    private boolean shouldRemoveRow(@NonNull SuggestionSwipeState state, @NonNull View v,
+                                    int action, @NonNull String current) {
+        return action == MotionEvent.ACTION_UP && state.gestureTag != null
+                && state.gestureTag.equals(current)
+                && -v.getTranslationX()
+                >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
+    }
+
+    private void removeDeletedRow(@NonNull View v, @Nullable SuggestionRowHolder holder) {
+        // Keep the finishing row out of the next rebuild; otherwise it could be rebound to
+        // another candidate before its slide-out ends.
+        if (holder != null) {
+            holder.markDeleting();
+        }
+        v.setOnTouchListener(null);
+        v.setOnClickListener(null);
+        v.setClickable(false);
+        final View rowToRemove = holder != null ? holder : v;
+        v.animate().translationX(-v.getWidth())
+                .setDuration(TermuxAppConstants.SwipeDelete.ANIM_MS)
+                .withEndAction(() -> finishSuggestionDelete(rowToRemove))
+                .start();
+    }
+
+    private void slideRowBack(@NonNull View v, @Nullable SuggestionRowHolder holder) {
+        v.animate().translationX(0f)
+                .setDuration(TermuxAppConstants.SwipeDelete.RESTORE_ANIM_MS)
+                .withEndAction(() -> {
+                    v.setBackgroundColor(Color.TRANSPARENT);
+                    if (holder != null) {
+                        holder.hideDeleteUnderlay();
+                    }
+                })
+                .start();
+    }
+
+    private static void restoreIdleRow(@NonNull View v, @Nullable SuggestionRowHolder holder) {
+        v.setPressed(false);
+        v.setBackgroundColor(Color.TRANSPARENT);
+        if (holder != null) {
+            holder.hideDeleteUnderlay();
+        }
     }
 
     /** Drop the finished delete row and refresh the popup from the shrunken index. */
@@ -1298,35 +1509,14 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             @NonNull String suggestion, @NonNull String input,
             @Nullable SuggestionEngine.Candidate candidate, boolean useCachedPrefix) {
         tv.setTextColor(mColorSchemeManager.getHistoryTextColor());
-        int padH = mPopupItemPadHPx;
-        // Constant across the row rebinds of one rebuild, so cache the text width.
-        int fieldWidth = mInputField != null ? mInputField.getWidth() : 0;
-        int availWidth;
-        if (fieldWidth == mCachedFieldWidth && mCachedAvailWidth >= 0) {
-            availWidth = mCachedAvailWidth;
-        } else {
-            int popupWidth = mPopupManager.computePopupWidth(mInputField);
-            availWidth = Math.max(0, popupWidth - 2 * padH);
-            mCachedFieldWidth = fieldWidth;
-            mCachedAvailWidth = availWidth;
-        }
+        final int availWidth = computeAvailableWidth();
 
         // TextView's ellipsis is unreliable for maxLines > 1 on API 21-28, so rows
         // cut the text themselves and fade the cut edges instead of appending "...".
         // The hot path uses the cached bases; the 3-arg overload falls back to live text.
         final boolean fullRow = candidate != null && candidate.kind == SuggestionEngine.Kind.FULL;
-        final String typed;
-        final int wordStart;
-        if (useCachedPrefix) {
-            typed = fullRow ? mRowLinePrefix : mRowTail;
-            wordStart = fullRow ? mRowLineWordStart : mRowTailWordStart;
-        } else {
-            final CharSequence text = mInputField != null ? mInputField.getText() : null;
-            typed = text != null
-                    ? typedPrefixFor(candidate, text, mTypedLineStart, mTypedTailStart)
-                    : input;
-            wordStart = AutoCompleteTextRenderer.wordStartOffset(typed);
-        }
+        final String typed = resolveTypedPrefix(input, candidate, useCachedPrefix, fullRow);
+        final int wordStart = resolveWordStart(typed, useCachedPrefix, fullRow);
         SpannableString ss = AutoCompleteTextRenderer.buildSuggestionSpannable(
                 suggestion, typed, wordStart, availWidth, tv.getPaint());
         // Skip setText when the row's characters and alpha spans are unchanged.
@@ -1338,6 +1528,37 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             tv.setContentDescription("History: " + suggestion);
         }
         tv.setTag(suggestion);
+    }
+
+    /** Constant across the row rebinds of one rebuild, so cache the text width. */
+    private int computeAvailableWidth() {
+        final int fieldWidth = mInputField != null ? mInputField.getWidth() : 0;
+        if (fieldWidth == mCachedFieldWidth && mCachedAvailWidth >= 0) {
+            return mCachedAvailWidth;
+        }
+        final int popupWidth = mPopupManager.computePopupWidth(mInputField);
+        final int availWidth = Math.max(0, popupWidth - 2 * mPopupItemPadHPx);
+        mCachedFieldWidth = fieldWidth;
+        mCachedAvailWidth = availWidth;
+        return availWidth;
+    }
+
+    private String resolveTypedPrefix(String input, SuggestionEngine.Candidate candidate,
+            boolean useCachedPrefix, boolean fullRow) {
+        if (useCachedPrefix) {
+            return fullRow ? mRowLinePrefix : mRowTail;
+        }
+        final CharSequence text = mInputField != null ? mInputField.getText() : null;
+        return text != null
+                ? typedPrefixFor(candidate, text, mTypedLineStart, mTypedTailStart)
+                : input;
+    }
+
+    private int resolveWordStart(String typed, boolean useCachedPrefix, boolean fullRow) {
+        if (!useCachedPrefix) {
+            return AutoCompleteTextRenderer.wordStartOffset(typed);
+        }
+        return fullRow ? mRowLineWordStart : mRowTailWordStart;
     }
 
     /** The candidate metadata for a suggestion string, or null when it is stale. */

@@ -113,27 +113,9 @@ public class ExtraKeyButton {
                           @NonNull ExtraKeysConstants.ExtraKeyDisplayMap extraKeyAliasMap) throws JSONException {
         String keyFromConfig = getStringFromJson(config, KEY_KEY_NAME);
         String macroFromConfig = getStringFromJson(config, KEY_MACRO);
-        List<String> keys;
-        if (keyFromConfig != null && macroFromConfig != null) {
-            throw new JSONException("Both key and macro can't be set for the same key. key: \"" + keyFromConfig + "\", macro: \"" + macroFromConfig + "\"");
-        } else if (keyFromConfig != null) {
-            keys = new ArrayList<>();
-            keys.add(keyFromConfig);
-            this.macro = false;
-        } else if (macroFromConfig != null) {
-            // Quote-aware: a literal token containing whitespace (e.g. "ls -la" ENTER) stays one token.
-            keys = BindingTokenizer.tokenizeMacro(macroFromConfig);
-            if (keys.isEmpty()) {
-                keys.add("");
-            }
-            this.macro = true;
-        } else if (swipeUp != null || swipeDown != null || swipeLeft != null || swipeRight != null) {
-            keys = new ArrayList<>();
-            keys.add("");
-            this.macro = false;
-        } else {
-            throw new JSONException("All keys have to specify either key or macro");
-        }
+        List<String> keys = resolveKeys(keyFromConfig, macroFromConfig,
+            swipeUp, swipeDown, swipeLeft, swipeRight);
+        this.macro = keyFromConfig == null && macroFromConfig != null;
 
         for (int i = 0; i < keys.size(); i++) {
             keys.set(i, replaceAlias(extraKeyAliasMap, keys.get(i)));
@@ -167,6 +149,45 @@ public class ExtraKeyButton {
         this.swipeDown = swipeDown;
         this.swipeLeft = swipeLeft;
         this.swipeRight = swipeRight;
+    }
+
+    private List<String> resolveKeys(String keyFromConfig, String macroFromConfig,
+            ExtraKeyButton swipeUp, ExtraKeyButton swipeDown,
+            ExtraKeyButton swipeLeft, ExtraKeyButton swipeRight) throws JSONException {
+        if (keyFromConfig != null && macroFromConfig != null) {
+            throw new JSONException("Both key and macro can't be set for the same key. key: \""
+                + keyFromConfig + "\", macro: \"" + macroFromConfig + "\"");
+        }
+        if (keyFromConfig != null) {
+            return singleKey(keyFromConfig);
+        }
+        if (macroFromConfig != null) {
+            return macroKeys(macroFromConfig);
+        }
+        if (hasSwipe(swipeUp, swipeDown, swipeLeft, swipeRight)) {
+            return singleKey("");
+        }
+        throw new JSONException("All keys have to specify either key or macro");
+    }
+
+    private static boolean hasSwipe(ExtraKeyButton swipeUp, ExtraKeyButton swipeDown,
+            ExtraKeyButton swipeLeft, ExtraKeyButton swipeRight) {
+        return swipeUp != null || swipeDown != null || swipeLeft != null || swipeRight != null;
+    }
+
+    private static List<String> singleKey(String key) {
+        final List<String> keys = new ArrayList<>();
+        keys.add(key);
+        return keys;
+    }
+
+    private static List<String> macroKeys(String macro) {
+        // Quote-aware: a literal token containing whitespace (e.g. "ls -la" ENTER) stays one token.
+        final List<String> keys = BindingTokenizer.tokenizeMacro(macro);
+        if (keys.isEmpty()) {
+            keys.add("");
+        }
+        return keys;
     }
 
     public String getStringFromJson(@NonNull JSONObject config, @NonNull String key) {

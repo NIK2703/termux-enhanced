@@ -127,64 +127,83 @@ public class TermuxActivityBroadcastManager {
             }
             TermuxActivity termuxActivity = (TermuxActivity) activity;
 
-            String action = intent.getAction();
-
-            if (Intent.ACTION_USER_PRESENT.equals(action)) {
-                termuxActivity.onScreenUnlocked();
+            if (handleUiAction(termuxActivity, intent, intent.getAction())
+                    || handleSettingsAction(termuxActivity, intent.getAction())) {
                 return;
             }
 
+            fixTermuxActivityBroadcastReceiverIntent(intent);
+            handleCommandAction(context, termuxActivity, intent, intent.getAction());
+        }
+
+        private boolean handleUiAction(TermuxActivity termuxActivity, Intent intent,
+                                       String action) {
+            if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                termuxActivity.onScreenUnlocked();
+                return true;
+            }
+            return handleTextInputAction(termuxActivity, intent, action);
+        }
+
+        private boolean handleTextInputAction(TermuxActivity termuxActivity, Intent intent,
+                                              String action) {
             if (TermuxAppConstants.Broadcasts.TEXT_INPUT_VISIBILITY_CHANGED.equals(action)) {
                 boolean visible = intent.getBooleanExtra("visible", true);
                 termuxActivity.setTextInputVisible(visible);
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED
                     .equals(action)) {
                 termuxActivity.updateToggleTextInputButtonIcon();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.TEXT_INPUT_OVER_TERMINAL_CHANGED.equals(action)) {
                 termuxActivity.applyTextInputPanelPlacement();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED.equals(action)) {
                 termuxActivity.applyInputPanelQuickActionsPreference();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.AUTOCOMPLETE_SETTINGS_CHANGED.equals(action)) {
                 termuxActivity.reloadAutoCompletePreferences();
-                return;
+                return true;
             }
 
+            return false;
+        }
+
+        private boolean handleSettingsAction(TermuxActivity termuxActivity, String action) {
             if (TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED.equals(action)) {
                 termuxActivity.applyTabPanelPosition();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED.equals(action)) {
                 termuxActivity.applyTabPanelOverTerminalSetting();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.TAB_HEIGHT_MODE_CHANGED.equals(action)) {
                 termuxActivity.applyTabHeightMode();
-                return;
+                return true;
             }
 
             if (TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED.equals(action)) {
                 termuxActivity.applyTerminalFontSize();
                 termuxActivity.applySessionOverviewFontSize();
-                return;
+                return true;
             }
 
-            fixTermuxActivityBroadcastReceiverIntent(intent);
-            action = intent.getAction();
+            return false;
+        }
 
+        private void handleCommandAction(Context context, TermuxActivity termuxActivity,
+                                         Intent intent, String action) {
             if (TERMUX_ACTIVITY.ACTION_REQUEST_PERMISSIONS.equals(action)) {
                 termuxActivity.requestStoragePermission(false);
                 return;

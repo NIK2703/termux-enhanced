@@ -159,30 +159,46 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         // Every extra-key press, including panel actions that do not send a key, is a terminal
         // interaction and dismisses the transient tab strip.
         mActivity.onTerminalInteraction();
+        if (!handlePanelAction(key)) {
+            super.onTerminalExtraKeyButtonClick(view, key, ctrlDown, altDown, shiftDown, fnDown);
+        }
+    }
+
+    /** Handle the bindings that do not type a key into the terminal. */
+    private boolean handlePanelAction(String key) {
+        final boolean handled;
         if ("KEYBOARD".equals(key)) {
-            if(mTermuxTerminalViewClient != null)
-            {
+            if (mTermuxTerminalViewClient != null) {
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
             }
+            handled = true;
         } else if ("PASTE".equals(key)) {
-            if(mTermuxTerminalSessionActivityClient != null)
-            {
+            if (mTermuxTerminalSessionActivityClient != null) {
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
             }
+            handled = true;
         } else if ("SEND_INPUT".equals(key)) {
             mActivity.sendTextInputPanelWithoutEnter();
+            handled = true;
         } else if ("TOGGLE_INPUT_PANEL".equals(key)) {
             mActivity.toggleTextInputPanel();
+            handled = true;
         } else if ("SCROLL".equals(key)) {
-            TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getActiveTerminalView();
-            if (terminalView != null && terminalView.mEmulator != null)
-            {
-                terminalView.mEmulator.toggleAutoScrollDisabled();
-            }
+            toggleAutoScrollIfAvailable();
+            handled = true;
         } else if ("AUTOFILL_USERNAME".equals(key) || "AUTOFILL_PASSWORD".equals(key)) {
             requestAutoFill(key);
+            handled = true;
         } else {
-            super.onTerminalExtraKeyButtonClick(view, key, ctrlDown, altDown, shiftDown, fnDown);
+            handled = false;
+        }
+        return handled;
+    }
+
+    private void toggleAutoScrollIfAvailable() {
+        final TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getActiveTerminalView();
+        if (terminalView != null && terminalView.mEmulator != null) {
+            terminalView.mEmulator.toggleAutoScrollDisabled();
         }
     }
 
@@ -229,49 +245,53 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     private void parseSessionMap() {
         mSessionLayouts.clear();
         try {
-            Object raw = mActivity.getProperties().getInternalPropertyValue(
+            final Object raw = mActivity.getProperties().getInternalPropertyValue(
                     TermuxPropertyConstants.KEY_EXTRA_KEYS_SESSION, true);
             if (raw == null) {
                 return;
             }
-            String rawStr = raw.toString();
+            final String rawStr = raw.toString();
             if (rawStr.isEmpty()) {
                 return;
             }
 
-            JSONObject json = new JSONObject(rawStr);
-            Iterator<String> keys = json.keys();
+            final JSONObject json = new JSONObject(rawStr);
+            final Iterator<String> keys = json.keys();
             while (keys.hasNext()) {
-                String key = keys.next();
-                Object value = json.opt(key);
-
-                if (value instanceof JSONObject) {
-                    // New format: key = profile name,
-                    // value = { "prefixes": [...], "layout": "..." }
-                    JSONObject profile = (JSONObject) value;
-                    String layout = profile.optString("layout", null);
-                    JSONArray prefixes = profile.optJSONArray("prefixes");
-                    if (layout == null || layout.isEmpty() || prefixes == null) {
-                        continue;
-                    }
-                    for (int i = 0; i < prefixes.length(); i++) {
-                        String prefix = prefixes.optString(i, "");
-                        if (!prefix.isEmpty()) {
-                            mSessionLayouts.put(prefix.toLowerCase(), layout);
-                        }
-                    }
-                } else if (value instanceof String) {
-                    // Legacy format: key = prefix, value = layout
-                    String layout = (String) value;
-                    if (!key.isEmpty() && !layout.isEmpty()) {
-                        mSessionLayouts.put(key.toLowerCase(), layout);
-                    }
-                }
+                final String key = keys.next();
+                addSessionEntry(key, json.opt(key));
             }
         } catch (JSONException e) {
             Logger.logStackTraceWithMessage(LOG_TAG,
                     "Failed to parse extra-keys-session property: ", e);
             mSessionLayouts.clear();
+        }
+    }
+
+    private void addSessionEntry(String key, Object value) {
+        if (value instanceof JSONObject) {
+            // New format: key = profile name, value = { "prefixes": [...], "layout": "..." }
+            addProfileEntry((JSONObject) value);
+        } else if (value instanceof String) {
+            // Legacy format: key = prefix, value = layout
+            final String layout = (String) value;
+            if (!key.isEmpty() && !layout.isEmpty()) {
+                mSessionLayouts.put(key.toLowerCase(), layout);
+            }
+        }
+    }
+
+    private void addProfileEntry(JSONObject profile) {
+        final String layout = profile.optString("layout", null);
+        final JSONArray prefixes = profile.optJSONArray("prefixes");
+        if (layout == null || layout.isEmpty() || prefixes == null) {
+            return;
+        }
+        for (int i = 0; i < prefixes.length(); i++) {
+            final String prefix = prefixes.optString(i, "");
+            if (!prefix.isEmpty()) {
+                mSessionLayouts.put(prefix.toLowerCase(), layout);
+            }
         }
     }
 

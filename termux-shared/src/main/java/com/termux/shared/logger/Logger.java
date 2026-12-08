@@ -73,25 +73,46 @@ public class Logger {
     }
 
     public static void logMessage(int logPriority, String tag, String message) {
-        if (logPriority == Log.ERROR && currentLogLevel >= LOG_LEVEL_NORMAL)
-        {
-            Log.e(getFullTag(tag), message);
+        if (currentLogLevel >= requiredLevelFor(logPriority)) {
+            logAt(logPriority, tag, message);
         }
-        else if (logPriority == Log.WARN && currentLogLevel >= LOG_LEVEL_NORMAL)
-        {
-            Log.w(getFullTag(tag), message);
+    }
+
+    /** Minimum configured level that allows a message with this Android log priority. */
+    private static int requiredLevelFor(int logPriority) {
+        switch (logPriority) {
+            case Log.ERROR:
+            case Log.WARN:
+            case Log.INFO:
+                return LOG_LEVEL_NORMAL;
+            case Log.DEBUG:
+                return LOG_LEVEL_DEBUG;
+            case Log.VERBOSE:
+                return LOG_LEVEL_VERBOSE;
+            default:
+                return Integer.MAX_VALUE;
         }
-        else if (logPriority == Log.INFO && currentLogLevel >= LOG_LEVEL_NORMAL)
-        {
-            Log.i(getFullTag(tag), message);
-        }
-        else if (logPriority == Log.DEBUG && currentLogLevel >= LOG_LEVEL_DEBUG)
-        {
-            Log.d(getFullTag(tag), message);
-        }
-        else if (logPriority == Log.VERBOSE && currentLogLevel >= LOG_LEVEL_VERBOSE)
-        {
-            Log.v(getFullTag(tag), message);
+    }
+
+    private static void logAt(int logPriority, String tag, String message) {
+        switch (logPriority) {
+            case Log.ERROR:
+                Log.e(getFullTag(tag), message);
+                break;
+            case Log.WARN:
+                Log.w(getFullTag(tag), message);
+                break;
+            case Log.INFO:
+                Log.i(getFullTag(tag), message);
+                break;
+            case Log.DEBUG:
+                Log.d(getFullTag(tag), message);
+                break;
+            case Log.VERBOSE:
+                Log.v(getFullTag(tag), message);
+                break;
+            default:
+                break;
         }
     }
 

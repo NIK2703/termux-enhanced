@@ -191,6 +191,14 @@ public final class TabStripDragController {
         return false;
     }
 
+    private boolean isHorizontalMove(float dx, float dy) {
+        return Math.abs(dx) > mTouchSlop && Math.abs(dx) >= Math.abs(dy);
+    }
+
+    private boolean isVerticalMove(float dx, float dy) {
+        return Math.abs(dy) > mTouchSlop && Math.abs(dy) > Math.abs(dx);
+    }
+
     private boolean onMove(View tab, MotionEvent event) {
         if (mTab != tab) {
             return false;
@@ -200,43 +208,48 @@ public final class TabStripDragController {
         final float dy = event.getRawY() - mDownRawY;
 
         if (mState == TermuxAppConstants.Overview.STATE_PRESSED) {
-            if (Math.hypot(dx, dy) > mTouchSlop) {
-                // Normal click or scroll started before the long press.
-                removeGrabCallback(tab);
-                resetGesture();
-            }
-            return false;
+            return handlePressedMove(tab, dx, dy);
         }
-
         if (mState == STATE_GRABBED) {
-            if (mHost.getTabCount() < 2) {
-                // Nothing to reorder: movement cancels rename, a still press keeps it.
-                if (Math.hypot(dx, dy) > mTouchSlop) {
-                    mState = STATE_CANCELLED;
-                    animateDown(tab);
-                }
-                return true;
-            }
-            if (Math.abs(dx) > mTouchSlop && Math.abs(dx) >= Math.abs(dy)) {
-                beginDrag(event.getRawX());
-                return true;
-            }
-            if (Math.abs(dy) > mTouchSlop && Math.abs(dy) > Math.abs(dx)) {
-                // Vertical intent: cancel rather than reorder.
-                mState = STATE_CANCELLED;
-                animateDown(tab);
-                return true;
-            }
-            return true;
+            return handleGrabbedMove(tab, event, dx, dy);
         }
-
         if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
             dragTo(event.getRawX());
+        }
+        // CANCELLED (and dragging): swallow the rest so no click fires.
+        return true;
+    }
+
+    private boolean handlePressedMove(View tab, float dx, float dy) {
+        if (Math.hypot(dx, dy) > mTouchSlop) {
+            // Normal click or scroll started before the long press.
+            removeGrabCallback(tab);
+            resetGesture();
+        }
+        return false;
+    }
+
+    private boolean handleGrabbedMove(View tab, MotionEvent event, float dx, float dy) {
+        if (mHost.getTabCount() < 2) {
+            // Nothing to reorder: movement cancels rename, a still press keeps it.
+            cancelIfMoved(tab, dx, dy);
             return true;
         }
-
-        // CANCELLED: swallow the rest so no click fires.
+        if (isHorizontalMove(dx, dy)) {
+            beginDrag(event.getRawX());
+        } else if (isVerticalMove(dx, dy)) {
+            // Vertical intent: cancel rather than reorder.
+            mState = STATE_CANCELLED;
+            animateDown(tab);
+        }
         return true;
+    }
+
+    private void cancelIfMoved(View tab, float dx, float dy) {
+        if (Math.hypot(dx, dy) > mTouchSlop) {
+            mState = STATE_CANCELLED;
+            animateDown(tab);
+        }
     }
 
     private boolean onUp(View tab) {
@@ -500,10 +513,8 @@ public final class TabStripDragController {
         final int from = mFromIndex;
         final int target = mTargetIndex;
         final int count = mHost.getTabCount();
-        if (tab == null || from < 0 || target < 0 || from >= count || target >= count) {
-            animateDown(tab);
-            finishPagerReservation();
-            resetGesture();
+        if (isInvalidDrop(tab, from, target, count)) {
+            cancelDrop(tab);
             return;
         }
 
@@ -511,25 +522,13 @@ public final class TabStripDragController {
         mState = TermuxAppConstants.Overview.STATE_IDLE;
 
         if (from == target) {
-            animateDown(tab);
-            finishPagerReservation();
-            resetGesture();
+            cancelDrop(tab);
             return;
         }
 
         // After the child swap, each neighbour's base position moves by exactly its gap shift.
         // Snapping the shift now and clearing it after the swap keeps the strip visually still.
-        for (int i = 0; i < count; i++) {
-            if (i == from) {
-                continue;
-            }
-            final View view = mHost.getTabAt(i);
-            if (view == null) {
-                continue;
-            }
-            view.animate().cancel();
-            view.setTranslationX(DragMath.neighborShift(i, from, target, mDragWidth));
-        }
+        shiftNeighbourSlots(count, from, target);
 
         final float oldLeft = tab.getLeft();
         LayoutTransition savedTransition = mContainer.getLayoutTransition();
@@ -541,15 +540,7 @@ public final class TabStripDragController {
             mContainer.addView(tab, target, lp);
         }
 
-        for (int i = 0; i < count; i++) {
-            if (i == target) {
-                continue;
-            }
-            final View view = mHost.getTabAt(i);
-            if (view != null) {
-                view.setTranslationX(0f);
-            }
-        }
+        clearNeighbourSlots(count, target);
 
         // Restore the transition after the reorder layout, not during it. A child swap does not
         // change the container's own bounds, so the global layout is the reliable hook.
@@ -581,6 +572,42 @@ public final class TabStripDragController {
         mHost.onTabReordered(from, target);
         finishPagerReservation();
         resetGesture();
+    }
+
+    private boolean isInvalidDrop(View tab, int from, int target, int count) {
+        return tab == null || from < 0 || target < 0 || from >= count || target >= count;
+    }
+
+    private void cancelDrop(View tab) {
+        animateDown(tab);
+        finishPagerReservation();
+        resetGesture();
+    }
+
+    private void shiftNeighbourSlots(int count, int from, int target) {
+        for (int i = 0; i < count; i++) {
+            if (i == from) {
+                continue;
+            }
+            final View view = mHost.getTabAt(i);
+            if (view == null) {
+                continue;
+            }
+            view.animate().cancel();
+            view.setTranslationX(DragMath.neighborShift(i, from, target, mDragWidth));
+        }
+    }
+
+    private void clearNeighbourSlots(int count, int target) {
+        for (int i = 0; i < count; i++) {
+            if (i == target) {
+                continue;
+            }
+            final View view = mHost.getTabAt(i);
+            if (view != null) {
+                view.setTranslationX(0f);
+            }
+        }
     }
 
     private void animateSettle(View tab) {
@@ -708,16 +735,24 @@ public final class TabStripDragController {
          * @param draggedMarginEnd   end margin of the dragged tab.
          * @return an index in {@code [0, lefts.length - 1]}.
          */
+        private static boolean isInvalidFromIndex(int fromIndex, int count) {
+            return count < 2 || fromIndex < 0 || fromIndex >= count;
+        }
+
+        private static boolean isInvalidTarget(int target, int count) {
+            return target < 0 || target >= count;
+        }
+
         public static int resolveTargetIndex(int fromIndex, int currentTarget, float draggedCenter,
                                              int[] lefts, int[] widths,
                                              int[] marginStarts, int[] marginEnds,
                                              float draggedWidth,
                                              int draggedMarginStart, int draggedMarginEnd) {
             final int count = lefts.length;
-            if (count < 2 || fromIndex < 0 || fromIndex >= count) {
+            if (isInvalidFromIndex(fromIndex, count)) {
                 return Math.max(0, Math.min(fromIndex, Math.max(0, count - 1)));
             }
-            if (currentTarget < 0 || currentTarget >= count) {
+            if (isInvalidTarget(currentTarget, count)) {
                 currentTarget = fromIndex;
             }
 

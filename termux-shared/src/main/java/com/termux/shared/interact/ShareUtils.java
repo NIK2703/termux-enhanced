@@ -204,22 +204,9 @@ public class ShareUtils {
         }
 
         // If path is under primary external storage directory, then check for missing permissions.
-        if ((FileUtils.isPathInDirPath(filePath, Environment.getExternalStorageDirectory().getAbsolutePath(), true) ||
-            FileUtils.isPathInDirPath(filePath, "/sdcard", true)) &&
-            !PermissionUtils.checkPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+        if (needsStoragePermission(context, filePath)) {
             Logger.logErrorAndShowToast(context, LOG_TAG, context.getString(R.string.msg_storage_permission_not_granted));
-
-            if (storagePermissionRequestCode >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                if (context instanceof AppCompatActivity)
-                {
-                    PermissionUtils.requestPermission((AppCompatActivity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
-                }
-                else if (context instanceof Activity)
-                {
-                    PermissionUtils.requestPermission((Activity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
-                }
-            }
-
+            requestStoragePermission(context, storagePermissionRequestCode);
             return;
         }
 
@@ -233,6 +220,27 @@ public class ShareUtils {
             {
                 Logger.showToast(context, context.getString(R.string.msg_file_saved_successfully, label, filePath), true);
             }
+        }
+    }
+
+    private static boolean needsStoragePermission(Context context, String filePath) {
+        return isUnderExternalStorage(filePath)
+            && !PermissionUtils.checkPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE);
+    }
+
+    private static boolean isUnderExternalStorage(String filePath) {
+        return FileUtils.isPathInDirPath(filePath, Environment.getExternalStorageDirectory().getAbsolutePath(), true)
+            || FileUtils.isPathInDirPath(filePath, "/sdcard", true);
+    }
+
+    private static void requestStoragePermission(Context context, int storagePermissionRequestCode) {
+        if (storagePermissionRequestCode < 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        if (context instanceof AppCompatActivity) {
+            PermissionUtils.requestPermission((AppCompatActivity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
+        } else if (context instanceof Activity) {
+            PermissionUtils.requestPermission((Activity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
         }
     }
 

@@ -287,11 +287,11 @@ public final class Minifont {
                                       int left, int top, int right, int bottom,
                                       int cellWidth, int fontWidthPx,
                                       int color, boolean srcAtop) {
-            if (right <= left || bottom <= top || cellWidth <= 0) {
+            if (!isGeometryValid(left, top, right, bottom, cellWidth)) {
                 return false;
             }
             final Mask mask = maskFor(codePoint, cellWidth, bottom - top, fontWidthPx);
-            if (mask == null || mask.xOffset != 0 || mask.bitmap.getWidth() != cellWidth) {
+            if (!isTilable(mask, cellWidth)) {
                 return false;
             }
             if (tiledMask != mask) {
@@ -314,6 +314,15 @@ public final class Minifont {
             tiledShader.setLocalMatrix(tiledMatrix);
             canvas.drawRect(left, top, right, bottom, tiled);
             return true;
+        }
+
+        private static boolean isGeometryValid(int left, int top, int right, int bottom,
+                                               int cellWidth) {
+            return right > left && bottom > top && cellWidth > 0;
+        }
+
+        private static boolean isTilable(Mask mask, int cellWidth) {
+            return mask != null && mask.xOffset == 0 && mask.bitmap.getWidth() == cellWidth;
         }
 
         private Mask maskFor(int codePoint, int width, int height, int fontWidthPx) {
@@ -391,31 +400,42 @@ public final class Minifont {
         paint.setAntiAlias(false);
 
         final int x = xPad;
-        if (isDash(codePoint)) {
-            drawDashBox(canvas, codePoint, x, 0, width, height, light, heavy, paint);
-        } else if (isArc(codePoint)) {
-            drawArc(canvas, codePoint, x, 0, width, height, fontWidthPx, light, heavy, paint);
-        } else if (isDiagonal(codePoint)) {
-            drawDiagonal(canvas, codePoint, x, 0, width, height, light, paint);
-        } else if (MinifontGeometry.isVerticalBoxLine(codePoint)) {
-            drawVerticalBoxLine(canvas, codePoint, x, 0, width, height, light, paint);
-        } else if (MinifontGeometry.isScanline(codePoint)) {
-            drawScanline(canvas, codePoint, x, 0, width, height, light, paint);
-        } else if (MinifontGeometry.isTriangle(codePoint)) {
-            drawTriangle(canvas, codePoint, x, 0, width, height, paint);
-        } else if (MinifontGeometry.isBraille(codePoint)) {
-            drawBraille(canvas, codePoint, x, 0, width, height, fontWidthPx, paint);
-        } else if (MinifontGeometry.isBoxDrawing(codePoint)) {
-            drawBoxGlyph(canvas, codePoint, x, 0, width, height, light, heavy, paint);
-        } else if (MinifontGeometry.isBlockElement(codePoint)) {
-            drawBlockElement(canvas, codePoint, x, 0, width, height, paint);
-        } else {
+        if (!drawLocalGraphic(canvas, codePoint, x, 0, width, height, fontWidthPx,
+                light, heavy, paint)) {
             return null;
         }
 
         mask = new Mask(bitmap, -xPad, codePoint, width, height, fontWidthPx);
         MASK_CACHE.put(new MaskKey(codePoint, width, height, fontWidthPx), mask);
         return mask;
+    }
+
+    /** @return {@code false} when the code point has no local drawing routine. */
+    private static boolean drawLocalGraphic(Canvas canvas, int codePoint, int x, int y,
+                                            int width, int height, int fontWidthPx,
+                                            int light, int heavy, Paint paint) {
+        if (isDash(codePoint)) {
+            drawDashBox(canvas, codePoint, x, y, width, height, light, heavy, paint);
+        } else if (isArc(codePoint)) {
+            drawArc(canvas, codePoint, x, y, width, height, fontWidthPx, light, heavy, paint);
+        } else if (isDiagonal(codePoint)) {
+            drawDiagonal(canvas, codePoint, x, y, width, height, light, paint);
+        } else if (MinifontGeometry.isVerticalBoxLine(codePoint)) {
+            drawVerticalBoxLine(canvas, codePoint, x, y, width, height, light, paint);
+        } else if (MinifontGeometry.isScanline(codePoint)) {
+            drawScanline(canvas, codePoint, x, y, width, height, light, paint);
+        } else if (MinifontGeometry.isTriangle(codePoint)) {
+            drawTriangle(canvas, codePoint, x, y, width, height, paint);
+        } else if (MinifontGeometry.isBraille(codePoint)) {
+            drawBraille(canvas, codePoint, x, y, width, height, fontWidthPx, paint);
+        } else if (MinifontGeometry.isBoxDrawing(codePoint)) {
+            drawBoxGlyph(canvas, codePoint, x, y, width, height, light, heavy, paint);
+        } else if (MinifontGeometry.isBlockElement(codePoint)) {
+            drawBlockElement(canvas, codePoint, x, y, width, height, paint);
+        } else {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isDash(int codePoint) {
@@ -649,6 +669,24 @@ public final class Minifont {
 
     private static void drawBlockElement(Canvas canvas, int codePoint, int x, int y,
                                          int width, int height, Paint paint) {
+        if (codePoint <= 0x2587) {
+            drawBlockEighth(canvas, codePoint, x, y, width, height, paint);
+        } else if (codePoint <= 0x258F) {
+            drawBlockLeftEighth(canvas, codePoint, x, y, width, height, paint);
+        } else if (codePoint == 0x2590) {
+            // right half
+            fillRect(canvas, x, y, width, height, 2, 1, 1, 0, 2, 1, paint);
+        } else if (codePoint <= 0x2595) {
+            drawBlockEighthEdge(canvas, codePoint, x, y, width, height, paint);
+        } else if (codePoint <= 0x259A) {
+            drawBlockQuadrantLower(canvas, codePoint, x, y, width, height, paint);
+        } else {
+            drawBlockQuadrantUpper(canvas, codePoint, x, y, width, height, paint);
+        }
+    }
+
+    private static void drawBlockEighth(Canvas canvas, int codePoint, int x, int y,
+                                        int width, int height, Paint paint) {
         switch (codePoint) {
             case 0x2580: // upper half
                 fillRect(canvas, x, y, width, height, 1, 2, 0, 0, 1, 1, paint);
@@ -664,6 +702,14 @@ public final class Minifont {
                 fillRect(canvas, x, y, width, height, 1, 8, 0, v, 1, 8, paint);
                 break;
             }
+            default:
+                break;
+        }
+    }
+
+    private static void drawBlockLeftEighth(Canvas canvas, int codePoint, int x, int y,
+                                            int width, int height, Paint paint) {
+        switch (codePoint) {
             case 0x2588: // full block
             case 0x2589: // left seven eighths
             case 0x258A:
@@ -676,15 +722,28 @@ public final class Minifont {
                 fillRect(canvas, x, y, width, height, 8, 1, 0, 0, v, 1, paint);
                 break;
             }
-            case 0x2590: // right half
-                fillRect(canvas, x, y, width, height, 2, 1, 1, 0, 2, 1, paint);
+            default:
                 break;
+        }
+    }
+
+    private static void drawBlockEighthEdge(Canvas canvas, int codePoint, int x, int y,
+                                            int width, int height, Paint paint) {
+        switch (codePoint) {
             case 0x2594: // upper one eighth
                 fillRect(canvas, x, y, width, height, 1, 8, 0, 0, 1, 1, paint);
                 break;
             case 0x2595: // right one eighth
                 fillRect(canvas, x, y, width, height, 8, 1, 7, 0, 8, 1, paint);
                 break;
+            default:
+                break;
+        }
+    }
+
+    private static void drawBlockQuadrantLower(Canvas canvas, int codePoint, int x, int y,
+                                               int width, int height, Paint paint) {
+        switch (codePoint) {
             case 0x2596: // lower left
                 fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 1, 2, paint);
                 break;
@@ -702,6 +761,14 @@ public final class Minifont {
                 fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 1, 1, paint);
                 fillRect(canvas, x, y, width, height, 2, 2, 1, 1, 2, 2, paint);
                 break;
+            default:
+                break;
+        }
+    }
+
+    private static void drawBlockQuadrantUpper(Canvas canvas, int codePoint, int x, int y,
+                                               int width, int height, Paint paint) {
+        switch (codePoint) {
             case 0x259B: // upper left, upper right, lower left
                 fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 2, 1, paint);
                 fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 1, 2, paint);

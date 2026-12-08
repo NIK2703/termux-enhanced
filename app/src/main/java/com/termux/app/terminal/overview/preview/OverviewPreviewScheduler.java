@@ -133,23 +133,7 @@ public final class OverviewPreviewScheduler {
      */
     public void request(@NonNull SessionOverviewCardView.Card card) {
         final SessionOverviewGridView grid = mHost.grid();
-        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) {
-            return;
-        }
-        // Cheap check first: scrolling visits every visible card on every frame, and almost all
-        // of them are clean. The O(n) membership scan below is only worth it for a dirty card.
-        if (!card.render.previewDirty) {
-            return;
-        }
-        if (!mHost.cards().contains(card) || card.render.closing) {
-            return;
-        }
-        // The add morph borrows this card's bitmap for its direct preview copy. A swap would
-        // replace the pixels the ghost is still drawing; wait until the flight has landed.
-        if (card == mHost.addTabFlightCard()) {
-            return;
-        }
-        if (mHost.isPreviewBlocked()) {
+        if (!isHostReady(grid) || !isCardEligible(card)) {
             return;
         }
         if (card.render.previewInFlight) {
@@ -162,12 +146,31 @@ public final class OverviewPreviewScheduler {
 
         final TerminalEmulator emulator = card.model.session.getEmulator();
         if (emulator == null) {
-            card.views.preview.setImageDrawable(null);
-            releaseBuffers(card);
-            card.render.previewDirty = false;
+            clearPreview(card);
             return;
         }
+        submitPreview(card, emulator);
+    }
 
+    private boolean isHostReady(SessionOverviewGridView grid) {
+        return mHost.isShowing() && !mHost.isActivityStopped() && grid != null;
+    }
+
+    private boolean isCardEligible(SessionOverviewCardView.Card card) {
+        return card.render.previewDirty
+            && mHost.cards().contains(card)
+            && !card.render.closing
+            && card != mHost.addTabFlightCard()
+            && !mHost.isPreviewBlocked();
+    }
+
+    private void clearPreview(SessionOverviewCardView.Card card) {
+        card.views.preview.setImageDrawable(null);
+        releaseBuffers(card);
+        card.render.previewDirty = false;
+    }
+
+    private void submitPreview(SessionOverviewCardView.Card card, TerminalEmulator emulator) {
         final long now = SystemClock.uptimeMillis();
         final long delay = SessionOverviewPreviewThrottle.remainingDelayMs(
                 card.render.previewLastSubmitMs, now, mHost.previewIntervalMs());
@@ -277,12 +280,7 @@ public final class OverviewPreviewScheduler {
         // Same 8-bit format as the async path: RGB_565 gives light greys a green cast.
         final Bitmap.Config bitmapConfig = TerminalPreviewRenderer.BITMAP_CONFIG;
         final Bitmap oldBitmap = card.render.bitmap;
-        final boolean sizeChanged = oldBitmap != null
-                && (oldBitmap.getWidth() != bitmapWidth
-                || oldBitmap.getHeight() != bitmapHeight);
-        final boolean configChanged = oldBitmap != null
-                && oldBitmap.getConfig() != bitmapConfig;
-        if (oldBitmap == null || sizeChanged || configChanged) {
+        if (needsNewBitmap(oldBitmap, bitmapWidth, bitmapHeight, bitmapConfig)) {
             card.render.bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, bitmapConfig);
         }
         final boolean newBitmap = oldBitmap != card.render.bitmap;
@@ -304,17 +302,38 @@ public final class OverviewPreviewScheduler {
         // setImageBitmap() creates a new BitmapDrawable even for the same Bitmap, so only do it
         // when the bitmap object actually changed. Most repaints reuse the bitmap and only need
         // an invalidation.
+        attachBitmap(card, newBitmap);
+        if (newBitmap && oldBitmap != null) {
+            recycle(oldBitmap);
+        }
+        card.render.previewDirty = false;
+        return true;
+    }
+
+    private static void attachBitmap(SessionOverviewCardView.Card card, boolean newBitmap) {
+        // Keep the old preview visible until the replacement has been fully rendered. Clearing
+        // the ImageView first would expose a blank card for a frame whenever the grid aspect
+        // changes, for example after closing the active session.
+        // setImageBitmap() creates a new BitmapDrawable even for the same Bitmap, so only do it
+        // when the bitmap object actually changed. Most repaints reuse the bitmap and only need
+        // an invalidation.
         if (!card.render.bitmapAttached || newBitmap) {
             card.views.preview.setImageBitmap(card.render.bitmap);
             card.render.bitmapAttached = true;
         } else {
             card.views.preview.invalidate();
         }
-        if (newBitmap && oldBitmap != null) {
-            recycle(oldBitmap);
+    }
+
+    private static boolean needsNewBitmap(@Nullable Bitmap oldBitmap, int width, int height,
+                                          Bitmap.Config config) {
+        if (oldBitmap == null) {
+            return true;
         }
-        card.render.previewDirty = false;
-        return true;
+        if (oldBitmap.getWidth() != width || oldBitmap.getHeight() != height) {
+            return true;
+        }
+        return oldBitmap.getConfig() != config;
     }
 
     /** Mark a stale bitmap dirty after a layout pass; the throttle agent reuses this flag. */

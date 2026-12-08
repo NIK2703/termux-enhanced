@@ -89,12 +89,36 @@ public class FadeTextView extends TextView {
         }
         final TabTitleRenderer.TitleRender end =
                 TabTitleRenderer.renderFadedText(this, mFullText, width, maxLines);
-        if (mTruncation == Truncation.END || !end.truncated || maxLines < 2
-                || mFullText.indexOf('\n') >= 0 || mFullText.indexOf('\r') >= 0) {
+        if (shouldRenderEnd(end, maxLines)) {
             setRenderedText(end.text);
             return;
         }
         setRenderedText(middleTruncatedText(mFullText, width, maxLines, end));
+    }
+
+    /** End-mode result is final for one-line titles, explicit END mode and hard line breaks. */
+    private boolean shouldRenderEnd(@NonNull TabTitleRenderer.TitleRender end, int maxLines) {
+        return mTruncation == Truncation.END || !end.truncated || maxLines < 2
+                || mFullText.indexOf('\n') >= 0 || mFullText.indexOf('\r') >= 0;
+    }
+
+    /** Back a cut point off a surrogate pair so that neither half is orphaned. */
+    private static int backOffSplitSurrogate(String text, int index) {
+        if (Character.isHighSurrogate(text.charAt(index - 1))
+                && Character.isLowSurrogate(text.charAt(index))) {
+            return index - 1;
+        }
+        return index;
+    }
+
+    /** Move a cut point past a surrogate pair so that neither half is orphaned. */
+    private static int advancePastSplitSurrogate(String text, int index) {
+        if (index > 0 && index < text.length()
+                && Character.isHighSurrogate(text.charAt(index - 1))
+                && Character.isLowSurrogate(text.charAt(index))) {
+            return index + 1;
+        }
+        return index;
     }
 
     /**
@@ -111,21 +135,14 @@ public class FadeTextView extends TextView {
             return end.text;
         }
         // Never split a surrogate pair.
-        if (Character.isHighSurrogate(text.charAt(prefixEnd - 1))
-                && Character.isLowSurrogate(text.charAt(prefixEnd))) {
-            prefixEnd--;
-        }
+        prefixEnd = backOffSplitSurrogate(text, prefixEnd);
         if (prefixEnd <= 0) {
             return end.text;
         }
 
         int suffixStart = suffixStart(paint, text, width);
         // Never split a surrogate pair.
-        if (suffixStart > 0 && suffixStart < text.length()
-                && Character.isHighSurrogate(text.charAt(suffixStart - 1))
-                && Character.isLowSurrogate(text.charAt(suffixStart))) {
-            suffixStart++;
-        }
+        suffixStart = advancePastSplitSurrogate(text, suffixStart);
         if (suffixStart >= text.length()) {
             return end.text;
         }

@@ -40,61 +40,68 @@ public class LocalServerSocket implements Closeable {
     public synchronized Error start() {
         Logger.logDebug(LOG_TAG, "start");
 
-        String path = mLocalSocketRunConfig.getPath();
+        final String path = mLocalSocketRunConfig.getPath();
         if (path == null || path.isEmpty()) {
             return LocalSocketErrno.ERRNO_SERVER_SOCKET_PATH_NULL_OR_EMPTY.getError(mLocalSocketRunConfig.getTitle());
         }
-        if (!mLocalSocketRunConfig.isAbstractNamespaceSocket()) {
-            path = FileUtils.getCanonicalPath(path, null);
+        final String socketPath = mLocalSocketRunConfig.isAbstractNamespaceSocket()
+                ? path : FileUtils.getCanonicalPath(path, null);
+        final int backlog = mLocalSocketRunConfig.getBacklog();
+
+        final Error configError = validateStartConfig(socketPath, backlog);
+        if (configError != null) {
+            return configError;
         }
 
+        if (!mLocalSocketRunConfig.isAbstractNamespaceSocket()) {
+            final Error fileError = prepareServerSocketFile(socketPath);
+            if (fileError != null) {
+                return fileError;
+            }
+        }
+
+        return bindServerSocket(socketPath, backlog);
+    }
+
+    private Error validateStartConfig(String path, int backlog) {
         // On Linux, sun_path is 108 bytes (UNIX_PATH_MAX) in size, so do an early check here to
         // prevent useless parent directory creation since createServerSocket() call will fail since
         // there is a native check as well.
         if (path.getBytes(StandardCharsets.UTF_8).length > 108) {
             return LocalSocketErrno.ERRNO_SERVER_SOCKET_PATH_TOO_LONG.getError(mLocalSocketRunConfig.getTitle(), path);
         }
-
-        int backlog = mLocalSocketRunConfig.getBacklog();
         if (backlog <= 0) {
             return LocalSocketErrno.ERRNO_SERVER_SOCKET_BACKLOG_INVALID.getError(mLocalSocketRunConfig.getTitle(), backlog);
         }
-
-        Error error;
-
-        if (!mLocalSocketRunConfig.isAbstractNamespaceSocket()) {
-            if (!path.startsWith("/"))
-            {
-                return LocalSocketErrno.ERRNO_SERVER_SOCKET_PATH_NOT_ABSOLUTE.getError(mLocalSocketRunConfig.getTitle(), path);
-            }
-
-            // Create the server socket file parent directory and set SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS if missing
-            String socketParentPath = new File(path).getParent();
-            error = FileUtils.validateDirectoryFileExistenceAndPermissions(mLocalSocketRunConfig.getTitle() + " server socket file parent",
-                socketParentPath,
-                null, true,
-                SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS, true, true,
-                false, false);
-            if (error != null)
-            {
-                return error;
-            }
-
-            // Delete the server socket file to stop any existing servers and for bind() to succeed
-            error = deleteServerSocketFile();
-            if (error != null)
-            {
-                return error;
-            }
+        if (!mLocalSocketRunConfig.isAbstractNamespaceSocket() && !path.startsWith("/")) {
+            return LocalSocketErrno.ERRNO_SERVER_SOCKET_PATH_NOT_ABSOLUTE.getError(mLocalSocketRunConfig.getTitle(), path);
         }
+        return null;
+    }
 
-        JniResult result = LocalSocketManager.createServerSocket(mLocalSocketRunConfig.getLogTitle() + " (server)",
+    private Error prepareServerSocketFile(String path) {
+        // Create the server socket file parent directory and set SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS if missing
+        final String socketParentPath = new File(path).getParent();
+        final Error error = FileUtils.validateDirectoryFileExistenceAndPermissions(mLocalSocketRunConfig.getTitle() + " server socket file parent",
+            socketParentPath,
+            null, true,
+            SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS, true, true,
+            false, false);
+        if (error != null) {
+            return error;
+        }
+        // Delete the server socket file to stop any existing servers and for bind() to succeed
+        return deleteServerSocketFile();
+    }
+
+    private Error bindServerSocket(String path, int backlog) {
+        final JniResult result = LocalSocketManager.createServerSocket(mLocalSocketRunConfig.getLogTitle() + " (server)",
             path.getBytes(StandardCharsets.UTF_8), backlog);
         if (JniResult.isFailure(result)) {
             return LocalSocketErrno.ERRNO_CREATE_SERVER_SOCKET_FAILED.getError(mLocalSocketRunConfig.getTitle(), JniResult.getErrorString(result));
         }
 
-        int fd = result.intData;
+        final int fd = result.intData;
         if (fd < 0) {
             return LocalSocketErrno.ERRNO_SERVER_SOCKET_FD_INVALID.getError(fd, mLocalSocketRunConfig.getTitle());
         }

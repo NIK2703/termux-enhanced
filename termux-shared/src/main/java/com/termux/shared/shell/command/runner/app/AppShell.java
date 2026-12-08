@@ -80,34 +80,15 @@ public final class AppShell {
                                    @NonNull final IShellEnvironment shellEnvironmentClient,
                                    @Nullable HashMap<String, String> additionalEnvironment,
                                    final boolean isSynchronous) {
-        if (executionCommand.executable == null || executionCommand.executable.isEmpty()) {
-            executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(),
-                currentPackageContext.getString(R.string.error_executable_unset, executionCommand.getCommandIdAndLabelLogString()));
-            AppShell.processAppShellResult(null, executionCommand);
+        if (!ensureExecutable(currentPackageContext, executionCommand)) {
             return null;
         }
 
-        if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty())
-        {
-            executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
-        }
-        if (executionCommand.workingDirectory.isEmpty())
-        {
-            executionCommand.workingDirectory = "/";
-        }
+        resolveWorkingDirectory(executionCommand, shellEnvironmentClient);
 
         // Transform executable path to shell/session name, e.g. "/bin/do-something.sh" => "do-something.sh".
         String executableBasename = ShellUtils.getExecutableBasename(executionCommand.executable);
-
-        if (executionCommand.shellName == null)
-        {
-            executionCommand.shellName = executableBasename;
-        }
-
-        if (executionCommand.commandLabel == null)
-        {
-            executionCommand.commandLabel = executableBasename;
-        }
+        applyDefaultNames(executionCommand, executableBasename);
 
         // Setup command args
         final String[] commandArray = shellEnvironmentClient.setupShellCommandArguments(executionCommand.executable, executionCommand.arguments);
@@ -124,8 +105,7 @@ public final class AppShell {
         String[] environmentArray = environmentList.toArray(new String[0]);
 
         if (!executionCommand.setState(ExecutionState.EXECUTING)) {
-            executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), currentPackageContext.getString(R.string.error_failed_to_execute_app_shell_command, executionCommand.getCommandIdAndLabelLogString()));
-            AppShell.processAppShellResult(null, executionCommand);
+            failExecution(currentPackageContext, executionCommand);
             return null;
         }
 
@@ -145,26 +125,66 @@ public final class AppShell {
         }
 
         final AppShell appShell = new AppShell(process, executionCommand, appShellClient);
-        if (isSynchronous) {
-            try {
-                appShell.executeInner(currentPackageContext);
-            } catch (IllegalThreadStateException | InterruptedException e) {
-                // TODO: Should either of these be handled or returned?
-            }
-        } else {
-            new Thread() {
-                @Override
-                public void run() {
-                    try {
-                        appShell.executeInner(currentPackageContext);
-                    } catch (IllegalThreadStateException | InterruptedException e) {
-                        // TODO: Should either of these be handled or returned?
-                    }
-                }
-            }.start();
-        }
-
+        runShell(appShell, currentPackageContext, isSynchronous);
         return appShell;
+    }
+
+    private static boolean ensureExecutable(@NonNull Context context,
+                                            ExecutionCommand executionCommand) {
+        if (executionCommand.executable != null && !executionCommand.executable.isEmpty()) {
+            return true;
+        }
+        executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(),
+            context.getString(R.string.error_executable_unset,
+                executionCommand.getCommandIdAndLabelLogString()));
+        AppShell.processAppShellResult(null, executionCommand);
+        return false;
+    }
+
+    private static void resolveWorkingDirectory(ExecutionCommand executionCommand,
+                                                IShellEnvironment shellEnvironmentClient) {
+        if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty()) {
+            executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
+        }
+        if (executionCommand.workingDirectory.isEmpty()) {
+            executionCommand.workingDirectory = "/";
+        }
+    }
+
+    private static void applyDefaultNames(ExecutionCommand executionCommand,
+                                          String executableBasename) {
+        if (executionCommand.shellName == null) {
+            executionCommand.shellName = executableBasename;
+        }
+        if (executionCommand.commandLabel == null) {
+            executionCommand.commandLabel = executableBasename;
+        }
+    }
+
+    private static void failExecution(@NonNull Context context,
+                                      ExecutionCommand executionCommand) {
+        executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(),
+            context.getString(R.string.error_failed_to_execute_app_shell_command,
+                executionCommand.getCommandIdAndLabelLogString()));
+        AppShell.processAppShellResult(null, executionCommand);
+    }
+
+    private static void runShell(@NonNull AppShell appShell, @NonNull Context context,
+                                 boolean isSynchronous) {
+        if (!isSynchronous) {
+            new Thread(() -> runShellSynchronously(appShell, context)).start();
+            return;
+        }
+        runShellSynchronously(appShell, context);
+    }
+
+    private static void runShellSynchronously(@NonNull AppShell appShell,
+                                              @NonNull Context context) {
+        try {
+            appShell.executeInner(context);
+        } catch (IllegalThreadStateException | InterruptedException e) {
+            // TODO: Should either of these be handled or returned?
+        }
     }
 
     /**

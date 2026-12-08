@@ -141,15 +141,17 @@ public final class AttachmentPicker {
 
     @Nullable
     private static String resolveFilePath(@NonNull Context context, @NonNull Uri uri) {
-        String scheme = uri.getScheme();
-        if (ContentResolver.SCHEME_FILE.equals(scheme)) {
-            return readablePath(uri.getPath());
-        }
+        final String scheme = uri.getScheme();
         if (!ContentResolver.SCHEME_CONTENT.equals(scheme)) {
-            return null;
+            return ContentResolver.SCHEME_FILE.equals(scheme)
+                ? readablePath(uri.getPath()) : null;
         }
+        return resolveContentPath(context, uri);
+    }
 
-        String authority = uri.getAuthority();
+    @Nullable
+    private static String resolveContentPath(@NonNull Context context, @NonNull Uri uri) {
+        final String authority = uri.getAuthority();
         if (authority == null) {
             return null;
         }
@@ -168,57 +170,64 @@ public final class AttachmentPicker {
             return readablePath(queryDataColumn(context, uri));
         }
 
-        String documentId = getDocumentId(uri);
+        final String documentId = getDocumentId(uri);
         if (documentId == null) {
             return null;
         }
-        String path = readablePath(resolveDocumentId(context, authority, documentId));
-        if (path == null) {
-            path = readablePath(queryDataColumn(context, uri));
+        final String path = readablePath(resolveDocumentId(context, authority, documentId));
+        return path != null ? path : readablePath(queryDataColumn(context, uri));
+    }
+
+    @Nullable
+    private static String resolveDocumentPath(@NonNull Context context, @NonNull String authority,
+                                              @NonNull String documentId) {
+        if (isTermuxDocumentsAuthority(context, authority)) {
+            return documentId;
         }
-        return path;
+        if (AUTHORITY_EXTERNAL_STORAGE.equals(authority)) {
+            return resolveExternalStorageDocumentId(documentId);
+        }
+        if (AUTHORITY_DOWNLOADS.equals(authority)) {
+            return resolveDownloadsDocumentId(context, documentId);
+        }
+        if (documentId.startsWith("/")) {
+            return documentId;
+        }
+        return null;
     }
 
     @Nullable
     private static String resolveTreePath(@NonNull Context context, @NonNull Uri treeUri) {
-        String authority = treeUri.getAuthority();
+        final String authority = treeUri.getAuthority();
         if (authority == null) {
             return null;
         }
-
-        String documentId;
-        try {
-            documentId = DocumentsContract.getTreeDocumentId(treeUri);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-        if (documentId == null || documentId.isEmpty()) {
+        final String documentId = treeDocumentId(treeUri);
+        if (documentId == null) {
             return null;
         }
 
-        String path;
-        if (isTermuxDocumentsAuthority(context, authority)) {
-            path = documentId;
-        } else if (AUTHORITY_EXTERNAL_STORAGE.equals(authority)) {
-            path = resolveExternalStorageDocumentId(documentId);
-        } else if (AUTHORITY_DOWNLOADS.equals(authority)) {
-            path = resolveDownloadsDocumentId(context, documentId);
-        } else if (documentId.startsWith("/")) {
-            path = documentId;
-        } else {
-            path = null;
-        }
-
+        String path = resolveDocumentPath(context, authority, documentId);
         if (path == null) {
             path = queryDataColumn(context, treeUri);
         }
-
         if (path == null) {
             return null;
         }
         File directory = new File(path);
         return directory.isDirectory() && directory.canRead()
             ? directory.getAbsolutePath() : null;
+    }
+
+    @Nullable
+    private static String treeDocumentId(@NonNull Uri treeUri) {
+        final String documentId;
+        try {
+            documentId = DocumentsContract.getTreeDocumentId(treeUri);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        return documentId == null || documentId.isEmpty() ? null : documentId;
     }
 
     @Nullable

@@ -16,8 +16,11 @@ import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 
 import java.io.File;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Properties;
 import java.util.Set;
 
@@ -37,9 +40,12 @@ public class TermuxAppSharedProperties {
     private static TermuxAppSharedProperties properties;
 
     private final TermuxAppSharedPreferences mPreferences;
+    /** Property key to its value reader, built once per properties instance. */
+    private final Map<String, Supplier<Object>> mPropertyReaders;
 
     private TermuxAppSharedProperties(@NonNull Context context) {
         mPreferences = TermuxAppSharedPreferences.build(context, true);
+        mPropertyReaders = createPropertyReaders();
     }
 
     /**
@@ -159,38 +165,47 @@ public class TermuxAppSharedProperties {
         Logger.logInfo(LOG_TAG, "Migrating legacy termux.properties from " + file.getAbsolutePath());
 
         for (String key : TermuxPropertyConstants.TERMUX_APP_PROPERTIES_LIST) {
-            if (!properties.containsKey(key)) {
-                continue;
-            }
-            if (!FORCE_MIGRATED_KEYS.contains(key) && prefs.isKeyPresentByKey(key)) {
-                continue;
-            }
-
-            String value = properties.getProperty(key);
-            if (value == null) {
-                continue;
-            }
-
-            if (TermuxPropertyConstants.isBooleanKey(key)) {
-                prefs.setGenericBoolean(key, SharedProperties.getBooleanValueForStringValue(key, value, false, false, LOG_TAG));
-            } else if (TermuxPropertyConstants.KEY_BELL_BEHAVIOUR.equals(key)) {
-                setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_BELL_BEHAVIOUR, TermuxPropertyConstants.DEFAULT_IVALUE_BELL_BEHAVIOUR);
-            } else if (TermuxPropertyConstants.KEY_EXTRA_KEYS_HAPTIC.equals(key)) {
-                setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_EXTRA_KEYS_HAPTIC, TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC);
-            } else if (TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE.equals(key)) {
-                setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_TERMINAL_CURSOR_STYLE, TermuxPropertyConstants.DEFAULT_IVALUE_TERMINAL_CURSOR_STYLE);
-            } else if (TermuxPropertyConstants.isIntKey(key)) {
-                prefs.setGenericInt(key, DataUtils.getIntFromString(value, 0));
-            } else if (TermuxPropertyConstants.isFloatKey(key)) {
-                prefs.setGenericFloat(key, DataUtils.getFloatFromString(value, 0f));
-            } else {
-                prefs.setGenericString(key, value);
-            }
+            migrateProperty(prefs, properties, key);
         }
 
         // The file itself is left exactly where it is: it is the user's, and older builds still
         // read from it. The flag below is what makes this a one time operation.
         setPropertiesMigrated(prefs);
+    }
+
+    private static void migrateProperty(TermuxAppSharedPreferences prefs, Properties properties,
+                                        String key) {
+        if (!properties.containsKey(key)) {
+            return;
+        }
+        if (!FORCE_MIGRATED_KEYS.contains(key) && prefs.isKeyPresentByKey(key)) {
+            return;
+        }
+
+        final String value = properties.getProperty(key);
+        if (value == null) {
+            return;
+        }
+        applyMigratedValue(prefs, key, value);
+    }
+
+    private static void applyMigratedValue(TermuxAppSharedPreferences prefs, String key,
+                                           String value) {
+        if (TermuxPropertyConstants.isBooleanKey(key)) {
+            prefs.setGenericBoolean(key, SharedProperties.getBooleanValueForStringValue(key, value, false, false, LOG_TAG));
+        } else if (TermuxPropertyConstants.KEY_BELL_BEHAVIOUR.equals(key)) {
+            setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_BELL_BEHAVIOUR, TermuxPropertyConstants.DEFAULT_IVALUE_BELL_BEHAVIOUR);
+        } else if (TermuxPropertyConstants.KEY_EXTRA_KEYS_HAPTIC.equals(key)) {
+            setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_EXTRA_KEYS_HAPTIC, TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC);
+        } else if (TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE.equals(key)) {
+            setMappedInt(prefs, key, value, TermuxPropertyConstants.MAP_TERMINAL_CURSOR_STYLE, TermuxPropertyConstants.DEFAULT_IVALUE_TERMINAL_CURSOR_STYLE);
+        } else if (TermuxPropertyConstants.isIntKey(key)) {
+            prefs.setGenericInt(key, DataUtils.getIntFromString(value, 0));
+        } else if (TermuxPropertyConstants.isFloatKey(key)) {
+            prefs.setGenericFloat(key, DataUtils.getFloatFromString(value, 0f));
+        } else {
+            prefs.setGenericString(key, value);
+        }
     }
 
     private static void setMappedInt(@NonNull TermuxAppSharedPreferences prefs, @NonNull String key,
@@ -408,82 +423,81 @@ public class TermuxAppSharedProperties {
      * String values are converted consistently with the legacy file based loader.
      */
     public Object getInternalPropertyValue(String key, boolean cached) {
-        TermuxAppSharedPreferences prefs = prefs();
         if (key == null) {
             return null;
         }
 
-        switch (key) {
-            /* int */
-            case TermuxPropertyConstants.KEY_BELL_BEHAVIOUR:
-                return getBellBehaviour();
-            case TermuxPropertyConstants.KEY_EXTRA_KEYS_HAPTIC:
-                return getExtraKeysHaptic();
-            case TermuxPropertyConstants.KEY_TERMINAL_CURSOR_BLINK_ENABLED:
-                return getTerminalCursorBlinkEnabled();
-            case TermuxPropertyConstants.KEY_DELETE_TMPDIR_FILES_OLDER_THAN_X_DAYS_ON_EXIT:
-                return getDeleteTMPDIRFilesOlderThanXDaysOnExit();
-            case TermuxPropertyConstants.KEY_TERMINAL_CURSOR_BLINK_RATE:
-                return getTerminalCursorBlinkRate();
-            case TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE:
-                return getTerminalCursorStyle();
-            case TermuxPropertyConstants.KEY_TERMINAL_MARGIN_LEFT:
-                return getTerminalMarginLeft();
-            case TermuxPropertyConstants.KEY_TERMINAL_MARGIN_TOP:
-                return getTerminalMarginTop();
-            case TermuxPropertyConstants.KEY_TERMINAL_MARGIN_RIGHT:
-                return getTerminalMarginRight();
-            case TermuxPropertyConstants.KEY_TERMINAL_MARGIN_BOTTOM:
-                return getTerminalMarginBottom();
-            case TermuxPropertyConstants.KEY_TERMINAL_TRANSCRIPT_ROWS:
-                return getTerminalTranscriptRows();
+        final Supplier<Object> reader = mPropertyReaders.get(key);
+        return reader != null ? reader.get() : getLegacyPropertyValue(key);
+    }
 
-            /* float */
-            case TermuxPropertyConstants.KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR:
-                return getTerminalToolbarHeightScaleFactor();
-            case TermuxPropertyConstants.KEY_EXTRA_KEYS_CORNER_RADIUS:
-                return getExtraKeysCornerRadius();
-
-            /* List<String> (session shortcut tokens, empty when unset) */
-            case TermuxPropertyConstants.KEY_SHORTCUT_CREATE_SESSION:
-            case TermuxPropertyConstants.KEY_SHORTCUT_NEXT_SESSION:
-            case TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_SESSION:
-            case TermuxPropertyConstants.KEY_SHORTCUT_RENAME_SESSION:
-                return getShortcutBinding(key);
-
-            /* String (may be null) */
-            case TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR:
-                return prefs.getBackKeyBehaviour();
-            case TermuxPropertyConstants.KEY_DEFAULT_WORKING_DIRECTORY:
-                return getDefaultWorkingDirectory();
-            case TermuxPropertyConstants.KEY_EXTRA_KEYS:
-                return prefs.getExtraKeys();
-            case TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE:
-                return prefs.getExtraKeysStyle();
-            case TermuxPropertyConstants.KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE:
-                return prefs.getExtraKeysSpecialButtonMode();
-            case TermuxPropertyConstants.KEY_NIGHT_MODE:
-                return getNightMode();
-            case TermuxPropertyConstants.KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR:
-                return prefs.getSoftKeyboardToggleBehaviour();
-            case TermuxPropertyConstants.KEY_VOLUME_KEYS_BEHAVIOUR:
-                return prefs.getVolumeKeysBehaviour();
-
-            default:
-                // legacy boolean behaviours
-                if (TermuxPropertyConstants.TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
-                {
-                    return prefs().getBooleanByKey(key, false);
-                }
-                if (TermuxPropertyConstants.TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
-                {
-                    return prefs().getBooleanByKey(key, true);
-                }
-                else
-                {
-                    return prefs().getStringByKey(key);
-                }
+    /** Legacy behavioural properties and raw stored strings, read when no typed getter exists. */
+    private Object getLegacyPropertyValue(String key) {
+        if (TermuxPropertyConstants.TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
+        {
+            return prefs().getBooleanByKey(key, false);
         }
+        if (TermuxPropertyConstants.TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
+        {
+            return prefs().getBooleanByKey(key, true);
+        }
+        return prefs().getStringByKey(key);
+    }
+
+    private Map<String, Supplier<Object>> createPropertyReaders() {
+        final Map<String, Supplier<Object>> readers = new HashMap<>();
+
+        /* int */
+        readers.put(TermuxPropertyConstants.KEY_BELL_BEHAVIOUR, this::getBellBehaviour);
+        readers.put(TermuxPropertyConstants.KEY_EXTRA_KEYS_HAPTIC, this::getExtraKeysHaptic);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_CURSOR_BLINK_ENABLED,
+                this::getTerminalCursorBlinkEnabled);
+        readers.put(TermuxPropertyConstants.KEY_DELETE_TMPDIR_FILES_OLDER_THAN_X_DAYS_ON_EXIT,
+                this::getDeleteTMPDIRFilesOlderThanXDaysOnExit);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_CURSOR_BLINK_RATE,
+                this::getTerminalCursorBlinkRate);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE, this::getTerminalCursorStyle);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_MARGIN_LEFT, this::getTerminalMarginLeft);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_MARGIN_TOP, this::getTerminalMarginTop);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_MARGIN_RIGHT, this::getTerminalMarginRight);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_MARGIN_BOTTOM,
+                this::getTerminalMarginBottom);
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_TRANSCRIPT_ROWS,
+                this::getTerminalTranscriptRows);
+
+        /* float */
+        readers.put(TermuxPropertyConstants.KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR,
+                this::getTerminalToolbarHeightScaleFactor);
+        readers.put(TermuxPropertyConstants.KEY_EXTRA_KEYS_CORNER_RADIUS,
+                this::getExtraKeysCornerRadius);
+
+        /* List<String> (session shortcut tokens, empty when unset) */
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_CREATE_SESSION);
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_NEXT_SESSION);
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_SESSION);
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_RENAME_SESSION);
+
+        /* String (may be null) */
+        readers.put(TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR,
+                () -> mPreferences.getBackKeyBehaviour());
+        readers.put(TermuxPropertyConstants.KEY_DEFAULT_WORKING_DIRECTORY,
+                this::getDefaultWorkingDirectory);
+        readers.put(TermuxPropertyConstants.KEY_EXTRA_KEYS, () -> mPreferences.getExtraKeys());
+        readers.put(TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE,
+                () -> mPreferences.getExtraKeysStyle());
+        readers.put(TermuxPropertyConstants.KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE,
+                () -> mPreferences.getExtraKeysSpecialButtonMode());
+        readers.put(TermuxPropertyConstants.KEY_NIGHT_MODE, this::getNightMode);
+        readers.put(TermuxPropertyConstants.KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR,
+                () -> mPreferences.getSoftKeyboardToggleBehaviour());
+        readers.put(TermuxPropertyConstants.KEY_VOLUME_KEYS_BEHAVIOUR,
+                () -> mPreferences.getVolumeKeysBehaviour());
+
+        return readers;
+    }
+
+    private void putShortcutReader(Map<String, Supplier<Object>> readers, String key) {
+        readers.put(key, () -> getShortcutBinding(key));
     }
 
     /**

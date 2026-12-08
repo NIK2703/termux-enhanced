@@ -47,53 +47,16 @@ public class SettingsProviderUtils {
     public static Object getSettingsValue(@NonNull Context context, @NonNull SettingNamespace namespace,
                                           @NonNull SettingType type, @NonNull String key, @Nullable Object def) {
         try {
+            final android.content.ContentResolver resolver = context.getContentResolver();
             switch (namespace) {
                 case GLOBAL:
-                    switch (type) {
-                        case FLOAT:
-                            return Settings.Global.getFloat(context.getContentResolver(), key);
-                        case INT:
-                            return Settings.Global.getInt(context.getContentResolver(), key);
-                        case LONG:
-                            return Settings.Global.getLong(context.getContentResolver(), key);
-                        case STRING:
-                            return Settings.Global.getString(context.getContentResolver(), key);
-                        case URI:
-                            return Settings.Global.getUriFor(key);
-                        default: break;
-                    }
-                    break;
+                    return getGlobalValue(resolver, type, key, def);
                 case SECURE:
-                    switch (type) {
-                        case FLOAT:
-                            return Settings.Secure.getFloat(context.getContentResolver(), key);
-                        case INT:
-                            return Settings.Secure.getInt(context.getContentResolver(), key);
-                        case LONG:
-                            return Settings.Secure.getLong(context.getContentResolver(), key);
-                        case STRING:
-                            return Settings.Secure.getString(context.getContentResolver(), key);
-                        case URI:
-                            return Settings.Secure.getUriFor(key);
-                        default: break;
-                    }
-                    break;
+                    return getSecureValue(resolver, type, key, def);
                 case SYSTEM:
-                    switch (type) {
-                        case FLOAT:
-                            return Settings.System.getFloat(context.getContentResolver(), key);
-                        case INT:
-                            return Settings.System.getInt(context.getContentResolver(), key);
-                        case LONG:
-                            return Settings.System.getLong(context.getContentResolver(), key);
-                        case STRING:
-                            return Settings.System.getString(context.getContentResolver(), key);
-                        case URI:
-                            return Settings.System.getUriFor(key);
-                        default: break;
-                    }
+                    return getSystemValue(resolver, type, key, def);
+                default:
                     break;
-                default: break;
             }
         } catch (Settings.SettingNotFoundException e) {
             // Ignore
@@ -101,6 +64,66 @@ public class SettingsProviderUtils {
             Logger.logError(LOG_TAG, "Failed to get \"" + key + "\" key value from settings \"" + namespace.name() + "\" namespace of type \"" + type.name() + "\"");
         }
         return def;
+    }
+
+    @Nullable
+    private static Object getGlobalValue(android.content.ContentResolver resolver,
+                                         SettingType type, String key, @Nullable Object def)
+            throws Settings.SettingNotFoundException {
+        switch (type) {
+            case FLOAT:
+                return Settings.Global.getFloat(resolver, key);
+            case INT:
+                return Settings.Global.getInt(resolver, key);
+            case LONG:
+                return Settings.Global.getLong(resolver, key);
+            case STRING:
+                return Settings.Global.getString(resolver, key);
+            case URI:
+                return Settings.Global.getUriFor(key);
+            default:
+                return def;
+        }
+    }
+
+    @Nullable
+    private static Object getSecureValue(android.content.ContentResolver resolver,
+                                         SettingType type, String key, @Nullable Object def)
+            throws Settings.SettingNotFoundException {
+        switch (type) {
+            case FLOAT:
+                return Settings.Secure.getFloat(resolver, key);
+            case INT:
+                return Settings.Secure.getInt(resolver, key);
+            case LONG:
+                return Settings.Secure.getLong(resolver, key);
+            case STRING:
+                return Settings.Secure.getString(resolver, key);
+            case URI:
+                return Settings.Secure.getUriFor(key);
+            default:
+                return def;
+        }
+    }
+
+    @Nullable
+    private static Object getSystemValue(android.content.ContentResolver resolver,
+                                         SettingType type, String key, @Nullable Object def)
+            throws Settings.SettingNotFoundException {
+        switch (type) {
+            case FLOAT:
+                return Settings.System.getFloat(resolver, key);
+            case INT:
+                return Settings.System.getInt(resolver, key);
+            case LONG:
+                return Settings.System.getLong(resolver, key);
+            case STRING:
+                return Settings.System.getString(resolver, key);
+            case URI:
+                return Settings.System.getUriFor(key);
+            default:
+                return def;
+        }
     }
 
     private SettingsProviderUtils() {}

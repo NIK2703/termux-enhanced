@@ -159,16 +159,20 @@ public final class SessionOverviewDragController {
             case MotionEvent.ACTION_CANCEL:
                 return onCancel(card);
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (mState == TermuxAppConstants.Overview.STATE_PRESSED) {
-                    // A second finger turns this into an ordinary multi-touch gesture.
-                    card.removeCallbacks(mLongPressRunnable);
-                    resetGesture();
-                    return false;
-                }
-                return mState != TermuxAppConstants.Overview.STATE_IDLE;
+                return onPointerDown(card);
             default:
                 return mState != TermuxAppConstants.Overview.STATE_IDLE;
         }
+    }
+
+    private boolean onPointerDown(@NonNull SessionOverviewCardView card) {
+        if (mState == TermuxAppConstants.Overview.STATE_PRESSED) {
+            // A second finger turns this into an ordinary multi-touch gesture.
+            card.removeCallbacks(mLongPressRunnable);
+            resetGesture();
+            return false;
+        }
+        return mState != TermuxAppConstants.Overview.STATE_IDLE;
     }
 
     private boolean onDown(@NonNull SessionOverviewCardView card, @NonNull MotionEvent event) {
@@ -374,6 +378,10 @@ public final class SessionOverviewDragController {
         if (order == null) {
             return;
         }
+        applyPreviewOrder(order, count);
+    }
+
+    private void applyPreviewOrder(int[] order, int count) {
         for (int newIndex = 0; newIndex < count; newIndex++) {
             final int oldIndex = order[newIndex];
             if (oldIndex == mDragChildIndex) {
@@ -383,14 +391,18 @@ public final class SessionOverviewDragController {
             if (child == null) {
                 continue;
             }
-            child.animate().cancel();
-            child.animate()
-                    .translationX(mBaseCenterXs[newIndex] - mBaseCenterXs[oldIndex])
-                    .translationY(mBaseCenterYs[newIndex] - mBaseCenterYs[oldIndex])
-                    .setDuration(SHIFT_DURATION_MS)
-                    .setInterpolator(SessionOverviewMotion.DECELERATE)
-                    .start();
+            animatePreviewShift(child, newIndex, oldIndex);
         }
+    }
+
+    private void animatePreviewShift(View child, int newIndex, int oldIndex) {
+        child.animate().cancel();
+        child.animate()
+                .translationX(mBaseCenterXs[newIndex] - mBaseCenterXs[oldIndex])
+                .translationY(mBaseCenterYs[newIndex] - mBaseCenterYs[oldIndex])
+                .setDuration(SHIFT_DURATION_MS)
+                .setInterpolator(SessionOverviewMotion.DECELERATE)
+                .start();
     }
 
     /** Return the previewed neighbours to their own slots, with or without an animation. */
@@ -493,11 +505,33 @@ public final class SessionOverviewDragController {
         mScroll.postOnAnimation(mAutoScrollRunnable);
     }
 
+    private void cancelChildAnimators() {
+        for (int i = 0; i < mGrid.getChildCount(); i++) {
+            final View child = mGrid.getChildAt(i);
+            if (child != null) {
+                child.animate().cancel();
+            }
+        }
+    }
+
+    private boolean isValidDrop(SessionOverviewCardView card, int from) {
+        return card != null && from >= 0 && from < mGrid.getChildCount()
+                && mGrid.getChildAt(from) == card;
+    }
+
+    private boolean allCardsAt(int[] order, int count) {
+        for (int newIndex = 0; newIndex < count; newIndex++) {
+            if (!(mGrid.getChildAt(order[newIndex]) instanceof SessionOverviewCardView)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void drop() {
         final SessionOverviewCardView card = mCard;
         final int from = mDragChildIndex;
-        if (card == null || from < 0 || from >= mGrid.getChildCount()
-                || mGrid.getChildAt(from) != card) {
+        if (!isValidDrop(card, from)) {
             resetGesture();
             return;
         }
@@ -505,12 +539,7 @@ public final class SessionOverviewDragController {
         card.removeOnLayoutChangeListener(mCardLayoutListener);
         // Freeze the live preview at its current visual positions; the settle below animates from
         // exactly these centres, and no leftover animator may move a re-added child afterwards.
-        for (int i = 0; i < mGrid.getChildCount(); i++) {
-            final View child = mGrid.getChildAt(i);
-            if (child != null) {
-                child.animate().cancel();
-            }
-        }
+        cancelChildAnimators();
 
         final int to = resolveDropTarget();
         // Snapshot the slot geometry now. A layout/model callback during the reorder below can
@@ -533,6 +562,10 @@ public final class SessionOverviewDragController {
             cancelDrag();
             return;
         }
+        if (!allCardsAt(order, count)) {
+            cancelDrag();
+            return;
+        }
 
         // Keep the child order untouched during the flight. Re-adding the views first is what made
         // the dragged card appear in its new slot for a frame: detach reset its transforms, and the
@@ -547,10 +580,6 @@ public final class SessionOverviewDragController {
         for (int newIndex = 0; newIndex < count; newIndex++) {
             final int oldIndex = order[newIndex];
             final View child = mGrid.getChildAt(oldIndex);
-            if (!(child instanceof SessionOverviewCardView)) {
-                cancelDrag();
-                return;
-            }
             children[oldIndex] = child;
             startTx[oldIndex] = child.getTranslationX();
             startTy[oldIndex] = child.getTranslationY();
@@ -761,30 +790,50 @@ public final class SessionOverviewDragController {
             return;
         }
 
-        boolean laidOut = true;
+        if (!cardsLaidOut(cards)) {
+            cancelPendingSettle();
+            return;
+        }
+        if (!centersReached(cards)) {
+            retrySettleWhenLaidOut();
+            return;
+        }
+        startSettleFlight(cards);
+    }
+
+    private boolean cardsLaidOut(List<SessionOverviewCardView> cards) {
         for (int i = 0; i < cards.size(); i++) {
             final SessionOverviewCardView child = cards.get(i);
             if (mGrid.getChildAt(i) != child || !child.isAttachedToWindow()
                     || child.getWidth() <= 0 || child.getHeight() <= 0) {
-                cancelPendingSettle();
-                return;
+                return false;
             }
+        }
+        return true;
+    }
+
+    private boolean centersReached(List<SessionOverviewCardView> cards) {
+        for (int i = 0; i < cards.size(); i++) {
+            final SessionOverviewCardView child = cards.get(i);
             final float baseX = child.getLeft() + child.getWidth() / 2f;
             final float baseY = child.getTop() + child.getHeight() / 2f;
             if (Math.abs(baseX - mSettleTargetCenterXs[i]) > 1f
                     || Math.abs(baseY - mSettleTargetCenterYs[i]) > 1f) {
-                laidOut = false;
+                return false;
             }
         }
-        if (!laidOut) {
-            if (++mSettleAttempts < MAX_SETTLE_LAYOUT_ATTEMPTS) {
-                mGrid.postOnAnimation(mSettleRunnable);
-            } else {
-                cancelPendingSettle();
-            }
-            return;
-        }
+        return true;
+    }
 
+    private void retrySettleWhenLaidOut() {
+        if (++mSettleAttempts < MAX_SETTLE_LAYOUT_ATTEMPTS) {
+            mGrid.postOnAnimation(mSettleRunnable);
+        } else {
+            cancelPendingSettle();
+        }
+    }
+
+    private void startSettleFlight(List<SessionOverviewCardView> cards) {
         for (int i = 0; i < cards.size(); i++) {
             final SessionOverviewCardView child = cards.get(i);
             if (!child.isAttachedToWindow()) {

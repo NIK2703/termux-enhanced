@@ -45,31 +45,36 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
         final String contentTypeExtra = intent.getStringExtra("content-type");
         final boolean useChooser = intent.getBooleanExtra("chooser", false);
         final String intentAction = intent.getAction() == null ? Intent.ACTION_VIEW : intent.getAction();
-        switch (intentAction) {
-            case Intent.ACTION_SEND:
-            case Intent.ACTION_VIEW:
-                break;
-            default:
-                Logger.logError(LOG_TAG, "Invalid action '" + intentAction + "', using 'view'");
-                break;
+        if (!Intent.ACTION_SEND.equals(intentAction) && !Intent.ACTION_VIEW.equals(intentAction)) {
+            Logger.logError(LOG_TAG, "Invalid action '" + intentAction + "', using 'view'");
         }
 
-        String scheme = data.getScheme();
+        final String scheme = data.getScheme();
         if (scheme != null && !UriScheme.SCHEME_FILE.equals(scheme)) {
-            Intent urlIntent = new Intent(intentAction, data);
-            if (intentAction.equals(Intent.ACTION_SEND)) {
-                urlIntent.putExtra(Intent.EXTRA_TEXT, data.toString());
-                urlIntent.setData(null);
-            } else if (contentTypeExtra != null) {
-                urlIntent.setDataAndType(data, contentTypeExtra);
-            }
-            urlIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivitySafely(context, urlIntent, data);
+            openNonFileUri(context, intentAction, contentTypeExtra, data);
             return;
         }
 
+        shareFile(context, intentAction, contentTypeExtra, data, useChooser);
+    }
+
+    private static void openNonFileUri(Context context, String intentAction,
+                                       String contentTypeExtra, Uri data) {
+        Intent urlIntent = new Intent(intentAction, data);
+        if (intentAction.equals(Intent.ACTION_SEND)) {
+            urlIntent.putExtra(Intent.EXTRA_TEXT, data.toString());
+            urlIntent.setData(null);
+        } else if (contentTypeExtra != null) {
+            urlIntent.setDataAndType(data, contentTypeExtra);
+        }
+        urlIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivitySafely(context, urlIntent, data);
+    }
+
+    private static void shareFile(Context context, String intentAction, String contentTypeExtra,
+                                  Uri data, boolean useChooser) {
         // Get full path including fragment (anything after last "#")
-        String filePath = UriUtils.getUriFilePathWithFragment(data);
+        final String filePath = UriUtils.getUriFilePathWithFragment(data);
         if (DataUtils.isNullOrEmpty(filePath)) {
             Logger.logError(LOG_TAG, "filePath is null or empty");
             return;
@@ -85,21 +90,10 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
         sendIntent.setAction(intentAction);
         sendIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
-        String contentTypeToUse;
-        if (contentTypeExtra == null) {
-            String fileExtension = fileExtension(fileToShare.getName());
-            MimeTypeMap mimeTypes = MimeTypeMap.getSingleton();
-            // Lower casing makes it work with e.g. "JPG":
-            contentTypeToUse = mimeTypes.getMimeTypeFromExtension(fileExtension);
-            if (contentTypeToUse == null) {
-                contentTypeToUse = "application/octet-stream";
-            }
-        } else {
-            contentTypeToUse = contentTypeExtra;
-        }
-
+        final String contentTypeToUse = resolveContentType(contentTypeExtra, fileToShare);
         // Do not create Uri with Uri.parse() and use Uri.Builder().path(), check UriUtils.getUriFilePath().
-        Uri uriToShare = UriUtils.getContentUri(TermuxConstants.TERMUX_FILE_SHARE_URI_AUTHORITY, fileToShare.getAbsolutePath());
+        final Uri uriToShare = UriUtils.getContentUri(
+            TermuxConstants.TERMUX_FILE_SHARE_URI_AUTHORITY, fileToShare.getAbsolutePath());
 
         if (Intent.ACTION_SEND.equals(intentAction)) {
             sendIntent.putExtra(Intent.EXTRA_STREAM, uriToShare);
@@ -113,6 +107,15 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
         }
 
         startActivitySafely(context, sendIntent, data);
+    }
+
+    private static String resolveContentType(String contentTypeExtra, File file) {
+        if (contentTypeExtra != null) {
+            return contentTypeExtra;
+        }
+        final String fileExtension = fileExtension(file.getName());
+        final String mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileExtension);
+        return mimeType == null ? "application/octet-stream" : mimeType;
     }
 
     /** Start {@code intent}, logging (instead of crashing) when no activity can handle it. */

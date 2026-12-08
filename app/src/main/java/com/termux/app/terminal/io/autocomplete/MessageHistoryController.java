@@ -339,34 +339,41 @@ public final class MessageHistoryController {
         final boolean scanSentences =
                 includeSentences || candidate.kind == SuggestionEngine.Kind.SENTENCE;
         for (int e = 0; e < snapshot.entries.length; e++) {
-            final long id = snapshot.entryId(e);
-            if (id <= 0) {
-                continue;
-            }
-            final char[] fold = snapshot.fold(e);
-            final int entryLen = snapshot.entries[e].length();
-            if (entryLen > 0 && SuggestionEngine.foldedEquals(fold, 0, entryLen, folded)
-                    && mDismissals.mark(id, 0)) {
-                marked++;
-            }
-            if (!scanSentences) {
-                continue;
-            }
-            final HistorySnapshot.SentenceSpans sentences = snapshot.sentences(e);
-            for (int s = 0; s < sentences.count; s++) {
-                final int start = sentences.starts[s];
-                final int end = sentences.ends[s];
-                if (end > start
-                        && SuggestionEngine.foldedEquals(fold, start, end - start, folded)
-                        && mDismissals.mark(id, s + 1)) {
-                    marked++;
-                }
-            }
+            marked += dismissMatchingEntry(snapshot, e, folded, scanSentences);
         }
         if (marked > 0) {
             mDismissals.persist();
         }
         return marked > 0;
+    }
+
+    private int dismissMatchingEntry(HistorySnapshot snapshot, int index, String folded,
+                                     boolean scanSentences) {
+        final long id = snapshot.entryId(index);
+        if (id <= 0) {
+            return 0;
+        }
+        int marked = 0;
+        final char[] fold = snapshot.fold(index);
+        final int entryLen = snapshot.entries[index].length();
+        if (entryLen > 0 && SuggestionEngine.foldedEquals(fold, 0, entryLen, folded)
+                && mDismissals.mark(id, 0)) {
+            marked++;
+        }
+        if (!scanSentences) {
+            return marked;
+        }
+        final HistorySnapshot.SentenceSpans sentences = snapshot.sentences(index);
+        for (int s = 0; s < sentences.count; s++) {
+            final int start = sentences.starts[s];
+            final int end = sentences.ends[s];
+            if (end > start
+                    && SuggestionEngine.foldedEquals(fold, start, end - start, folded)
+                    && mDismissals.mark(id, s + 1)) {
+                marked++;
+            }
+        }
+        return marked;
     }
 
     /** Forget every hidden suggestion. The caller must invalidate its snapshot. */
@@ -596,6 +603,15 @@ public final class MessageHistoryController {
         mHistoryVersion++;
     }
 
+    private boolean isCurrentDirectory(@Nullable String cwd) {
+        return !mPerDirectoryMessageHistory || cwd == null || cwd.equals(mStore.currentCwd());
+    }
+
+    private static boolean hasNoChanges(boolean changed, boolean trimmed,
+                                        @NonNull List<HistoryEntry> absorbed) {
+        return !changed && !trimmed && absorbed.isEmpty();
+    }
+
     /**
      * Add a message that belongs to {@code cwd} without assuming {@code cwd} is the
      * directory the user is looking at. A background reply must not repoint the
@@ -608,7 +624,7 @@ public final class MessageHistoryController {
         }
 
         ensureLoaded(cwd);
-        if (!mPerDirectoryMessageHistory || cwd == null || cwd.equals(mStore.currentCwd())) {
+        if (isCurrentDirectory(cwd)) {
             addToMessageHistory(normalized, cwd);
             return;
         }
@@ -620,7 +636,7 @@ public final class MessageHistoryController {
         dropSpans(absorbed);
         cacheSpans(normalized);
         boolean trimmed = trimDirectory(cwd);
-        if (!changed && !trimmed && absorbed.isEmpty()) {
+        if (hasNoChanges(changed, trimmed, absorbed)) {
             return;
         }
 

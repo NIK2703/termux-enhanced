@@ -252,55 +252,20 @@ public class TermuxUtils {
             return null;
         }
 
-        StringBuilder appInfo = new StringBuilder();
         switch (appInfoMode) {
             case TERMUX_PACKAGE:
-                return getAppInfoMarkdownString(currentPackageContext, false);
-
             case TERMUX_AND_PLUGIN_PACKAGE:
-                return getAppInfoMarkdownString(currentPackageContext, true);
+                return getAppInfoMarkdownString(currentPackageContext,
+                    appInfoMode == AppInfoMode.TERMUX_AND_PLUGIN_PACKAGE);
 
             case TERMUX_AND_PLUGIN_PACKAGES:
-                appInfo.append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, false));
-
-                String termuxPluginAppsInfo =  TermuxUtils.getTermuxPluginAppsInfoMarkdownString(currentPackageContext);
-                if (termuxPluginAppsInfo != null)
-                {
-                    appInfo.append(MarkdownUtils.SECTION_SEPARATOR).append(termuxPluginAppsInfo);
-                }
-                return appInfo.toString();
+                return getTermuxAndPluginPackagesInfo(currentPackageContext);
 
             case TERMUX_PLUGIN_PACKAGES:
                 return TermuxUtils.getTermuxPluginAppsInfoMarkdownString(currentPackageContext);
 
             case TERMUX_AND_CALLING_PACKAGE:
-                appInfo.append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, false));
-                if (!DataUtils.isNullOrEmpty(callingPackageName)) {
-                    String callingPackageAppInfo = null;
-                    if (TermuxConstants.TERMUX_PLUGIN_APP_PACKAGE_NAMES_LIST.contains(callingPackageName)) {
-                        Context termuxPluginAppContext = PackageUtils.getContextForPackage(currentPackageContext, callingPackageName);
-                        if (termuxPluginAppContext != null)
-                        {
-                            appInfo.append(getAppInfoMarkdownString(termuxPluginAppContext, false));
-                        }
-                        else
-                        {
-                            callingPackageAppInfo = AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
-                        }
-                    } else {
-                        callingPackageAppInfo = AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
-                    }
-
-                    if (callingPackageAppInfo != null) {
-                        ApplicationInfo applicationInfo = PackageUtils.getApplicationInfoForPackage(currentPackageContext, callingPackageName);
-                        if (applicationInfo != null) {
-                            appInfo.append("\n\n## ").append(PackageUtils.getAppNameForPackage(currentPackageContext, applicationInfo)).append(" App Info\n");
-                            appInfo.append(callingPackageAppInfo);
-                            appInfo.append("\n##\n");
-                        }
-                    }
-                }
-                return appInfo.toString();
+                return getTermuxAndCallingPackageInfo(currentPackageContext, callingPackageName);
 
             default:
                 return null;
@@ -358,6 +323,66 @@ public class TermuxUtils {
         }
 
         return markdownString.toString();
+    }
+
+    private static String getTermuxAndPluginPackagesInfo(final Context currentPackageContext) {
+        final StringBuilder appInfo = new StringBuilder();
+        appInfo.append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, false));
+
+        final String termuxPluginAppsInfo = TermuxUtils.getTermuxPluginAppsInfoMarkdownString(currentPackageContext);
+        if (termuxPluginAppsInfo != null) {
+            appInfo.append(MarkdownUtils.SECTION_SEPARATOR).append(termuxPluginAppsInfo);
+        }
+        return appInfo.toString();
+    }
+
+    private static String getTermuxAndCallingPackageInfo(final Context currentPackageContext,
+                                                        @Nullable String callingPackageName) {
+        final StringBuilder appInfo = new StringBuilder();
+        appInfo.append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, false));
+        if (DataUtils.isNullOrEmpty(callingPackageName)) {
+            return appInfo.toString();
+        }
+
+        final String callingPackageAppInfo =
+            getCallingPackageAppInfo(currentPackageContext, callingPackageName, appInfo);
+        if (callingPackageAppInfo != null) {
+            appendCallingPackageInfo(currentPackageContext, callingPackageName,
+                callingPackageAppInfo, appInfo);
+        }
+        return appInfo.toString();
+    }
+
+    @Nullable
+    private static String getCallingPackageAppInfo(final Context currentPackageContext,
+                                                   final String callingPackageName,
+                                                   final StringBuilder appInfo) {
+        if (!TermuxConstants.TERMUX_PLUGIN_APP_PACKAGE_NAMES_LIST.contains(callingPackageName)) {
+            return AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
+        }
+        final Context termuxPluginAppContext =
+            PackageUtils.getContextForPackage(currentPackageContext, callingPackageName);
+        if (termuxPluginAppContext == null) {
+            return AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
+        }
+        appInfo.append(getAppInfoMarkdownString(termuxPluginAppContext, false));
+        return null;
+    }
+
+    private static void appendCallingPackageInfo(final Context currentPackageContext,
+                                                 final String callingPackageName,
+                                                 final String callingPackageAppInfo,
+                                                 final StringBuilder appInfo) {
+        final ApplicationInfo applicationInfo =
+            PackageUtils.getApplicationInfoForPackage(currentPackageContext, callingPackageName);
+        if (applicationInfo == null) {
+            return;
+        }
+        appInfo.append("\n\n## ")
+            .append(PackageUtils.getAppNameForPackage(currentPackageContext, applicationInfo))
+            .append(" App Info\n");
+        appInfo.append(callingPackageAppInfo);
+        appInfo.append("\n##\n");
     }
 
     /**

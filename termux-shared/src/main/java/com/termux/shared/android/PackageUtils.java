@@ -510,16 +510,7 @@ public class PackageUtils {
                     throw new UnsupportedOperationException("Failed to find if component currently disabled");
                 }
 
-                Boolean setState = null;
-                if (newState && currentlyDisabled)
-                {
-                    setState = true;
-                }
-                else if (!newState && !currentlyDisabled)
-                {
-                    setState = false;
-                }
-
+                final Boolean setState = desiredComponentState(newState, currentlyDisabled);
                 if (setState == null) {
                     return null;
                 }
@@ -527,10 +518,7 @@ public class PackageUtils {
                 if (toastString != null) {
                     Logger.showToast(context, toastString, true);
                 }
-                ComponentName componentName = new ComponentName(packageName, className);
-                packageManager.setComponentEnabledSetting(componentName,
-                    setState ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP);
+                applyComponentState(packageManager, packageName, className, setState);
             }
             return null;
         } catch (final Exception e) {
@@ -543,6 +531,26 @@ public class PackageUtils {
             }
             return errmsg;
         }
+    }
+
+    @Nullable
+    private static Boolean desiredComponentState(boolean newState, boolean currentlyDisabled) {
+        if (newState && currentlyDisabled) {
+            return true;
+        }
+        if (!newState && !currentlyDisabled) {
+            return false;
+        }
+        return null;
+    }
+
+    private static void applyComponentState(PackageManager packageManager, String packageName,
+                                            String className, boolean enabled) {
+        ComponentName componentName = new ComponentName(packageName, className);
+        packageManager.setComponentEnabledSetting(componentName,
+            enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP);
     }
 
     /**

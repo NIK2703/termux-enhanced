@@ -46,6 +46,10 @@ public class TermuxBootstrap {
         Logger.logVerbose(LOG_TAG, "Set TERMUX_APP_PACKAGE_MANAGER to \"" + termuxAppPackageManager + "\"");
     }
 
+    private static boolean isNullOrEmpty(@Nullable String value) {
+        return value == null || value.isEmpty();
+    }
+
     /**
      * Initialize variant from runtime state (SharedPreferences), falling back to the given
      * {@code defaultVariantName}.
@@ -62,7 +66,7 @@ public class TermuxBootstrap {
             Logger.logError(LOG_TAG, "Failed to read runtime variant: " + e.getMessage());
         }
 
-        if (variant == null || variant.isEmpty()) {
+        if (isNullOrEmpty(variant)) {
             // Old install without marker: detect from filesystem.
             File prefixBin = new File(context.getFilesDir(), "usr/bin");
             if (prefixBin.isDirectory()) {
@@ -73,7 +77,7 @@ public class TermuxBootstrap {
             }
         }
 
-        if (variant == null || variant.isEmpty()) {
+        if (isNullOrEmpty(variant)) {
             variant = defaultVariantName;
         }
 

@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedList;
 
+import androidx.annotation.NonNull;
+
 /**
  * A document provider for the Storage Access Framework which exposes the files in the
  * $HOME/ directory to other apps.
@@ -270,53 +272,65 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         // symlinks, and $HOME is full of them (~/storage/shared, ~/storage/downloads, ...). With
         // lstat() a symlink to a directory would be reported as a plain file with the length of its
         // target path, so a file manager could no longer open or write into it.
-        boolean isDir;
-        long size;
-        long lastModified;
-        StructStat st = null;
-        try {
-            st = Os.stat(file.getAbsolutePath());
-        } catch (Exception ignored) { /* Ignored. */ }
-        if (st != null) {
-            isDir = OsConstants.S_ISDIR(st.st_mode);
-            size = st.st_size;
-            lastModified = st.st_mtime * 1000L;
-        } else {
-            isDir = file.isDirectory();
-            size = file.length();
-            lastModified = file.lastModified();
-        }
-
-        int flags = 0;
-        if (isDir) {
-            if (file.canWrite()) {
-                flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
-            }
-        } else if (file.canWrite()) {
-            flags |= Document.FLAG_SUPPORTS_WRITE;
-        }
+        final FileStat stat = readFileStat(file);
+        int flags = writableFlags(file, stat.isDir);
         if (parentWritable == null) {
-            File parent = file.getParentFile();
-            parentWritable = parent != null && parent.canWrite();
+            parentWritable = isParentWritable(file);
         }
         if (parentWritable) {
             flags |= Document.FLAG_SUPPORTS_DELETE;
         }
 
-        final String displayName = file.getName();
-        final String mimeType = isDir ? Document.MIME_TYPE_DIR : getMimeType(file);
+        final String mimeType = stat.isDir ? Document.MIME_TYPE_DIR : getMimeType(file);
         if (mimeType.startsWith("image/")) {
             flags |= Document.FLAG_SUPPORTS_THUMBNAIL;
         }
 
         final MatrixCursor.RowBuilder row = result.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, docId);
-        row.add(Document.COLUMN_DISPLAY_NAME, displayName);
-        row.add(Document.COLUMN_SIZE, size);
+        row.add(Document.COLUMN_DISPLAY_NAME, file.getName());
+        row.add(Document.COLUMN_SIZE, stat.size);
         row.add(Document.COLUMN_MIME_TYPE, mimeType);
-        row.add(Document.COLUMN_LAST_MODIFIED, lastModified);
+        row.add(Document.COLUMN_LAST_MODIFIED, stat.lastModified);
         row.add(Document.COLUMN_FLAGS, flags);
         row.add(Document.COLUMN_ICON, R.mipmap.ic_launcher);
+    }
+
+    @NonNull
+    private static FileStat readFileStat(@NonNull File file) {
+        StructStat st = null;
+        try {
+            st = Os.stat(file.getAbsolutePath());
+        } catch (Exception ignored) { /* Ignored. */ }
+        if (st != null) {
+            return new FileStat(OsConstants.S_ISDIR(st.st_mode), st.st_size, st.st_mtime * 1000L);
+        }
+        return new FileStat(file.isDirectory(), file.length(), file.lastModified());
+    }
+
+    private static int writableFlags(@NonNull File file, boolean isDir) {
+        if (isDir) {
+            return file.canWrite() ? Document.FLAG_DIR_SUPPORTS_CREATE : 0;
+        }
+        return file.canWrite() ? Document.FLAG_SUPPORTS_WRITE : 0;
+    }
+
+    private static boolean isParentWritable(@NonNull File file) {
+        final File parent = file.getParentFile();
+        return parent != null && parent.canWrite();
+    }
+
+    /** One stat() result reused for type, size and mtime. */
+    private static final class FileStat {
+        final boolean isDir;
+        final long size;
+        final long lastModified;
+
+        FileStat(boolean isDir, long size, long lastModified) {
+            this.isDir = isDir;
+            this.size = size;
+            this.lastModified = lastModified;
+        }
     }
 
     public TermuxDocumentsProvider() {}

@@ -93,13 +93,16 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             String k = buttonInfo.getKey();
             // Guard: simple-key modifiers (e.g. {key: "CTRL"}) must not be sent
             // as literal text — they are handled by ExtraKeysView's sticky/hold toggle.
-            if (SpecialButton.CTRL.getKey().equals(k) || SpecialButton.ALT.getKey().equals(k)
-                    || SpecialButton.SHIFT.getKey().equals(k) || SpecialButton.FN.getKey().equals(k))
-            {
+            if (isModifierKey(k)) {
                 return;
             }
             onTerminalExtraKeyButtonClick(view, k, false, false, false, false);
         }
+    }
+
+    private static boolean isModifierKey(@NonNull String key) {
+        return SpecialButton.CTRL.getKey().equals(key) || SpecialButton.ALT.getKey().equals(key)
+                || SpecialButton.SHIFT.getKey().equals(key) || SpecialButton.FN.getKey().equals(key);
     }
 
     private void handleMacroToken(String token) {

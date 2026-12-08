@@ -8,6 +8,9 @@ import android.view.ViewGroup;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.termux.R;
 
 /**
@@ -104,6 +107,30 @@ public final class TabOpenAnimation {
         clearRunningCount();
     }
 
+    private void prepareTitleForExpansion(@NonNull TabStripRenderer.State state) {
+        // The expansion owns the title; a selection slide from a reused view must not survive
+        // into the open animation.
+        mHost.titleLayout().cancelTitleShift(state);
+        TabTitleLayoutRenderer.cancelCloseFade(state);
+        TabSwipeGhosts.remove(state);
+        state.swipeTitleShifted = false;
+        if (state.closeButton != null && state.closeButton.getVisibility() == View.VISIBLE) {
+            state.closeButton.setAlpha(TabTitleLayoutRenderer.CLOSE_REST_ALPHA);
+            TabTitleLayoutRenderer.setCloseClickable(state.closeButton, true);
+        }
+    }
+
+    private int resolveTargetWidth(@NonNull TabStripRenderer.State state) {
+        if (state.stableWidthPx > 0) {
+            return state.stableWidthPx;
+        }
+        if (state.titleContentWidthPx >= 0) {
+            return TabWidthPolicy.stableWidth(mHost.padStartPx(), mHost.padEndPx(),
+                    mHost.closeGapPx(), mHost.closeWidthPx(), state.titleContentWidthPx);
+        }
+        return 0;
+    }
+
     public void start(final View tabView) {
         final ViewGroup container = mHost.tabsContainer();
         if (tabView == null || container == null) {
@@ -116,22 +143,8 @@ public final class TabOpenAnimation {
         }
 
         final TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
-        // The expansion owns the title; a selection slide from a reused view must not survive
-        // into the open animation.
-        mHost.titleLayout().cancelTitleShift(state);
-        TabTitleLayoutRenderer.cancelCloseFade(state);
-        TabSwipeGhosts.remove(state);
-        state.swipeTitleShifted = false;
-        if (state.closeButton != null && state.closeButton.getVisibility() == View.VISIBLE) {
-            state.closeButton.setAlpha(TabTitleLayoutRenderer.CLOSE_REST_ALPHA);
-            TabTitleLayoutRenderer.setCloseClickable(state.closeButton, true);
-        }
-        final int targetWidth = state.stableWidthPx > 0
-                ? state.stableWidthPx
-                : state.titleContentWidthPx >= 0
-                        ? TabWidthPolicy.stableWidth(mHost.padStartPx(), mHost.padEndPx(),
-                                mHost.closeGapPx(), mHost.closeWidthPx(), state.titleContentWidthPx)
-                        : 0;
+        prepareTitleForExpansion(state);
+        final int targetWidth = resolveTargetWidth(state);
         if (targetWidth <= 0) {
             lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             tabView.setLayoutParams(lp);
@@ -148,18 +161,7 @@ public final class TabOpenAnimation {
         // animation its layout width stays fixed, so the growing tab only clips it; the text is
         // never re-wrapped or re-truncated frame by frame. The title also fades in from fully
         // transparent in step with the width.
-        final TextView titleView = state.titleView;
-        if (titleView != null) {
-            final ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
-            final int measuredTitleWidth = titleView.getMeasuredWidth();
-            final int titleWidth = measuredTitleWidth > 0
-                    ? measuredTitleWidth : state.titleWidthPx;
-            if (titleLp != null && titleWidth > 0) {
-                titleLp.width = titleWidth;
-                titleView.setLayoutParams(titleLp);
-            }
-            titleView.setAlpha(0f);
-        }
+        final TextView titleView = prepareTitleForOpen(state);
 
         // Our per-frame width writes drive the reflow. CHANGING would animate the same bounds
         // and make the tab lag behind the pin. The coordinator gives a running open priority
@@ -167,20 +169,59 @@ public final class TabOpenAnimation {
         mRunning++;
         mHost.syncCloseGeometry();
 
-        ValueAnimator anim = ValueAnimator.ofInt(0, targetWidth);
+        final ValueAnimator anim = ValueAnimator.ofInt(0, targetWidth);
         anim.setDuration(DURATION_MS);
         anim.setInterpolator(ACCELERATE_DECELERATE);
-        anim.addUpdateListener(animation -> {
-            if (tabView.getParent() != container) {
-                return;
-            }
-            lp.width = (Integer) animation.getAnimatedValue();
-            tabView.setLayoutParams(lp);
-            if (titleView != null) {
-                titleView.setAlpha(animation.getAnimatedFraction());
-            }
-        });
-        anim.addListener(new AnimatorListenerAdapter() {
+        anim.addUpdateListener(animation ->
+                applyOpenFrame(tabView, container, lp, titleView, animation));
+        anim.addListener(createOpenEndListener(tabView, container, state, targetWidth));
+        tabView.setTag(R.id.session_tab_open_anim_tag, anim);
+        // The session-list notification that creates this tab runs a large synchronous block:
+        // adapter rebuild, pager landing, IME reconciliation. Starting the animation clock here
+        // lets it elapse before the first frame is drawn, so at normal speed the tab can jump
+        // straight to its final width (the 10x-animator-scale test hides this because the clock
+        // is ten times longer). Start on the next frame, after that block has returned and the
+        // tab has been laid out at width 0.
+        startOpenOnNextFrame(tabView, container, anim);
+    }
+
+    @Nullable
+    private static TextView prepareTitleForOpen(@NonNull TabStripRenderer.State state) {
+        final TextView titleView = state.titleView;
+        if (titleView == null) {
+            return null;
+        }
+        final ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
+        final int measuredTitleWidth = titleView.getMeasuredWidth();
+        final int titleWidth = measuredTitleWidth > 0 ? measuredTitleWidth : state.titleWidthPx;
+        if (titleLp != null && titleWidth > 0) {
+            titleLp.width = titleWidth;
+            titleView.setLayoutParams(titleLp);
+        }
+        titleView.setAlpha(0f);
+        return titleView;
+    }
+
+    private static void applyOpenFrame(@NonNull View tabView, @NonNull ViewGroup container,
+                                       @NonNull ViewGroup.LayoutParams lp,
+                                       @Nullable TextView titleView,
+                                       @NonNull ValueAnimator animation) {
+        if (tabView.getParent() != container) {
+            return;
+        }
+        lp.width = (Integer) animation.getAnimatedValue();
+        tabView.setLayoutParams(lp);
+        if (titleView != null) {
+            titleView.setAlpha(animation.getAnimatedFraction());
+        }
+    }
+
+    @NonNull
+    private AnimatorListenerAdapter createOpenEndListener(@NonNull View tabView,
+                                                           @NonNull ViewGroup container,
+                                                           @NonNull TabStripRenderer.State state,
+                                                           int targetWidth) {
+        return new AnimatorListenerAdapter() {
             private boolean mFinished;
 
             @Override
@@ -190,12 +231,7 @@ public final class TabOpenAnimation {
                 }
                 mFinished = true;
                 if (tabView.getTag(R.id.session_tab_open_anim_tag) == animation) {
-                    tabView.setTag(R.id.session_tab_open_anim_tag, null);
-                    restoreTitle(tabView);
-                    if (tabView.getParent() == container) {
-                        lp.width = state.stableWidthPx > 0 ? state.stableWidthPx : targetWidth;
-                        tabView.setLayoutParams(lp);
-                    }
+                    finishOpenAnimation(tabView, container, state, targetWidth);
                 }
                 onEnded();
                 if (mRunning == 0) {
@@ -203,14 +239,22 @@ public final class TabOpenAnimation {
                     mHost.schedulePinRelease();
                 }
             }
-        });
-        tabView.setTag(R.id.session_tab_open_anim_tag, anim);
-        // The session-list notification that creates this tab runs a large synchronous block:
-        // adapter rebuild, pager landing, IME reconciliation. Starting the animation clock here
-        // lets it elapse before the first frame is drawn, so at normal speed the tab can jump
-        // straight to its final width (the 10x-animator-scale test hides this because the clock
-        // is ten times longer). Start on the next frame, after that block has returned and the
-        // tab has been laid out at width 0.
+        };
+    }
+
+    private void finishOpenAnimation(@NonNull View tabView, @NonNull ViewGroup container,
+                                     @NonNull TabStripRenderer.State state, int targetWidth) {
+        tabView.setTag(R.id.session_tab_open_anim_tag, null);
+        restoreTitle(tabView);
+        if (tabView.getParent() == container) {
+            final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
+            lp.width = state.stableWidthPx > 0 ? state.stableWidthPx : targetWidth;
+            tabView.setLayoutParams(lp);
+        }
+    }
+
+    private static void startOpenOnNextFrame(@NonNull View tabView, @NonNull ViewGroup container,
+                                             @NonNull ValueAnimator anim) {
         tabView.postOnAnimation(() -> {
             if (tabView.getTag(R.id.session_tab_open_anim_tag) == anim
                     && tabView.getParent() == container) {

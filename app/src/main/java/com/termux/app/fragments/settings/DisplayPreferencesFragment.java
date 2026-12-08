@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 
 import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.ListPreference;
@@ -66,90 +67,13 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         configureColorSchemePreference("color_scheme_light", false);
         configureColorSchemePreference("color_scheme_dark", true);
-
-        final ListPreference themePref = findPreference("theme_mode");
-        if (themePref != null) {
-            themePref.setPersistent(false);
-            String currentValue = prefs != null ? prefs.getNightMode() : "system";
-            themePref.setValue(!android.text.TextUtils.isEmpty(currentValue) ? currentValue : "system");
-
-            themePref.setOnPreferenceChangeListener((preference, newValue) -> {
-                String val = (String) newValue;
-                if (prefs != null) {
-                    prefs.setNightMode(val);
-                }
-                NightMode.setAppNightMode(val);
-                Context ctx = getContext();
-                if (ctx != null) {
-                    TermuxActivity.updateTermuxActivityStyling(ctx, true);
-                }
-                AppCompatActivity activity = (AppCompatActivity) getActivity();
-                if (activity != null) {
-                    activity.recreate();
-                }
-                return true;
-            });
-        }
+        configureThemePreference(prefs);
 
         // --- Transparency ---
-        SeekBarPreference inactiveSlider = findPreference("button_bg_inactive_alpha");
-        if (inactiveSlider != null) {
-            inactiveSlider.setMin(0);
-            inactiveSlider.setMax(10);
-        }
-        SeekBarPreference activeSlider = findPreference("button_bg_active_alpha");
-        if (activeSlider != null) {
-            activeSlider.setMin(10);
-            activeSlider.setMax(20);
-        }
-        wireSliderListener("button_bg_inactive_alpha", context);
-        wireSliderListener("button_bg_active_alpha", context);
+        configureTransparencyPreferences(context);
 
-        // --- Window: screen orientation ---
-        final ListPreference orientationPref = findPreference(TermuxAppConstants.Preferences.SCREEN_ORIENTATION);
-        if (orientationPref != null) {
-            orientationPref.setPersistent(false);
-            final SharedPreferences termuxPrefs = termuxPrefs();
-            final boolean isTablet = requireContext().getResources()
-                    .getConfiguration().smallestScreenWidthDp >= 600;
-            orientationPref.setValue(termuxPrefs.getString(
-                    TermuxAppConstants.Preferences.SCREEN_ORIENTATION,
-                    isTablet ? TermuxAppConstants.ScreenOrientation.SENSOR
-                            : TermuxAppConstants.ScreenOrientation.PORTRAIT));
-            orientationPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                termuxPrefs.edit().putString(TermuxAppConstants.Preferences.SCREEN_ORIENTATION, (String) newValue).apply();
-                final androidx.fragment.app.FragmentActivity activity = getActivity();
-                if (activity != null) {
-                    // Applied to the window this screen is drawn in — in the bubble that means no
-                    // preference, so the display is not rotated under it.
-                    TermuxActivity.applyScreenOrientation(activity);
-                }
-                return true;
-            });
-        }
-
-        // --- Window: fullscreen ---
-        final ListPreference fullScreenPref =
-            findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_FULLSCREEN_MODE);
-        if (fullScreenPref != null) {
-            fullScreenPref.setPersistent(false);
-            fullScreenPref.setValue(prefs != null
-                ? prefs.getFullScreenMode()
-                : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_FULLSCREEN_MODE);
-            fullScreenPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                if (prefs != null) {
-                    prefs.setFullScreenMode((String) newValue);
-                }
-                updateStyling();
-                // The mode applies to this window too, which the terminal-only styling reload
-                // does not reach.
-                if (getActivity() instanceof SettingsActivity)
-                {
-                    getActivity().recreate();
-                }
-                return true;
-            });
-        }
+        configureOrientationPreference();
+        configureFullscreenPreference(prefs);
 
         // --- Window: extend into the display cutout ---
         configureSwitch("extend-into-cutout", prefs != null && prefs.isExtendIntoCutout(),
@@ -170,6 +94,103 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         configureSessionOverviewPreviewThrottle(prefs);
         configureSessionOverviewActiveTerminalHighlight(prefs);
 
+        configureTabPreferences();
+    }
+
+    private void configureThemePreference(@Nullable TermuxAppSharedPreferences prefs) {
+        final ListPreference themePref = findPreference("theme_mode");
+        if (themePref == null) {
+            return;
+        }
+        themePref.setPersistent(false);
+        String currentValue = prefs != null ? prefs.getNightMode() : "system";
+        themePref.setValue(!android.text.TextUtils.isEmpty(currentValue) ? currentValue : "system");
+
+        themePref.setOnPreferenceChangeListener((preference, newValue) -> {
+            String val = (String) newValue;
+            if (prefs != null) {
+                prefs.setNightMode(val);
+            }
+            NightMode.setAppNightMode(val);
+            Context ctx = getContext();
+            if (ctx != null) {
+                TermuxActivity.updateTermuxActivityStyling(ctx, true);
+            }
+            AppCompatActivity activity = (AppCompatActivity) getActivity();
+            if (activity != null) {
+                activity.recreate();
+            }
+            return true;
+        });
+    }
+
+    private void configureTransparencyPreferences(@NonNull Context context) {
+        SeekBarPreference inactiveSlider = findPreference("button_bg_inactive_alpha");
+        if (inactiveSlider != null) {
+            inactiveSlider.setMin(0);
+            inactiveSlider.setMax(10);
+        }
+        SeekBarPreference activeSlider = findPreference("button_bg_active_alpha");
+        if (activeSlider != null) {
+            activeSlider.setMin(10);
+            activeSlider.setMax(20);
+        }
+        wireSliderListener("button_bg_inactive_alpha", context);
+        wireSliderListener("button_bg_active_alpha", context);
+    }
+
+    private void configureOrientationPreference() {
+        // --- Window: screen orientation ---
+        final ListPreference orientationPref = findPreference(TermuxAppConstants.Preferences.SCREEN_ORIENTATION);
+        if (orientationPref == null) {
+            return;
+        }
+        orientationPref.setPersistent(false);
+        final SharedPreferences termuxPrefs = termuxPrefs();
+        final boolean isTablet = requireContext().getResources()
+                .getConfiguration().smallestScreenWidthDp >= 600;
+        orientationPref.setValue(termuxPrefs.getString(
+                TermuxAppConstants.Preferences.SCREEN_ORIENTATION,
+                isTablet ? TermuxAppConstants.ScreenOrientation.SENSOR
+                        : TermuxAppConstants.ScreenOrientation.PORTRAIT));
+        orientationPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            termuxPrefs.edit().putString(TermuxAppConstants.Preferences.SCREEN_ORIENTATION, (String) newValue).apply();
+            final androidx.fragment.app.FragmentActivity activity = getActivity();
+            if (activity != null) {
+                // Applied to the window this screen is drawn in — in the bubble that means no
+                // preference, so the display is not rotated under it.
+                TermuxActivity.applyScreenOrientation(activity);
+            }
+            return true;
+        });
+    }
+
+    private void configureFullscreenPreference(@Nullable TermuxAppSharedPreferences prefs) {
+        // --- Window: fullscreen ---
+        final ListPreference fullScreenPref =
+            findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_FULLSCREEN_MODE);
+        if (fullScreenPref == null) {
+            return;
+        }
+        fullScreenPref.setPersistent(false);
+        fullScreenPref.setValue(prefs != null
+            ? prefs.getFullScreenMode()
+            : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_FULLSCREEN_MODE);
+        fullScreenPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            if (prefs != null) {
+                prefs.setFullScreenMode((String) newValue);
+            }
+            updateStyling();
+            // The mode applies to this window too, which the terminal-only styling reload
+            // does not reach.
+            if (getActivity() instanceof SettingsActivity) {
+                getActivity().recreate();
+            }
+            return true;
+        });
+    }
+
+    private void configureTabPreferences() {
         // --- Tabs ---
         configureTabListPrefWithBroadcast(TermuxAppConstants.Preferences.TAB_PANEL_POSITION, "top", TermuxAppConstants.Broadcasts.TAB_PANEL_POSITION_CHANGED);
         configureTabPanelOverTerminalPreference();

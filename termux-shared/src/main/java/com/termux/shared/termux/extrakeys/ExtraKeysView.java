@@ -785,18 +785,8 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         stopScheduledExecutors();
         mButtonPool.clear();
         mOriginalButtonTexts.clear();
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                mButtonPool.add((MaterialButton) child);
-            }
-        }
-
-        for(SpecialButtonState state : mSpecialButtons.values())
-        {
-            state.buttons = new ArrayList<>();
-        }
-
+        collectPooledButtons();
+        resetSpecialButtonStateLists();
         removeAllViews();
 
         // Re-read the density here as well as in the constructor: a display-size change does not
@@ -804,266 +794,17 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // on it.
         mDensity = getResources().getDisplayMetrics().density;
 
-        TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
-        mButtonCornerRadiusDp = props != null ? props.getExtraKeysCornerRadius() : BUTTON_CORNER_RADIUS_DP;
-        mButtonMarginHorizontalDp = props != null ? props.getExtraKeysButtonMargin() : BUTTON_MARGIN_HORIZONTAL_DP;
-        mButtonMarginVerticalDp = mButtonMarginHorizontalDp;
-        mBaseFontSizeSp = props != null ? props.getExtraKeysFontSize() : 14;
+        applySharedProperties();
 
-        ExtraKeyButton[][] buttons = extraKeysInfo.getMatrix();
-
-        // Landscape compaction: fold the stored rows into one or two rows. Purely positional — the
-        // cells themselves are the same objects in the same reading order, only the row breaks move.
-        // When there is nothing to fold (already one/two rows, or a matrix with no cells at all) the
-        // stored layout is used as-is.
-        if (mCompactLandscape) {
-            ExtraKeyButton[][] compacted = ExtraKeysCompaction.compact(buttons, mCompactMode);
-            if (compacted != null) {
-                buttons = compacted;
-            }
-        }
+        final ExtraKeyButton[][] buttons = resolveMatrix(extraKeysInfo.getMatrix());
         mLastReloadedRowCount = buttons.length;
 
         setRowCount(buttons.length);
         setColumnCount(maximumLength(buttons));
 
-        int maxCols = getColumnCount();
-        for (int row = 0; row < buttons.length; row++) {
-            for (int col = 0; col < buttons[row].length; col++) {
-                final ExtraKeyButton buttonInfo = buttons[row][col];
-
-                MaterialButton button;
-                if (isSpecialButton(buttonInfo)) {
-                    button = createSpecialButton(buttonInfo.getKey(), true);
-                    if (button == null) {
-                        // The grid was torn down and only partly rebuilt — what is on screen is not
-                        // a grid, so the next fold decision must answer "rebuild me".
-                        mBuiltGrid = false;
-                        return;
-                    }
-                } else if (!mButtonPool.isEmpty()) {
-                    button = mButtonPool.remove(0);
-                    button.setText(null);
-                    button.setOnClickListener(null);
-                    button.setOnTouchListener(null);
-                    button.setTag(null);
-                    button.setTag(TAG_EXTRA_KEY_INFO, null);
-                    button.setPressed(false);
-                } else {
-                    button = createDefaultMaterialButton(getContext());
-                }
-                String originalDisplay = buttonInfo.getDisplay();
-                String displayText = getDisplayTextForCurrentCapsMode(originalDisplay);
-                mOriginalButtonTexts.put(button, originalDisplay);
-                button.setText(displayText);
-                button.setAllCaps(false);
-                button.setTag(TAG_EXTRA_KEY_INFO, buttonInfo);
-                // Initial font size — will be refined by applyDynamicFontAfterLayout() post-layout
-                boolean isSingleChar = displayText != null && displayText.codePointCount(0, displayText.length()) == 1;
-                boolean isMacroButton = displayText != null && (buttonInfo.isMacro() || buttonInfo.hasDelay());
-                float initialFontSp;
-                if (isSingleChar) {
-                    initialFontSp = mBaseFontSizeSp;
-                } else if (mDynamicFontSize && mCachedFittedFontSp > 0) {
-                    initialFontSp = isMacroButton
-                        ? Math.max(mCachedFittedFontSp - 2f, 8f)
-                        : Math.max(mCachedFittedFontSp, 8f);
-                } else {
-                    initialFontSp = isMacroButton
-                        ? Math.max(mBaseFontSizeSp - 2f, 8f)
-                        : mBaseFontSizeSp;
-                }
-                button.setTextSize(TypedValue.COMPLEX_UNIT_SP, initialFontSp);
-
-                if (isSingleChar) {
-                    button.setMaxLines(1);
-                    button.setSingleLine(true);
-                } else {
-                    // Multi-line with ellipsize (font size refined post-layout)
-                    button.setSingleLine(false);
-                    button.setHorizontallyScrolling(false);
-
-                    // Calculate max lines from available height using the actual initial font size
-                    int buttonH = (int) (heightPx + 0.5f) - marginVerticalPx();
-                    int textAreaH = buttonH;
-
-                    button.setMaxLines(computeMaxLines(button, textAreaH));
-                    button.setEllipsize(TextUtils.TruncateAt.END);
-                }
-                applyButtonColors(button, false);
-                button.setCornerRadius((int) (mButtonCornerRadiusDp * mDensity));
-
-                button.setOnClickListener(view -> {
-                    performExtraKeyButtonHapticFeedback(view, buttonInfo, button, false);
-                    onAnyExtraKeyButtonClick(view, buttonInfo, button);
-                });
-
-                button.setOnTouchListener((view, event) -> {
-                    switch (event.getAction()) {
-                        case MotionEvent.ACTION_DOWN:
-                            // Save touch start position for swipe detection
-                            mTouchDownX = event.getX();
-                            mTouchDownY = event.getY();
-                            mRuntimeSwipeDirection = null;
-
-                            button.setBackgroundTintList(mButtonActiveBgTint);
-
-                            // In HOLD mode a special button activates immediately on touch and stays
-                            // active only while held. There is no long-press competition, so we do not
-                            // start any scheduled executors and just engage the hold.
-                            if (isHoldModeSpecialButton(buttonInfo)) {
-                                SpecialButtonState holdState = getSpecialButtonState(buttonInfo);
-                                if (holdState != null) {
-                                    holdState.setIsActive(true);
-                                    holdState.setIsHolding(true);
-                                }
-                                return true;
-                            }
-                            // Start long press scheduled executors which will be stopped in next MotionEvent
-                            startScheduledExecutors(view, buttonInfo, button);
-                            return true;
-
-                        case MotionEvent.ACTION_MOVE:
-                            // If a swipe was already detected, no further processing needed
-                            if (mRuntimeSwipeDirection != null) {
-                                return true;
-                            }
-
-                            // Check for 4-direction swipe: compute displacement from touch down
-                            float dx = event.getX() - mTouchDownX;
-                            float dy = event.getY() - mTouchDownY;
-                            SwipeDirection swipeDir = detectDirection(dx, dy);
-                            if (swipeDir != null && getSwipeExtraKeyButton(buttonInfo, swipeDir) != null) {
-                                mRuntimeSwipeDirection = swipeDir;
-                                invalidate();
-                                stopScheduledExecutors();
-                                button.setBackgroundTintList(mButtonBgTint);
-                                // If in HOLD mode, end the hold since the swipe takes priority
-                                if (isHoldModeSpecialButton(buttonInfo)) {
-                                    endSpecialButtonHold(buttonInfo);
-                                }
-                                // Fire action — identical to button tap (onClick)
-                                ExtraKeyButton swipeBtn = getSwipeExtraKeyButton(buttonInfo, swipeDir);
-                                mGestureActiveButton = swipeBtn;
-                                mGestureActiveMaterialButton = button;
-                                mGestureActiveView = view;
-                                onAnyExtraKeyButtonClick(view, swipeBtn, button);
-                                performExtraKeyButtonHapticFeedback(view, swipeBtn, button, true);
-                                // Start repeat for swipe target if it's a repetitive key (UP/DOWN/LEFT/RIGHT/etc)
-                                if (mRepetitiveKeys.contains(swipeBtn.getKey())) {
-                                    mLongPressCount = 0;
-                                    startRepetitiveRepeat(view, swipeBtn, button);
-                                }
-                                return true;
-                            }
-
-                            return true;
-
-                        case MotionEvent.ACTION_CANCEL:
-                            mRuntimeSwipeDirection = null;
-                            invalidate();
-                            button.setBackgroundTintList(mButtonBgTint);
-                            stopScheduledExecutors();
-                            // Gesture cleanup on cancel (e.g. parent stole the touch)
-                            releaseGesture(view, button);
-                            // Handle HOLD mode for base button after gesture cleanup
-                            if (isHoldModeSpecialButton(buttonInfo)) {
-                                endSpecialButtonHold(buttonInfo);
-                            }
-                            return true;
-
-                        case MotionEvent.ACTION_UP:
-                            button.setBackgroundTintList(mButtonBgTint);
-                            stopScheduledExecutors();
-
-                            // Swipe has priority over HOLD mode: release gesture first,
-                            // then handle HOLD for the base button if needed.
-                            if (mRuntimeSwipeDirection != null) {
-                                mRuntimeSwipeDirection = null;
-                                invalidate();
-                                releaseGesture(null, null);
-                                if (isHoldModeSpecialButton(buttonInfo)) {
-                                    endSpecialButtonHold(buttonInfo);
-                                }
-                                return true;
-                            }
-
-                            // In HOLD mode a special button deactivates on release (no swipe)
-                            if (isHoldModeSpecialButton(buttonInfo)) {
-                                endSpecialButtonHold(buttonInfo);
-                                return true;
-                            }
-
-                            // Also check for swipe at release time (may have crossed threshold during liftoff)
-                            if (buttonInfo != null) {
-                                float upDx = event.getX() - mTouchDownX;
-                                float upDy = event.getY() - mTouchDownY;
-                                SwipeDirection upSwipe = detectDirection(upDx, upDy);
-                                if (upSwipe != null) {
-                                    ExtraKeyButton swipeBtn = getSwipeExtraKeyButton(buttonInfo, upSwipe);
-                                    if (swipeBtn != null) {
-                                        mRuntimeSwipeDirection = upSwipe;
-                                        if (isHoldModeSpecialButton(buttonInfo)) {
-                                            endSpecialButtonHold(buttonInfo);
-                                        }
-                                        // Finger already up — fire action then release immediately
-                                        onAnyExtraKeyButtonClick(view, swipeBtn, button);
-                                        if (mExtraKeysViewClient != null) {
-                                            mExtraKeysViewClient.onExtraKeyButtonGestureRelease(view, swipeBtn, button);
-                                        }
-                                        performExtraKeyButtonHapticFeedback(view, swipeBtn, button, true);
-                                        return true;
-                                    }
-                                }
-                            }
-
-                            // If not a long-press repeat, perform normal click
-                            if (mLongPressCount == 0) {
-                                view.performClick();
-                            }
-                            return true;
-
-                        default:
-                            return true;
-                    }
-                });
-
-                                // ── Runtime swipe edge indicator tag ──
-                                // Store swipe-target info so dispatchDraw can draw direction indicators
-                                // and check modifier lock state without re-parsing the ExtraKeyButton tree.
-                                {
-                                    ExtraKeyButton su = buttonInfo.getSwipeUp();
-                                    ExtraKeyButton sd = buttonInfo.getSwipeDown();
-                                    ExtraKeyButton sl = buttonInfo.getSwipeLeft();
-                                    ExtraKeyButton sr = buttonInfo.getSwipeRight();
-                                    int sf = 0;
-                                    if (su != null) {
-                                        sf |= 1;
-                                    }
-                                    if (sd != null) {
-                                        sf |= 2;
-                                    }
-                                    if (sl != null) {
-                                        sf |= 4;
-                                    }
-                                    if (sr != null) {
-                                        sf |= 8;
-                                    }
-                                    if (sf != 0) {
-                                        button.setTag(new RuntimeEdgeInfo(sf, su, sd, sl, sr));
-                                    }
-                                }
-
-                LayoutParams param = new GridLayout.LayoutParams();
-                param.width = 0;
-                param.height = 0;
-                applyButtonMargins(param, row, col, buttons.length, maxCols);
-                param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
-                param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
-                button.setLayoutParams(param);
-
-                addView(button);
-            }
+        final int maxCols = getColumnCount();
+        if (!buildButtonGrid(buttons, maxCols, heightPx)) {
+            return;
         }
 
         // Drop the fit record (measured for the previous grid) rather than measuring here: this runs
@@ -1077,6 +818,356 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mBuiltCompactLandscape = mCompactLandscape;
         mBuiltCompactMode = mCompactMode;
         mBuiltGrid = true;
+    }
+
+    private void collectPooledButtons() {
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child instanceof MaterialButton) {
+                mButtonPool.add((MaterialButton) child);
+            }
+        }
+    }
+
+    private void resetSpecialButtonStateLists() {
+        for (SpecialButtonState state : mSpecialButtons.values())
+        {
+            state.buttons = new ArrayList<>();
+        }
+    }
+
+    private void applySharedProperties() {
+        final TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
+        mButtonCornerRadiusDp = props != null
+                ? props.getExtraKeysCornerRadius() : BUTTON_CORNER_RADIUS_DP;
+        mButtonMarginHorizontalDp = props != null
+                ? props.getExtraKeysButtonMargin() : BUTTON_MARGIN_HORIZONTAL_DP;
+        mButtonMarginVerticalDp = mButtonMarginHorizontalDp;
+        mBaseFontSizeSp = props != null ? props.getExtraKeysFontSize() : 14;
+    }
+
+    /**
+     * Landscape compaction: fold the stored rows into one or two rows. Purely positional — the
+     * cells themselves are the same objects in the same reading order, only the row breaks move.
+     * When there is nothing to fold (already one/two rows, or a matrix with no cells at all) the
+     * stored layout is used as-is.
+     */
+    private ExtraKeyButton[][] resolveMatrix(ExtraKeyButton[][] buttons) {
+        if (!mCompactLandscape) {
+            return buttons;
+        }
+        final ExtraKeyButton[][] compacted = ExtraKeysCompaction.compact(buttons, mCompactMode);
+        return compacted != null ? compacted : buttons;
+    }
+
+    /** Build every cell; a torn-down grid stops the build and reports failure. */
+    private boolean buildButtonGrid(ExtraKeyButton[][] buttons, int maxCols, float heightPx) {
+        for (int row = 0; row < buttons.length; row++) {
+            for (int col = 0; col < buttons[row].length; col++) {
+                if (!buildButton(buttons[row][col], row, col, buttons[row].length, maxCols,
+                        heightPx)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean buildButton(ExtraKeyButton buttonInfo, int row, int col, int rowLength,
+            int maxCols, float heightPx) {
+        final MaterialButton button = obtainButton(buttonInfo);
+        if (button == null) {
+            // The grid was torn down and only partly rebuilt — what is on screen is not
+            // a grid, so the next fold decision must answer "rebuild me".
+            mBuiltGrid = false;
+            return false;
+        }
+        configureButton(button, buttonInfo, heightPx);
+        attachButtonListeners(button, buttonInfo);
+        tagSwipeEdgeInfo(button, buttonInfo);
+
+        final LayoutParams param = new GridLayout.LayoutParams();
+        param.width = 0;
+        param.height = 0;
+        applyButtonMargins(param, row, col, rowLength, maxCols);
+        param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
+        param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
+        button.setLayoutParams(param);
+
+        addView(button);
+        return true;
+    }
+
+    /** A fresh special/default button, or a recycled one from the pool. */
+    private MaterialButton obtainButton(ExtraKeyButton buttonInfo) {
+        if (isSpecialButton(buttonInfo)) {
+            return createSpecialButton(buttonInfo.getKey(), true);
+        }
+        if (!mButtonPool.isEmpty()) {
+            return reusePooledButton();
+        }
+        return createDefaultMaterialButton(getContext());
+    }
+
+    private MaterialButton reusePooledButton() {
+        final MaterialButton button = mButtonPool.remove(0);
+        button.setText(null);
+        button.setOnClickListener(null);
+        button.setOnTouchListener(null);
+        button.setTag(null);
+        button.setTag(TAG_EXTRA_KEY_INFO, null);
+        button.setPressed(false);
+        return button;
+    }
+
+    private void configureButton(MaterialButton button, ExtraKeyButton buttonInfo, float heightPx) {
+        final String originalDisplay = buttonInfo.getDisplay();
+        final String displayText = getDisplayTextForCurrentCapsMode(originalDisplay);
+        mOriginalButtonTexts.put(button, originalDisplay);
+        button.setText(displayText);
+        button.setAllCaps(false);
+        button.setTag(TAG_EXTRA_KEY_INFO, buttonInfo);
+        // Initial font size — will be refined by applyDynamicFontAfterLayout() post-layout
+        final boolean isSingleChar = displayText != null
+                && displayText.codePointCount(0, displayText.length()) == 1;
+        final boolean isMacroButton = displayText != null
+                && (buttonInfo.isMacro() || buttonInfo.hasDelay());
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, initialFontSp(isSingleChar, isMacroButton));
+
+        applyLineMode(button, isSingleChar, heightPx);
+        applyButtonColors(button, false);
+        button.setCornerRadius((int) (mButtonCornerRadiusDp * mDensity));
+    }
+
+    private float initialFontSp(boolean isSingleChar, boolean isMacroButton) {
+        if (isSingleChar) {
+            return mBaseFontSizeSp;
+        }
+        if (mDynamicFontSize && mCachedFittedFontSp > 0) {
+            return isMacroButton
+                    ? Math.max(mCachedFittedFontSp - 2f, 8f)
+                    : Math.max(mCachedFittedFontSp, 8f);
+        }
+        return isMacroButton ? Math.max(mBaseFontSizeSp - 2f, 8f) : mBaseFontSizeSp;
+    }
+
+    private void applyLineMode(MaterialButton button, boolean isSingleChar, float heightPx) {
+        if (isSingleChar) {
+            button.setMaxLines(1);
+            button.setSingleLine(true);
+            return;
+        }
+        // Multi-line with ellipsize (font size refined post-layout)
+        button.setSingleLine(false);
+        button.setHorizontallyScrolling(false);
+
+        // Calculate max lines from available height using the actual initial font size
+        final int buttonH = (int) (heightPx + 0.5f) - marginVerticalPx();
+        button.setMaxLines(computeMaxLines(button, buttonH));
+        button.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    private void attachButtonListeners(MaterialButton button, ExtraKeyButton buttonInfo) {
+        button.setOnClickListener(view -> {
+            performExtraKeyButtonHapticFeedback(view, buttonInfo, button, false);
+            onAnyExtraKeyButtonClick(view, buttonInfo, button);
+        });
+
+        button.setOnTouchListener((view, event) -> handleButtonTouch(view, event, buttonInfo,
+                button));
+    }
+
+    /**
+     * Store swipe-target info so dispatchDraw can draw direction indicators and check modifier
+     * lock state without re-parsing the ExtraKeyButton tree.
+     */
+    private void tagSwipeEdgeInfo(MaterialButton button, ExtraKeyButton buttonInfo) {
+        final ExtraKeyButton su = buttonInfo.getSwipeUp();
+        final ExtraKeyButton sd = buttonInfo.getSwipeDown();
+        final ExtraKeyButton sl = buttonInfo.getSwipeLeft();
+        final ExtraKeyButton sr = buttonInfo.getSwipeRight();
+        int sf = 0;
+        if (su != null) {
+            sf |= 1;
+        }
+        if (sd != null) {
+            sf |= 2;
+        }
+        if (sl != null) {
+            sf |= 4;
+        }
+        if (sr != null) {
+            sf |= 8;
+        }
+        if (sf != 0) {
+            button.setTag(new RuntimeEdgeInfo(sf, su, sd, sl, sr));
+        }
+    }
+
+    private boolean handleButtonTouch(View view, MotionEvent event, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        switch (event.getAction()) {
+            case MotionEvent.ACTION_DOWN:
+                return handleButtonDown(view, event, buttonInfo, button);
+            case MotionEvent.ACTION_MOVE:
+                return handleButtonMove(view, event, buttonInfo, button);
+            case MotionEvent.ACTION_CANCEL:
+                return handleButtonCancel(view, buttonInfo, button);
+            case MotionEvent.ACTION_UP:
+                return handleButtonUp(view, event, buttonInfo, button);
+            default:
+                return true;
+        }
+    }
+
+    private boolean handleButtonDown(View view, MotionEvent event, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        // Save touch start position for swipe detection
+        mTouchDownX = event.getX();
+        mTouchDownY = event.getY();
+        mRuntimeSwipeDirection = null;
+
+        button.setBackgroundTintList(mButtonActiveBgTint);
+
+        // In HOLD mode a special button activates immediately on touch and stays active only
+        // while held. There is no long-press competition, so we do not start any scheduled
+        // executors and just engage the hold.
+        if (isHoldModeSpecialButton(buttonInfo)) {
+            engageSpecialButtonHold(buttonInfo);
+            return true;
+        }
+        // Start long press scheduled executors which will be stopped in next MotionEvent
+        startScheduledExecutors(view, buttonInfo, button);
+        return true;
+    }
+
+    private void engageSpecialButtonHold(ExtraKeyButton buttonInfo) {
+        final SpecialButtonState holdState = getSpecialButtonState(buttonInfo);
+        if (holdState != null) {
+            holdState.setIsActive(true);
+            holdState.setIsHolding(true);
+        }
+    }
+
+    private boolean handleButtonMove(View view, MotionEvent event, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        // If a swipe was already detected, no further processing needed
+        if (mRuntimeSwipeDirection != null) {
+            return true;
+        }
+
+        // Check for 4-direction swipe: compute displacement from touch down
+        final float dx = event.getX() - mTouchDownX;
+        final float dy = event.getY() - mTouchDownY;
+        final SwipeDirection swipeDir = detectDirection(dx, dy);
+        if (swipeDir != null && getSwipeExtraKeyButton(buttonInfo, swipeDir) != null) {
+            activateSwipeTarget(view, buttonInfo, button, swipeDir);
+        }
+        return true;
+    }
+
+    private void activateSwipeTarget(View view, ExtraKeyButton buttonInfo, MaterialButton button,
+            SwipeDirection swipeDir) {
+        mRuntimeSwipeDirection = swipeDir;
+        invalidate();
+        stopScheduledExecutors();
+        button.setBackgroundTintList(mButtonBgTint);
+        // If in HOLD mode, end the hold since the swipe takes priority
+        if (isHoldModeSpecialButton(buttonInfo)) {
+            endSpecialButtonHold(buttonInfo);
+        }
+        // Fire action — identical to button tap (onClick)
+        final ExtraKeyButton swipeBtn = getSwipeExtraKeyButton(buttonInfo, swipeDir);
+        mGestureActiveButton = swipeBtn;
+        mGestureActiveMaterialButton = button;
+        mGestureActiveView = view;
+        onAnyExtraKeyButtonClick(view, swipeBtn, button);
+        performExtraKeyButtonHapticFeedback(view, swipeBtn, button, true);
+        // Start repeat for swipe target if it's a repetitive key (UP/DOWN/LEFT/RIGHT/etc)
+        if (mRepetitiveKeys.contains(swipeBtn.getKey())) {
+            mLongPressCount = 0;
+            startRepetitiveRepeat(view, swipeBtn, button);
+        }
+    }
+
+    private boolean handleButtonCancel(View view, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        mRuntimeSwipeDirection = null;
+        invalidate();
+        button.setBackgroundTintList(mButtonBgTint);
+        stopScheduledExecutors();
+        // Gesture cleanup on cancel (e.g. parent stole the touch)
+        releaseGesture(view, button);
+        // Handle HOLD mode for base button after gesture cleanup
+        if (isHoldModeSpecialButton(buttonInfo)) {
+            endSpecialButtonHold(buttonInfo);
+        }
+        return true;
+    }
+
+    private boolean handleButtonUp(View view, MotionEvent event, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        button.setBackgroundTintList(mButtonBgTint);
+        stopScheduledExecutors();
+
+        // Swipe has priority over HOLD mode: release gesture first,
+        // then handle HOLD for the base button if needed.
+        if (mRuntimeSwipeDirection != null) {
+            mRuntimeSwipeDirection = null;
+            invalidate();
+            releaseGesture(null, null);
+            if (isHoldModeSpecialButton(buttonInfo)) {
+                endSpecialButtonHold(buttonInfo);
+            }
+            return true;
+        }
+
+        // In HOLD mode a special button deactivates on release (no swipe)
+        if (isHoldModeSpecialButton(buttonInfo)) {
+            endSpecialButtonHold(buttonInfo);
+            return true;
+        }
+
+        if (handleLiftoffSwipe(view, event, buttonInfo, button)) {
+            return true;
+        }
+
+        // If not a long-press repeat, perform normal click
+        if (mLongPressCount == 0) {
+            view.performClick();
+        }
+        return true;
+    }
+
+    /**
+     * Also check for a swipe at release time (the threshold may have been crossed during
+     * liftoff). The finger is already up, so fire the action and release immediately.
+     */
+    private boolean handleLiftoffSwipe(View view, MotionEvent event, ExtraKeyButton buttonInfo,
+            MaterialButton button) {
+        if (buttonInfo == null) {
+            return false;
+        }
+        final float upDx = event.getX() - mTouchDownX;
+        final float upDy = event.getY() - mTouchDownY;
+        final SwipeDirection upSwipe = detectDirection(upDx, upDy);
+        if (upSwipe == null) {
+            return false;
+        }
+        final ExtraKeyButton swipeBtn = getSwipeExtraKeyButton(buttonInfo, upSwipe);
+        if (swipeBtn == null) {
+            return false;
+        }
+        mRuntimeSwipeDirection = upSwipe;
+        if (isHoldModeSpecialButton(buttonInfo)) {
+            endSpecialButtonHold(buttonInfo);
+        }
+        onAnyExtraKeyButtonClick(view, swipeBtn, button);
+        if (mExtraKeysViewClient != null) {
+            mExtraKeysViewClient.onExtraKeyButtonGestureRelease(view, swipeBtn, button);
+        }
+        performExtraKeyButtonHapticFeedback(view, swipeBtn, button, true);
+        return true;
     }
 
     /**
@@ -1540,121 +1631,127 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         }
 
         // Each non-trailing button loses one (trailing) margin; the narrowest cell is cellW - margin.
-        int buttonW = computeButtonWidthPx();
+        final int buttonW = computeButtonWidthPx();
         if (buttonW <= 0) {
             applyMacroTruncationAfterLayout();
             return;
         }
 
-        DisplayMetrics metrics = getResources().getDisplayMetrics();
-        float maxFontSp = mBaseFontSizeSp;
-        float minFontSp = 8f;
-        String testString = "WWWW";
+        final DisplayMetrics metrics = getResources().getDisplayMetrics();
+        final float maxFontSp = mBaseFontSizeSp;
+        final float minFontSp = 8f;
 
-        // Pick a representative typeface from the first button
-        Typeface typeface = Typeface.DEFAULT;
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                typeface = ((MaterialButton) child).getPaint().getTypeface();
-                break;
-            }
-        }
-        mMeasPaint.setTypeface(typeface);
+        mMeasPaint.setTypeface(firstButtonTypeface());
 
-        float fittedFontSp = findFittingFontSizeSp(
-                mMeasPaint, testString, buttonW,
+        final float fittedFontSp = findFittingFontSizeSp(
+                mMeasPaint, "WWWW", buttonW,
                 maxFontSp, minFontSp, metrics);
         mCachedFittedFontSp = fittedFontSp;
         // Record what this pass was computed for — the size and the grid — so that a later change to
         // either is recognised as "this no longer describes what is on screen" and re-measured.
         recordFittedFontState();
 
-        // Button height for maxLines recalculation
-        int cellH = getRowCount() > 0 ? getHeight() / getRowCount() : 0;
-        int buttonH = cellH - marginVerticalPx();
-        if (buttonH < 1) {
-            buttonH = 1;
-        }
-
+        final int buttonH = buttonHeightPx();
         for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) {
-                continue;
+            final View child = getChildAt(i);
+            if (child instanceof MaterialButton) {
+                applyButtonFont((MaterialButton) child, buttonH, fittedFontSp, minFontSp);
             }
-            MaterialButton button = (MaterialButton) child;
-            CharSequence text = button.getText();
-            if (text == null || text.length() == 0) {
-                continue;
-            }
-
-            String display = text.toString();
-            int codePointCount = display.codePointCount(0, display.length());
-
-            if (codePointCount <= 1) {
-                // Single-char: keep full base font size
-                button.setTextSize(TypedValue.COMPLEX_UNIT_SP, mBaseFontSizeSp);
-                button.setMaxLines(1);
-                button.setSingleLine(true);
-                continue;
-            }
-
-            // Multi-char: macro buttons get -2sp extra breathing room
-            boolean isMacroButton = false;
-            Object tagInfo = button.getTag(TAG_EXTRA_KEY_INFO);
-            if (tagInfo instanceof ExtraKeyButton)
-            {
-                isMacroButton = ((ExtraKeyButton) tagInfo).isMacro() || ((ExtraKeyButton) tagInfo).hasDelay();
-            }
-            float actualFontSp = isMacroButton ? Math.max(fittedFontSp - 2f, minFontSp) : fittedFontSp;
-
-            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, actualFontSp);
-
-            // Recalculate maxLines based on actual font size
-            button.setMaxLines(computeMaxLines(button, buttonH));
         }
 
         // Macro-text truncation uses the newly set font sizes
         applyMacroTruncationAfterLayout();
     }
 
+    private Typeface firstButtonTypeface() {
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child instanceof MaterialButton) {
+                return ((MaterialButton) child).getPaint().getTypeface();
+            }
+        }
+        return Typeface.DEFAULT;
+    }
+
+    private int buttonHeightPx() {
+        final int cellH = getRowCount() > 0 ? getHeight() / getRowCount() : 0;
+        return Math.max(cellH - marginVerticalPx(), 1);
+    }
+
+    private void applyButtonFont(MaterialButton button, int buttonH, float fittedFontSp,
+                                 float minFontSp) {
+        final CharSequence text = button.getText();
+        if (text == null || text.length() == 0) {
+            return;
+        }
+
+        final String display = text.toString();
+        final int codePointCount = display.codePointCount(0, display.length());
+
+        if (codePointCount <= 1) {
+            // Single-char: keep full base font size
+            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, mBaseFontSizeSp);
+            button.setMaxLines(1);
+            button.setSingleLine(true);
+            return;
+        }
+
+        // Multi-char: macro buttons get -2sp extra breathing room
+        final float actualFontSp = isMacroButton(button)
+                ? Math.max(fittedFontSp - 2f, minFontSp) : fittedFontSp;
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, actualFontSp);
+        button.setMaxLines(computeMaxLines(button, buttonH));
+    }
+
+    private static boolean isMacroButton(MaterialButton button) {
+        final Object tagInfo = button.getTag(TAG_EXTRA_KEY_INFO);
+        if (!(tagInfo instanceof ExtraKeyButton)) {
+            return false;
+        }
+        final ExtraKeyButton info = (ExtraKeyButton) tagInfo;
+        return info.isMacro() || info.hasDelay();
+    }
+
     private void applyMacroTruncationAfterLayout() {
         if (getWidth() <= 0 || getColumnCount() <= 0) {
             return;
         }
-        int buttonW = computeButtonWidthPx();
+        final int buttonW = computeButtonWidthPx();
         if (buttonW <= 0) {
             return;
         }
 
         for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) {
-                continue;
-            }
-            MaterialButton button = (MaterialButton) child;
-            CharSequence text = button.getText();
-            if (text == null || text.length() == 0) {
-                continue;
-            }
-            String display = text.toString();
-            if (!display.contains(" ")) {
-                continue;
-            }
+            applyMacroTruncation(getChildAt(i), buttonW);
+        }
+    }
 
-            int maxLines = button.getMaxLines();
-            if (maxLines <= 0) {
-                continue;
-            }
+    private void applyMacroTruncation(View child, int buttonW) {
+        if (!(child instanceof MaterialButton)) {
+            return;
+        }
+        final MaterialButton button = (MaterialButton) child;
+        final CharSequence text = button.getText();
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        final String display = text.toString();
+        if (!display.contains(" ")) {
+            return;
+        }
 
-            mMeasPaint.setTypeface(button.getPaint().getTypeface());
-            mMeasPaint.setTextSize(button.getTextSize());
+        final int maxLines = button.getMaxLines();
+        if (maxLines <= 0) {
+            return;
+        }
 
-            String truncated = truncateMacroText(display, mMeasPaint, buttonW, maxLines);
-            if (truncated != null) {
-                button.setText(truncated);
-                button.setEllipsize(null);
-            }
+        mMeasPaint.setTypeface(button.getPaint().getTypeface());
+        mMeasPaint.setTextSize(button.getTextSize());
+
+        final String truncated = truncateMacroText(display, mMeasPaint, buttonW, maxLines);
+        if (truncated != null) {
+            button.setText(truncated);
+            button.setEllipsize(null);
         }
     }
 
@@ -1682,10 +1779,16 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     public void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         if (mEditorEdgeIndicatorsEnabled && mEditorListener != null) {
+            drawEditorEdgeIndicators(canvas);
+        }
+        drawRuntimeEdgeIndicators(canvas);
+    }
 
-        float thickness = EDITOR_EDGE_THICKNESS_DP * mDensity;
-        float halfThick = thickness / 2f;
-        float cornerPx = edgeCornerRadiusPx();
+    /** Draw the editor-only rounded edge indicators around every tagged child. */
+    private void drawEditorEdgeIndicators(Canvas canvas) {
+        final float thickness = EDITOR_EDGE_THICKNESS_DP * mDensity;
+        final float halfThick = thickness / 2f;
+        final float cornerPx = edgeCornerRadiusPx();
 
         mEditorEdgePaint.setColor(mEditorEdgeColor);
         configureEdgePaint(mEditorEdgePaint, thickness);
@@ -1693,60 +1796,82 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mEditorPath.rewind();
 
         for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            Object tag = child.getTag();
-            if (!(tag instanceof int[])) {
-                continue;
-            }
-            int[] arr = (int[]) tag;
-            if (arr.length < 3) {
-                continue;
-            }
-            int flags = arr[2];
-
-            float l = child.getLeft();
-            float t = child.getTop();
-            float r = child.getRight();
-            float b = child.getBottom();
-
-            float effectiveCornerPx = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
-            float effectiveCenterRadius = Math.max(0f, effectiveCornerPx - halfThick);
-
-            if (effectiveCenterRadius <= 0f) {
-                mEditorEdgePaint.setStyle(Paint.Style.FILL);
-                mEditorEdgePaint.setStrokeWidth(0);
-                if ((flags & 1) != 0) { // top
-                    canvas.drawRect(l + halfThick, t, r - halfThick, t + thickness, mEditorEdgePaint);
-                }
-                if ((flags & 2) != 0) { // bottom
-                    canvas.drawRect(l + halfThick, b - thickness, r - halfThick, b, mEditorEdgePaint);
-                }
-                if ((flags & 4) != 0) { // left
-                    canvas.drawRect(l, t + halfThick, l + thickness, b - halfThick, mEditorEdgePaint);
-                }
-                if ((flags & 8) != 0) { // right
-                    canvas.drawRect(r - thickness, t + halfThick, r, b - halfThick, mEditorEdgePaint);
-                }
-                mEditorEdgePaint.setStyle(Paint.Style.STROKE);
-                mEditorEdgePaint.setStrokeWidth(thickness);
-                continue;
-            }
-
-            if ((flags & 1) != 0) {
-                drawTopEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx, effectiveCenterRadius);
-            }
-            if ((flags & 2) != 0) {
-                drawBottomEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx, effectiveCenterRadius);
-            }
-            if ((flags & 4) != 0) {
-                drawLeftEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx, effectiveCenterRadius);
-            }
-            if ((flags & 8) != 0) {
-                drawRightEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx, effectiveCenterRadius);
-            }
-            }
+            drawEditorEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx);
         }
-        drawRuntimeEdgeIndicators(canvas);
+    }
+
+    private void drawEditorEdgeForChild(Canvas canvas, View child, float thickness,
+            float halfThick, float cornerPx) {
+        final int[] arr = editorEdgeTag(child);
+        if (arr == null) {
+            return;
+        }
+        final int flags = arr[2];
+
+        final float l = child.getLeft();
+        final float t = child.getTop();
+        final float r = child.getRight();
+        final float b = child.getBottom();
+
+        final float effectiveCornerPx = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+        final float effectiveCenterRadius = Math.max(0f, effectiveCornerPx - halfThick);
+        if (effectiveCenterRadius <= 0f) {
+            drawSharpEditorEdges(canvas, flags, l, t, r, b, thickness, halfThick);
+            return;
+        }
+        drawRoundedEditorEdges(canvas, flags, l, t, r, b, effectiveCornerPx,
+                effectiveCenterRadius);
+    }
+
+    /** A child's width, height and edge flags, or {@code null} when it has no edge tag. */
+    private static int[] editorEdgeTag(View child) {
+        final Object tag = child.getTag();
+        if (!(tag instanceof int[])) {
+            return null;
+        }
+        final int[] arr = (int[]) tag;
+        return arr.length < 3 ? null : arr;
+    }
+
+    /** Corners too small for arcs: draw each requested edge as an inset FILL rect. */
+    private void drawSharpEditorEdges(Canvas canvas, int flags, float l, float t, float r,
+            float b, float thickness, float halfThick) {
+        mEditorEdgePaint.setStyle(Paint.Style.FILL);
+        mEditorEdgePaint.setStrokeWidth(0);
+        if ((flags & 1) != 0) { // top
+            canvas.drawRect(l + halfThick, t, r - halfThick, t + thickness, mEditorEdgePaint);
+        }
+        if ((flags & 2) != 0) { // bottom
+            canvas.drawRect(l + halfThick, b - thickness, r - halfThick, b, mEditorEdgePaint);
+        }
+        if ((flags & 4) != 0) { // left
+            canvas.drawRect(l, t + halfThick, l + thickness, b - halfThick, mEditorEdgePaint);
+        }
+        if ((flags & 8) != 0) { // right
+            canvas.drawRect(r - thickness, t + halfThick, r, b - halfThick, mEditorEdgePaint);
+        }
+        mEditorEdgePaint.setStyle(Paint.Style.STROKE);
+        mEditorEdgePaint.setStrokeWidth(thickness);
+    }
+
+    private void drawRoundedEditorEdges(Canvas canvas, int flags, float l, float t, float r,
+            float b, float effectiveCornerPx, float effectiveCenterRadius) {
+        if ((flags & 1) != 0) {
+            drawTopEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                    effectiveCenterRadius);
+        }
+        if ((flags & 2) != 0) {
+            drawBottomEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                    effectiveCenterRadius);
+        }
+        if ((flags & 4) != 0) {
+            drawLeftEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                    effectiveCenterRadius);
+        }
+        if ((flags & 8) != 0) {
+            drawRightEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                    effectiveCenterRadius);
+        }
     }
 
     /**
@@ -1760,90 +1885,97 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         if (!mRuntimeEdgeIndicatorsEnabled) {
             return;
         }
-        float thickness = RUNTIME_EDGE_THICKNESS_DP * mDensity;
-        float halfThick = thickness / 2f;
-        float cornerPx = edgeCornerRadiusPx();
+        final float thickness = RUNTIME_EDGE_THICKNESS_DP * mDensity;
+        final float halfThick = thickness / 2f;
+        final float cornerPx = edgeCornerRadiusPx();
 
         configureEdgePaint(mRuntimeEdgePaint, thickness);
 
         // Whether a swipe is currently happening and which child is the source
-        boolean swipeActive = mRuntimeSwipeDirection != null && mGestureActiveView != null;
+        final boolean swipeActive = mRuntimeSwipeDirection != null && mGestureActiveView != null;
 
         for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            Object tag = child.getTag();
-            if (!(tag instanceof RuntimeEdgeInfo)) {
-                continue;
-            }
-            RuntimeEdgeInfo info = (RuntimeEdgeInfo) tag;
-            if (info.flags == 0) {
-                continue;
-            }
+            drawRuntimeEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx,
+                    swipeActive);
+        }
+    }
 
-            float l = child.getLeft();
-            float t = child.getTop();
-            float r = child.getRight();
-            float b = child.getBottom();
+    private void drawRuntimeEdgeForChild(Canvas canvas, View child, float thickness,
+            float halfThick, float cornerPx, boolean swipeActive) {
+        final Object tag = child.getTag();
+        if (!(tag instanceof RuntimeEdgeInfo)) {
+            return;
+        }
+        final RuntimeEdgeInfo info = (RuntimeEdgeInfo) tag;
+        if (info.flags == 0) {
+            return;
+        }
 
-            float ecp = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+        final float l = child.getLeft();
+        final float t = child.getTop();
+        final float r = child.getRight();
+        final float b = child.getBottom();
 
-            // INSET: stroke outer edge sits exactly at the child boundary.
-            // Same geometry as the editor's dispatchDraw.
-            float cr = Math.max(0f, ecp - halfThick);
+        final float ecp = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
 
-            // Only the button currently being swiped lights up for the swipe direction
-            boolean isSwipeSource = swipeActive && child == mGestureActiveView;
+        // INSET: stroke outer edge sits exactly at the child boundary.
+        // Same geometry as the editor's dispatchDraw.
+        final float cr = Math.max(0f, ecp - halfThick);
 
-            if (cr <= 0f) {
-                // Corner too small for arcs — use FILL rects inset from edge
-                mRuntimeEdgePaint.setStyle(Paint.Style.FILL);
-                mRuntimeEdgePaint.setStrokeWidth(0);
+        // Only the button currently being swiped lights up for the swipe direction
+        final boolean isSwipeSource = swipeActive && child == mGestureActiveView;
 
-                if ((info.flags & 1) != 0) {
-                    mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
-                    canvas.drawRect(l, t, r, t + thickness, mRuntimeEdgePaint);
-                }
-                if ((info.flags & 2) != 0) {
-                    mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
-                    canvas.drawRect(l, b - thickness, r, b, mRuntimeEdgePaint);
-                }
-                if ((info.flags & 4) != 0) {
-                    mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
-                    canvas.drawRect(l, t, l + thickness, b, mRuntimeEdgePaint);
-                }
-                if ((info.flags & 8) != 0) {
-                    mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
-                    canvas.drawRect(r - thickness, t, r, b, mRuntimeEdgePaint);
-                }
+        if (cr <= 0f) {
+            drawSharpRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, thickness);
+            return;
+        }
+        drawRoundedRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, ecp, cr);
+    }
 
-                mRuntimeEdgePaint.setStyle(Paint.Style.STROKE);
-                mRuntimeEdgePaint.setStrokeWidth(thickness);
-                continue;
-            }
+    /** Corner too small for arcs — use FILL rects inset from each edge. */
+    private void drawSharpRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
+            boolean isSwipeSource, float l, float t, float r, float b, float thickness) {
+        mRuntimeEdgePaint.setStyle(Paint.Style.FILL);
+        mRuntimeEdgePaint.setStrokeWidth(0);
 
-            // TOP edge
-            if ((info.flags & 1) != 0) {
-                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
-                drawTopEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-            }
+        if ((info.flags & 1) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
+            canvas.drawRect(l, t, r, t + thickness, mRuntimeEdgePaint);
+        }
+        if ((info.flags & 2) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
+            canvas.drawRect(l, b - thickness, r, b, mRuntimeEdgePaint);
+        }
+        if ((info.flags & 4) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
+            canvas.drawRect(l, t, l + thickness, b, mRuntimeEdgePaint);
+        }
+        if ((info.flags & 8) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
+            canvas.drawRect(r - thickness, t, r, b, mRuntimeEdgePaint);
+        }
 
-            // BOTTOM edge
-            if ((info.flags & 2) != 0) {
-                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
-                drawBottomEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-            }
+        mRuntimeEdgePaint.setStyle(Paint.Style.STROKE);
+        mRuntimeEdgePaint.setStrokeWidth(thickness);
+    }
 
-            // LEFT edge
-            if ((info.flags & 4) != 0) {
-                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
-                drawLeftEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-            }
-
-            // RIGHT edge
-            if ((info.flags & 8) != 0) {
-                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
-                drawRightEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-            }
+    private void drawRoundedRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
+            boolean isSwipeSource, float l, float t, float r, float b, float ecp, float cr) {
+        if ((info.flags & 1) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
+            drawTopEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+        }
+        if ((info.flags & 2) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
+            drawBottomEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+        }
+        if ((info.flags & 4) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
+            drawLeftEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+        }
+        if ((info.flags & 8) != 0) {
+            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
+            drawRightEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
         }
     }
 
@@ -2009,117 +2141,120 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private boolean handleEditorGesture(MotionEvent ev) {
         switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: {
-                if (mActiveChild == null) {
-                    return false;
-                }
-                ViewParent parent = getParent();
-                if (parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(true);
-                }
-
-                mActivePointerId = ev.getPointerId(0);
-                mDownX = ev.getX();
-                mDownY = ev.getY();
-                mGestureConsumed = false;
-                mLpFired = false;
-                scheduleLongPress(mActiveChild);
-
-                mActiveChild.setPressed(true);
-                return true;
-            }
-
-            case MotionEvent.ACTION_MOVE: {
-                if (mActivePointerId == INVALID_POINTER_ID || mGestureConsumed) {
-                    return true;
-                }
-
-                // In MOVE mode, skip swipe detection — just track for drag destination
-                if (mEditorMode == EditorMode.MOVE) {
-                    return true;
-                }
-
-                int pointerIndex = ev.findPointerIndex(mActivePointerId);
-                if (pointerIndex < 0) {
-                    return true;
-                }
-
-                float x = ev.getX(pointerIndex);
-                float y = ev.getY(pointerIndex);
-                float dx = x - mDownX;
-                float dy = y - mDownY;
-
-                SwipeDirection direction = detectDirection(dx, dy);
-                if (direction != null) {
-                    // A swipe cancels the pending long press (it's a swipe, not a hold).
-                    cancelEditorLongPress();
-                    mEditorSwipeDir = direction;
-                    invalidate();
-                    fireSwipe(mActiveChild, direction);
-                }
-                return true;
-            }
-
-            case MotionEvent.ACTION_UP: {
-                if (mActivePointerId == INVALID_POINTER_ID) {
-                    return true;
-                }
-
-                // In MOVE mode, resolve drop target and fire move listener
-                if (mEditorMode == EditorMode.MOVE) {
-                    handleEditorMoveUp(ev);
-                    resetTouchState();
-                    return true;
-                }
-
-                int pointerIndex = ev.findPointerIndex(mActivePointerId);
-                if (mLpFired) {
-                    // Long press already fired while the finger was held — nothing more to do.
-                    resetTouchState();
-                    return true;
-                }
-                cancelEditorLongPress();
-                if (pointerIndex >= 0 && !mGestureConsumed) {
-                    float x = ev.getX(pointerIndex);
-                    float y = ev.getY(pointerIndex);
-                    float dx = x - mDownX;
-                    float dy = y - mDownY;
-
-                    SwipeDirection direction = detectDirection(dx, dy);
-                    if (direction != null) {
-                        mEditorSwipeDir = direction;
-                        invalidate();
-                        fireSwipe(mActiveChild, direction);
-                    } else if (isInsideView(mActiveChild, x, y)) {
-                        fireTap(mActiveChild);
-                    }
-                }
-
+            case MotionEvent.ACTION_DOWN:
+                return handleEditorDown(ev);
+            case MotionEvent.ACTION_MOVE:
+                return handleEditorMove(ev);
+            case MotionEvent.ACTION_UP:
+                return handleEditorUp(ev);
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
                 resetTouchState();
                 return true;
-            }
-
-            case MotionEvent.ACTION_CANCEL: {
-                resetTouchState();
-                return true;
-            }
-
-            case MotionEvent.ACTION_POINTER_DOWN: {
-                resetTouchState();
-                return true;
-            }
-
-            case MotionEvent.ACTION_POINTER_UP: {
-                int pointerIndexAction = ev.getActionIndex();
-                int pointerId = ev.getPointerId(pointerIndexAction);
-                if (pointerId == mActivePointerId) {
-                    resetTouchState();
-                }
-                return true;
-            }
-            default: break;
+            case MotionEvent.ACTION_POINTER_UP:
+                return handleEditorPointerUp(ev);
+            default:
+                return false;
         }
-        return false;
+    }
+
+    private boolean handleEditorDown(MotionEvent ev) {
+        if (mActiveChild == null) {
+            return false;
+        }
+        final ViewParent parent = getParent();
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(true);
+        }
+
+        mActivePointerId = ev.getPointerId(0);
+        mDownX = ev.getX();
+        mDownY = ev.getY();
+        mGestureConsumed = false;
+        mLpFired = false;
+        scheduleLongPress(mActiveChild);
+
+        mActiveChild.setPressed(true);
+        return true;
+    }
+
+    private boolean handleEditorMove(MotionEvent ev) {
+        if (mActivePointerId == INVALID_POINTER_ID || mGestureConsumed) {
+            return true;
+        }
+
+        // In MOVE mode, skip swipe detection — just track for drag destination
+        if (mEditorMode == EditorMode.MOVE) {
+            return true;
+        }
+
+        final int pointerIndex = ev.findPointerIndex(mActivePointerId);
+        if (pointerIndex < 0) {
+            return true;
+        }
+
+        final float dx = ev.getX(pointerIndex) - mDownX;
+        final float dy = ev.getY(pointerIndex) - mDownY;
+        final SwipeDirection direction = detectDirection(dx, dy);
+        if (direction != null) {
+            // A swipe cancels the pending long press (it's a swipe, not a hold).
+            cancelEditorLongPress();
+            mEditorSwipeDir = direction;
+            invalidate();
+            fireSwipe(mActiveChild, direction);
+        }
+        return true;
+    }
+
+    private boolean handleEditorUp(MotionEvent ev) {
+        if (mActivePointerId == INVALID_POINTER_ID) {
+            return true;
+        }
+
+        // In MOVE mode, resolve drop target and fire move listener
+        if (mEditorMode == EditorMode.MOVE) {
+            handleEditorMoveUp(ev);
+            resetTouchState();
+            return true;
+        }
+
+        final int pointerIndex = ev.findPointerIndex(mActivePointerId);
+        if (mLpFired) {
+            // Long press already fired while the finger was held — nothing more to do.
+            resetTouchState();
+            return true;
+        }
+        cancelEditorLongPress();
+        fireEditorRelease(ev, pointerIndex);
+        resetTouchState();
+        return true;
+    }
+
+    /** Swipe if the release moved past a direction threshold, otherwise a tap inside the cell. */
+    private void fireEditorRelease(MotionEvent ev, int pointerIndex) {
+        if (pointerIndex < 0 || mGestureConsumed) {
+            return;
+        }
+        final float x = ev.getX(pointerIndex);
+        final float y = ev.getY(pointerIndex);
+        final SwipeDirection direction = detectDirection(x - mDownX, y - mDownY);
+        if (direction != null) {
+            mEditorSwipeDir = direction;
+            invalidate();
+            fireSwipe(mActiveChild, direction);
+            return;
+        }
+        if (isInsideView(mActiveChild, x, y)) {
+            fireTap(mActiveChild);
+        }
+    }
+
+    private boolean handleEditorPointerUp(MotionEvent ev) {
+        final int pointerId = ev.getPointerId(ev.getActionIndex());
+        if (pointerId == mActivePointerId) {
+            resetTouchState();
+        }
+        return true;
     }
 
     private void fireTap(@Nullable View button) {
@@ -2188,7 +2323,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             return null;
         }
         Object tag = button.getTag();
-        if (!(tag instanceof int[])) {
+        if (!(tag instanceof int[]) || ((int[]) tag).length < 2) {
             return null;
         }
         return (int[]) tag;
@@ -2196,48 +2331,54 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     /** Resolve drop target on ACTION_UP in MOVE mode and fire EditorMoveListener. */
     private void handleEditorMoveUp(@NonNull MotionEvent ev) {
-        if (mActiveChild == null || mEditorMoveListener == null) {
+        if (!canHandleEditorMove()) {
+            return;
+        }
+        final int[] cells = resolveMoveCells(ev);
+        if (cells == null) {
             return;
         }
 
-        Object srcTag = mActiveChild.getTag();
-        if (!(srcTag instanceof int[]) || ((int[]) srcTag).length < 2) {
-            return;
-        }
-        int fromRow = ((int[]) srcTag)[0];
-        int fromCol = ((int[]) srcTag)[1];
-
-        int pointerIndex = ev.findPointerIndex(mActivePointerId);
-        if (pointerIndex < 0) {
-            return;
-        }
-
-        View target = findChildAt(ev.getX(pointerIndex), ev.getY(pointerIndex));
-        if (target == null || target == mActiveChild) {
-            return;
-        }
-
-        Object dstTag = target.getTag();
-        if (!(dstTag instanceof int[]) || ((int[]) dstTag).length < 2) {
-            return;
-        }
-        int toRow = ((int[]) dstTag)[0];
-        int toCol = ((int[]) dstTag)[1];
-
-        if (fromRow == toRow && fromCol == toCol) {
-            return;
-        }
-
-        final int fR = fromRow;
-        final int fC = fromCol;
-        final int tR = toRow;
-        final int tC = toCol;
+        final int fR = cells[0];
+        final int fC = cells[1];
+        final int tR = cells[2];
+        final int tC = cells[3];
         mActiveChild.post(() -> {
             if (!isAttachedToWindow() || mEditorMoveListener == null) {
                 return;
             }
             mEditorMoveListener.onCellMove(fR, fC, tR, tC);
         });
+    }
+
+    @Nullable
+    private int[] resolveMoveCells(@NonNull MotionEvent ev) {
+        final int[] from = cellCoordsOf(mActiveChild);
+        if (from == null) {
+            return null;
+        }
+        final int pointerIndex = ev.findPointerIndex(mActivePointerId);
+        if (pointerIndex < 0) {
+            return null;
+        }
+
+        final View target = findChildAt(ev.getX(pointerIndex), ev.getY(pointerIndex));
+        if (target == null || target == mActiveChild) {
+            return null;
+        }
+
+        final int[] to = cellCoordsOf(target);
+        if (to == null) {
+            return null;
+        }
+        if (from[0] == to[0] && from[1] == to[1]) {
+            return null;
+        }
+        return new int[] { from[0], from[1], to[0], to[1] };
+    }
+
+    private boolean canHandleEditorMove() {
+        return mActiveChild != null && mEditorMoveListener != null;
     }
 
     private void resetTouchState() {

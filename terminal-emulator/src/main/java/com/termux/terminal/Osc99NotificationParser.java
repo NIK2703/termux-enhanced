@@ -61,89 +61,38 @@ final class Osc99NotificationParser {
             return null;
         }
 
-        int separator = metadataAndPayload.indexOf(';');
-        String metadata = separator < 0 ? metadataAndPayload : metadataAndPayload.substring(0, separator);
-        String payload = separator < 0 ? "" : metadataAndPayload.substring(separator + 1);
+        final int separator = metadataAndPayload.indexOf(';');
+        final String metadata = separator < 0 ? metadataAndPayload
+                : metadataAndPayload.substring(0, separator);
+        final String payload = separator < 0 ? "" : metadataAndPayload.substring(separator + 1);
 
-        String id = TerminalNotification.DEFAULT_ID;
-        // No p key means a plain body, and absent d means done: "OSC 99;;Hello world", the
-        // protocol's own one-liner, carries no metadata and is shown immediately.
-        String payloadType = "body";
-        boolean done = true;
-        boolean base64 = false;
-        boolean sawQuery = false;
-        int occasions = TerminalNotification.OCCASION_ALWAYS;
-        boolean silent = false;
-        boolean report = false;
-        boolean focus = true;
+        final Metadata meta = new Metadata();
+        meta.parse(metadata);
 
-        for (String pair : metadata.split(":", -1)) {
-            if (pair.length() < 2 || pair.charAt(1) != '=') {
-                continue;
-            } // no '=': not a key=value pair
-            char key = pair.charAt(0);
-            String value = pair.substring(2);
-            switch (key) {
-                case 'i':
-                    if (!value.isEmpty()) {
-                        id = value;
-                    }
-                    break;
-                case 'p':
-                    payloadType = value;
-                    if ("?".equals(value)) {
-                        sawQuery = true;
-                    }
-                    break;
-                case 'd':
-                    done = !"0".equals(value);
-                    break;
-                case 'e':
-                    base64 = "1".equals(value);
-                    break;
-                case 'o':
-                    occasions = parseOccasions(value);
-                    break;
-                case 'a':
-                    Boolean parsedFocus = parseAction(value, "focus");
-                    if (parsedFocus != null) {
-                        focus = parsedFocus;
-                    }
-                    if (Boolean.TRUE.equals(parseAction(value, "report"))) {
-                        report = true;
-                    }
-                    break;
-                case 's':
-                    silent = "silent".equals(soundName(value));
-                    break;
-                default:
-                    break; // unknown keys are ignored so the protocol can grow
-            }
+        if (meta.sawQuery && payload.isEmpty()) {
+            return buildSupportReply(meta.id);
         }
-
-        if (sawQuery && payload.isEmpty()) {
-            return buildSupportReply(id);
-        }
-
-        boolean isTitle = "title".equals(payloadType);
-        boolean isBody = "body".equals(payloadType);
-        if (!isTitle && !isBody) {
+        if (!meta.isKnownPayloadType()) {
             return null;
         } // unknown payload type: ignore, per the protocol
 
         // An empty payload is not skipped: it still carries d, and bailing out would leave the
         // notification pending when the program meant "that was all of it".
-        String text = base64 ? decodeBase64(payload) : payload;
+        final String text = meta.base64 ? decodeBase64(payload) : payload;
+        acceptText(meta, text);
+        return null;
+    }
 
-        Pending pending = mPending.get(id);
+    private void acceptText(Metadata meta, String text) {
+        Pending pending = mPending.get(meta.id);
         if (pending == null) {
             if (mPending.size() >= MAX_PENDING) {
                 evictOldest();
             }
             pending = new Pending();
-            mPending.put(id, pending);
+            mPending.put(meta.id, pending);
         }
-        if (isTitle) {
+        if (meta.isTitle()) {
             pending.title.append(text);
         } else {
             pending.body.append(text);
@@ -151,21 +100,97 @@ final class Osc99NotificationParser {
         mPendingChars += text.length();
         // Checked before the total, which is bounded by evicting the oldest — never this one.
         if (pending.length() > MAX_CHARS_PER_NOTIFICATION) {
-            mPending.remove(id);
+            mPending.remove(meta.id);
             mPendingChars = Math.max(0, mPendingChars - pending.length());
-            return null;
+            return;
         }
         if (mPendingChars > MAX_CHARS_TOTAL) {
             evictOldest();
         }
 
-        if (!done) {
-            return null;
+        if (!meta.done) {
+            return;
         }
-        mPending.remove(id);
+        mPending.remove(meta.id);
         mPendingChars = Math.max(0, mPendingChars - pending.length());
-        emit(id, pending, occasions, silent, report, focus);
-        return null;
+        emit(meta.id, pending, meta.occasions, meta.silent, meta.report, meta.focus);
+    }
+
+    /** Metadata keys of one OSC 99 sequence, applied in the order they appear. */
+    private static final class Metadata {
+        String id = TerminalNotification.DEFAULT_ID;
+        // No p key means a plain body, and absent d means done: "OSC 99;;Hello world", the
+        // protocol's own one-liner, carries no metadata and is shown immediately.
+        String payloadType = "body";
+        boolean done = true;
+        boolean base64;
+        boolean sawQuery;
+        int occasions = TerminalNotification.OCCASION_ALWAYS;
+        boolean silent;
+        boolean report;
+        boolean focus = true;
+
+        private Metadata() {
+        }
+
+        void parse(String metadata) {
+            for (String pair : metadata.split(":", -1)) {
+                if (pair.length() < 2 || pair.charAt(1) != '=') {
+                    continue;
+                } // no '=': not a key=value pair
+                applyPair(pair.charAt(0), pair.substring(2));
+            }
+        }
+
+        private void applyPair(char key, String value) {
+            if (key == 'i') {
+                applyId(value);
+            } else if (key == 'p') {
+                applyPayloadType(value);
+            } else if (key == 'd') {
+                done = !"0".equals(value);
+            } else if (key == 'e') {
+                base64 = "1".equals(value);
+            } else if (key == 'o') {
+                occasions = parseOccasions(value);
+            } else if (key == 'a') {
+                applyAction(value);
+            } else if (key == 's') {
+                silent = "silent".equals(soundName(value));
+            }
+            // unknown keys are ignored so the protocol can grow
+        }
+
+        private void applyId(String value) {
+            if (!value.isEmpty()) {
+                id = value;
+            }
+        }
+
+        private void applyPayloadType(String value) {
+            payloadType = value;
+            if ("?".equals(value)) {
+                sawQuery = true;
+            }
+        }
+
+        private void applyAction(String value) {
+            final Boolean parsedFocus = parseAction(value, "focus");
+            if (parsedFocus != null) {
+                focus = parsedFocus;
+            }
+            if (Boolean.TRUE.equals(parseAction(value, "report"))) {
+                report = true;
+            }
+        }
+
+        boolean isTitle() {
+            return "title".equals(payloadType);
+        }
+
+        boolean isKnownPayloadType() {
+            return isTitle() || "body".equals(payloadType);
+        }
     }
 
     /** Drop the least recently created notification, so an incomplete one cannot pin memory. */

@@ -107,33 +107,18 @@ public final class TabTitleLayoutRenderer {
         state.selectedTitleStartPx = geometry.selectedTitleStart;
         state.inactiveTitleStartPx = geometry.inactiveTitleStart;
 
-        // The outer width is the same in both states. Write it only when it changes; this is
-        // what prevents a selection from starting a width transition.
-        ViewGroup.LayoutParams rootLp = state.root.getLayoutParams();
-        if (rootLp != null && rootLp.width != geometry.stableWidth) {
-            rootLp.width = geometry.stableWidth;
-            state.root.setLayoutParams(rootLp);
-        }
+        applyOuterWidth(state, geometry.stableWidth);
+        applyTitleMaxWidth(titleView, state, maxWidth);
+        applyCloseMargin(state, closeMargin);
+        applyTitleWidth(titleView, state, desiredTitleWidth);
 
-        if (state.maxWidthApplied != maxWidth) {
-            state.maxWidthApplied = maxWidth;
-            titleView.setMaxWidth(maxWidth);
-        }
-        if (state.closeMarginApplied != closeMargin && state.closeButton != null) {
-            state.closeMarginApplied = closeMargin;
-            ViewGroup.MarginLayoutParams closeLp =
-                    (ViewGroup.MarginLayoutParams) state.closeButton.getLayoutParams();
-            closeLp.setMarginStart(closeMargin);
-            state.closeButton.setLayoutParams(closeLp);
-        }
-        // Exact width for every state: wrap_content would re-measure the title when the close
-        // button or padding changes and would reintroduce a selection-dependent tab width.
-        ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
-        if (titleLp != null && titleLp.width != desiredTitleWidth) {
-            titleLp.width = desiredTitleWidth;
-            titleView.setLayoutParams(titleLp);
-        }
+        applyRenderedTitle(state, titleView, titleTruncated, maxWidth, atBase, geometry);
+    }
 
+    private void applyRenderedTitle(TabStripRenderer.State state, TextView titleView,
+                                    boolean titleTruncated, int maxWidth,
+                                    TabTitleRenderer.TitleRender atBase,
+                                    TabWidthPolicy.Geometry geometry) {
         final TabTitleRenderer.TitleRender render;
         if (titleTruncated) {
             // One renderer for both line counts. The first line uses the narrower of the two
@@ -151,6 +136,48 @@ public final class TabTitleLayoutRenderer {
         // Keep the full title available to screen readers.
         if (!TextUtils.equals(titleView.getContentDescription(), state.title)) {
             titleView.setContentDescription(state.title);
+        }
+    }
+
+    /**
+     * The outer width is the same in both states. Write it only when it changes; this is what
+     * prevents a selection from starting a width transition.
+     */
+    private void applyOuterWidth(TabStripRenderer.State state, int stableWidth) {
+        final ViewGroup.LayoutParams rootLp = state.root.getLayoutParams();
+        if (rootLp != null && rootLp.width != stableWidth) {
+            rootLp.width = stableWidth;
+            state.root.setLayoutParams(rootLp);
+        }
+    }
+
+    private void applyTitleMaxWidth(TextView titleView, TabStripRenderer.State state, int maxWidth) {
+        if (state.maxWidthApplied != maxWidth) {
+            state.maxWidthApplied = maxWidth;
+            titleView.setMaxWidth(maxWidth);
+        }
+    }
+
+    private void applyCloseMargin(TabStripRenderer.State state, int closeMargin) {
+        if (state.closeMarginApplied != closeMargin && state.closeButton != null) {
+            state.closeMarginApplied = closeMargin;
+            final ViewGroup.MarginLayoutParams closeLp =
+                    (ViewGroup.MarginLayoutParams) state.closeButton.getLayoutParams();
+            closeLp.setMarginStart(closeMargin);
+            state.closeButton.setLayoutParams(closeLp);
+        }
+    }
+
+    /**
+     * Exact width for every state: wrap_content would re-measure the title when the close button
+     * or padding changes and would reintroduce a selection-dependent tab width.
+     */
+    private void applyTitleWidth(TextView titleView, TabStripRenderer.State state,
+                                 int desiredTitleWidth) {
+        final ViewGroup.LayoutParams titleLp = titleView.getLayoutParams();
+        if (titleLp != null && titleLp.width != desiredTitleWidth) {
+            titleLp.width = desiredTitleWidth;
+            titleView.setLayoutParams(titleLp);
         }
     }
 
@@ -395,13 +422,7 @@ public final class TabTitleLayoutRenderer {
      * close would overlap the wider inactive second line.
      */
     public void applySwipeAppearance(TabStripRenderer.State state, float selectedness, TabSwipeGhosts ghosts) {
-        if (state.titleView == null && state.closeButton == null) {
-            return;
-        }
-        if (Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag))) {
-            return;
-        }
-        if (mHost.isTabOpenAnimating(state.root)) {
+        if (shouldSkipSwipeAppearance(state)) {
             return;
         }
         mHost.ensureDimens();
@@ -411,7 +432,18 @@ public final class TabTitleLayoutRenderer {
             primeSwipeSelectedGeometry(state);
         }
         cancelTitleShift(state);
+        applySwipeClose(state, ghosts, fraction);
+        applySwipeTitle(state, fraction);
+    }
 
+    private boolean shouldSkipSwipeAppearance(TabStripRenderer.State state) {
+        return state.titleView == null && state.closeButton == null
+            || Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag))
+            || mHost.isTabOpenAnimating(state.root);
+    }
+
+    private void applySwipeClose(TabStripRenderer.State state, TabSwipeGhosts ghosts,
+                                 float fraction) {
         final ImageButton close = state.closeButton;
         final float closeAlpha = CLOSE_REST_ALPHA * fraction;
         final boolean realCloseVisible = close != null
@@ -429,25 +461,28 @@ public final class TabTitleLayoutRenderer {
                 TabSwipeGhosts.detach(state);
             }
         }
+    }
 
+    private void applySwipeTitle(TabStripRenderer.State state, float fraction) {
         final TextView title = state.titleView;
-        if (title != null && state.selectedTitleStartPx >= 0 && state.inactiveTitleStartPx >= 0) {
-            final float delta = state.inactiveTitleStartPx - state.selectedTitleStartPx;
-            // The title still has its pre-swipe layout: selected tabs start at the selected
-            // left edge, inactive tabs at the inactive one. Translate from that edge to the
-            // other state's visual edge. Truncated titles keep their text anchor fixed while
-            // the tail width changes, so they never translate.
-            final float translation;
-            if (state.titleTruncated) {
-                translation = 0f;
-            } else {
-                translation = state.selected
-                        ? delta * (1f - fraction)
-                        : -delta * fraction;
-            }
-            title.setTranslationX(translation);
-            state.swipeTitleShifted = true;
+        if (title == null || state.selectedTitleStartPx < 0 || state.inactiveTitleStartPx < 0) {
+            return;
         }
+        final float delta = state.inactiveTitleStartPx - state.selectedTitleStartPx;
+        // The title still has its pre-swipe layout: selected tabs start at the selected
+        // left edge, inactive tabs at the inactive one. Translate from that edge to the
+        // other state's visual edge. Truncated titles keep their text anchor fixed while
+        // the tail width changes, so they never translate.
+        final float translation;
+        if (state.titleTruncated) {
+            translation = 0f;
+        } else {
+            translation = state.selected
+                    ? delta * (1f - fraction)
+                    : -delta * fraction;
+        }
+        title.setTranslationX(translation);
+        state.swipeTitleShifted = true;
     }
 
     /**

@@ -206,49 +206,29 @@ public class FileAttributes {
     }
 
     public Set<FilePermission> permissions() {
-        int bits = stMode & UnixConstants.S_IAMB;
-        HashSet<FilePermission> perms = new HashSet<>();
+        final int bits = stMode & UnixConstants.S_IAMB;
+        final HashSet<FilePermission> perms = new HashSet<>();
 
-        if ((bits & UnixConstants.S_IRUSR) > 0)
-        {
-            perms.add(FilePermission.OWNER_READ);
-        }
-        if ((bits & UnixConstants.S_IWUSR) > 0)
-        {
-            perms.add(FilePermission.OWNER_WRITE);
-        }
-        if ((bits & UnixConstants.S_IXUSR) > 0)
-        {
-            perms.add(FilePermission.OWNER_EXECUTE);
-        }
+        addPermission(perms, bits, UnixConstants.S_IRUSR, FilePermission.OWNER_READ);
+        addPermission(perms, bits, UnixConstants.S_IWUSR, FilePermission.OWNER_WRITE);
+        addPermission(perms, bits, UnixConstants.S_IXUSR, FilePermission.OWNER_EXECUTE);
 
-        if ((bits & UnixConstants.S_IRGRP) > 0)
-        {
-            perms.add(FilePermission.GROUP_READ);
-        }
-        if ((bits & UnixConstants.S_IWGRP) > 0)
-        {
-            perms.add(FilePermission.GROUP_WRITE);
-        }
-        if ((bits & UnixConstants.S_IXGRP) > 0)
-        {
-            perms.add(FilePermission.GROUP_EXECUTE);
-        }
+        addPermission(perms, bits, UnixConstants.S_IRGRP, FilePermission.GROUP_READ);
+        addPermission(perms, bits, UnixConstants.S_IWGRP, FilePermission.GROUP_WRITE);
+        addPermission(perms, bits, UnixConstants.S_IXGRP, FilePermission.GROUP_EXECUTE);
 
-        if ((bits & UnixConstants.S_IROTH) > 0)
-        {
-            perms.add(FilePermission.OTHERS_READ);
-        }
-        if ((bits & UnixConstants.S_IWOTH) > 0)
-        {
-            perms.add(FilePermission.OTHERS_WRITE);
-        }
-        if ((bits & UnixConstants.S_IXOTH) > 0)
-        {
-            perms.add(FilePermission.OTHERS_EXECUTE);
-        }
+        addPermission(perms, bits, UnixConstants.S_IROTH, FilePermission.OTHERS_READ);
+        addPermission(perms, bits, UnixConstants.S_IWOTH, FilePermission.OTHERS_WRITE);
+        addPermission(perms, bits, UnixConstants.S_IXOTH, FilePermission.OTHERS_EXECUTE);
 
         return perms;
+    }
+
+    private static void addPermission(HashSet<FilePermission> perms, int bits, int mask,
+            FilePermission permission) {
+        if ((bits & mask) > 0) {
+            perms.add(permission);
+        }
     }
 
     public void loadFromStructStat(StructStat structStat) {

@@ -96,6 +96,10 @@ public final class TermuxActivityUtils {
             return ActivityInfo.SCREEN_ORIENTATION_USER;
         }
 
+        return screenOrientationForMode(mode);
+    }
+
+    private static int screenOrientationForMode(String mode) {
         switch (mode) {
             case TermuxAppConstants.ScreenOrientation.PORTRAIT:
                 return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;

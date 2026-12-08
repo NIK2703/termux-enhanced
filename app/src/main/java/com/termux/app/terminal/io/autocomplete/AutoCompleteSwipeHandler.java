@@ -141,194 +141,19 @@ final class AutoCompleteSwipeHandler {
 
         final int action = event.getActionMasked();
         try {
-        switch (action) {
-            case MotionEvent.ACTION_DOWN: {
-                // Guard against a stale engaged state if a previous gesture's
-                // UP/CANCEL was never delivered (e.g. app backgrounded mid-swipe).
-                if (mSwipeEngaged) {
-                    resetSwipeState();
-                }
-                mSwipePointerDown = true;
-                mSwipeStartX = event.getRawX();
-                mSwipeStartY = event.getRawY();
-                mSwipeEngaged = false;
-                mSwipeWordsAdded = 0;
-                mSwipeWordTriggered = false;
-
-                if (mSwipeTouchSlop < 0) {
-                    mSwipeTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
-                }
-                // ~24dp of travel per word — a light, responsive swipe.
-                float density = mContext.getResources().getDisplayMetrics().density;
-                mSwipeUnitWidthPx = Math.max(1, (int) (24 * density));
-
-                mSwipeSuggestion = suggestion;
-                mSwipeRightOnly = rightOnly;
-                mSwipeWordCommitCallback = onWordsRestored;
-                if (mSwipeSuggestion == null) {
-                    return false;
-                }
-
-                // The words to insert are the suggestion's remainder past the
-                // already-typed base, so we never re-append what's already there.
-                String full = inputField.getText() != null ? inputField.getText().toString() : "";
-                int caret = inputField.getSelectionStart();
-                if (caret < 0 || caret > full.length()) {
-                    caret = full.length();
-                }
-                final int baseStart;
-                if (baseMode == BASE_FULL) {
-                    baseStart = 0;
-                    mSwipePrefix = "";
-                    mSwipeBaseText = full;
-                } else {
-                    baseStart = SuggestionEngine.activeSentenceStart(full, caret);
-                    mSwipePrefix = full.substring(0, baseStart);
-                    mSwipeBaseText = full.substring(baseStart, caret);
-                }
-                String base = mSwipeBaseText;
-                boolean isPrefixMatch = !base.isEmpty()
-                        && mSwipeSuggestion.length() >= base.length()
-                        && mSwipeSuggestion.regionMatches(true, 0, base, 0, base.length());
-                String remainder = computeRemainder(mSwipeSuggestion, base);
-                mSwipeWords = splitShellWords(remainder);
-                // Add a leading space before the first word only when the first
-                // word starts a NEW token: i.e. the suggestion is NOT a prefix
-                // continuation of what's typed (so the word doesn't complete a
-                // half-typed token) AND the base doesn't already end in a
-                // separator (space or '/').
-                mSwipeNeedsLeadingSpace = !isPrefixMatch
-                        && !base.isEmpty()
-                        && !isWordSeparator(base.charAt(base.length() - 1));
-                mSwipeAnchorStart = mSwipePrefix.length() + mSwipeBaseText.length();
-                // Not consumed yet: allow a tap to become a click.
-                return false;
-            }
-
-            case MotionEvent.ACTION_MOVE: {
-                if (mSwipeWords == null || mSwipeWords.length == 0) {
-                    // Single-word (or empty-remainder) suggestion: nothing to add.
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    return handleDown(v, event, inputField, suggestion, rightOnly,
+                            onWordsRestored, baseMode);
+                case MotionEvent.ACTION_MOVE:
+                    return handleMove(v, event, inputField);
+                case MotionEvent.ACTION_UP:
+                    return handleUp(v, inputField);
+                case MotionEvent.ACTION_CANCEL:
+                    return handleCancel(inputField);
+                default:
                     return mSwipeEngaged;
-                }
-                float dx = event.getRawX() - mSwipeStartX;
-                float dy = event.getRawY() - mSwipeStartY;
-                if (!mSwipeEngaged) {
-                    if (Math.abs(dx) <= mSwipeTouchSlop) {
-                        return false;
-                    }
-                    // Ignore vertical-dominant drags so the popup can still scroll
-                    // (and diagonal scroll gestures aren't hijacked as word swipes).
-                    if (Math.abs(dy) > Math.abs(dx)) {
-                        return false;
-                    }
-                    if (mSwipeRightOnly && dx <= 0) {
-                        return false;
-                    }
-                    // Engage swipe mode and stop the popup ScrollView from stealing
-                    // the gesture. Keep the row in the pressed state so it shows the
-                    // exact same highlight as a tap for the whole duration of the swipe.
-                    mSwipeEngaged = true;
-                    // Suppress auto-complete during the gesture so the programmatic
-                    // text edits (applyWordSelection) don't dismiss/refresh the popup
-                    // behind the swipe. Set AFTER mSwipeEngaged so the two can't
-                    // desync (engaged=true always implies suppress=true here).
-                    mSetSuppress.run();
-                    v.setPressed(true);
-                    v.cancelLongPress();
-                    mSwipePressedView = v;
-                    mSwipeDisallowParent = v.getParent();
-                    if (mSwipeDisallowParent != null) {
-                        mSwipeDisallowParent.requestDisallowInterceptTouchEvent(true);
-                    }
-                    // The selection highlight only renders while the field is focused.
-                    if (!inputField.isFocused()) {
-                        inputField.requestFocus();
-                    }
-                }
-                int target = (int) (dx / mSwipeUnitWidthPx);
-                if (target < 0) {
-                    target = 0;
-                }
-                if (target > mSwipeWords.length) {
-                    target = mSwipeWords.length;
-                }
-                // Remember that the swipe was meaningful even if the user later
-                // drags back to zero: only a gesture that never reached a word is
-                // allowed to fall back to a tap on release.
-                if (target > 0) {
-                    mSwipeWordTriggered = true;
-                }
-                if (target != mSwipeWordsAdded) {
-                    applyWordSelection(target);
-                    mSwipeWordsAdded = target;
-                }
-                return true;
             }
-
-            case MotionEvent.ACTION_UP: {
-                boolean wasEngaged = mSwipeEngaged;
-                final int wordsAdded = mSwipeWordsAdded;
-                final Runnable wordCommitCallback = mSwipeWordCommitCallback;
-                // A gesture that only wobbled past the slop never reached the first
-                // word threshold. Treat its release as a tap instead of swallowing
-                // the row click merely because the swipe technically engaged.
-                final boolean tapFallback = wasEngaged && !mSwipeWordTriggered;
-                if (wasEngaged && !tapFallback) {
-                    // Finger lifted intentionally: collapse the selection to its
-                    // end = commit the appended words.
-                    int end = inputField.getSelectionEnd();
-                    if (end < 0) {
-                        end = inputField.length();
-                    }
-                    inputField.setSelection(end, end);
-                    // Do NOT run the heavy refresh synchronously from onTouch: rebuilding
-                    // the popup (showAtLocation/rebuild/views) re-entrantly from the
-                    // touch handler crashes. Clear the suppression guard and update the
-                    // popup on the next looper step, AFTER the gesture has finished
-                    // (the finally below correctly resets the state).
-                    final EditText f = inputField;
-                    f.post(() -> {
-                        mClearSuppress.run();
-                        if (wordsAdded > 0 && wordCommitCallback != null) {
-                            wordCommitCallback.run();
-                        }
-                        mRefreshCallback.run();
-                    });
-                }
-                if (tapFallback) {
-                    // The engaged gesture consumed the touch stream, so the View will
-                    // not run its own click on UP. Replay the click after touch
-                    // dispatch ends; calling it inline would re-enter the popup
-                    // rebuild from onTouch.
-                    v.post(v::performClick);
-                }
-                // If engaged we consumed the gesture (suppress the click); otherwise
-                // return false so a pure tap still triggers tap-to-insert.
-                return wasEngaged;
-            }
-
-            case MotionEvent.ACTION_CANCEL: {
-                boolean wasEngaged = mSwipeEngaged;
-                if (wasEngaged) {
-                    // Gesture cancelled (not a real lift): revert to the untouched
-                    // base text so no words are left committed.
-                    applyWordSelection(0);
-                    int end = inputField.length();
-                    inputField.setSelection(end, end);
-                }
-                if (wasEngaged) {
-                    final EditText f = inputField;
-                    f.post(() -> {
-                        mClearSuppress.run();
-                        mRefreshCallback.run();
-                    });
-                }
-                return wasEngaged;
-            }
-
-            default:
-                return mSwipeEngaged;
-        }
         } finally {
             // Guarantee the per-gesture state is torn down (and the auto-complete
             // suppress guard lifted) on UP/CANCEL even if a branch threw. Without
@@ -339,6 +164,220 @@ final class AutoCompleteSwipeHandler {
                 resetSwipeState();
             }
         }
+    }
+
+    private boolean handleDown(@NonNull View v, @NonNull MotionEvent event,
+                               @NonNull EditText inputField, @Nullable String suggestion,
+                               boolean rightOnly, @Nullable Runnable onWordsRestored,
+                               int baseMode) {
+        // Guard against a stale engaged state if a previous gesture's
+        // UP/CANCEL was never delivered (e.g. app backgrounded mid-swipe).
+        if (mSwipeEngaged) {
+            resetSwipeState();
+        }
+        mSwipePointerDown = true;
+        mSwipeStartX = event.getRawX();
+        mSwipeStartY = event.getRawY();
+        mSwipeEngaged = false;
+        mSwipeWordsAdded = 0;
+        mSwipeWordTriggered = false;
+
+        if (mSwipeTouchSlop < 0) {
+            mSwipeTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+        }
+        // ~24dp of travel per word — a light, responsive swipe.
+        float density = mContext.getResources().getDisplayMetrics().density;
+        mSwipeUnitWidthPx = Math.max(1, (int) (24 * density));
+
+        mSwipeSuggestion = suggestion;
+        mSwipeRightOnly = rightOnly;
+        mSwipeWordCommitCallback = onWordsRestored;
+        if (mSwipeSuggestion == null) {
+            return false;
+        }
+
+        // The words to insert are the suggestion's remainder past the
+        // already-typed base, so we never re-append what's already there.
+        String full = inputField.getText() != null ? inputField.getText().toString() : "";
+        int caret = clampCaret(inputField.getSelectionStart(), full.length());
+        initSwipeBase(full, caret, baseMode);
+        String base = mSwipeBaseText;
+        boolean isPrefixMatch = isBasePrefixOfSuggestion(base);
+        String remainder = computeRemainder(mSwipeSuggestion, base);
+        mSwipeWords = splitShellWords(remainder);
+        // Add a leading space before the first word only when the first
+        // word starts a NEW token: i.e. the suggestion is NOT a prefix
+        // continuation of what's typed (so the word doesn't complete a
+        // half-typed token) AND the base doesn't already end in a
+        // separator (space or '/').
+        mSwipeNeedsLeadingSpace = needsLeadingSpace(isPrefixMatch, base);
+        mSwipeAnchorStart = mSwipePrefix.length() + mSwipeBaseText.length();
+        // Not consumed yet: allow a tap to become a click.
+        return false;
+    }
+
+    private static int clampCaret(int caret, int length) {
+        if (caret < 0 || caret > length) {
+            return length;
+        }
+        return caret;
+    }
+
+    private void initSwipeBase(@NonNull String full, int caret, int baseMode) {
+        if (baseMode == BASE_FULL) {
+            mSwipePrefix = "";
+            mSwipeBaseText = full;
+            return;
+        }
+        int baseStart = SuggestionEngine.activeSentenceStart(full, caret);
+        mSwipePrefix = full.substring(0, baseStart);
+        mSwipeBaseText = full.substring(baseStart, caret);
+    }
+
+    private boolean isBasePrefixOfSuggestion(@NonNull String base) {
+        return !base.isEmpty()
+                && mSwipeSuggestion.length() >= base.length()
+                && mSwipeSuggestion.regionMatches(true, 0, base, 0, base.length());
+    }
+
+    private static boolean needsLeadingSpace(boolean isPrefixMatch, @NonNull String base) {
+        return !isPrefixMatch
+                && !base.isEmpty()
+                && !isWordSeparator(base.charAt(base.length() - 1));
+    }
+
+    private boolean handleMove(@NonNull View v, @NonNull MotionEvent event,
+                               @NonNull EditText inputField) {
+        if (mSwipeWords == null || mSwipeWords.length == 0) {
+            // Single-word (or empty-remainder) suggestion: nothing to add.
+            return mSwipeEngaged;
+        }
+        float dx = event.getRawX() - mSwipeStartX;
+        float dy = event.getRawY() - mSwipeStartY;
+        if (!mSwipeEngaged) {
+            if (Math.abs(dx) <= mSwipeTouchSlop) {
+                return false;
+            }
+            // Ignore vertical-dominant drags so the popup can still scroll
+            // (and diagonal scroll gestures aren't hijacked as word swipes).
+            if (Math.abs(dy) > Math.abs(dx)) {
+                return false;
+            }
+            if (mSwipeRightOnly && dx <= 0) {
+                return false;
+            }
+            engageSwipe(v, inputField);
+        }
+        int target = resolveWordTarget(dx);
+        // Remember that the swipe was meaningful even if the user later
+        // drags back to zero: only a gesture that never reached a word is
+        // allowed to fall back to a tap on release.
+        if (target > 0) {
+            mSwipeWordTriggered = true;
+        }
+        if (target != mSwipeWordsAdded) {
+            applyWordSelection(target);
+            mSwipeWordsAdded = target;
+        }
+        return true;
+    }
+
+    private void engageSwipe(@NonNull View v, @NonNull EditText inputField) {
+        // Engage swipe mode and stop the popup ScrollView from stealing
+        // the gesture. Keep the row in the pressed state so it shows the
+        // exact same highlight as a tap for the whole duration of the swipe.
+        mSwipeEngaged = true;
+        // Suppress auto-complete during the gesture so the programmatic
+        // text edits (applyWordSelection) don't dismiss/refresh the popup
+        // behind the swipe. Set AFTER mSwipeEngaged so the two can't
+        // desync (engaged=true always implies suppress=true here).
+        mSetSuppress.run();
+        v.setPressed(true);
+        v.cancelLongPress();
+        mSwipePressedView = v;
+        mSwipeDisallowParent = v.getParent();
+        if (mSwipeDisallowParent != null) {
+            mSwipeDisallowParent.requestDisallowInterceptTouchEvent(true);
+        }
+        // The selection highlight only renders while the field is focused.
+        if (!inputField.isFocused()) {
+            inputField.requestFocus();
+        }
+    }
+
+    private int resolveWordTarget(float dx) {
+        int target = (int) (dx / mSwipeUnitWidthPx);
+        if (target < 0) {
+            target = 0;
+        }
+        if (target > mSwipeWords.length) {
+            target = mSwipeWords.length;
+        }
+        return target;
+    }
+
+    private boolean handleUp(@NonNull View v, @NonNull EditText inputField) {
+        boolean wasEngaged = mSwipeEngaged;
+        final int wordsAdded = mSwipeWordsAdded;
+        final Runnable wordCommitCallback = mSwipeWordCommitCallback;
+        // A gesture that only wobbled past the slop never reached the first
+        // word threshold. Treat its release as a tap instead of swallowing
+        // the row click merely because the swipe technically engaged.
+        final boolean tapFallback = wasEngaged && !mSwipeWordTriggered;
+        if (wasEngaged && !tapFallback) {
+            commitSwipeWords(inputField, wordsAdded, wordCommitCallback);
+        }
+        if (tapFallback) {
+            // The engaged gesture consumed the touch stream, so the View will
+            // not run its own click on UP. Replay the click after touch
+            // dispatch ends; calling it inline would re-enter the popup
+            // rebuild from onTouch.
+            v.post(v::performClick);
+        }
+        // If engaged we consumed the gesture (suppress the click); otherwise
+        // return false so a pure tap still triggers tap-to-insert.
+        return wasEngaged;
+    }
+
+    private void commitSwipeWords(@NonNull EditText inputField, int wordsAdded,
+                                  @Nullable Runnable wordCommitCallback) {
+        // Finger lifted intentionally: collapse the selection to its
+        // end = commit the appended words.
+        int end = inputField.getSelectionEnd();
+        if (end < 0) {
+            end = inputField.length();
+        }
+        inputField.setSelection(end, end);
+        // Do NOT run the heavy refresh synchronously from onTouch: rebuilding
+        // the popup (showAtLocation/rebuild/views) re-entrantly from the
+        // touch handler crashes. Clear the suppression guard and update the
+        // popup on the next looper step, AFTER the gesture has finished
+        // (the finally below correctly resets the state).
+        final EditText f = inputField;
+        f.post(() -> {
+            mClearSuppress.run();
+            if (wordsAdded > 0 && wordCommitCallback != null) {
+                wordCommitCallback.run();
+            }
+            mRefreshCallback.run();
+        });
+    }
+
+    private boolean handleCancel(@NonNull EditText inputField) {
+        boolean wasEngaged = mSwipeEngaged;
+        if (wasEngaged) {
+            // Gesture cancelled (not a real lift): revert to the untouched
+            // base text so no words are left committed.
+            applyWordSelection(0);
+            int end = inputField.length();
+            inputField.setSelection(end, end);
+            final EditText f = inputField;
+            f.post(() -> {
+                mClearSuppress.run();
+                mRefreshCallback.run();
+            });
+        }
+        return wasEngaged;
     }
 
     /**
@@ -366,33 +405,41 @@ final class AutoCompleteSwipeHandler {
      * (no trailing separator fabricated for the last word);
      * {@code " commit -m"} → {@code [" commit ", "-m"]}.
      */
+    private static int skipWordSeparators(@NonNull String s, int from) {
+        int i = from;
+        while (i < s.length() && isWordSeparator(s.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipWord(@NonNull String s, int from) {
+        int i = from;
+        while (i < s.length() && !isWordSeparator(s.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
     @NonNull
     static String[] splitShellWords(@NonNull String s) {
         if (s.isEmpty()) {
             return new String[0];
         }
         java.util.ArrayList<String> out = new java.util.ArrayList<>();
-        int i = 0;
         int n = s.length();
         // Fold any leading separators into the prefix of the first token so that
         // the boundary between the base text and the first word is preserved.
-        int leadStart = i;
-        while (i < n && isWordSeparator(s.charAt(i))) {
-            i++;
-        }
-        String lead = s.substring(leadStart, i);
+        int i = skipWordSeparators(s, 0);
+        String lead = s.substring(0, i);
         while (i < n) {
             int wordStart = i;
-            while (i < n && !isWordSeparator(s.charAt(i))) {
-                i++;
-            }
+            i = skipWord(s, i);
             // Include the run of trailing separators that actually followed this
             // word in the original suggestion (e.g. '/' for paths, one or more
             // spaces for arguments). Nothing is added if the word ended the
             // string, so a separator that wasn't in the original is never fabricated.
-            while (i < n && isWordSeparator(s.charAt(i))) {
-                i++;
-            }
+            i = skipWordSeparators(s, i);
             String token = s.substring(wordStart, i);
             if (!lead.isEmpty()) {
                 token = lead + token;

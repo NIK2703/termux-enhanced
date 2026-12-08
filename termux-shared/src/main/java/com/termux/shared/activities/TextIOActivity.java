@@ -111,6 +111,22 @@ public class TextIOActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
+    private void configureActionBar() {
+        final ActionBar actionBar = getSupportActionBar();
+        if (actionBar == null) {
+            return;
+        }
+        if (mTextIOInfo.getTitle() != null) {
+            actionBar.setTitle(mTextIOInfo.getTitle());
+        } else {
+            actionBar.setTitle(getString(com.termux.shared.R.string.title_text_input));
+        }
+        if (mTextIOInfo.shouldShowBackButtonInActionBar()) {
+            actionBar.setDisplayHomeAsUpEnabled(true);
+            actionBar.setDisplayShowHomeEnabled(true);
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private void updateUI() {
         if (mBundle == null) {
@@ -124,22 +140,7 @@ public class TextIOActivity extends AppCompatActivity {
             return;
         }
 
-        final ActionBar actionBar = getSupportActionBar();
-        if (actionBar != null) {
-            if (mTextIOInfo.getTitle() != null)
-            {
-                actionBar.setTitle(mTextIOInfo.getTitle());
-            }
-            else
-            {
-                actionBar.setTitle(getString(com.termux.shared.R.string.title_text_input));
-            }
-
-            if (mTextIOInfo.shouldShowBackButtonInActionBar()) {
-                actionBar.setDisplayHomeAsUpEnabled(true);
-                actionBar.setDisplayShowHomeEnabled(true);
-            }
-        }
+        configureActionBar();
 
         mTextIOLabel.setVisibility(View.GONE);
         mTextIOLabelSeparator.setVisibility(View.GONE);

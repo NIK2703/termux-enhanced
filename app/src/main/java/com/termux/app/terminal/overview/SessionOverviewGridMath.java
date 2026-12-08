@@ -193,7 +193,7 @@ public final class SessionOverviewGridMath {
         final boolean hasSideGap = sideGap >= 0;
         final int safeSideGap = Math.max(0, sideGap);
         final Slot[] slots = new Slot[Math.max(0, sessionCount)];
-        if (sessionCount <= 0 || columns <= 0 || cardWidth <= 0 || cardHeight <= 0) {
+        if (hasInvalidCardSize(sessionCount, columns, cardWidth, cardHeight)) {
             final int derivedColumns = sessionCount > 0 ? Math.max(0, columns) : 0;
             final int derivedRows = sessionCount > 0 && derivedColumns > 0
                     ? (sessionCount + derivedColumns - 1) / derivedColumns : 0;
@@ -414,12 +414,11 @@ public final class SessionOverviewGridMath {
         final int effectiveSideGap = Math.max(0, sideGap);
         final int effectiveOuter = Math.max(0, outerGap);
         final int columns = COLUMNS;
-        if (sessionCount <= 0 || safeWidth <= 0 || safeHeight <= 0) {
+        if (isDegenerate(sessionCount, safeWidth, safeHeight)) {
             return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
                     effectiveSideGap, safeWidth, safeHeight, 0, 0);
         }
-        final double aspect = (cardAspect > 0
-                && !Double.isNaN(cardAspect) && !Double.isInfinite(cardAspect))
+        final double aspect = isValidAspect(cardAspect)
                 ? cardAspect
                 : (double) safeWidth / safeHeight;
         final int totalGapX = horizontalInset(columns, effectiveGap, effectiveSideGap);
@@ -454,5 +453,18 @@ public final class SessionOverviewGridMath {
     /** Vertical room reserved for the gaps between visible rows and both outer gutters. */
     private static int verticalInset(int effectiveGap, int effectiveOuter) {
         return effectiveGap * (VISIBLE_ROWS - 1) + effectiveOuter * 2;
+    }
+
+    private static boolean hasInvalidCardSize(int sessionCount, int columns,
+                                              int cardWidth, int cardHeight) {
+        return sessionCount <= 0 || columns <= 0 || cardWidth <= 0 || cardHeight <= 0;
+    }
+
+    private static boolean isDegenerate(int sessionCount, int width, int height) {
+        return sessionCount <= 0 || width <= 0 || height <= 0;
+    }
+
+    private static boolean isValidAspect(double aspect) {
+        return aspect > 0 && !Double.isNaN(aspect) && !Double.isInfinite(aspect);
     }
 }

@@ -278,25 +278,29 @@ public class FileUtils {
                 return getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "directory to check if is empty or only contains specific files");
             }
 
-            File[] subFiles = file.listFiles();
-            if (subFiles == null || subFiles.length == 0)
-            {
-                return null;
-            }
-
-            // If sub files exists but no file should be ignored
-            if (ignoredSubFilePaths == null || ignoredSubFilePaths.size() == 0)
-            {
-                return FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE.getError(label, filePath);
-            }
-
-            // If a sub file does not exist in ignored file path
-            if (nonIgnoredSubFileExists(subFiles, ignoredSubFilePaths)) {
-                return FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE.getError(label, filePath);
-            }
-
+            return validateSubFiles(file, label, filePath, ignoredSubFilePaths);
         } catch (Exception e) {
             return FileUtilsErrno.ERRNO_VALIDATE_DIRECTORY_EMPTY_OR_ONLY_CONTAINS_SPECIFIC_FILES_FAILED_WITH_EXCEPTION.getError(e, label + "directory", filePath, e.getMessage());
+        }
+
+    }
+
+    @Nullable
+    private static Error validateSubFiles(File file, String label, String filePath,
+                                          List<String> ignoredSubFilePaths) {
+        File[] subFiles = file.listFiles();
+        if (subFiles == null || subFiles.length == 0) {
+            return null;
+        }
+
+        // If sub files exists but no file should be ignored
+        if (ignoredSubFilePaths == null || ignoredSubFilePaths.size() == 0) {
+            return FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE.getError(label, filePath);
+        }
+
+        // If a sub file does not exist in ignored file path
+        if (nonIgnoredSubFileExists(subFiles, ignoredSubFilePaths)) {
+            return FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE.getError(label, filePath);
         }
 
         return null;
@@ -331,15 +335,8 @@ public class FileUtils {
             subFilePath = subFile.getAbsolutePath();
             // If sub file does not exist in ignored sub file paths
             if (!ignoredSet.contains(subFilePath)) {
-                boolean isParentPath = false;
-                for (String ignoredSubFilePath : ignoredSubFilePaths) {
-                    if (ignoredSubFilePath.startsWith(subFilePath + "/") && fileExists(ignoredSubFilePath, false)) {
-                        isParentPath = true;
-                        break;
-                    }
-                }
                 // If sub file is not a parent of any existing ignored sub file paths
-                if (!isParentPath) {
+                if (!isParentOfExistingIgnoredPath(subFilePath, ignoredSubFilePaths)) {
                     return true;
                 }
             }
@@ -353,6 +350,17 @@ public class FileUtils {
             }
         }
 
+        return false;
+    }
+
+    private static boolean isParentOfExistingIgnoredPath(String subFilePath,
+                                                         @NonNull List<String> ignoredSubFilePaths) {
+        for (String ignoredSubFilePath : ignoredSubFilePaths) {
+            if (ignoredSubFilePath.startsWith(subFilePath + "/")
+                    && fileExists(ignoredSubFilePath, false)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -461,26 +469,10 @@ public class FileUtils {
                 return getFileError(FileUtilsErrno.ERRNO_NON_REGULAR_FILE_FOUND, label + "file", filePath);
             }
 
-            boolean isPathUnderParentDirPath = false;
-            if (parentDirPath != null) {
-                // The path can only be under parent directory path
-                isPathUnderParentDirPath = isPathInDirPath(filePath, parentDirPath, true);
-            }
+            final boolean isPathUnderParentDirPath = isUnderParentDir(filePath, parentDirPath);
 
-            // If setPermissions is enabled and path is a regular file
-            if (setPermissions && permissionsToCheck != null && fileType == FileType.REGULAR) {
-                // If there is not parentDirPath restriction or path is under parentDirPath
-                if (parentDirPath == null || isPathUnderParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY) {
-                    if (setMissingPermissionsOnly)
-                    {
-                        setMissingFilePermissions(label + "file", filePath, permissionsToCheck);
-                    }
-                    else
-                    {
-                        setFilePermissions(label + "file", filePath, permissionsToCheck);
-                    }
-                }
-            }
+            setRegularFilePermissionsIfNeeded(label, filePath, parentDirPath, permissionsToCheck,
+                setPermissions, setMissingPermissionsOnly, isPathUnderParentDirPath, fileType);
 
             // If path is not a regular file
             // Regular files cannot be automatically created so we do not ignore if missing
@@ -489,20 +481,59 @@ public class FileUtils {
                 return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH, label, filePath);
             }
 
-            // If there is not parentDirPath restriction or path is not under parentDirPath or
-            // if permission errors must not be ignored for paths under parentDirPath
-            if (parentDirPath == null || !isPathUnderParentDirPath || !ignoreErrorsIfPathIsUnderParentDirPath) {
-                if (permissionsToCheck != null) {
-                    // Check if permissions are missing
-                    return checkMissingFilePermissions(label + "regular", filePath, permissionsToCheck, false);
-                }
-            }
+            return checkRegularFilePermissionsIfNeeded(label, filePath, parentDirPath,
+                permissionsToCheck, ignoreErrorsIfPathIsUnderParentDirPath,
+                isPathUnderParentDirPath);
         } catch (Exception e) {
             return FileUtilsErrno.ERRNO_VALIDATE_FILE_EXISTENCE_AND_PERMISSIONS_FAILED_WITH_EXCEPTION.getError(e, label + "file", filePath, e.getMessage());
         }
 
-        return null;
+    }
 
+    private static boolean isUnderParentDir(String filePath, String parentDirPath) {
+        // The path can only be under parent directory path
+        return parentDirPath != null && isPathInDirPath(filePath, parentDirPath, true);
+    }
+
+    private static void setRegularFilePermissionsIfNeeded(String label, String filePath,
+            String parentDirPath, String permissionsToCheck, boolean setPermissions,
+            boolean setMissingPermissionsOnly, boolean isPathUnderParentDirPath,
+            FileType fileType) {
+        // If setPermissions is enabled and path is a regular file
+        if (!setPermissions || permissionsToCheck == null || fileType != FileType.REGULAR) {
+            return;
+        }
+        // If there is not parentDirPath restriction or path is under parentDirPath
+        if (!isPathAllowedForPermissions(parentDirPath, isPathUnderParentDirPath)) {
+            return;
+        }
+        if (setMissingPermissionsOnly) {
+            setMissingFilePermissions(label + "file", filePath, permissionsToCheck);
+        } else {
+            setFilePermissions(label + "file", filePath, permissionsToCheck);
+        }
+    }
+
+    private static boolean isPathAllowedForPermissions(String parentDirPath,
+                                                       boolean isPathUnderParentDirPath) {
+        return parentDirPath == null
+            || isPathUnderParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY;
+    }
+
+    @Nullable
+    private static Error checkRegularFilePermissionsIfNeeded(String label, String filePath,
+            String parentDirPath, String permissionsToCheck,
+            boolean ignoreErrorsIfPathIsUnderParentDirPath, boolean isPathUnderParentDirPath) {
+        // If there is not parentDirPath restriction or path is not under parentDirPath or
+        // if permission errors must not be ignored for paths under parentDirPath
+        if (parentDirPath != null && isPathUnderParentDirPath && ignoreErrorsIfPathIsUnderParentDirPath) {
+            return null;
+        }
+        if (permissionsToCheck == null) {
+            return null;
+        }
+        // Check if permissions are missing
+        return checkMissingFilePermissions(label + "regular", filePath, permissionsToCheck, false);
     }
 
     /**
@@ -549,62 +580,99 @@ public class FileUtils {
                 return getFileError(FileUtilsErrno.ERRNO_NON_DIRECTORY_FILE_FOUND, label + "directory", filePath);
             }
 
-            boolean isPathInParentDirPath = false;
-            if (parentDirPath != null) {
-                // The path can be equal to parent directory path or under it
-                isPathInParentDirPath = isPathInDirPath(filePath, parentDirPath, false);
+            // The path can be equal to parent directory path or under it
+            final boolean isPathInParentDirPath = isInParentDir(filePath, parentDirPath);
+
+            if ((createDirectoryIfMissing || setPermissions)
+                    && isPathAllowedForDirectory(parentDirPath, isPathInParentDirPath)) {
+                return handleDirectoryCreationAndPermissions(file, filePath, label, fileType,
+                    createDirectoryIfMissing, permissionsToCheck, setPermissions,
+                    setMissingPermissionsOnly, ignoreIfNotExecutable, parentDirPath,
+                    ignoreErrorsIfPathIsInParentDirPath, isPathInParentDirPath);
             }
 
-            if (createDirectoryIfMissing || setPermissions) {
-                // If there is not parentDirPath restriction or path is in parentDirPath
-                if (parentDirPath == null || isPathInParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY) {
-                    // If createDirectoryIfMissing is enabled and no file exists at path, then create directory
-                    if (createDirectoryIfMissing && fileType == FileType.NO_EXIST) {
-                        Logger.logVerbose(LOG_TAG, "Creating " + label + "directory file at path \"" + filePath + "\"");
-                        // Create directory and update fileType if successful, otherwise return with error
-                        // It "might" be possible that mkdirs returns false even though directory was created
-                        boolean result = file.mkdirs();
-                        fileType = getFileType(filePath, false);
-                        if (!result && fileType != FileType.DIRECTORY)
-                        {
-                            return FileUtilsErrno.ERRNO_CREATING_FILE_FAILED.getError(label + "directory file", filePath);
-                        }
-                    }
-
-                    // If setPermissions is enabled and path is a directory
-                    if (setPermissions && permissionsToCheck != null && fileType == FileType.DIRECTORY) {
-                        if (setMissingPermissionsOnly)
-                        {
-                            setMissingFilePermissions(label + "directory", filePath, permissionsToCheck);
-                        }
-                        else
-                        {
-                            setFilePermissions(label + "directory", filePath, permissionsToCheck);
-                        }
-                    }
-                }
-            }
-
-            // If there is not parentDirPath restriction or path is not in parentDirPath or
-            // if existence or permission errors must not be ignored for paths in parentDirPath
-            if (parentDirPath == null || !isPathInParentDirPath || !ignoreErrorsIfPathIsInParentDirPath) {
-                // If path is not a directory
-                // Directories can be automatically created so we can ignore if missing with above check
-                if (fileType != FileType.DIRECTORY) {
-                    label += "directory";
-                    return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH, label, filePath);
-                }
-
-                if (permissionsToCheck != null) {
-                    // Check if permissions are missing
-                    return checkMissingFilePermissions(label + "directory", filePath, permissionsToCheck, ignoreIfNotExecutable);
-                }
-            }
+            return checkDirectoryPermissions(label, filePath, permissionsToCheck,
+                ignoreIfNotExecutable, parentDirPath, ignoreErrorsIfPathIsInParentDirPath,
+                isPathInParentDirPath, fileType);
         } catch (Exception e) {
             return FileUtilsErrno.ERRNO_VALIDATE_DIRECTORY_EXISTENCE_AND_PERMISSIONS_FAILED_WITH_EXCEPTION.getError(e, label + "directory file", filePath, e.getMessage());
         }
+    }
 
-        return null;
+    private static boolean isInParentDir(String filePath, String parentDirPath) {
+        return parentDirPath != null && isPathInDirPath(filePath, parentDirPath, false);
+    }
+
+    private static boolean isPathAllowedForDirectory(String parentDirPath,
+                                                     boolean isPathInParentDirPath) {
+        // If there is not parentDirPath restriction or path is in parentDirPath
+        return parentDirPath == null
+            || isPathInParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY;
+    }
+
+    @Nullable
+    private static Error handleDirectoryCreationAndPermissions(File file, String filePath,
+            String label, FileType fileType, boolean createDirectoryIfMissing,
+            String permissionsToCheck, boolean setPermissions, boolean setMissingPermissionsOnly,
+            boolean ignoreIfNotExecutable, String parentDirPath,
+            boolean ignoreErrorsIfPathIsInParentDirPath, boolean isPathInParentDirPath) {
+        // If createDirectoryIfMissing is enabled and no file exists at path, then create directory
+        if (createDirectoryIfMissing && fileType == FileType.NO_EXIST) {
+            Logger.logVerbose(LOG_TAG, "Creating " + label + "directory file at path \"" + filePath + "\"");
+            // Create directory and update fileType if successful, otherwise return with error
+            // It "might" be possible that mkdirs returns false even though directory was created
+            boolean result = file.mkdirs();
+            fileType = getFileType(filePath, false);
+            if (!result && fileType != FileType.DIRECTORY) {
+                return FileUtilsErrno.ERRNO_CREATING_FILE_FAILED.getError(label + "directory file", filePath);
+            }
+        }
+
+        setDirectoryPermissionsIfEnabled(label, filePath, permissionsToCheck, setPermissions,
+            setMissingPermissionsOnly, fileType);
+
+        return checkDirectoryPermissions(label, filePath, permissionsToCheck,
+            ignoreIfNotExecutable, parentDirPath, ignoreErrorsIfPathIsInParentDirPath,
+            isPathInParentDirPath, fileType);
+    }
+
+    private static void setDirectoryPermissionsIfEnabled(String label, String filePath,
+            String permissionsToCheck, boolean setPermissions,
+            boolean setMissingPermissionsOnly, FileType fileType) {
+        // If setPermissions is enabled and path is a directory
+        if (!setPermissions || permissionsToCheck == null || fileType != FileType.DIRECTORY) {
+            return;
+        }
+        if (setMissingPermissionsOnly) {
+            setMissingFilePermissions(label + "directory", filePath, permissionsToCheck);
+        } else {
+            setFilePermissions(label + "directory", filePath, permissionsToCheck);
+        }
+    }
+
+    @Nullable
+    private static Error checkDirectoryPermissions(String label, String filePath,
+            String permissionsToCheck, boolean ignoreIfNotExecutable, String parentDirPath,
+            boolean ignoreErrorsIfPathIsInParentDirPath, boolean isPathInParentDirPath,
+            FileType fileType) {
+        // If there is not parentDirPath restriction or path is not in parentDirPath or
+        // if existence or permission errors must not be ignored for paths in parentDirPath
+        if (parentDirPath != null && isPathInParentDirPath && ignoreErrorsIfPathIsInParentDirPath) {
+            return null;
+        }
+
+        // If path is not a directory
+        // Directories can be automatically created so we can ignore if missing with above check
+        if (fileType != FileType.DIRECTORY) {
+            label += "directory";
+            return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH, label, filePath);
+        }
+
+        if (permissionsToCheck == null) {
+            return null;
+        }
+        // Check if permissions are missing
+        return checkMissingFilePermissions(label + "directory", filePath, permissionsToCheck, ignoreIfNotExecutable);
     }
 
     /**
@@ -667,6 +735,18 @@ public class FileUtils {
             return error;
         }
 
+        error = createNewFileAtomically(label, file, filePath);
+        if (error != null) {
+            return error;
+        }
+
+        return validateRegularFileExistenceAndPermissions(label, filePath,
+            null,
+            permissionsToCheck, setPermissions, setMissingPermissionsOnly,
+            false);
+    }
+
+    private static Error createNewFileAtomically(String label, File file, String filePath) {
         try {
             Logger.logVerbose(LOG_TAG, "Creating " + label + "regular file at path \"" + filePath + "\"");
 
@@ -677,11 +757,7 @@ public class FileUtils {
         } catch (Exception e) {
             return FileUtilsErrno.ERRNO_CREATING_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "regular file", filePath, e.getMessage());
         }
-
-        return validateRegularFileExistenceAndPermissions(label, filePath,
-            null,
-            permissionsToCheck, setPermissions, setMissingPermissionsOnly,
-            false);
+        return null;
     }
 
     /**
@@ -807,75 +883,110 @@ public class FileUtils {
     public static Error createSymlinkFile(String label, final String targetFilePath, final String destFilePath,
                                           final boolean allowDangling, final boolean overwrite, final boolean overwriteOnlyIfDestIsASymlink) {
         label = normalizeLabel(label);
-        if (targetFilePath == null || targetFilePath.isEmpty()) {
-            return getNullOrEmptyParameterError(label + "target file path", "createSymlinkFile");
-        }
-        if (destFilePath == null || destFilePath.isEmpty()) {
-            return getNullOrEmptyParameterError(label + "destination file path", "createSymlinkFile");
+        final Error pathError = validateSymlinkPaths(label, targetFilePath, destFilePath);
+        if (pathError != null) {
+            return pathError;
         }
 
         Error error;
 
         try {
             File destFile = new File(destFilePath);
-
-            String targetFileAbsolutePath = targetFilePath;
-            // If target path is relative instead of absolute
-            if (!targetFilePath.startsWith("/")) {
-                String destFileParentPath = destFile.getParent();
-                if (destFileParentPath != null)
-                {
-                    targetFileAbsolutePath = destFileParentPath + "/" +  targetFilePath;
-                }
-            }
+            String targetFileAbsolutePath = resolveTargetAbsolutePath(targetFilePath, destFile);
 
             FileType targetFileType = getFileType(targetFileAbsolutePath, false);
             FileType destFileType = getFileType(destFilePath, false);
 
-            // If target file does not exist
-            if (targetFileType == FileType.NO_EXIST) {
-                // If dangling symlink should not be allowed, then return with error
-                if (!allowDangling) {
-                    label += "symlink target file";
-                    return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH, label, targetFileAbsolutePath);
-                }
+            error = validateDanglingTarget(label, targetFileAbsolutePath, targetFileType, allowDangling);
+            if (error != null) {
+                return error;
             }
 
             // If destination exists
+            boolean createSymlink = true;
             if (destFileType != FileType.NO_EXIST) {
                 // If destination must not be overwritten
                 if (!overwrite) {
-                    return null;
-                }
-
-                // If overwriteOnlyIfDestIsASymlink is enabled but destination file is not a symlink
-                if (overwriteOnlyIfDestIsASymlink && destFileType != FileType.SYMLINK)
-                {
-                    return FileUtilsErrno.ERRNO_CANNOT_OVERWRITE_A_NON_SYMLINK_FILE_TYPE.getError(label + " file", destFilePath, targetFilePath, destFileType.getName());
-                }
-
-                // Delete the destination file
-                error = deleteFile(label + "symlink destination", destFilePath, true);
-                if (error != null)
-                {
-                    return error;
-                }
-            } else {
-                error = createParentDirectoryFile(label + "symlink destination file parent", destFilePath);
-                if (error != null)
-                {
-                    return error;
+                    createSymlink = false;
+                } else {
+                    error = checkOverwriteAllowed(label, destFilePath, targetFilePath, destFileType,
+                        overwriteOnlyIfDestIsASymlink);
+                    if (error != null) {
+                        return error;
+                    }
                 }
             }
 
-            // create a symlink at destFilePath to targetFilePath
-            Logger.logVerbose(LOG_TAG, "Creating " + label + "symlink file at path \"" + destFilePath + "\" to \"" + targetFilePath + "\"");
-            Os.symlink(targetFilePath, destFilePath);
+            if (createSymlink) {
+                error = prepareSymlinkDestination(label, destFilePath, destFileType);
+                if (error != null) {
+                    return error;
+                }
+
+                // create a symlink at destFilePath to targetFilePath
+                Logger.logVerbose(LOG_TAG, "Creating " + label + "symlink file at path \"" + destFilePath + "\" to \"" + targetFilePath + "\"");
+                Os.symlink(targetFilePath, destFilePath);
+            }
         } catch (Exception e) {
             return FileUtilsErrno.ERRNO_CREATING_SYMLINK_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "symlink file", destFilePath, targetFilePath, e.getMessage());
         }
 
         return null;
+    }
+
+    @Nullable
+    private static Error validateSymlinkPaths(String label, String targetFilePath,
+                                              String destFilePath) {
+        if (targetFilePath == null || targetFilePath.isEmpty()) {
+            return getNullOrEmptyParameterError(label + "target file path", "createSymlinkFile");
+        }
+        if (destFilePath == null || destFilePath.isEmpty()) {
+            return getNullOrEmptyParameterError(label + "destination file path", "createSymlinkFile");
+        }
+        return null;
+    }
+
+    private static String resolveTargetAbsolutePath(String targetFilePath, File destFile) {
+        // If target path is relative instead of absolute
+        if (targetFilePath.startsWith("/")) {
+            return targetFilePath;
+        }
+        String destFileParentPath = destFile.getParent();
+        return destFileParentPath == null
+            ? targetFilePath
+            : destFileParentPath + "/" + targetFilePath;
+    }
+
+    @Nullable
+    private static Error validateDanglingTarget(String label, String targetFileAbsolutePath,
+                                                FileType targetFileType, boolean allowDangling) {
+        // If target file does not exist, but dangling symlink should not be allowed
+        if (targetFileType != FileType.NO_EXIST || allowDangling) {
+            return null;
+        }
+        return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH,
+            label + "symlink target file", targetFileAbsolutePath);
+    }
+
+    @Nullable
+    private static Error checkOverwriteAllowed(String label, String destFilePath,
+                                               String targetFilePath, FileType destFileType,
+                                               boolean overwriteOnlyIfDestIsASymlink) {
+        // If overwriteOnlyIfDestIsASymlink is enabled but destination file is not a symlink
+        if (!overwriteOnlyIfDestIsASymlink || destFileType == FileType.SYMLINK) {
+            return null;
+        }
+        return FileUtilsErrno.ERRNO_CANNOT_OVERWRITE_A_NON_SYMLINK_FILE_TYPE.getError(label + " file", destFilePath, targetFilePath, destFileType.getName());
+    }
+
+    @Nullable
+    private static Error prepareSymlinkDestination(String label, String destFilePath,
+                                                   FileType destFileType) {
+        if (destFileType != FileType.NO_EXIST) {
+            // Delete the destination file
+            return deleteFile(label + "symlink destination", destFilePath, true);
+        }
+        return createParentDirectoryFile(label + "symlink destination file parent", destFilePath);
     }
 
     /**
@@ -1280,13 +1391,8 @@ public class FileUtils {
 
             // If the file type of the file does not exist in the allowedFileTypeFlags
             if ((allowedFileTypeFlags & fileType.getValue()) <= 0) {
-                // If wrong file type is to be ignored
-                if (ignoreWrongFileType) {
-                    Logger.logVerbose(LOG_TAG, "Ignoring deletion of " + label + "file at path \"" + filePath + "\" of type \"" + fileType.getName() + "\" not matching allowed file types: " + FileTypes.convertFileTypeFlagsToNamesString(allowedFileTypeFlags));
-                    return null;
-                }
-
-                return FileUtilsErrno.ERRNO_FILE_NOT_AN_ALLOWED_FILE_TYPE.getError(label + "file meant to be deleted", filePath, fileType.getName(), FileTypes.convertFileTypeFlagsToNamesString(allowedFileTypeFlags));
+                return wrongFileTypeDeleteError(label, filePath, fileType, ignoreWrongFileType,
+                        allowedFileTypeFlags);
             }
 
             Logger.logVerbose(LOG_TAG, "Deleting " + label + "file at path \"" + filePath + "\"");
@@ -1394,6 +1500,34 @@ public class FileUtils {
         return null;
     }
 
+    /** Error when {@code filePath} cannot be treated as a directory for deletion, else null. */
+    private static Error validateDirectoryForDeletion(String label, String filePath,
+                                                      FileType fileType,
+                                                      boolean ignoreNonExistentFile) {
+        // If file does not exist
+        if (fileType == FileType.NO_EXIST) {
+            // If delete is to be ignored if file does not exist
+            return getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "directory under which files had to be deleted");
+        }
+        // If file exists but not a directory file
+        if (fileType != FileType.DIRECTORY) {
+            return getFileError(FileUtilsErrno.ERRNO_NON_DIRECTORY_FILE_FOUND, label + "directory", filePath);
+        }
+        return null;
+    }
+
+    /** Result of a delete whose file type is not covered by the allowed flags. */
+    private static Error wrongFileTypeDeleteError(String label, String filePath, FileType fileType,
+            boolean ignoreWrongFileType, int allowedFileTypeFlags) {
+        // If wrong file type is to be ignored
+        if (ignoreWrongFileType) {
+            Logger.logVerbose(LOG_TAG, "Ignoring deletion of " + label + "file at path \"" + filePath + "\" of type \"" + fileType.getName() + "\" not matching allowed file types: " + FileTypes.convertFileTypeFlagsToNamesString(allowedFileTypeFlags));
+            return null;
+        }
+
+        return FileUtilsErrno.ERRNO_FILE_NOT_AN_ALLOWED_FILE_TYPE.getError(label + "file meant to be deleted", filePath, fileType.getName(), FileTypes.convertFileTypeFlagsToNamesString(allowedFileTypeFlags));
+    }
+
     /**
      * Delete files under a directory older than x days.
      *
@@ -1432,15 +1566,10 @@ public class FileUtils {
             File file = new File(filePath);
             FileType fileType = getFileType(filePath, false);
 
-            // If file exists but not a directory file
-            if (fileType != FileType.NO_EXIST && fileType != FileType.DIRECTORY) {
-                return getFileError(FileUtilsErrno.ERRNO_NON_DIRECTORY_FILE_FOUND, label + "directory", filePath);
-            }
-
-            // If file does not exist
-            if (fileType == FileType.NO_EXIST) {
-                // If delete is to be ignored if file does not exist
-                return getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "directory under which files had to be deleted");
+            final Error fileTypeError = validateDirectoryForDeletion(
+                label, filePath, fileType, ignoreNonExistentFile);
+            if (fileTypeError != null) {
+                return fileTypeError;
             }
 
             // TODO: Use FileAttributes with support for atime (default), mtime, ctime. Add regex for ignoring file and dir absolute paths.
@@ -1489,29 +1618,18 @@ public class FileUtils {
 
         Logger.logVerbose(LOG_TAG, "Reading text from " + label + "file at path \"" + filePath + "\"");
 
-        Error error;
-
-        FileType fileType = getFileType(filePath, false);
-
-        // If file exists but not a regular file
-        if (fileType != FileType.NO_EXIST && fileType != FileType.REGULAR) {
-            return getFileError(FileUtilsErrno.ERRNO_NON_REGULAR_FILE_FOUND, label + "file", filePath);
-        }
-
-        // If file does not exist
-        if (fileType == FileType.NO_EXIST) {
-            // If reading is to be ignored if file does not exist
-            return getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "file meant to be read");
+        final Error fileError = validateRegularFileForRead(label, filePath, ignoreNonExistentFile);
+        if (fileError != null) {
+            return fileError;
         }
 
         if (charset == null) {
             charset = Charset.defaultCharset();
         }
 
-        error = isCharsetSupported(charset);
-        if (error != null)
-        {
-            return error;
+        final Error charsetError = isCharsetSupported(charset);
+        if (charsetError != null) {
+            return charsetError;
         }
 
         FileInputStream fileInputStream = null;
@@ -1520,17 +1638,7 @@ public class FileUtils {
             fileInputStream = new FileInputStream(filePath);
             bufferedReader = new BufferedReader(new InputStreamReader(fileInputStream, charset));
 
-            String receiveString;
-
-            boolean firstLine = true;
-            while ((receiveString = bufferedReader.readLine()) != null ) {
-                if (!firstLine) {
-                    dataStringBuilder.append("\n");
-                } else {
-                    firstLine = false;
-                }
-                dataStringBuilder.append(receiveString);
-            }
+            appendLines(bufferedReader, dataStringBuilder);
 
             Logger.logVerbose(LOG_TAG, Logger.getMultiLineLogStringEntry("String", DataUtils.getTruncatedCommandOutput(dataStringBuilder.toString(), Logger.LOGGER_ENTRY_MAX_SAFE_PAYLOAD, true, false, true), CommonValues.EMPTY_VALUE_PLACEHOLDER));
         } catch (Exception e) {
@@ -1543,6 +1651,39 @@ public class FileUtils {
         return null;
     }
 
+    @Nullable
+    private static Error validateRegularFileForRead(String label, String filePath,
+                                                    boolean ignoreNonExistentFile) {
+        final FileType fileType = getFileType(filePath, false);
+
+        // If file exists but not a regular file
+        if (fileType != FileType.NO_EXIST && fileType != FileType.REGULAR) {
+            return getFileError(FileUtilsErrno.ERRNO_NON_REGULAR_FILE_FOUND, label + "file", filePath);
+        }
+
+        // If file does not exist
+        if (fileType == FileType.NO_EXIST) {
+            // If reading is to be ignored if file does not exist
+            return getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "file meant to be read");
+        }
+
+        return null;
+    }
+
+    private static void appendLines(@NonNull BufferedReader bufferedReader,
+                                    @NonNull StringBuilder dataStringBuilder) throws IOException {
+        String receiveString;
+        boolean firstLine = true;
+        while ((receiveString = bufferedReader.readLine()) != null) {
+            if (!firstLine) {
+                dataStringBuilder.append("\n");
+            } else {
+                firstLine = false;
+            }
+            dataStringBuilder.append(receiveString);
+        }
+    }
+
     public static class ReadSerializableObjectResult {
         public final Error error;
         public final Serializable serializableObject;
@@ -1550,6 +1691,103 @@ public class FileUtils {
         ReadSerializableObjectResult(Error error, Serializable serializableObject) {
             this.error = error;
             this.serializableObject = serializableObject;
+        }
+    }
+
+    /**
+     * Stream-level object I/O for {@link #readSerializableObjectFromFile} and
+     * {@link #writeSerializableObjectToFile}.
+     *
+     * <p>Static and stateless: it only owns the open/close/error handling of the object streams,
+     * while validation and path normalization stay shared with the rest of {@link FileUtils}.</p>
+     */
+    private static final class SerializableObjectIo {
+        private SerializableObjectIo() {}
+
+        @NonNull
+        static <T extends Serializable> ReadSerializableObjectResult read(String label, String filePath,
+                                                                          Class<T> readObjectType,
+                                                                          boolean ignoreNonExistentFile) {
+            label = normalizeLabel(label);
+            if (filePath == null || filePath.isEmpty()) {
+                return new ReadSerializableObjectResult(getNullOrEmptyParameterError(label + "file path", "readSerializableObjectFromFile"), null);
+            }
+
+            Logger.logVerbose(LOG_TAG, "Reading serializable object from " + label + "file at path \"" + filePath + "\"");
+
+            final ReadSerializableObjectResult validation =
+                validateReadableRegularFile(label, filePath, ignoreNonExistentFile);
+            if (validation != null) {
+                return validation;
+            }
+
+            final T serializableObject;
+            FileInputStream fileInputStream = null;
+            ObjectInputStream objectInputStream = null;
+            try {
+                fileInputStream = new FileInputStream(filePath);
+                objectInputStream = new ObjectInputStream(fileInputStream);
+                serializableObject = readObjectType.cast(objectInputStream.readObject());
+            } catch (Exception e) {
+                return new ReadSerializableObjectResult(FileUtilsErrno.ERRNO_READING_SERIALIZABLE_OBJECT_TO_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "file", filePath, e.getMessage()), null);
+            } finally {
+                closeCloseable(fileInputStream);
+                closeCloseable(objectInputStream);
+            }
+
+            return new ReadSerializableObjectResult(null, serializableObject);
+        }
+
+        @Nullable
+        private static ReadSerializableObjectResult validateReadableRegularFile(
+                String label, String filePath, boolean ignoreNonExistentFile) {
+            final FileType fileType = getFileType(filePath, false);
+
+            // If file exists but not a regular file
+            if (fileType != FileType.NO_EXIST && fileType != FileType.REGULAR) {
+                return new ReadSerializableObjectResult(getFileError(FileUtilsErrno.ERRNO_NON_REGULAR_FILE_FOUND, label + "file", filePath), null);
+            }
+
+            // If file does not exist
+            if (fileType == FileType.NO_EXIST) {
+                // If reading is to be ignored if file does not exist
+                return new ReadSerializableObjectResult(getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "file meant to be read"), null);
+            }
+
+            return null;
+        }
+
+        static <T extends Serializable> Error write(String label, String filePath,
+                                                    T serializableObject) {
+            label = normalizeLabel(label);
+            if (filePath == null || filePath.isEmpty()) {
+                return getNullOrEmptyParameterError(label + "file path", "writeSerializableObjectToFile");
+            }
+
+            Logger.logVerbose(LOG_TAG, "Writing serializable object to " + label + "file at path \"" + filePath + "\"");
+
+            final Error error = preWriteToFile(label, filePath);
+            if (error != null)
+            {
+                return error;
+            }
+
+            FileOutputStream fileOutputStream = null;
+            ObjectOutputStream objectOutputStream = null;
+            try {
+                fileOutputStream = new FileOutputStream(filePath);
+                objectOutputStream = new ObjectOutputStream(fileOutputStream);
+
+                objectOutputStream.writeObject(serializableObject);
+                objectOutputStream.flush();
+            } catch (Exception e) {
+                return FileUtilsErrno.ERRNO_WRITING_SERIALIZABLE_OBJECT_TO_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "file", filePath, e.getMessage());
+            } finally {
+                closeCloseable(fileOutputStream);
+                closeCloseable(objectOutputStream);
+            }
+
+            return null;
         }
     }
 
@@ -1565,42 +1803,7 @@ public class FileUtils {
      */
     @NonNull
     public static <T extends Serializable> ReadSerializableObjectResult readSerializableObjectFromFile(String label, final String filePath, Class<T> readObjectType, final boolean ignoreNonExistentFile) {
-        label = normalizeLabel(label);
-        if (filePath == null || filePath.isEmpty()) {
-            return new ReadSerializableObjectResult(getNullOrEmptyParameterError(label + "file path", "readSerializableObjectFromFile"), null);
-        }
-
-        Logger.logVerbose(LOG_TAG, "Reading serializable object from " + label + "file at path \"" + filePath + "\"");
-
-        T serializableObject;
-
-        FileType fileType = getFileType(filePath, false);
-
-        // If file exists but not a regular file
-        if (fileType != FileType.NO_EXIST && fileType != FileType.REGULAR) {
-            return new ReadSerializableObjectResult(getFileError(FileUtilsErrno.ERRNO_NON_REGULAR_FILE_FOUND, label + "file", filePath), null);
-        }
-
-        // If file does not exist
-        if (fileType == FileType.NO_EXIST) {
-            // If reading is to be ignored if file does not exist
-            return new ReadSerializableObjectResult(getIgnorableFileNotFoundError(label, filePath, ignoreNonExistentFile, "file meant to be read"), null);
-        }
-
-        FileInputStream fileInputStream = null;
-        ObjectInputStream objectInputStream = null;
-        try {
-            fileInputStream = new FileInputStream(filePath);
-            objectInputStream = new ObjectInputStream(fileInputStream);
-            serializableObject = readObjectType.cast(objectInputStream.readObject());
-        } catch (Exception e) {
-            return new ReadSerializableObjectResult(FileUtilsErrno.ERRNO_READING_SERIALIZABLE_OBJECT_TO_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "file", filePath, e.getMessage()), null);
-        } finally {
-            closeCloseable(fileInputStream);
-            closeCloseable(objectInputStream);
-        }
-
-        return new ReadSerializableObjectResult(null, serializableObject);
+        return SerializableObjectIo.read(label, filePath, readObjectType, ignoreNonExistentFile);
     }
 
     /**
@@ -1667,37 +1870,7 @@ public class FileUtils {
      * @return the {@code error} if writing was not successful, otherwise {@code null}.
      */
     public static <T extends Serializable> Error writeSerializableObjectToFile(String label, final String filePath, final T serializableObject) {
-        label = normalizeLabel(label);
-        if (filePath == null || filePath.isEmpty()) {
-            return getNullOrEmptyParameterError(label + "file path", "writeSerializableObjectToFile");
-        }
-
-        Logger.logVerbose(LOG_TAG, "Writing serializable object to " + label + "file at path \"" + filePath + "\"");
-
-        Error error;
-
-        error = preWriteToFile(label, filePath);
-        if (error != null)
-        {
-            return error;
-        }
-
-        FileOutputStream fileOutputStream = null;
-        ObjectOutputStream objectOutputStream = null;
-        try {
-            fileOutputStream = new FileOutputStream(filePath);
-            objectOutputStream = new ObjectOutputStream(fileOutputStream);
-
-            objectOutputStream.writeObject(serializableObject);
-            objectOutputStream.flush();
-        } catch (Exception e) {
-            return FileUtilsErrno.ERRNO_WRITING_SERIALIZABLE_OBJECT_TO_FILE_FAILED_WITH_EXCEPTION.getError(e, label + "file", filePath, e.getMessage());
-        } finally {
-            closeCloseable(fileOutputStream);
-            closeCloseable(objectOutputStream);
-        }
-
-        return null;
+        return SerializableObjectIo.write(label, filePath, serializableObject);
     }
 
     private static Error preWriteToFile(String label, String filePath) {
@@ -1886,6 +2059,13 @@ public class FileUtils {
 
         File file = new File(filePath);
 
+        return checkFilePermission(file, permissionsToCheck, ignoreIfNotExecutable, label, filePath);
+    }
+
+    @Nullable
+    private static Error checkFilePermission(@NonNull File file, String permissionsToCheck,
+                                             boolean ignoreIfNotExecutable, String label,
+                                             String filePath) {
         // If file is not readable
         if (permissionsToCheck.contains("r") && !file.canRead()) {
             return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_READABLE, label + "file", filePath);
@@ -1897,7 +2077,7 @@ public class FileUtils {
         }
         // If file is not executable
         // This canExecute() will give "avc: granted { execute }" warnings for target sdk 29
-        else if (permissionsToCheck.contains("x") && !file.canExecute() && !ignoreIfNotExecutable) {
+        if (permissionsToCheck.contains("x") && !file.canExecute() && !ignoreIfNotExecutable) {
             return getFileError(FileUtilsErrno.ERRNO_FILE_NOT_EXECUTABLE, label + "file", filePath);
         }
 

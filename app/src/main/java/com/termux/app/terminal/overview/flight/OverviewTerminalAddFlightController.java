@@ -169,25 +169,23 @@ public final class OverviewTerminalAddFlightController {
      * The new card stays hidden until the controller hands it to the closing expansion.
      */
     public void begin() {
-        if (!mHost.isAddButtonHoverTarget() || mHost.isAtSessionLimit()
-                || isActive() || mAddTabFlight.isActive()) {
+        if (!startSourceFlight()) {
             mHost.resetAddButtonHover();
-            return;
+        }
+    }
+
+    private boolean startSourceFlight() {
+        if (!canStartSourceFlight()) {
+            return false;
         }
         final TermuxTerminalSessionActivityClient client = mHost.client();
-        if (client == null) {
-            mHost.resetAddButtonHover();
-            return;
-        }
         final Source source = captureSource();
         if (source == null) {
-            mHost.resetAddButtonHover();
-            return;
+            return false;
         }
         final OverviewAddTabGhostView ghost = installSourceGhost(source);
         if (ghost == null) {
-            mHost.resetAddButtonHover();
-            return;
+            return false;
         }
         mFlight = new TerminalAddFlight(source, ghost, mHost.sessionCount());
 
@@ -203,9 +201,10 @@ public final class OverviewTerminalAddFlightController {
             client.addNewSession(false, null);
         } catch (RuntimeException ignored) {
             cancel(true, true);
-            return;
+            return true;
         }
         finishRequest();
+        return true;
     }
 
     /** Called after the synchronous session-creation call. */
@@ -236,20 +235,7 @@ public final class OverviewTerminalAddFlightController {
         removeTimeout();
         final TerminalAddFlight flight = mFlight;
         mFlight = null;
-        if (flight != null) {
-            if (flight.overlayGhost.getParent() instanceof ViewGroup) {
-                ((ViewGroup) flight.overlayGhost.getParent()).removeView(flight.overlayGhost);
-            }
-            if (flight.card != null && mHost.cards().contains(flight.card)) {
-                mHost.finishCardAppearance(flight.card);
-                flight.card.views.root.setEnabled(true);
-                flight.card.views.root.setTranslationX(0f);
-                flight.card.views.root.setTranslationY(0f);
-            }
-            mAddTabFlight.releaseCard(flight.card);
-            mHost.applyOverviewBackgroundAfterReveal();
-            mHost.scheduleAllPreviews();
-        }
+        releaseFlight(flight);
         // The closing transition owns the held grid once it starts; its cleanup resets the
         // cards. Before that point an aborted flight must put the survivors back into the
         // post-add layout, otherwise the grid would stay offset and the next touch would use
@@ -257,6 +243,33 @@ public final class OverviewTerminalAddFlightController {
         if (!mHost.isClosingTransitionActive()) {
             mHost.releaseGridHold(animateRestore && mHost.isShowing());
         }
+        restoreAddButton(restoreButton, animateRestore);
+    }
+
+    private boolean canStartSourceFlight() {
+        return mHost.isAddButtonHoverTarget() && !mHost.isAtSessionLimit()
+                && !isActive() && !mAddTabFlight.isActive() && mHost.client() != null;
+    }
+
+    private void releaseFlight(@Nullable TerminalAddFlight flight) {
+        if (flight == null) {
+            return;
+        }
+        if (flight.overlayGhost.getParent() instanceof ViewGroup) {
+            ((ViewGroup) flight.overlayGhost.getParent()).removeView(flight.overlayGhost);
+        }
+        if (flight.card != null && mHost.cards().contains(flight.card)) {
+            mHost.finishCardAppearance(flight.card);
+            flight.card.views.root.setEnabled(true);
+            flight.card.views.root.setTranslationX(0f);
+            flight.card.views.root.setTranslationY(0f);
+        }
+        mAddTabFlight.releaseCard(flight.card);
+        mHost.applyOverviewBackgroundAfterReveal();
+        mHost.scheduleAllPreviews();
+    }
+
+    private void restoreAddButton(boolean restoreButton, boolean animateRestore) {
         final ImageButton addButton = mHost.addButton();
         if (!restoreButton || !mHost.isShowing() || addButton == null) {
             return;

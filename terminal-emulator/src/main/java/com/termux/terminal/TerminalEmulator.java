@@ -58,26 +58,34 @@ public final class TerminalEmulator implements TerminalRenderSource {
             }
             return EmojiWidthData.width(codePoint) < 0;
         }
-        byte[] cache = sBmpTypeCache;
-        if (cache == null) {
-            synchronized (TerminalEmulator.class) {
-                cache = sBmpTypeCache;
-                if (cache == null) {
-                    cache = new byte[TerminalConstants.Unicode.BMP_LIMIT];
-                    sBmpTypeCache = cache;
-                }
-            }
-        }
+        final byte[] cache = bmpTypeCache();
         int v = cache[codePoint];
         if (v == BMP_TYPE_UNKNOWN) {
-            boolean unassigned = Character.getType(codePoint) == Character.UNASSIGNED;
-            if (unassigned && EmojiWidthData.width(codePoint) >= 0) {
-                unassigned = false;
-            }
-            v = unassigned ? BMP_TYPE_UNASSIGNED : BMP_TYPE_ASSIGNED;
+            v = classifyBmpType(codePoint);
             cache[codePoint] = (byte) v;
         }
         return v == BMP_TYPE_UNASSIGNED;
+    }
+
+    private static byte[] bmpTypeCache() {
+        byte[] cache = sBmpTypeCache;
+        if (cache != null) {
+            return cache;
+        }
+        synchronized (TerminalEmulator.class) {
+            if (sBmpTypeCache == null) {
+                sBmpTypeCache = new byte[TerminalConstants.Unicode.BMP_LIMIT];
+            }
+            return sBmpTypeCache;
+        }
+    }
+
+    private static int classifyBmpType(int codePoint) {
+        boolean unassigned = Character.getType(codePoint) == Character.UNASSIGNED;
+        if (unassigned && EmojiWidthData.width(codePoint) >= 0) {
+            unassigned = false;
+        }
+        return unassigned ? BMP_TYPE_UNASSIGNED : BMP_TYPE_ASSIGNED;
     }
 
     public static final int MOUSE_LEFT_BUTTON = 0;
@@ -377,35 +385,48 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
     }
 
+    /** DECSET code paired with the internal flag bit it controls. */
+    private static final int[] DECSET_INTERNAL_BITS = {
+        1, DECSET_BIT_APPLICATION_CURSOR_KEYS,
+        5, DECSET_BIT_REVERSE_VIDEO,
+        6, DECSET_BIT_ORIGIN_MODE,
+        7, DECSET_BIT_AUTOWRAP,
+        25, DECSET_BIT_CURSOR_ENABLED,
+        66, DECSET_BIT_APPLICATION_KEYPAD,
+        69, DECSET_BIT_LEFTRIGHT_MARGIN_MODE,
+        1000, DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE,
+        1002, DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT,
+        1004, DECSET_BIT_SEND_FOCUS_EVENTS,
+        1006, DECSET_BIT_MOUSE_PROTOCOL_SGR,
+        2004, DECSET_BIT_BRACKETED_PASTE_MODE,
+    };
+
     static int mapDecSetBitToInternalBit(int decsetBit) {
-        switch (decsetBit) {
-            case 1:
-                return DECSET_BIT_APPLICATION_CURSOR_KEYS;
-            case 5:
-                return DECSET_BIT_REVERSE_VIDEO;
-            case 6:
-                return DECSET_BIT_ORIGIN_MODE;
-            case 7:
-                return DECSET_BIT_AUTOWRAP;
-            case 25:
-                return DECSET_BIT_CURSOR_ENABLED;
-            case 66:
-                return DECSET_BIT_APPLICATION_KEYPAD;
-            case 69:
-                return DECSET_BIT_LEFTRIGHT_MARGIN_MODE;
-            case 1000:
-                return DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE;
-            case 1002:
-                return DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT;
-            case 1004:
-                return DECSET_BIT_SEND_FOCUS_EVENTS;
-            case 1006:
-                return DECSET_BIT_MOUSE_PROTOCOL_SGR;
-            case 2004:
-                return DECSET_BIT_BRACKETED_PASTE_MODE;
-            default:
-                return -1;
+        for (int i = 0; i < DECSET_INTERNAL_BITS.length; i += 2) {
+            if (DECSET_INTERNAL_BITS[i] == decsetBit) {
+                return DECSET_INTERNAL_BITS[i + 1];
+            }
         }
+        return -1;
+    }
+
+    /** DECSET codes that are recognised but need no state change beyond the internal flag. */
+    private static final int[] DECSET_NO_OP_BITS = {
+        1, 4, 7, 8, 9, 12, 40, 45, 66,
+        1000, 1001, 1002, 1003, 1005, 1006, 1015, 1034, 2004,
+    };
+
+    private static boolean isNoOpDecSetBit(int externalBit) {
+        for (int bit : DECSET_NO_OP_BITS) {
+            if (bit == externalBit) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAlternateBufferSwitch(int externalBit) {
+        return externalBit == 47 || externalBit == 1047 || externalBit == 1049;
     }
 
     public TerminalEmulator(TerminalOutput session, int columns, int rows, int cellWidthPixels, int cellHeightPixels, Integer transcriptRows, TerminalSessionClient client) {
@@ -503,32 +524,42 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * @param mouseButton one of the MOUSE_* constants of this class.
      */
     public void sendMouseEvent(int mouseButton, int column, int row, boolean pressed) {
-        if (column < 1) {
-            column = 1;
-        }
-        if (column > mColumns) {
-            column = mColumns;
-        }
-        if (row < 1) {
-            row = 1;
-        }
-        if (row > mRows) {
-            row = mRows;
-        }
+        final int clampedColumn = clampCoordinate(column, 1, mColumns);
+        final int clampedRow = clampCoordinate(row, 1, mRows);
 
-        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
+        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED
+                && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
             // Do not send tracking.
-        } else if (isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR)) {
-            mSession.write(String.format("\033[<%d;%d;%d" + (pressed ? 'M' : 'm'), mouseButton, column, row));
-        } else {
-            mouseButton = pressed ? mouseButton : 3; // 3 for release of all buttons.
-            // Clip to screen, and clip to the limits of 8-bit data.
-            boolean outOfBounds = column > 255 - 32 || row > 255 - 32;
-            if (!outOfBounds) {
-                byte[] data = {'\033', '[', 'M', (byte) (32 + mouseButton), (byte) (32 + column), (byte) (32 + row)};
-                mSession.write(data, 0, data.length);
-            }
+            return;
         }
+        if (isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR)) {
+            mSession.write(String.format("\033[<%d;%d;%d" + (pressed ? 'M' : 'm'),
+                mouseButton, clampedColumn, clampedRow));
+            return;
+        }
+        sendLegacyMouseEvent(mouseButton, clampedColumn, clampedRow, pressed);
+    }
+
+    private static int clampCoordinate(int value, int min, int max) {
+        int result = value;
+        if (result < min) {
+            result = min;
+        }
+        if (result > max) {
+            result = max;
+        }
+        return result;
+    }
+
+    private void sendLegacyMouseEvent(int mouseButton, int column, int row, boolean pressed) {
+        final int button = pressed ? mouseButton : 3; // 3 for release of all buttons.
+        // Clip to screen, and clip to the limits of 8-bit data.
+        if (column > 255 - 32 || row > 255 - 32) {
+            return;
+        }
+        byte[] data = {'\033', '[', 'M', (byte) (32 + button), (byte) (32 + column),
+            (byte) (32 + row)};
+        mSession.write(data, 0, data.length);
     }
 
     public void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
@@ -697,20 +728,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
             if (value < 0x80 && mUtf8Decoder.isAccepting()) {
                 // Printable ASCII is also the bulk case: collect the whole contiguous run
                 // and write it into the row with one dirty mark and one content-version bump.
-                if (value >= 32 && value < 0x7F && canBulkPlainAscii()) {
-                    int end = i + 1;
-                    while (end < length) {
-                        final int next = buffer[end] & 0xFF;
-                        if (next < 32 || next >= 0x7F) {
-                            break;
-                        }
-                        end++;
-                    }
-                    if (end - i >= 2) {
-                        emitPlainAsciiRun(buffer, i, end - i);
-                        i = end;
-                        continue;
-                    }
+                final int end = plainAsciiRunEnd(buffer, i, length);
+                if (end - i >= 2) {
+                    emitPlainAsciiRun(buffer, i, end - i);
+                    i = end;
+                    continue;
                 }
                 processCodePoint(value);
                 i++;
@@ -719,6 +741,26 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 i++;
             }
         }
+    }
+
+    /**
+     * End index of a contiguous printable-ASCII run starting at {@code start}, or
+     * {@code start + 1} when the byte cannot start a bulk run.
+     */
+    private int plainAsciiRunEnd(byte[] buffer, int start, int length) {
+        final int value = buffer[start] & 0xFF;
+        if (value < 32 || value >= 0x7F || !canBulkPlainAscii()) {
+            return start + 1;
+        }
+        int end = start + 1;
+        while (end < length) {
+            final int next = buffer[end] & 0xFF;
+            if (next < 32 || next >= 0x7F) {
+                break;
+            }
+            end++;
+        }
+        return end;
     }
 
     private void processByte(byte byteToProcess) {
@@ -1125,127 +1167,115 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     /** When in {@link #ESC_P} ("device control") sequence. */
     private void doDeviceControl(int b) {
-        switch (b) {
-            case (byte) '\\': // End of ESC \ string Terminator
-            {
-                String dcs = mOSCOrDeviceControlArgs.toString();
-                // DCS $ q P t ST. Request Status String (DECRQSS)
-                if (dcs.startsWith("$q")) {
-                    if ("$q\"p".equals(dcs)) {
-                        // DECSCL, conformance level, http://www.vt100.net/docs/vt510-rm/DECSCL:
-                        String csiString = "64;1\"p";
-                        mSession.write("\033P1$r" + csiString + "\033\\");
-                    } else {
-                        finishSequenceAndLogError("Unrecognized DECRQSS string: '" + dcs + "'");
-                    }
-                } else if (dcs.startsWith("+q")) {
-                    // Request Termcap/Terminfo String. The string following the "q" is a list of names encoded in
-                    // hexadecimal (2 digits per character) separated by ; which correspond to termcap or terminfo key
-                    // names.
-                    // Two special features are also recognized, which are not key names: Co for termcap colors (or colors
-                    // for terminfo colors), and TN for termcap name (or name for terminfo name).
-                    // xterm responds with DCS 1 + r P t ST for valid requests, adding to P t an = , and the value of the
-                    // corresponding string that xterm would send, or DCS 0 + r P t ST for invalid requests. The strings are
-                    // encoded in hexadecimal (2 digits per character).
-                    // Example:
-                    // :kr=\EOC: ks=\E[?1h\E=: ku=\EOA: le=^H:mb=\E[5m:md=\E[1m:\
-                    // where
-                    // kd=down-arrow key
-                    // kl=left-arrow key
-                    // kr=right-arrow key
-                    // ku=up-arrow key
-                    // #2=key_shome, "shifted home"
-                    // #4=key_sleft, "shift arrow left"
-                    // %i=key_sright, "shift arrow right"
-                    // *7=key_send, "shifted end"
-                    // k1=F1 function key
-
-                    // Example: Request for ku is "ESC P + q 6 b 7 5 ESC \", where 6b7d=ku in hexadecimal.
-                    // Xterm response in normal cursor mode:
-                    // "<27> P 1 + r 6 b 7 5 = 1 B 5 B 4 1" where 0x1B 0x5B 0x41 = 27 91 65 = ESC [ A
-                    // Xterm response in application cursor mode:
-                    // "<27> P 1 + r 6 b 7 5 = 1 B 5 B 4 1" where 0x1B 0x4F 0x41 = 27 91 65 = ESC 0 A
-
-                    // #4 is "shift arrow left":
-                    // *** Device Control (DCS) for '#4'- 'ESC P + q 23 34 ESC \'
-                    // Response: <27> P 1 + r 2 3 3 4 = 1 B 5 B 3 1 3 B 3 2 4 4 <27> \
-                    // where 0x1B 0x5B 0x31 0x3B 0x32 0x44 = ESC [ 1 ; 2 D
-                    // which we find in: TermKeyListener.java: KEY_MAP.put(KEYMOD_SHIFT | KEYCODE_DPAD_LEFT, "\033[1;2D");
-
-                    // See http://h30097.www3.hp.com/docs/base_doc/DOCUMENTATION/V40G_HTML/MAN/MAN4/0178____.HTM for what to
-                    // respond, as well as http://www.freebsd.org/cgi/man.cgi?query=termcap&sektion=5#CAPABILITIES for
-                    // the meaning of e.g. "ku", "kd", "kr", "kl"
-
-                    for (String part : dcs.substring(2).split(";")) {
-                        if (part.length() % 2 == 0) {
-                            StringBuilder transBuffer = new StringBuilder();
-                            char c;
-                            for (int i = 0; i < part.length(); i += 2) {
-                                try {
-                                    c = (char) Long.decode("0x" + part.charAt(i) + "" + part.charAt(i + 1)).longValue();
-                                } catch (NumberFormatException e) {
-                                    Logger.logStackTraceWithMessage(mClient, LOG_TAG, "Invalid device termcap/terminfo encoded name \"" + part + "\"", e);
-                                    continue;
-                                }
-                                transBuffer.append(c);
-                            }
-
-                            String trans = transBuffer.toString();
-                            String responseValue;
-                            switch (trans) {
-                                case "Co":
-                                case "colors":
-                                    responseValue = "256"; // Number of colors.
-                                    break;
-                                case "TN":
-                                case "name":
-                                    responseValue = "xterm";
-                                    break;
-                                default:
-                                    responseValue = KeyHandler.getCodeFromTermcap(trans, isDecsetInternalBitSet(DECSET_BIT_APPLICATION_CURSOR_KEYS),
-                                        isDecsetInternalBitSet(DECSET_BIT_APPLICATION_KEYPAD));
-                                    break;
-                            }
-                            if (responseValue == null) {
-                                switch (trans) {
-                                    case "%1": // Help key - ignore
-                                    case "&8": // Undo key - ignore.
-                                        break;
-                                    default:
-                                        Logger.logWarn(mClient, LOG_TAG, "Unhandled termcap/terminfo name: '" + trans + "'");
-                                }
-                                // Respond with invalid request:
-                                mSession.write("\033P0+r" + part + "\033\\");
-                            } else {
-                                StringBuilder hexEncoded = new StringBuilder();
-                                for (int j = 0; j < responseValue.length(); j++) {
-                                    hexEncoded.append(String.format("%02X", (int) responseValue.charAt(j)));
-                                }
-                                mSession.write("\033P1+r" + part + "=" + hexEncoded + "\033\\");
-                            }
-                        } else {
-                            Logger.logError(mClient, LOG_TAG, "Invalid device termcap/terminfo name of odd length: " + part);
-                        }
-                    }
-                } else {
-                    if (LOG_ESCAPE_SEQUENCES)
-                    {
-                        Logger.logError(mClient, LOG_TAG, "Unrecognized device control string: " + dcs);
-                    }
-                }
-                finishSequence();
-            }
-            break;
-            default:
-                if (mOSCOrDeviceControlArgs.length() > MAX_OSC_STRING_LENGTH) {
-                    // Too long.
-                    mOSCOrDeviceControlArgs.setLength(0);
-                    finishSequence();
-                } else {
-                    mOSCOrDeviceControlArgs.appendCodePoint(b);
-                    continueSequence(mEscapeState);
-                }
+        if (b == '\\') {
+            // End of ESC \ string Terminator.
+            finishDeviceControlString();
+        } else {
+            appendDeviceControlChar(b);
         }
+    }
+
+    private void finishDeviceControlString() {
+        final String dcs = mOSCOrDeviceControlArgs.toString();
+        // DCS $ q P t ST. Request Status String (DECRQSS)
+        if (dcs.startsWith("$q")) {
+            respondToStatusStringRequest(dcs);
+        } else if (dcs.startsWith("+q")) {
+            respondToTermcapQuery(dcs);
+        } else if (LOG_ESCAPE_SEQUENCES) {
+            Logger.logError(mClient, LOG_TAG, "Unrecognized device control string: " + dcs);
+        }
+        finishSequence();
+    }
+
+    private void respondToStatusStringRequest(String dcs) {
+        if ("$q\"p".equals(dcs)) {
+            // DECSCL, conformance level, http://www.vt100.net/docs/vt510-rm/DECSCL:
+            mSession.write("\033P1$r64;1\"p\033\\");
+        } else {
+            finishSequenceAndLogError("Unrecognized DECRQSS string: '" + dcs + "'");
+        }
+    }
+
+    /**
+     * Request Termcap/Terminfo String ({@code CSI + q}). The string after the "q" is a list of
+     * names encoded in hexadecimal (2 digits per character) separated by ';'.
+     */
+    private void respondToTermcapQuery(String dcs) {
+        for (String part : dcs.substring(2).split(";")) {
+            if (part.length() % 2 != 0) {
+                Logger.logError(mClient, LOG_TAG,
+                    "Invalid device termcap/terminfo name of odd length: " + part);
+                continue;
+            }
+            final String trans = decodeTermcapName(part);
+            respondToTermcapName(part, trans);
+        }
+    }
+
+    private String decodeTermcapName(String part) {
+        final StringBuilder transBuffer = new StringBuilder();
+        for (int i = 0; i < part.length(); i += 2) {
+            try {
+                final char c = (char) Long.decode(
+                    "0x" + part.charAt(i) + "" + part.charAt(i + 1)).longValue();
+                transBuffer.append(c);
+            } catch (NumberFormatException e) {
+                Logger.logStackTraceWithMessage(mClient, LOG_TAG,
+                    "Invalid device termcap/terminfo encoded name \"" + part + "\"", e);
+            }
+        }
+        return transBuffer.toString();
+    }
+
+    private void respondToTermcapName(String part, String trans) {
+        final String responseValue = termcapResponseValue(trans);
+        if (responseValue == null) {
+            logUnhandledTermcapName(trans);
+            // Respond with invalid request:
+            mSession.write("\033P0+r" + part + "\033\\");
+        } else {
+            mSession.write("\033P1+r" + part + "=" + hexEncode(responseValue) + "\033\\");
+        }
+    }
+
+    private String termcapResponseValue(String trans) {
+        if ("Co".equals(trans) || "colors".equals(trans)) {
+            return "256"; // Number of colors.
+        }
+        if ("TN".equals(trans) || "name".equals(trans)) {
+            return "xterm";
+        }
+        return KeyHandler.getCodeFromTermcap(trans,
+            isDecsetInternalBitSet(DECSET_BIT_APPLICATION_CURSOR_KEYS),
+            isDecsetInternalBitSet(DECSET_BIT_APPLICATION_KEYPAD));
+    }
+
+    private void logUnhandledTermcapName(String trans) {
+        if ("%1".equals(trans) || "&8".equals(trans)) {
+            // Help key and Undo key are ignored.
+            return;
+        }
+        Logger.logWarn(mClient, LOG_TAG, "Unhandled termcap/terminfo name: '" + trans + "'");
+    }
+
+    private static String hexEncode(String value) {
+        final StringBuilder hexEncoded = new StringBuilder();
+        for (int j = 0; j < value.length(); j++) {
+            hexEncoded.append(String.format("%02X", (int) value.charAt(j)));
+        }
+        return hexEncoded.toString();
+    }
+
+    private void appendDeviceControlChar(int b) {
+        if (mOSCOrDeviceControlArgs.length() > MAX_OSC_STRING_LENGTH) {
+            // Too long.
+            mOSCOrDeviceControlArgs.setLength(0);
+            finishSequence();
+            return;
+        }
+        mOSCOrDeviceControlArgs.appendCodePoint(b);
+        continueSequence(mEscapeState);
     }
 
     /**
@@ -1315,212 +1345,230 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     /** Process byte while in the {@link #ESC_CSI_QUESTIONMARK} escape state. */
     private void doCsiQuestionMark(int b) {
-        switch (b) {
-            case 'J': // Selective erase in display (DECSED) - http://www.vt100.net/docs/vt510-rm/DECSED.
-            case 'K': // Selective erase in line (DECSEL) - http://vt100.net/docs/vt510-rm/DECSEL.
-                mAboutToAutoWrap = false;
-                int fillChar = ' ';
-                int startCol = -1;
-                int startRow = -1;
-                int endCol = -1;
-                int endRow = -1;
-                boolean justRow = b == 'K';
-                switch (getArg0(0)) {
-                    case 0: // Erase from the active position to the end, inclusive (default).
-                        startCol = mCursorCol;
-                        startRow = mCursorRow;
-                        endCol = mColumns;
-                        endRow = justRow ? (mCursorRow + 1) : mRows;
-                        break;
-                    case 1: // Erase from start to the active position, inclusive.
-                        startCol = 0;
-                        startRow = justRow ? mCursorRow : 0;
-                        endCol = mCursorCol + 1;
-                        endRow = mCursorRow + 1;
-                        break;
-                    case 2: // Erase all of the display/line.
-                        startCol = 0;
-                        startRow = justRow ? mCursorRow : 0;
-                        endCol = mColumns;
-                        endRow = justRow ? (mCursorRow + 1) : mRows;
-                        break;
-                    default:
-                        unknownSequence(b);
-                        break;
-                }
-                fillRect(startCol, startRow, endCol, endRow, fillChar, true, false);
+        if (b == 'J' || b == 'K') {
+            selectiveErase(b == 'K');
+        } else if (b == 'h' || b == 'l') {
+            applyDecSetList(b == 'h');
+        } else if (b == 'n') {
+            respondToDecStatusReport();
+        } else if (b == 'r' || b == 's') {
+            saveOrRestoreDecSetFlags(b == 's');
+        } else if (b == '$') {
+            continueSequence(ESC_CSI_QUESTIONMARK_ARG_DOLLAR);
+        } else {
+            parseArg(b);
+        }
+    }
+
+    private void selectiveErase(boolean justRow) {
+        mAboutToAutoWrap = false;
+        final int[] area = selectiveEraseArea(justRow);
+        fillRect(area[0], area[1], area[2], area[3], ' ', true, false);
+    }
+
+    /**
+     * {@code [startCol, startRow, endCol, endRow]} for DECSED/DECSEL, or all {@code -1} for an
+     * unknown argument (the caller still runs fillRect, matching the original flow).
+     */
+    private int[] selectiveEraseArea(boolean justRow) {
+        int startCol = -1;
+        int startRow = -1;
+        int endCol = -1;
+        int endRow = -1;
+        switch (getArg0(0)) {
+            case 0: // Erase from the active position to the end, inclusive (default).
+                startCol = mCursorCol;
+                startRow = mCursorRow;
+                endCol = mColumns;
+                endRow = justRow ? (mCursorRow + 1) : mRows;
                 break;
-            case 'h':
-            case 'l':
-                if (mArgIndex >= mArgs.length) {
-                    mArgIndex = mArgs.length - 1;
-                }
-                for (int i = 0; i <= mArgIndex; i++)
-                {
-                    doDecSetOrReset(b == 'h', mArgs[i]);
-                }
+            case 1: // Erase from start to the active position, inclusive.
+                startCol = 0;
+                startRow = justRow ? mCursorRow : 0;
+                endCol = mCursorCol + 1;
+                endRow = mCursorRow + 1;
                 break;
-            case 'n': // Device Status Report (DSR, DEC-specific).
-                switch (getArg0(-1)) {
-                    case 6:
-                        // Extended Cursor Position (DECXCPR - http://www.vt100.net/docs/vt510-rm/DECXCPR). Page=1.
-                        mSession.write(String.format(Locale.US, "\033[?%d;%d;1R", mCursorRow + 1, mCursorCol + 1));
-                        break;
-                    default:
-                        finishSequence();
-                        return;
-                }
+            case 2: // Erase all of the display/line.
+                startCol = 0;
+                startRow = justRow ? mCursorRow : 0;
+                endCol = mColumns;
+                endRow = justRow ? (mCursorRow + 1) : mRows;
                 break;
-            case 'r':
-            case 's':
-                if (mArgIndex >= mArgs.length) {
-                    mArgIndex = mArgs.length - 1;
-                }
-                for (int i = 0; i <= mArgIndex; i++) {
-                    int externalBit = mArgs[i];
-                    int internalBit = mapDecSetBitToInternalBit(externalBit);
-                    if (internalBit == -1) {
-                        Logger.logWarn(mClient, LOG_TAG, "Ignoring request to save/recall decset bit=" + externalBit);
-                    } else {
-                        if (b == 's') {
-                            mSavedDecSetFlags |= internalBit;
-                        } else {
-                            doDecSetOrReset((mSavedDecSetFlags & internalBit) != 0, externalBit);
-                        }
-                    }
-                }
-                break;
-            case '$':
-                continueSequence(ESC_CSI_QUESTIONMARK_ARG_DOLLAR);
-                return;
             default:
-                parseArg(b);
+                unknownSequence(justRow ? 'K' : 'J');
+                break;
+        }
+        return new int[]{startCol, startRow, endCol, endRow};
+    }
+
+    private void applyDecSetList(boolean set) {
+        clampArgIndex();
+        for (int i = 0; i <= mArgIndex; i++) {
+            doDecSetOrReset(set, mArgs[i]);
+        }
+    }
+
+    private void saveOrRestoreDecSetFlags(boolean save) {
+        clampArgIndex();
+        for (int i = 0; i <= mArgIndex; i++) {
+            applyDecSetSaveOrRestore(save, mArgs[i]);
+        }
+    }
+
+    private void applyDecSetSaveOrRestore(boolean save, int externalBit) {
+        final int internalBit = mapDecSetBitToInternalBit(externalBit);
+        if (internalBit == -1) {
+            Logger.logWarn(mClient, LOG_TAG,
+                "Ignoring request to save/recall decset bit=" + externalBit);
+            return;
+        }
+        if (save) {
+            mSavedDecSetFlags |= internalBit;
+        } else {
+            doDecSetOrReset((mSavedDecSetFlags & internalBit) != 0, externalBit);
+        }
+    }
+
+    private void clampArgIndex() {
+        if (mArgIndex >= mArgs.length) {
+            mArgIndex = mArgs.length - 1;
+        }
+    }
+
+    private void respondToDecStatusReport() {
+        switch (getArg0(-1)) {
+            case 6:
+                // Extended Cursor Position (DECXCPR). Page=1.
+                mSession.write(String.format(Locale.US, "\033[?%d;%d;1R",
+                    mCursorRow + 1, mCursorCol + 1));
+                break;
+            default:
+                finishSequence();
+                break;
         }
     }
 
     public void doDecSetOrReset(boolean setting, int externalBit) {
-        int internalBit = mapDecSetBitToInternalBit(externalBit);
+        final int internalBit = mapDecSetBitToInternalBit(externalBit);
         if (internalBit != -1) {
             setDecsetinternalBit(internalBit, setting);
         }
-        switch (externalBit) {
-            case 1: // Application Cursor Keys (DECCKM).
-                break;
-            case 3: // Set: 132 column mode (. Reset: 80 column mode. ANSI name: DECCOLM.
-                // We don't actually set/reset 132 cols, but we do want the side effects
-                // (FIXME: Should only do this if the 95 DECSET bit (DECNCSM) is set, and if changing value?):
-                // Sets the left, right, top and bottom scrolling margins to their default positions, which is important for
-                // the "reset" utility to really reset the terminal:
-                mLeftMargin = 0;
-                mTopMargin = 0;
-                mBottomMargin = mRows;
-                mRightMargin = mColumns;
-                // "DECCOLM resets vertical split screen mode (DECLRMM) to unavailable":
-                setDecsetinternalBit(DECSET_BIT_LEFTRIGHT_MARGIN_MODE, false);
-                // "Erases all data in page memory":
-                blockClear(0, 0, mColumns, mRows);
-                setCursorRowCol(0, 0);
-                break;
-            case 4: // DECSCLM-Scrolling Mode. Ignore.
-                break;
-            case 5: // Reverse video.
-                // Reverse video inverts the colors of every cell, so the whole screen must be
-                // repainted even though no cell content changed. Without this, dirty-row tracking
-                // sees nothing to redraw and the inversion never appears until some other change.
-                mScreen.markAllDirty();
-                break;
-            case 6: // Set: Origin Mode. Reset: Normal Cursor Mode. Ansi name: DECOM.
-                if (setting) {
-                    setCursorPosition(0, 0);
-                }
-                break;
-            case 7: // Wrap-around bit, not specific action.
-            case 8: // Auto-repeat Keys (DECARM). Do not implement.
-            case 9: // X10 mouse reporting - outdated. Do not implement.
-            case 12: // Control cursor blinking - ignore.
-            case 25: // Hide/show cursor - no action needed, renderer will check with shouldCursorBeVisible().
-                if (mClient != null)
-                {
-                    mClient.onTerminalCursorStateChange(setting);
-                }
-                break;
-            case 40: // Allow 80 => 132 Mode, ignore.
-            case 45: // TODO: Reverse wrap-around. Implement???
-            case 66: // Application keypad (DECNKM).
-                break;
-            case 69: // Left and right margin mode (DECLRMM).
-                if (!setting) {
-                    mLeftMargin = 0;
-                    mRightMargin = mColumns;
-                }
-                break;
-            case 1004:
-                // A program that just enabled 1004 has no other way to learn the current state, so
-                // report it now; setTerminalFocused suppresses the duplicate.
-                if (setting) {
-                    mSession.write(mTerminalFocused ? FOCUS_IN : FOCUS_OUT);
-                }
-                break;
-            case 1000:
-            case 1001:
-            case 1002:
-            case 1003:
-            case 1005: // UTF-8 mouse mode, ignore.
-            case 1006: // SGR Mouse Mode
-            case 1015:
-            case 1034: // Interpret "meta" key, sets eighth bit.
-                break;
-            case 1048: // Set: Save cursor as in DECSC. Reset: Restore cursor as in DECRC.
-                if (setting)
-                {
-                    saveCursor();
-                }
-                else
-                {
-                    restoreCursor();
-                }
-                break;
-            case 47:
-            case 1047:
-            case 1049: {
-                // Set: Save cursor as in DECSC and use Alternate Screen Buffer, clearing it first.
-                // Reset: Use Normal Screen Buffer and restore cursor as in DECRC.
-                TerminalBuffer newScreen = setting ? mAltBuffer : mMainBuffer;
-                if (newScreen != mScreen) {
-                    boolean resized = !(newScreen.mColumns == mColumns && newScreen.mScreenRows == mRows);
-                    if (setting) {
-                        saveCursor();
-                    }
-                    mScreen = newScreen;
-                    newScreen.markAllDirty();
-                    if (!setting) {
-                        int col = mSavedStateMain.mSavedCursorCol;
-                        int row = mSavedStateMain.mSavedCursorRow;
-                        restoreCursor();
-                        if (resized) {
-                            // Restore cursor position _not_ clipped to current screen (let resizeScreen() handle that):
-                            mCursorCol = col;
-                            mCursorRow = row;
-                        }
-                    }
-                    // Check if buffer size needs to be updated:
-                    if (resized) {
-                        resizeScreen();
-                    }
-                    // Clear new screen if alt buffer:
-                    if (newScreen == mAltBuffer)
-                    {
-                        newScreen.blockSet(0, 0, mColumns, mRows, ' ', getStyle());
-                    }
-                }
-                break;
+        if (applySimpleDecSetAction(setting, externalBit)) {
+            return;
+        }
+        if (externalBit == 1048) { // Set: Save cursor as in DECSC. Reset: Restore cursor as in DECRC.
+            if (setting) {
+                saveCursor();
+            } else {
+                restoreCursor();
             }
-            case 2004:
-                // Bracketed paste mode - setting bit is enough.
-                break;
-            default:
-                unknownParameter(externalBit);
-                break;
+            return;
+        }
+        if (isAlternateBufferSwitch(externalBit)) {
+            switchScreenBuffer(setting);
+            return;
+        }
+        if (!isNoOpDecSetBit(externalBit)) {
+            unknownParameter(externalBit);
+        }
+    }
+
+    /** @return {@code true} when the bit had a simple action handled here. */
+    private boolean applySimpleDecSetAction(boolean setting, int externalBit) {
+        if (externalBit == 3) {
+            // Set: 132 column mode. Reset: 80 column mode (DECCOLM). We don't set/reset 132 cols,
+            // but the side effects are needed: reset margins and erase page memory.
+            resetScreenForColumnMode();
+        } else if (externalBit == 5) {
+            // Reverse video inverts every cell, so the whole screen must be repainted even though
+            // no cell content changed.
+            mScreen.markAllDirty();
+        } else if (externalBit == 6) {
+            // DECOM: origin mode.
+            applyOriginMode(setting);
+        } else if (externalBit == 25) {
+            notifyCursorStateChange(setting);
+        } else if (externalBit == 69) {
+            resetSideMarginsIfDisabled(setting);
+        } else if (externalBit == 1004) {
+            reportFocusIfEnabled(setting);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private void applyOriginMode(boolean setting) {
+        if (setting) {
+            setCursorPosition(0, 0);
+        }
+    }
+
+    private void notifyCursorStateChange(boolean setting) {
+        // Hide/show cursor - no action needed, renderer checks shouldCursorBeVisible().
+        if (mClient != null) {
+            mClient.onTerminalCursorStateChange(setting);
+        }
+    }
+
+    private void resetSideMarginsIfDisabled(boolean setting) {
+        // Left and right margin mode (DECLRMM).
+        if (!setting) {
+            mLeftMargin = 0;
+            mRightMargin = mColumns;
+        }
+    }
+
+    private void reportFocusIfEnabled(boolean setting) {
+        // A program that just enabled 1004 has no other way to learn the current state, so
+        // report it now; setTerminalFocused suppresses the duplicate.
+        if (setting) {
+            mSession.write(mTerminalFocused ? FOCUS_IN : FOCUS_OUT);
+        }
+    }
+
+    private void resetScreenForColumnMode() {
+        mLeftMargin = 0;
+        mTopMargin = 0;
+        mBottomMargin = mRows;
+        mRightMargin = mColumns;
+        // "DECCOLM resets vertical split screen mode (DECLRMM) to unavailable":
+        setDecsetinternalBit(DECSET_BIT_LEFTRIGHT_MARGIN_MODE, false);
+        // "Erases all data in page memory":
+        blockClear(0, 0, mColumns, mRows);
+        setCursorRowCol(0, 0);
+    }
+
+    private void switchScreenBuffer(boolean setting) {
+        // Set: save cursor as in DECSC and use the Alternate Screen Buffer, clearing it first.
+        // Reset: use the Normal Screen Buffer and restore cursor as in DECRC.
+        final TerminalBuffer newScreen = setting ? mAltBuffer : mMainBuffer;
+        if (newScreen == mScreen) {
+            return;
+        }
+        final boolean resized = !(newScreen.mColumns == mColumns && newScreen.mScreenRows == mRows);
+        if (setting) {
+            saveCursor();
+        }
+        mScreen = newScreen;
+        newScreen.markAllDirty();
+        if (!setting) {
+            final int col = mSavedStateMain.mSavedCursorCol;
+            final int row = mSavedStateMain.mSavedCursorRow;
+            restoreCursor();
+            if (resized) {
+                // Restore cursor position _not_ clipped to current screen (let resizeScreen() handle that):
+                mCursorCol = col;
+                mCursorRow = row;
+            }
+        }
+        // Check if buffer size needs to be updated:
+        if (resized) {
+            resizeScreen();
+        }
+        // Clear new screen if alt buffer:
+        if (newScreen == mAltBuffer) {
+            newScreen.blockSet(0, 0, mColumns, mRows, ' ', getStyle());
         }
     }
 
@@ -1644,97 +1692,155 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     /** Encountering a character in the {@link #ESC} state. */
     private void doEsc(int b) {
-        switch (b) {
-            case '#':
-                continueSequence(ESC_POUND);
-                break;
-            case '(':
-                continueSequence(ESC_SELECT_LEFT_PAREN);
-                break;
-            case ')':
-                continueSequence(ESC_SELECT_RIGHT_PAREN);
-                break;
-            case '6': // Back index (http://www.vt100.net/docs/vt510-rm/DECBI). Move left, insert blank column if start.
-                if (mCursorCol > mLeftMargin) {
-                    mCursorCol--;
-                } else {
-                    int rows = mBottomMargin - mTopMargin;
-                    mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin - 1, rows, mLeftMargin + 1, mTopMargin);
-                    mScreen.blockSet(mLeftMargin, mTopMargin, 1, rows, ' ', TextStyle.encode(mForeColor, mBackColor, 0));
-                }
-                resetGraphemeState();
-                break;
-            case '7': // DECSC save cursor - http://www.vt100.net/docs/vt510-rm/DECSC
-                saveCursor();
-                break;
-            case '8': // DECRC restore cursor - http://www.vt100.net/docs/vt510-rm/DECRC
-                restoreCursor();
-                break;
-            case '9': // Forward Index (http://www.vt100.net/docs/vt510-rm/DECFI). Move right, insert blank column if end.
-                if (mCursorCol < mRightMargin - 1) {
-                    mCursorCol++;
-                } else {
-                    int rows = mBottomMargin - mTopMargin;
-                    mScreen.blockCopy(mLeftMargin + 1, mTopMargin, mRightMargin - mLeftMargin - 1, rows, mLeftMargin, mTopMargin);
-                    mScreen.blockSet(mRightMargin - 1, mTopMargin, 1, rows, ' ', TextStyle.encode(mForeColor, mBackColor, 0));
-                }
-                resetGraphemeState();
-                break;
-            case 'c': // RIS - Reset to Initial State (http://vt100.net/docs/vt510-rm/RIS).
-                reset();
-                mMainBuffer.clearTranscript();
-                blockClear(0, 0, mColumns, mRows);
-                setCursorPosition(0, 0);
-                break;
-            case 'D': // INDEX
-                doLinefeed();
-                break;
-            case 'E': // Next line (http://www.vt100.net/docs/vt510-rm/NEL).
-                setCursorCol(isDecsetInternalBitSet(DECSET_BIT_ORIGIN_MODE) ? mLeftMargin : 0);
-                doLinefeed();
-                break;
-            case 'F': // Cursor to lower-left corner of screen
-                setCursorRowCol(0, mBottomMargin - 1);
-                break;
-            case 'H': // Tab set
-                mTabStop[mCursorCol] = true;
-                break;
-            case 'M': // "${ESC}M" - reverse index (RI).
-                // http://www.vt100.net/docs/vt100-ug/chapter3.html: "Move the active position to the same horizontal
-                // position on the preceding line. If the active position is at the top margin, a scroll down is performed".
-                if (mCursorRow <= mTopMargin) {
-                    mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin, mBottomMargin - (mTopMargin + 1), mLeftMargin, mTopMargin + 1);
-                    blockClear(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin);
-                } else {
-                    mCursorRow--;
-                }
-                resetGraphemeState();
-                break;
-            case 'N': // SS2, ignore.
-            case '0': // SS3, ignore.
-                break;
-            case 'P': // Device control string
-                startStringSequence(ESC_P);
-                break;
-            case '[':
-                continueSequence(ESC_CSI);
-                break;
-            case '=': // DECKPAM
-                setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, true);
-                break;
-            case ']': // OSC
-                startStringSequence(ESC_OSC);
-                break;
-            case '>': // DECKPNM
-                setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, false);
-                break;
-            case '_': // APC - Application Program Command.
-                continueSequence(ESC_APC);
-                break;
-            default:
-                unknownSequence(b);
-                break;
+        if (applyEscSequenceStart(b)) {
+            return;
         }
+        if (applyEscCursorAction(b)) {
+            return;
+        }
+        if (applyEscIndexAction(b)) {
+            return;
+        }
+        if (applyEscTextAction(b)) {
+            return;
+        }
+        if (applyEscKeypadAction(b)) {
+            return;
+        }
+        if (b != 'N' && b != '0') { // SS2/SS3, ignored.
+            unknownSequence(b);
+        }
+    }
+
+    /** Escapes that only switch to another escape state. */
+    private boolean applyEscSequenceStart(int b) {
+        if (b == '#') {
+            continueSequence(ESC_POUND);
+        } else if (b == '(') {
+            continueSequence(ESC_SELECT_LEFT_PAREN);
+        } else if (b == ')') {
+            continueSequence(ESC_SELECT_RIGHT_PAREN);
+        } else if (b == 'P') {
+            // Device control string.
+            startStringSequence(ESC_P);
+        } else if (b == '[') {
+            continueSequence(ESC_CSI);
+        } else if (b == ']') {
+            // OSC.
+            startStringSequence(ESC_OSC);
+        } else if (b == '_') {
+            // APC - Application Program Command.
+            continueSequence(ESC_APC);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean applyEscCursorAction(int b) {
+        if (b == '7') { // DECSC save cursor.
+            saveCursor();
+        } else if (b == '8') { // DECRC restore cursor.
+            restoreCursor();
+        } else if (b == 'F') { // Cursor to lower-left corner of screen.
+            setCursorRowCol(0, mBottomMargin - 1);
+        } else if (b == 'H') { // Tab set.
+            mTabStop[mCursorCol] = true;
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean applyEscIndexAction(int b) {
+        if (b == '6') { // DECBI: move left, insert blank column at start.
+            backIndex();
+        } else if (b == '9') { // DECFI: move right, insert blank column at end.
+            forwardIndex();
+        } else if (b == 'M') { // Reverse index (RI).
+            reverseIndex();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean applyEscTextAction(int b) {
+        if (b == 'c') { // RIS - Reset to Initial State.
+            resetToInitialState();
+        } else if (b == 'D') { // INDEX.
+            doLinefeed();
+        } else if (b == 'E') { // Next line (NEL).
+            nextLine();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean applyEscKeypadAction(int b) {
+        if (b == '=') { // DECKPAM.
+            setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, true);
+        } else if (b == '>') { // DECKPNM.
+            setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, false);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    /** DECBI - move left, inserting a blank column at the start margin. */
+    private void backIndex() {
+        if (mCursorCol > mLeftMargin) {
+            mCursorCol--;
+        } else {
+            final int rows = mBottomMargin - mTopMargin;
+            mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin - 1, rows,
+                mLeftMargin + 1, mTopMargin);
+            mScreen.blockSet(mLeftMargin, mTopMargin, 1, rows, ' ',
+                TextStyle.encode(mForeColor, mBackColor, 0));
+        }
+        resetGraphemeState();
+    }
+
+    /** DECFI - move right, inserting a blank column at the end margin. */
+    private void forwardIndex() {
+        if (mCursorCol < mRightMargin - 1) {
+            mCursorCol++;
+        } else {
+            final int rows = mBottomMargin - mTopMargin;
+            mScreen.blockCopy(mLeftMargin + 1, mTopMargin, mRightMargin - mLeftMargin - 1, rows,
+                mLeftMargin, mTopMargin);
+            mScreen.blockSet(mRightMargin - 1, mTopMargin, 1, rows, ' ',
+                TextStyle.encode(mForeColor, mBackColor, 0));
+        }
+        resetGraphemeState();
+    }
+
+    /** "${ESC}M" - reverse index (RI). */
+    private void reverseIndex() {
+        // Move to the same horizontal position on the preceding line; at the top margin, scroll
+        // down instead.
+        if (mCursorRow <= mTopMargin) {
+            mScreen.blockCopy(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin,
+                mBottomMargin - (mTopMargin + 1), mLeftMargin, mTopMargin + 1);
+            blockClear(mLeftMargin, mTopMargin, mRightMargin - mLeftMargin);
+        } else {
+            mCursorRow--;
+        }
+        resetGraphemeState();
+    }
+
+    private void resetToInitialState() {
+        reset();
+        mMainBuffer.clearTranscript();
+        blockClear(0, 0, mColumns, mRows);
+        setCursorPosition(0, 0);
+    }
+
+    private void nextLine() {
+        setCursorCol(isDecsetInternalBitSet(DECSET_BIT_ORIGIN_MODE) ? mLeftMargin : 0);
+        doLinefeed();
     }
 
     /** DECSC save cursor - http://www.vt100.net/docs/vt510-rm/DECSC . See {@link #restoreCursor()}. */

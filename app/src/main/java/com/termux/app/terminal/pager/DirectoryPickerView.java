@@ -292,7 +292,7 @@ public final class DirectoryPickerView extends View {
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
         final DirectoryPickerLayout.Result layout = mLayout;
-        if (layout == null || !layout.hasList() || mItems.isEmpty()) {
+        if (!canDraw(layout)) {
             return;
         }
 
@@ -314,42 +314,64 @@ public final class DirectoryPickerView extends View {
         // Release fade: only the two dedicated fade paints are touched, re-derived from
         // mRowFadeAlpha on every pass; the ordinary paints keep setColors()'s values untouched.
         final boolean rowFading = mRowFadeAlpha < 1f;
-        if (rowFading) {
-            mFadeTextPaint.setAlpha(Math.round(mTextBaseAlpha * mRowFadeAlpha));
-            mFadeSeparatorPaint.setAlpha(Math.round(mSeparatorBaseAlpha * mRowFadeAlpha));
-        }
+        prepareFadePaints(rowFading);
 
         for (int i = 0; i < rowCount; i++) {
-            final float top = layout.listTop + i * rowHeight;
-            final float bottom = top + rowHeight;
-            if (bottom <= 0f || top >= getHeight()) {
-                continue;
-            } // clipped away entirely
+            drawRow(canvas, layout, i, rowWidth, rowHeight, textRight, baselineOffset, rowFading);
+        }
+    }
 
-            // The preserved row keeps the ordinary paints; everything else switches to the faded
-            // ones for the duration of the fade.
-            final boolean keep = !rowFading || i == mFadeKeepRow;
-            final TextPaint textPaint = keep ? mTextPaint : mFadeTextPaint;
-            final Paint separatorPaint = keep ? mSeparatorPaint : mFadeSeparatorPaint;
+    private boolean canDraw(@Nullable DirectoryPickerLayout.Result layout) {
+        return layout != null && layout.hasList() && !mItems.isEmpty();
+    }
 
-            if (i == mHighlight) {
-                mRowRect.set(0f, top, rowWidth, bottom);
-                canvas.drawRoundRect(mRowRect, mCornerRadius, mCornerRadius, mFillPaint);
-            } else if (i > 0 && textRight > mPaddingH) {
-                // Hairline between rows so the list stays readable over arbitrary terminal content.
-                canvas.drawLine(mPaddingH, top, textRight, top, separatorPaint);
-            }
+    private void prepareFadePaints(boolean rowFading) {
+        if (!rowFading) {
+            return;
+        }
+        mFadeTextPaint.setAlpha(Math.round(mTextBaseAlpha * mRowFadeAlpha));
+        mFadeSeparatorPaint.setAlpha(Math.round(mSeparatorBaseAlpha * mRowFadeAlpha));
+    }
 
-            // Right-aligned to the canonical row end and clipped by the page's bounds: the path's
-            // tail (what identifies the directory) is on screen, the head is cut by the clip.
-            // The row→entry mapping comes from the layout, so the newest entry is always on the row
-            // nearest the finger (the list is reversed relative to the data).
-            final int itemIndex = layout.itemIndexAt(i);
-            if (itemIndex < 0) {
-                continue;
-            }
-            canvas.drawText(mItems.get(itemIndex), textRight - mLabelWidths[itemIndex],
-                    top + baselineOffset, textPaint);
+    private void drawRow(@NonNull Canvas canvas, @NonNull DirectoryPickerLayout.Result layout,
+                         int row, float rowWidth, float rowHeight, float textRight,
+                         float baselineOffset, boolean rowFading) {
+        final float top = layout.listTop + row * rowHeight;
+        final float bottom = top + rowHeight;
+        if (bottom <= 0f || top >= getHeight()) {
+            return; // clipped away entirely
+        }
+
+        // The preserved row keeps the ordinary paints; everything else switches to the faded
+        // ones for the duration of the fade.
+        final boolean keep = !rowFading || row == mFadeKeepRow;
+        final TextPaint textPaint = keep ? mTextPaint : mFadeTextPaint;
+        final Paint separatorPaint = keep ? mSeparatorPaint : mFadeSeparatorPaint;
+
+        drawRowBackground(canvas, row, top, bottom, rowWidth, textRight, separatorPaint);
+
+        // Right-aligned to the canonical row end and clipped by the page's bounds: the path's
+        // tail (what identifies the directory) is on screen, the head is cut by the clip.
+        // The row→entry mapping comes from the layout, so the newest entry is always on the row
+        // nearest the finger (the list is reversed relative to the data).
+        final int itemIndex = layout.itemIndexAt(row);
+        if (itemIndex < 0) {
+            return;
+        }
+        canvas.drawText(mItems.get(itemIndex), textRight - mLabelWidths[itemIndex],
+                top + baselineOffset, textPaint);
+    }
+
+    private void drawRowBackground(@NonNull Canvas canvas, int row, float top, float bottom,
+                                   float rowWidth, float textRight, @NonNull Paint separatorPaint) {
+        if (row == mHighlight) {
+            mRowRect.set(0f, top, rowWidth, bottom);
+            canvas.drawRoundRect(mRowRect, mCornerRadius, mCornerRadius, mFillPaint);
+            return;
+        }
+        if (row > 0 && textRight > mPaddingH) {
+            // Hairline between rows so the list stays readable over arbitrary terminal content.
+            canvas.drawLine(mPaddingH, top, textRight, top, separatorPaint);
         }
     }
 }

@@ -270,54 +270,82 @@ final class AutoCompletePopupManager {
     // ── Show / build ──
 
     private void showAutoCompletePopup(@NonNull EditText inputField, @NonNull String input) {
-        final boolean hasHistory = !mData.getSuggestions().isEmpty();
-
-        boolean historyReuse = mHistoryPopup != null && mHistoryPopup.isShowing()
-                && mHistoryContent != null && mHistoryContent.getParent() != null;
-
-        if (!hasHistory) {
+        if (mData.getSuggestions().isEmpty()) {
             // Nothing to show: drop any live window and bail out.
-            if (mHistoryPopup != null) {
-                try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
-                mHistoryPopup = null;
-                mHistoryContent = null;
-            }
+            dismissHistoryPopup();
             return;
         }
 
-        if (historyReuse && mHistoryContent != null) {
-            final int savedScroll = mHistoryContent.getScrollY();
-            rebuildHistoryViews(mHistoryContent, input);
-            mHistoryContent.setScrollY(savedScroll);
+        if (canReuseHistoryPopup()) {
+            rebuildVisibleHistory(input);
         } else {
-            if (mHistoryPopup != null) { try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
-                mHistoryPopup = null; }
-            mHistoryContent = new LinearLayout(mContext);
-            mHistoryContent.setOrientation(LinearLayout.VERTICAL);
-            mHistoryContent.setBackgroundColor(Color.TRANSPARENT);
-            rebuildHistoryViews(mHistoryContent, input);
-            mHistoryPopup = buildPopupWindow(mHistoryContent);
-            showPopupAtCaret(mHistoryPopup, inputField);
+            createHistoryPopup(inputField, input);
         }
 
         // Versions were recorded by rebuildHistoryViews() above.
         // Resize instantly to the new row set; no animation is attached to the popup,
         // so adding/removing suggestions changes the window without any motion.
         applyPopupGeometry(inputField);
-        if (mSuggestionsLayoutListener == null) {
-            mSuggestionsLayoutListener =
-                    (v, l, t, r, b, ol, ot, or, ob) -> {
-                        // Geometry unchanged (size of the input field is the same) → no
-                        // reposition. This drops the redundant reposition on per-character
-                        // input where the text changes but the field's box does not.
-                        if (l == ol && t == ot && r == or && b == ob) {
-                            return;
-                        }
-                        repositionAutoCompletePopup();
-                    };
-            mLayoutListenerTarget = inputField;
-            inputField.addOnLayoutChangeListener(mSuggestionsLayoutListener);
+        ensureLayoutListener(inputField);
+    }
+
+    private boolean canReuseHistoryPopup() {
+        return mHistoryPopup != null && mHistoryPopup.isShowing()
+                && mHistoryContent != null && mHistoryContent.getParent() != null;
+    }
+
+    private void dismissHistoryPopup() {
+        if (mHistoryPopup == null) {
+            return;
         }
+        try {
+            mHistoryPopup.dismiss();
+        } catch (Exception ignored) {
+            /* Ignored. */
+        }
+        mHistoryPopup = null;
+        mHistoryContent = null;
+    }
+
+    private void rebuildVisibleHistory(@NonNull String input) {
+        final int savedScroll = mHistoryContent.getScrollY();
+        rebuildHistoryViews(mHistoryContent, input);
+        mHistoryContent.setScrollY(savedScroll);
+    }
+
+    private void createHistoryPopup(@NonNull EditText inputField, @NonNull String input) {
+        if (mHistoryPopup != null) {
+            try {
+                mHistoryPopup.dismiss();
+            } catch (Exception ignored) {
+                /* Ignored. */
+            }
+            mHistoryPopup = null;
+        }
+        mHistoryContent = new LinearLayout(mContext);
+        mHistoryContent.setOrientation(LinearLayout.VERTICAL);
+        mHistoryContent.setBackgroundColor(Color.TRANSPARENT);
+        rebuildHistoryViews(mHistoryContent, input);
+        mHistoryPopup = buildPopupWindow(mHistoryContent);
+        showPopupAtCaret(mHistoryPopup, inputField);
+    }
+
+    private void ensureLayoutListener(@NonNull EditText inputField) {
+        if (mSuggestionsLayoutListener != null) {
+            return;
+        }
+        mSuggestionsLayoutListener =
+                (v, l, t, r, b, ol, ot, or, ob) -> {
+                    // Geometry unchanged (size of the input field is the same) → no
+                    // reposition. This drops the redundant reposition on per-character
+                    // input where the text changes but the field's box does not.
+                    if (l == ol && t == ot && r == or && b == ob) {
+                        return;
+                    }
+                    repositionAutoCompletePopup();
+                };
+        mLayoutListenerTarget = inputField;
+        inputField.addOnLayoutChangeListener(mSuggestionsLayoutListener);
     }
 
     private void showPopupAtCaret(@NonNull PopupWindow popup, @NonNull EditText inputField) {
@@ -444,6 +472,10 @@ final class AutoCompletePopupManager {
             inputField.post(() -> applyPopupGeometry(inputField));
             return;
         }
+        applyPopupGeometryNow(inputField);
+    }
+
+    private void applyPopupGeometryNow(@NonNull EditText inputField) {
         // Recompute from the live field/window instead of reusing the previous popup width. The
         // window can be resized while the popup is hidden (split-screen, bubble, panel margin),
         // and the old width would otherwise be applied to the newly shown popup.
@@ -456,32 +488,46 @@ final class AutoCompletePopupManager {
         int[] loc = mTmpLoc;
         inputField.getLocationInWindow(loc);
 
-        int historyH = 0;
-        if (mHistoryPopup != null && mHistoryPopup.isShowing() && mHistoryContent != null) {
-            mHistoryContent.measure(
-                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            historyH = mHistoryContent.getMeasuredHeight();
-        }
-
+        final int historyH = measureHistoryHeight(w);
         int historyX = calcPopupX(inputField, w, loc[0], loc[1]);
         int historyY = calcPopupY(inputField, historyH, w, loc[0], loc[1]);
 
         // Skip update() when the position and size did not change; it causes jitter.
-        final boolean positionUnchanged = historyX == mLastPopupX && historyY == mLastPopupY;
-        final boolean sizeUnchanged = w == mLastPopupWidth && historyH == mLastPopupHeight;
-        if (mHistoryPopup != null && mHistoryPopup.isShowing()
-                && positionUnchanged && sizeUnchanged) {
+        if (isGeometryUnchanged(historyX, historyY, w, historyH)) {
             return;
         }
+        updateShownPopup(historyX, historyY, w, historyH);
+    }
 
-        if (mHistoryPopup != null && mHistoryPopup.isShowing()) {
-            mLastPopupWidth = w;
-            mLastPopupHeight = historyH;
-            mHistoryPopup.update(historyX, historyY, w, historyH);
-            mLastPopupX = historyX;
-            mLastPopupY = historyY;
+    private boolean isHistoryPopupShowing() {
+        return mHistoryPopup != null && mHistoryPopup.isShowing();
+    }
+
+    private int measureHistoryHeight(int width) {
+        if (!isHistoryPopupShowing() || mHistoryContent == null) {
+            return 0;
         }
+        mHistoryContent.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return mHistoryContent.getMeasuredHeight();
+    }
+
+    private boolean isGeometryUnchanged(int x, int y, int w, int h) {
+        return isHistoryPopupShowing()
+                && x == mLastPopupX && y == mLastPopupY
+                && w == mLastPopupWidth && h == mLastPopupHeight;
+    }
+
+    private void updateShownPopup(int x, int y, int w, int h) {
+        if (!isHistoryPopupShowing()) {
+            return;
+        }
+        mLastPopupWidth = w;
+        mLastPopupHeight = h;
+        mHistoryPopup.update(x, y, w, h);
+        mLastPopupX = x;
+        mLastPopupY = y;
     }
 
     // ── Content update (Path B) ──

@@ -128,6 +128,34 @@ public class SignalPickerDialogFragment extends DialogFragment {
         return f;
     }
 
+    private static void collectVisibleSignals(String[] allEntries, String[] allValues,
+                                              List<String> keptEntries, List<String> keptValues) {
+        for (int i = 0; i < allValues.length && i < allEntries.length; i++) {
+            if (SESSION_SHORTCUT_HIDDEN_VALUES.contains(allValues[i])) {
+                continue;
+            }
+            keptValues.add(allValues[i]);
+            keptEntries.add(allEntries[i]);
+        }
+    }
+
+    private String bindTargetTitle(BindTarget target) {
+        switch (target) {
+        case TAP:
+            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_tap_suffix);
+        case SWIPE_UP:
+            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_up_suffix);
+        case SWIPE_DOWN:
+            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_down_suffix);
+        case SWIPE_LEFT:
+            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_left_suffix);
+        case SWIPE_RIGHT:
+            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_right_suffix);
+        default:
+            return getString(R.string.extra_keys_editor_signal_dialog_title);
+        }
+    }
+
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
@@ -151,13 +179,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         if (sessionShortcutMode) {
             List<String> keptEntries = new ArrayList<>();
             List<String> keptValues = new ArrayList<>();
-            for (int i = 0; i < allValues.length && i < allEntries.length; i++) {
-                if (SESSION_SHORTCUT_HIDDEN_VALUES.contains(allValues[i])) {
-                    continue;
-                }
-                keptValues.add(allValues[i]);
-                keptEntries.add(allEntries[i]);
-            }
+            collectVisibleSignals(allEntries, allValues, keptEntries, keptValues);
             entries = keptEntries.toArray(new String[0]);
             values = keptValues.toArray(new String[0]);
         } else {
@@ -192,25 +214,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         if (sessionShortcutMode) {
             title = args.getString(ARG_TITLE, getString(R.string.shortcuts_category_title));
         } else {
-            switch (target) {
-            case TAP:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_tap_suffix);
-                break;
-            case SWIPE_UP:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_up_suffix);
-                break;
-            case SWIPE_DOWN:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_down_suffix);
-                break;
-            case SWIPE_LEFT:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_left_suffix);
-                break;
-            case SWIPE_RIGHT:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_right_suffix);
-                break;
-            default:
-                title = getString(R.string.extra_keys_editor_signal_dialog_title);
-        }
+            title = bindTargetTitle(target);
         }
 
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_TermuxActivity_Dialog);

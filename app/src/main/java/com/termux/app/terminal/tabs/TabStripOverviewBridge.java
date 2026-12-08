@@ -119,46 +119,59 @@ public final class TabStripOverviewBridge {
         // every deferred width change below must land without a second animation.
         mHost.setChangingTransitionEnabled(false);
 
-        boolean layoutChangePending = false;
-        if (sessionsDirty && sessions != null) {
-            // A deferred title change can alter a tab's width.
-            mHost.updateTabs(sessions);
-            layoutChangePending = true;
-        } else {
-            // updateTabs() already recomputes selection and (+) visibility from the latest
-            // session list, so only apply the standalone updates when there was no list.
-            if (selectionDirty && selectionIndex >= 0) {
-                mHost.setCurrentSession(selectionIndex);
-                layoutChangePending = true;
-            }
-            if (addButtonDirty && addButtonCount >= 0) {
-                // Showing or hiding the (+) changes the row's remaining width.
-                mHost.updateAddButtonVisibility(addButtonCount);
-                layoutChangePending = true;
-            }
-        }
+        boolean layoutChangePending = applyDeferredUpdates(sessions, sessionsDirty,
+                selectionDirty, selectionIndex, addButtonDirty, addButtonCount);
 
         if (schemeDirty) {
             mHost.reapplySchemeColorsToTabs();
         }
 
-        if (!mHost.hasOpenAnimations()) {
-            if (!layoutChangePending) {
-                // Nothing pending can change a tab's width; let the close coordinator restore
-                // the normal transition immediately instead of waiting for a frame.
-                mHost.syncCloseGeometry();
-            } else {
-                // Reconcile only after the first layout that consumes every deferred width
-                // change. A new tab's open animation owns the flag itself and reconciles when
-                // it ends.
-                mHost.runAfterNextLayout(() -> {
-                    if (mHost.tabsContainer() != null && !mFrozen
-                            && !mHost.hasOpenAnimations()) {
-                        mHost.syncCloseGeometry();
-                    }
-                });
-            }
+        scheduleCloseGeometrySync(layoutChangePending);
+    }
+
+    private boolean applyDeferredUpdates(@Nullable List<TermuxSession> sessions,
+                                         boolean sessionsDirty, boolean selectionDirty,
+                                         int selectionIndex, boolean addButtonDirty,
+                                         int addButtonCount) {
+        if (sessionsDirty && sessions != null) {
+            // A deferred title change can alter a tab's width.
+            mHost.updateTabs(sessions);
+            return true;
         }
+        // updateTabs() already recomputes selection and (+) visibility from the latest
+        // session list, so only apply the standalone updates when there was no list.
+        boolean layoutChangePending = false;
+        if (selectionDirty && selectionIndex >= 0) {
+            mHost.setCurrentSession(selectionIndex);
+            layoutChangePending = true;
+        }
+        if (addButtonDirty && addButtonCount >= 0) {
+            // Showing or hiding the (+) changes the row's remaining width.
+            mHost.updateAddButtonVisibility(addButtonCount);
+            layoutChangePending = true;
+        }
+        return layoutChangePending;
+    }
+
+    private void scheduleCloseGeometrySync(boolean layoutChangePending) {
+        if (mHost.hasOpenAnimations()) {
+            return;
+        }
+        if (!layoutChangePending) {
+            // Nothing pending can change a tab's width; let the close coordinator restore
+            // the normal transition immediately instead of waiting for a frame.
+            mHost.syncCloseGeometry();
+            return;
+        }
+        // Reconcile only after the first layout that consumes every deferred width
+        // change. A new tab's open animation owns the flag itself and reconciles when
+        // it ends.
+        mHost.runAfterNextLayout(() -> {
+            if (mHost.tabsContainer() != null && !mFrozen
+                    && !mHost.hasOpenAnimations()) {
+                mHost.syncCloseGeometry();
+            }
+        });
     }
 
     /**

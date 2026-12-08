@@ -510,13 +510,7 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     private void onFlingFrame(int direction, int requestedPx, int consumedPx,
                               int clampedPosition, int scrollRangeY) {
-        mFlingFrameSeen = true;
-
-        final long now = System.nanoTime();
-        mFlingLastActivityNanos = now;
-        final float dtSeconds = mLastFlingFrameNanos == 0L
-                ? 0f : (now - mLastFlingFrameNanos) / 1_000_000_000f;
-        mLastFlingFrameNanos = now;
+        final float dtSeconds = beginFlingFrame();
 
         if (consumedPx > 0) {
             // In range: one frame's travel over that frame's own duration is a real speed.
@@ -537,7 +531,7 @@ public class SessionOverviewScrollView extends ScrollView {
         }
         // "At an end": the position is pinned to one of the two ends — landed exactly on one or
         // was clamped back onto one. Range 0 never arrives here: overScrollBy() gates on it.
-        if (clampedPosition != 0 && clampedPosition != scrollRangeY) {
+        if (!isPinnedToFlingEnd(clampedPosition, scrollRangeY)) {
             return;
         }
 
@@ -546,6 +540,21 @@ public class SessionOverviewScrollView extends ScrollView {
                 : Math.abs(mFlingLaunchVelocityPx);
         mFlingImpactSpent = true;
         mOverscroll.absorb(direction == DIRECTION_TOP, velocity);
+    }
+
+    /** Record this frame's timestamp and return the time elapsed since the previous one. */
+    private float beginFlingFrame() {
+        mFlingFrameSeen = true;
+        final long now = System.nanoTime();
+        mFlingLastActivityNanos = now;
+        final float dtSeconds = mLastFlingFrameNanos == 0L
+                ? 0f : (now - mLastFlingFrameNanos) / 1_000_000_000f;
+        mLastFlingFrameNanos = now;
+        return dtSeconds;
+    }
+
+    private static boolean isPinnedToFlingEnd(int clampedPosition, int scrollRangeY) {
+        return clampedPosition == 0 || clampedPosition == scrollRangeY;
     }
 
     /**

@@ -212,63 +212,81 @@ public final class TerminalBuffer {
 
     public String getSelectedText(int selX1, int selY1, int selX2, int selY2, boolean joinBackLines, boolean joinFullLines) {
         final StringBuilder builder = new StringBuilder();
-        final int columns = mColumns;
+        final int firstRow = Math.max(selY1, -getActiveTranscriptRows());
+        final int lastRow = Math.min(selY2, mScreenRows - 1);
 
-        if (selY1 < -getActiveTranscriptRows()) {
-            selY1 = -getActiveTranscriptRows();
-        }
-        if (selY2 >= mScreenRows) {
-            selY2 = mScreenRows - 1;
-        }
-
-        for (int row = selY1; row <= selY2; row++) {
-            int x1 = (row == selY1) ? selX1 : 0;
-            int x2;
-            if (row == selY2) {
-                x2 = selX2 + 1;
-                if (x2 > columns) {
-                    x2 = columns;
-                }
-            } else {
-                x2 = columns;
-            }
-            TerminalRow lineObject = getLineOrBlank(row);
-            int x1Index = lineObject.findStartOfColumn(x1);
-            int x2Index = (x2 < mColumns) ? lineObject.findStartOfColumn(x2) : lineObject.getSpaceUsed();
-            if (x2Index == x1Index) {
-                // Selected the start of a wide character.
-                x2Index = lineObject.findStartOfColumn(x2 + 1);
-            }
-            char[] line = lineObject.mText;
-            int lastPrintingCharIndex = -1;
-            int i;
-            boolean rowLineWrap = getLineWrap(row);
-            if (rowLineWrap && x2 == columns) {
-                // If the line was wrapped, we shouldn't lose trailing space:
-                lastPrintingCharIndex = x2Index - 1;
-            } else {
-                for (i = x1Index; i < x2Index; ++i) {
-                    char c = line[i];
-                    if (c != ' ') {
-                        lastPrintingCharIndex = i;
-                    }
-                }
-            }
-
-            int len = lastPrintingCharIndex - x1Index + 1;
-            if (lastPrintingCharIndex != -1 && len > 0)
-            {
-                builder.append(line, x1Index, len);
-            }
-
-            boolean lineFillsWidth = lastPrintingCharIndex == x2Index - 1;
-            boolean joinAllowed = (!joinBackLines || !rowLineWrap) && (!joinFullLines || !lineFillsWidth);
-            boolean rowAllowed = row < selY2 && row < mScreenRows - 1;
-            if (joinAllowed && rowAllowed) {
-                builder.append('\n');
-            }
+        for (int row = firstRow; row <= lastRow; row++) {
+            appendSelectedRow(builder, row, selX1, selY1, selX2, selY2, joinBackLines,
+                    joinFullLines);
         }
         return builder.toString();
+    }
+
+    private void appendSelectedRow(StringBuilder builder, int row, int selX1, int selY1,
+            int selX2, int selY2, boolean joinBackLines, boolean joinFullLines) {
+        final int columns = mColumns;
+        final int x1 = (row == selY1) ? selX1 : 0;
+        final int x2 = selectionEndColumn(row, selY2, selX2, columns);
+        final TerminalRow lineObject = getLineOrBlank(row);
+        final int x1Index = lineObject.findStartOfColumn(x1);
+        final int x2Index = selectionEndIndex(lineObject, x1Index, x2);
+        final char[] line = lineObject.mText;
+        final boolean rowLineWrap = getLineWrap(row);
+        final int lastPrintingCharIndex = lastPrintingCharIndex(line, x1Index, x2Index,
+                rowLineWrap && x2 == columns);
+
+        final int len = lastPrintingCharIndex - x1Index + 1;
+        if (lastPrintingCharIndex != -1 && len > 0)
+        {
+            builder.append(line, x1Index, len);
+        }
+
+        if (shouldJoinSelectedRow(row, x2Index, lastPrintingCharIndex, rowLineWrap, selY2,
+                joinBackLines, joinFullLines)) {
+            builder.append('\n');
+        }
+    }
+
+    private static int selectionEndColumn(int row, int selY2, int selX2, int columns) {
+        if (row != selY2) {
+            return columns;
+        }
+        final int x2 = selX2 + 1;
+        return x2 > columns ? columns : x2;
+    }
+
+    private int selectionEndIndex(TerminalRow lineObject, int x1Index, int x2) {
+        final int x2Index = (x2 < mColumns)
+                ? lineObject.findStartOfColumn(x2) : lineObject.getSpaceUsed();
+        if (x2Index != x1Index) {
+            return x2Index;
+        }
+        // Selected the start of a wide character.
+        return lineObject.findStartOfColumn(x2 + 1);
+    }
+
+    private static int lastPrintingCharIndex(char[] line, int x1Index, int x2Index,
+            boolean fillsWidth) {
+        if (fillsWidth) {
+            // If the line was wrapped, we shouldn't lose trailing space:
+            return x2Index - 1;
+        }
+        int lastPrintingCharIndex = -1;
+        for (int i = x1Index; i < x2Index; ++i) {
+            if (line[i] != ' ') {
+                lastPrintingCharIndex = i;
+            }
+        }
+        return lastPrintingCharIndex;
+    }
+
+    private boolean shouldJoinSelectedRow(int row, int x2Index, int lastPrintingCharIndex,
+            boolean rowLineWrap, int selY2, boolean joinBackLines, boolean joinFullLines) {
+        final boolean lineFillsWidth = lastPrintingCharIndex == x2Index - 1;
+        final boolean joinAllowed = (!joinBackLines || !rowLineWrap)
+                && (!joinFullLines || !lineFillsWidth);
+        final boolean rowAllowed = row < selY2 && row < mScreenRows - 1;
+        return joinAllowed && rowAllowed;
     }
 
     public String getWordAtLocation(int x, int y) {
@@ -722,12 +740,7 @@ public final class TerminalBuffer {
         if (w == 0) {
             return;
         }
-        boolean sourceValid = sx >= 0 && sx + w <= mColumns && sy >= 0 && sy + h <= mScreenRows;
-        boolean targetValid = dx >= 0 && dx + w <= mColumns && dy >= 0 && dy + h <= mScreenRows;
-        if (!sourceValid || !targetValid)
-        {
-            throw new IllegalArgumentException();
-        }
+        validateBlockCopy(sx, sy, w, h, dx, dy);
         for (int y = 0; y < h; y++) {
             markRowDirty(sy + y);
             markRowDirty(dy + y);
@@ -740,16 +753,39 @@ public final class TerminalBuffer {
         }
     }
 
+    private void validateBlockCopy(int sx, int sy, int w, int h, int dx, int dy) {
+        final boolean sourceValid = sx >= 0 && sx + w <= mColumns
+                && sy >= 0 && sy + h <= mScreenRows;
+        final boolean targetValid = dx >= 0 && dx + w <= mColumns
+                && dy >= 0 && dy + h <= mScreenRows;
+        if (!sourceValid || !targetValid)
+        {
+            throw new IllegalArgumentException();
+        }
+    }
+
+    private void checkBlockBounds(int sx, int sy, int w, int h) {
+        if (isColumnRangeInvalid(sx, w) || isRowRangeInvalid(sy, h)) {
+            throw new IllegalArgumentException(
+                "Illegal arguments! blockSet(" + sx + ", " + sy + ", " + w + ", " + h + ", " + mColumns + ", " + mScreenRows + ")");
+        }
+    }
+
+    private boolean isColumnRangeInvalid(int sx, int w) {
+        return sx < 0 || sx + w > mColumns;
+    }
+
+    private boolean isRowRangeInvalid(int sy, int h) {
+        return sy < 0 || sy + h > mScreenRows;
+    }
+
     /**
      * Block set characters. All characters must be within the bounds of the screen, or else and
      * InvalidParemeterException will be thrown. Typically this is called with a "val" argument of 32 to clear a block
      * of characters.
      */
     public void blockSet(int sx, int sy, int w, int h, int val, long style) {
-        if (sx < 0 || sx + w > mColumns || sy < 0 || sy + h > mScreenRows) {
-            throw new IllegalArgumentException(
-                "Illegal arguments! blockSet(" + sx + ", " + sy + ", " + w + ", " + h + ", " + val + ", " + mColumns + ", " + mScreenRows + ")");
-        }
+        checkBlockBounds(sx, sy, w, h);
         // B2/F6: erasing whole rows is an Arrays.fill per row, not one setChar() per cell — the
         // constructor alone used to run screenRows*columns of them to blank a buffer whose rows
         // are already blank on allocation.

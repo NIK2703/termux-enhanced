@@ -118,21 +118,9 @@ public final class ExtraKeysCompaction {
             List<ExtraKeyButton> sequence = new ArrayList<>();
 
             if (mode == Mode.ROWS) {
-                for (int row = from; row < to; row++) {
-                    for (ExtraKeyButton button : matrix[row]) {
-                        sequence.add(button);
-                    }
-                }
+                appendRows(sequence, matrix, from, to);
             } else {
-                for (int col = 0; col < maxCols; col++) {
-                    for (int row = from; row < to; row++) {
-                        // A jagged row simply has no cell at this index; skipping it is a statement
-                        // about the matrix shape, not about the content of a cell.
-                        if (col < matrix[row].length) {
-                            sequence.add(matrix[row][col]);
-                        }
-                    }
-                }
+                appendColumns(sequence, matrix, from, to, maxCols);
             }
 
             if (!sequence.isEmpty()) {
@@ -144,6 +132,28 @@ public final class ExtraKeysCompaction {
             return null;
         }
         return folded.toArray(new ExtraKeyButton[0][]);
+    }
+
+    private static void appendRows(List<ExtraKeyButton> sequence, ExtraKeyButton[][] matrix,
+                                   int from, int to) {
+        for (int row = from; row < to; row++) {
+            for (ExtraKeyButton button : matrix[row]) {
+                sequence.add(button);
+            }
+        }
+    }
+
+    private static void appendColumns(List<ExtraKeyButton> sequence, ExtraKeyButton[][] matrix,
+                                      int from, int to, int maxCols) {
+        for (int col = 0; col < maxCols; col++) {
+            for (int row = from; row < to; row++) {
+                // A jagged row simply has no cell at this index; skipping it is a statement
+                // about the matrix shape, not about the content of a cell.
+                if (col < matrix[row].length) {
+                    sequence.add(matrix[row][col]);
+                }
+            }
+        }
     }
 
     /** Longest row length of a matrix. */

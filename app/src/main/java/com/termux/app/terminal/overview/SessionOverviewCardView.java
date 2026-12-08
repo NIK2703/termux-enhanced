@@ -356,100 +356,118 @@ public class SessionOverviewCardView extends FrameLayout {
         if (mSettling) {
             return true;
         }
+        return handleTouchEvent(event);
+    }
 
+    private boolean handleTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: {
-                // MotionEvent coordinates are transformed into this view's local space. Because
-                // the card itself moves with setTranslationX(), using getX() directly would feed
-                // the card's own translation back into the next dx (and make it oscillate between
-                // the finger and its slot). Add the current translation so the delta is measured
-                // in the parent's coordinate space and follows the finger exactly.
-                mDownX = event.getX() + getTranslationX();
-                mDownY = event.getY() + getTranslationY();
-                mActivePointerId = event.getPointerId(0);
-                mTracking = true;
-                mDragging = false;
-                mDismissThresholdPassed = false;
-                mMovedPastTapSlop = false;
-                obtainVelocityTracker();
-                if (mVelocityTracker != null) {
-                    mVelocityTracker.addMovement(event);
-                }
-                // Let the normal click handling arm itself. A drag cancels it below.
-                return super.onTouchEvent(event);
-            }
-            case MotionEvent.ACTION_MOVE: {
-                if (!mTracking) {
-                    return super.onTouchEvent(event);
-                }
-                final int index = event.findPointerIndex(mActivePointerId);
-                if (index < 0) {
-                    return true;
-                }
-                final float x = event.getX(index) + getTranslationX();
-                final float y = event.getY(index) + getTranslationY();
-                final float dx = x - mDownX;
-                final float dy = y - mDownY;
-                if (!mMovedPastTapSlop && Math.hypot(dx, dy) > mTouchSlop) {
-                    // A tap selects a session; any real drag must not. This matters most when
-                    // the grid fits without scrolling, because then the scroll view never
-                    // intercepts and the card would otherwise receive the matching UP and
-                    // perform its click.
-                    mMovedPastTapSlop = true;
-                    setPressed(false);
-                    cancelLongPress();
-                }
-                if (!mDragging) {
-                    if (Math.abs(dx) > mTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
-                        startDrag();
-                    } else {
-                        if (mVelocityTracker != null) {
-                            mVelocityTracker.addMovement(event);
-                        }
-                        return super.onTouchEvent(event);
-                    }
-                }
-                if (mVelocityTracker != null) {
-                    mVelocityTracker.addMovement(event);
-                }
-                updateDrag(x - mDownX);
-                return true;
-            }
-            case MotionEvent.ACTION_POINTER_UP: {
+            case MotionEvent.ACTION_DOWN:
+                return handleTouchDown(event);
+            case MotionEvent.ACTION_MOVE:
+                return handleTouchMove(event);
+            case MotionEvent.ACTION_POINTER_UP:
                 onSecondaryPointerUp(event);
                 return true;
-            }
-            case MotionEvent.ACTION_UP: {
-                if (mVelocityTracker != null) {
-                    mVelocityTracker.addMovement(event);
-                }
-                if (mDragging) {
-                    finishDrag();
-                } else {
-                    if (mMovedPastTapSlop) {
-                        setPressed(false);
-                    } else {
-                        super.onTouchEvent(event);
-                    }
-                    resetTracking();
-                }
+            case MotionEvent.ACTION_UP:
+                handleTouchUp(event);
                 return true;
-            }
-            case MotionEvent.ACTION_CANCEL: {
-                if (mVelocityTracker != null) {
-                    mVelocityTracker.addMovement(event);
-                }
-                if (mDragging) {
-                    animateBack();
-                } else {
-                    super.onTouchEvent(event);
-                    resetTracking();
-                }
+            case MotionEvent.ACTION_CANCEL:
+                handleTouchCancel(event);
                 return true;
-            }
             default:
                 return super.onTouchEvent(event);
         }
+    }
+
+    private boolean handleTouchDown(MotionEvent event) {
+        // MotionEvent coordinates are transformed into this view's local space. Because
+        // the card itself moves with setTranslationX(), using getX() directly would feed
+        // the card's own translation back into the next dx (and make it oscillate between
+        // the finger and its slot). Add the current translation so the delta is measured
+        // in the parent's coordinate space and follows the finger exactly.
+        mDownX = event.getX() + getTranslationX();
+        mDownY = event.getY() + getTranslationY();
+        mActivePointerId = event.getPointerId(0);
+        mTracking = true;
+        mDragging = false;
+        mDismissThresholdPassed = false;
+        mMovedPastTapSlop = false;
+        obtainVelocityTracker();
+        addMovementToTracker(event);
+        // Let the normal click handling arm itself. A drag cancels it below.
+        return super.onTouchEvent(event);
+    }
+
+    private boolean handleTouchMove(MotionEvent event) {
+        if (!mTracking) {
+            return super.onTouchEvent(event);
+        }
+        final int index = event.findPointerIndex(mActivePointerId);
+        if (index < 0) {
+            return true;
+        }
+        final float x = event.getX(index) + getTranslationX();
+        final float y = event.getY(index) + getTranslationY();
+        final float dx = x - mDownX;
+        final float dy = y - mDownY;
+        markMovedPastTapSlop(dx, dy);
+        if (!mDragging) {
+            if (!isHorizontalDrag(dx, dy)) {
+                addMovementToTracker(event);
+                return super.onTouchEvent(event);
+            }
+            startDrag();
+        }
+        addMovementToTracker(event);
+        updateDrag(x - mDownX);
+        return true;
+    }
+
+    private void markMovedPastTapSlop(float dx, float dy) {
+        if (mMovedPastTapSlop || Math.hypot(dx, dy) <= mTouchSlop) {
+            return;
+        }
+        // A tap selects a session; any real drag must not. This matters most when
+        // the grid fits without scrolling, because then the scroll view never
+        // intercepts and the card would otherwise receive the matching UP and
+        // perform its click.
+        mMovedPastTapSlop = true;
+        setPressed(false);
+        cancelLongPress();
+    }
+
+    private boolean isHorizontalDrag(float dx, float dy) {
+        return Math.abs(dx) > mTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f;
+    }
+
+    private void addMovementToTracker(MotionEvent event) {
+        if (mVelocityTracker != null) {
+            mVelocityTracker.addMovement(event);
+        }
+    }
+
+    private void handleTouchUp(MotionEvent event) {
+        addMovementToTracker(event);
+        if (mDragging) {
+            finishDrag();
+            return;
+        }
+        if (mMovedPastTapSlop) {
+            setPressed(false);
+        } else {
+            super.onTouchEvent(event);
+        }
+        resetTracking();
+    }
+
+    private void handleTouchCancel(MotionEvent event) {
+        addMovementToTracker(event);
+        if (mDragging) {
+            animateBack();
+            return;
+        }
+        super.onTouchEvent(event);
+        resetTracking();
     }
 
     private void startDrag() {

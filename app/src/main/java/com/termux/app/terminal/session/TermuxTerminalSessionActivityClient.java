@@ -401,31 +401,42 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         // For plugin commands that expect the result back, we should immediately close the session
         // and send the result back instead of waiting fo the user to press enter.
-        boolean isPluginExecutionCommandWithPendingResult = false;
-        TermuxSession termuxSession = service.getTermuxSession(index);
-        if (termuxSession != null) {
-            isPluginExecutionCommandWithPendingResult = termuxSession.getExecutionCommand().isPluginExecutionCommandWithPendingResult();
-            if (isPluginExecutionCommandWithPendingResult)
-            {
-                Logger.logVerbose(LOG_TAG, "The \"" + finishedSession.mSessionName + "\" session will be force finished automatically since result in pending.");
-            }
-        }
+        final boolean isPluginExecutionCommandWithPendingResult =
+                isPluginExecutionCommandWithPendingResult(service, index, finishedSession);
 
+        if (shouldAutoRemoveFinishedSession(service, finishedSession,
+                isPluginExecutionCommandWithPendingResult)) {
+            removeFinishedSession(finishedSession);
+        }
+    }
+
+    private static boolean isPluginExecutionCommandWithPendingResult(
+            @NonNull TermuxService service, int index, @NonNull TerminalSession finishedSession) {
+        TermuxSession termuxSession = service.getTermuxSession(index);
+        if (termuxSession == null) {
+            return false;
+        }
+        if (!termuxSession.getExecutionCommand()
+                .isPluginExecutionCommandWithPendingResult()) {
+            return false;
+        }
+        Logger.logVerbose(LOG_TAG, "The \"" + finishedSession.mSessionName + "\" session will be force finished automatically since result in pending.");
+        return true;
+    }
+
+    private boolean shouldAutoRemoveFinishedSession(@NonNull TermuxService service,
+                                                    @NonNull TerminalSession finishedSession,
+                                                    boolean pluginPending) {
         if (mActivity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
             // On Android TV devices we need to use older behaviour because we may
             // not be able to have multiple launcher icons.
-            if (service.getTermuxSessionsSize() > 1 || isPluginExecutionCommandWithPendingResult) {
-                removeFinishedSession(finishedSession);
-            }
-        } else {
-            // Once we have a separate launcher icon for the failsafe session, it
-            // should be safe to auto-close session on exit code '0' or '130'.
-            // Also auto-close if killed by signal (negative exit status like -9 for SIGKILL)
-            int exitStatus = finishedSession.getExitStatus();
-            if (exitStatus == 0 || exitStatus == 130 || exitStatus < 0 || isPluginExecutionCommandWithPendingResult) {
-                removeFinishedSession(finishedSession);
-            }
+            return service.getTermuxSessionsSize() > 1 || pluginPending;
         }
+        // Once we have a separate launcher icon for the failsafe session, it
+        // should be safe to auto-close session on exit code '0' or '130'.
+        // Also auto-close if killed by signal (negative exit status like -9 for SIGKILL)
+        int exitStatus = finishedSession.getExitStatus();
+        return exitStatus == 0 || exitStatus == 130 || exitStatus < 0 || pluginPending;
     }
 
     @Override
@@ -595,7 +606,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // onServiceConnected filled the adapter), remember it and bail; syncTerminalPagerToService()
         // will select it once sessions exist.
         androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        if (pager == null || pager.getAdapter() == null || pager.getAdapter().getItemCount() == 0) {
+        if (!isPagerReady(pager)) {
             mActivity.setPendingInitialSession(session);
             return;
         }
@@ -625,11 +636,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // selected tab ourselves from the strip's current scroll position. Scroll-only — the
         // highlight stays solely with the landing. A close-heir caller passes false because its
         // close animation still owns the row geometry until the tab is removed.
-        if (!animate && scrollTabStrip) {
-            TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-            if (tabs != null) {
-                tabs.ops.scrollToTabSession(session, landed, immediateTabScroll);
-            }
+        scrollToLandedTab(session, landed, animate, immediateTabScroll, scrollTabStrip);
+    }
+
+    private static boolean isPagerReady(androidx.viewpager2.widget.ViewPager2 pager) {
+        return pager != null && pager.getAdapter() != null
+                && pager.getAdapter().getItemCount() > 0;
+    }
+
+    private void scrollToLandedTab(TerminalSession session, int landed, boolean animate,
+                                   boolean immediateTabScroll, boolean scrollTabStrip) {
+        if (animate || !scrollTabStrip) {
+            return;
+        }
+        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        if (tabs != null) {
+            tabs.ops.scrollToTabSession(session, landed, immediateTabScroll);
         }
     }
 
@@ -986,22 +1008,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }
 
         if (service.getTermuxSessionsSize() >= TermuxAppConstants.MAX_SESSIONS) {
-            if (showLimitDialog) {
-                AlertDialog maxDialog = new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
-                    .setPositiveButton(android.R.string.ok, null).create();
-                maxDialog.show();
-            }
-            return null;
+            return rejectAtSessionLimit(showLimitDialog);
         }
 
-        String workingDirectory = directory;
-        if (workingDirectory == null) {
-            String cwd = getCurrentSessionCwd(mActivity);
-            workingDirectory = (cwd != null) ? cwd : mActivity.getProperties().getDefaultWorkingDirectory();
-        }
-        if (TermuxConstants.TERMUX_HOME_DIR_PATH.equals(workingDirectory)) {
-            workingDirectory = mActivity.getFilesDir().getAbsolutePath() + "/home";
-        }
+        String workingDirectory = resolveWorkingDirectory(directory);
         Logger.logInfo("CHDIR_DEBUG", "createNewSession: workingDirectory='" + workingDirectory
             + "' mActivity.getFilesDir()='" + mActivity.getFilesDir().getAbsolutePath()
             + "' getDefaultWD='" + mActivity.getProperties().getDefaultWorkingDirectory() + "'");
@@ -1017,11 +1027,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean inheritedPanel = mActivity.isTextInputVisible();
         final TerminalSession outgoingSession = mActivity.getCurrentSession();
         final boolean inheritedFocusOnInput = mActivity.isFocusOnInputForSession(outgoingSession);
-        mActivity.getTextInputState().setSoftKeyboardVisibleIntent(inheritedKeyboard);
-        if (outgoingSession != null)
-        {
-            mActivity.getTextInputState().setSoftKeyboardIntent(outgoingSession, inheritedKeyboard);
-        }
+        seedInheritedKeyboardIntent(inheritedKeyboard, outgoingSession);
 
         // Open the rebuild window before the session is added: adding it rebuilds the adapter and
         // can detach the served IME target, and the system's resulting IME HIDE must not be
@@ -1044,32 +1050,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean keepCurrentPage =
                 selectMode == NewSessionSelectMode.APPEND_WITHOUT_SELECT
                         && outgoingSession != null;
-        if (keepCurrentPage) {
-            mActivity.setPendingInitialSession(outgoingSession);
-        }
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null && !keepCurrentPage) {
-            tabs.ops.expectSelectedNewTab();
-        }
+        preparePendingSelection(keepCurrentPage, outgoingSession, tabs);
         TermuxSession newTermuxSession;
         try {
-            newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
+            newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory,
+                    isFailSafe, sessionName);
         } catch (RuntimeException e) {
-            if (keepCurrentPage) {
-                mActivity.setPendingInitialSession(null);
-            }
-            if (tabs != null) {
-                tabs.ops.clearExpectedSelectedNewTab();
-            }
+            clearPendingSelection(keepCurrentPage, tabs);
             throw e;
         }
         if (newTermuxSession == null) {
-            if (keepCurrentPage) {
-                mActivity.setPendingInitialSession(null);
-            }
-            if (tabs != null) {
-                tabs.ops.clearExpectedSelectedNewTab();
-            }
+            clearPendingSelection(keepCurrentPage, tabs);
             mActivity.endKbStateCreate();
             return null;
         }
@@ -1097,41 +1089,105 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // scrolls are suppressed, then re-pin from onTitleChanged once the shell sets the real
         // title, with a 250ms fallback.
         armEndScrollForNewSession(newTerminalSession);
+        bindNewSession(tabs, newTerminalSession, service, keepCurrentPage, allowColdStart);
+        return newTermuxSession;
+    }
 
-        // The overview's tap-add appends the tab but keeps the previous terminal active. The tab
-        // is still revealed at the strip's end, so closing the overview shows it next to the
-        // current one without moving the active page. Nothing binds this page while the old one
-        // stays current, so initialize its shell here; otherwise it has no prompt and the
-        // overview has no terminal frame for the first entry into it. With no previous page,
-        // keepCurrentPage is false and the normal select path below binds the new session.
-        if (keepCurrentPage) {
-            initAppendedSessionEmulatorOffMainThread(newTerminalSession);
-            return newTermuxSession;
+    @Nullable
+    private TermuxSession rejectAtSessionLimit(boolean showLimitDialog) {
+        if (showLimitDialog) {
+            showMaxSessionsDialog();
         }
+        return null;
+    }
 
-        // Cold-start detection: the pager has never been populated (adapter has 0 items)
-        // and we just created the first session.  The emulator subprocess
-        // (JNI.createSubprocess → fork) takes long enough to cause a visible UI stutter
-        // if it runs inside the pager layout pass on the UI thread.  Instead, initialize
-        // the emulator with default dimensions on a background thread, then attach the
-        // session to the pager once the subprocess is alive.
-        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        final boolean pagerEmpty = pager == null || pager.getAdapter() == null
-                || pager.getAdapter().getItemCount() == 0;
-        boolean isColdStart = allowColdStart && pagerEmpty
-                && service.getTermuxSessionsSize() == 1
-                && newTerminalSession.getEmulator() == null;
-        if (isColdStart) {
+    private void preparePendingSelection(boolean keepCurrentPage,
+                                         @Nullable TerminalSession outgoingSession,
+                                         @Nullable TermuxSessionTabsController tabs) {
+        if (keepCurrentPage) {
+            mActivity.setPendingInitialSession(outgoingSession);
+        }
+        if (tabs != null && !keepCurrentPage) {
+            tabs.ops.expectSelectedNewTab();
+        }
+    }
+
+    private void showMaxSessionsDialog() {
+        AlertDialog maxDialog = new AlertDialog.Builder(mActivity)
+            .setTitle(R.string.title_max_terminals_reached)
+            .setMessage(R.string.msg_max_terminals_reached)
+            .setPositiveButton(android.R.string.ok, null).create();
+        maxDialog.show();
+    }
+
+    @NonNull
+    private String resolveWorkingDirectory(@Nullable String directory) {
+        String workingDirectory = directory;
+        if (workingDirectory == null) {
+            String cwd = getCurrentSessionCwd(mActivity);
+            workingDirectory = (cwd != null)
+                ? cwd : mActivity.getProperties().getDefaultWorkingDirectory();
+        }
+        if (TermuxConstants.TERMUX_HOME_DIR_PATH.equals(workingDirectory)) {
+            workingDirectory = mActivity.getFilesDir().getAbsolutePath() + "/home";
+        }
+        return workingDirectory;
+    }
+
+    private void seedInheritedKeyboardIntent(boolean inheritedKeyboard,
+                                             @Nullable TerminalSession outgoingSession) {
+        mActivity.getTextInputState().setSoftKeyboardVisibleIntent(inheritedKeyboard);
+        if (outgoingSession != null) {
+            mActivity.getTextInputState().setSoftKeyboardIntent(outgoingSession, inheritedKeyboard);
+        }
+    }
+
+    private void clearPendingSelection(boolean keepCurrentPage,
+                                       @Nullable TermuxSessionTabsController tabs) {
+        if (keepCurrentPage) {
+            mActivity.setPendingInitialSession(null);
+        }
+        if (tabs != null) {
+            tabs.ops.clearExpectedSelectedNewTab();
+        }
+    }
+
+    /* The overview's tap-add appends the tab but keeps the previous terminal active. The tab
+     * is still revealed at the strip's end, so closing the overview shows it next to the
+     * current one without moving the active page. Nothing binds this page while the old one
+     * stays current, so initialize its shell here; otherwise it has no prompt and the
+     * overview has no terminal frame for the first entry into it. With no previous page,
+     * keepCurrentPage is false and the normal select path binds the new session. */
+    private void bindNewSession(@Nullable TermuxSessionTabsController tabs,
+                                @NonNull TerminalSession session, @NonNull TermuxService service,
+                                boolean keepCurrentPage, boolean allowColdStart) {
+        if (keepCurrentPage) {
+            initAppendedSessionEmulatorOffMainThread(session);
+        } else if (isColdStartCase(service, session, allowColdStart)) {
             // The pager attaches this session later; there is no open animation to target.
             if (tabs != null) {
                 tabs.ops.clearExpectedSelectedNewTab();
             }
-            initSessionEmulatorOnBackgroundThread(mActivity, newTerminalSession);
-            return newTermuxSession;
+            initSessionEmulatorOnBackgroundThread(mActivity, session);
+        } else {
+            setCurrentSession(session);
         }
+    }
 
-        setCurrentSession(newTerminalSession);
-        return newTermuxSession;
+    /**
+     * Cold start: the pager has never been populated (adapter has 0 items) and we just created
+     * the first session. The emulator subprocess takes long enough to cause a visible UI stutter
+     * if it runs inside the pager layout pass on the UI thread, so it is initialized on a
+     * background thread instead.
+     */
+    private boolean isColdStartCase(TermuxService service, TerminalSession session,
+                                    boolean allowColdStart) {
+        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
+        final boolean pagerEmpty = pager == null || pager.getAdapter() == null
+                || pager.getAdapter().getItemCount() == 0;
+        return allowColdStart && pagerEmpty
+                && service.getTermuxSessionsSize() == 1
+                && session.getEmulator() == null;
     }
 
     /**
@@ -1917,38 +1973,53 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // strip reads as part of the floating panel family.
         final int panelShadowColor = FloatingShadow.color(mActivity.getResources(), isSchemeLight,
             R.fraction.floating_panel_shadow_alpha);
-        TermuxSessionTabsController tabsController = mActivity.getTermuxSessionTabsController();
-        if (tabsController != null) {
-            tabsController.ops.applyOverlayAppearance(mActivity.isTabPanelOverTerminal(),
-                mActivity.getFloatingPanelFill(), mActivity.getFloatingPanelStroke(),
-                mActivity.getFloatingPanelStroke(), strokePx, shadowElevationPx, panelShadowColor);
-        }
+        applyOverlayAppearanceToTabs(strokePx, shadowElevationPx, panelShadowColor);
 
-        ImageButton toggleBtn = mActivity.findViewById(R.id.toggle_text_input_button);
-        if (toggleBtn != null) {
-            applyFloatingButtonStyle(toggleBtn, fill, stroke, strokePx, textColor,
-                shadowElevationPx, controlShadowColor);
-        }
-
+        applyFloatingButtonStyleTo(R.id.toggle_text_input_button,
+            fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
         // Quick actions must match the pencil's fill, stroke, icon tint and shadow, not the
         // extra-keys button style. Each needs its own state list, or a press would press all three.
         for (int actionId : INPUT_PANEL_ACTION_IDS) {
-            ImageButton actionButton = mActivity.findViewById(actionId);
-            if (actionButton != null) {
-                applyFloatingButtonStyle(actionButton, fill, stroke, strokePx, textColor,
-                    shadowElevationPx, controlShadowColor);
-            }
+            applyFloatingButtonStyleTo(actionId,
+                fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
         }
-
         // The overview's add-session button is the pencil's twin and must follow the same live
         // terminal colours and shadow while the grid is open.
-        ImageButton overviewAddButton =
-                mActivity.findViewById(R.id.session_overview_add_button);
-        if (overviewAddButton != null) {
-            applyFloatingButtonStyle(overviewAddButton, fill, stroke, strokePx, textColor,
-                shadowElevationPx, controlShadowColor);
-        }
+        applyFloatingButtonStyleTo(R.id.session_overview_add_button,
+            fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
 
+        applyFloatingPanelSurface(isSchemeLight, shadowElevationPx);
+        applyActionRowElevation();
+
+        // Every bound page, not just the active one: a neighbour bound while it was off screen
+        // would otherwise keep whatever colours it last saw.
+        forEachBoundTerminalView(view -> applyScrollbarStyleTo(view, isSchemeLight));
+    }
+
+    private void applyOverlayAppearanceToTabs(int strokePx, int shadowElevationPx,
+                                              int panelShadowColor) {
+        final TermuxSessionTabsController tabsController =
+                mActivity.getTermuxSessionTabsController();
+        if (tabsController == null) {
+            return;
+        }
+        tabsController.ops.applyOverlayAppearance(mActivity.isTabPanelOverTerminal(),
+            mActivity.getFloatingPanelFill(), mActivity.getFloatingPanelStroke(),
+            mActivity.getFloatingPanelStroke(), strokePx, shadowElevationPx, panelShadowColor);
+    }
+
+    private void applyFloatingButtonStyleTo(int viewId, int fill, int stroke, int strokePx,
+                                            int textColor, int shadowElevationPx,
+                                            int controlShadowColor) {
+        final ImageButton button = mActivity.findViewById(viewId);
+        if (button == null) {
+            return;
+        }
+        applyFloatingButtonStyle(button, fill, stroke, strokePx, textColor,
+            shadowElevationPx, controlShadowColor);
+    }
+
+    private void applyFloatingPanelSurface(boolean isSchemeLight, int shadowElevationPx) {
         // The floating panel follows the live terminal background too, with its own fill opacity;
         // otherwise it is an ordinary panel painted by applyPanelColors().
         final View panel = mActivity.findViewById(R.id.terminal_toolbar_text_input_container);
@@ -1961,19 +2032,19 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         } else {
             FloatingShadow.apply(panel, 0, Color.TRANSPARENT);
         }
+    }
 
+    private void applyActionRowElevation() {
         // The action row sits directly above the floating panel; raise it just above the panel's
         // elevation so its children's shadows land on the panel instead of being drawn under it.
         // The row has no background, so this only changes draw order.
         final View actionRow = mActivity.findViewById(R.id.input_panel_actions);
-        if (actionRow != null) {
-            final float panelElevation = panel != null ? panel.getElevation() : 0f;
-            actionRow.setTranslationZ(panelElevation > 0f ? panelElevation + 1f : 0f);
+        if (actionRow == null) {
+            return;
         }
-
-        // Every bound page, not just the active one: a neighbour bound while it was off screen
-        // would otherwise keep whatever colours it last saw.
-        forEachBoundTerminalView(view -> applyScrollbarStyleTo(view, isSchemeLight));
+        final View panel = mActivity.findViewById(R.id.terminal_toolbar_text_input_container);
+        final float panelElevation = panel != null ? panel.getElevation() : 0f;
+        actionRow.setTranslationZ(panelElevation > 0f ? panelElevation + 1f : 0f);
     }
 
     /**

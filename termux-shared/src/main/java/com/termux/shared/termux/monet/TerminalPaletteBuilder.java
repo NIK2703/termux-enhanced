@@ -95,36 +95,15 @@ public final class TerminalPaletteBuilder {
         // neutral used by the constant 12 % pull of blend2contrast().
         final int contrastRef = ColorMath.tone(source.neutral, isDark ? 99 : 10);
 
-        int foreground = ColorMath.blend(bg, brightRef, 0.98);
-        if (ColorMath.contrast(foreground, bg) < MIN_FOREGROUND_CONTRAST) {
-            foreground = enforceContrast(onSurface, bg, MIN_FOREGROUND_CONTRAST, isDark);
-        }
-        int cursor = ColorMath.contrast(cursorRole, bg) >= MIN_CURSOR_CONTRAST
-                ? cursorRole
-                : enforceContrast(onSurface, bg, MIN_CURSOR_CONTRAST, isDark);
+        final int foreground = resolveForeground(bg, onSurface, brightRef, isDark);
+        final int cursor = resolveCursor(cursorRole, onSurface, bg, isDark);
 
         // ---- the seven accents -------------------------------------------------------------
         final double minAccent = options.accentContrastFor(isDark);
         final int[] accents = new int[source.accents.length];
         for (int i = 0; i < source.accents.length; i++) {
-            int c = source.accents[i];
-
-            // kde cranks saturation to the maximum in the LIGHT scheme only (scale_saturation 1.0
-            // == HSV s = 1). Doing it before the contrast step keeps the tone guarantee intact:
-            // the 12 % pull below only moves the color further away from the background.
-            if (!isDark) {
-                c = ColorMath.maximizeSaturation(c);
-            }
-
-            c = enforceContrast(c, bg, minAccent, isDark);
-            c = ColorMath.blend(c, contrastRef, ACCENT_NEUTRAL_PULL);
-
-            if (options.chroma != 1.0) {
-                Hct h = ColorMath.hct(c);
-                h.setChroma(h.getChroma() * options.chroma);
-                c = h.toInt();
-            }
-            accents[i] = c;
+            accents[i] = buildAccent(source.accents[i], bg, minAccent, isDark, contrastRef,
+                options.chroma);
         }
         sortByLuminance(accents);
 
@@ -136,30 +115,33 @@ public final class TerminalPaletteBuilder {
         // and slot 7 the light end - the same direction as the classic palette and as the dark
         // scheme. The dark scheme is deliberately left alone: there the accents already land on
         // a wide, monotonic ramp.
-        double rampLo = 0.0;
-        if (!isDark) {
-            // The end that faces the background: the closest an accent may get to it while still
-            // clearing the contrast floor (this is the *lightest* readable tone on light).
-            double near = ColorMath.darkerTone(bgTone, minAccent);
-            if (Double.isNaN(near) || near < 0.0 || near > 100.0) {
-                near = 70.0;
-            }
-            // The far end: as dark as the foreground goes, so the ramp uses the whole range.
-            double far = Math.max(20.0, ColorMath.toneOf(foreground));
-            rampLo = Math.min(near, far);
-            final double rampHi = Math.max(near, far);
-            for (int i = 0; i < accents.length; i++) {
-                double t = accents.length == 1
-                        ? rampHi
-                        : rampLo + (rampHi - rampLo) * i / (accents.length - 1);
-                Hct h = ColorMath.hct(accents[i]);
-                h.setTone(t);
-                accents[i] = enforceContrast(h.toInt(), bg, minAccent, isDark);
-            }
-        }
+        final double rampLo = respaceLightRamp(accents, bgTone, minAccent, isDark, foreground, bg);
 
         // ---- slot layout: three tiers of eight ----------------------------------------------
         final Properties props = new Properties();
+        setBaseSlots(props, options, bg, foreground, cursor, brightRef, isDark, source, rampLo);
+        setAccentSlots(props, accents, ref, intensePaper, bg, minAccent, isDark);
+
+        return props;
+    }
+
+    private static int resolveForeground(int bg, int onSurface, int brightRef, boolean isDark) {
+        final int foreground = ColorMath.blend(bg, brightRef, 0.98);
+        if (ColorMath.contrast(foreground, bg) < MIN_FOREGROUND_CONTRAST) {
+            return enforceContrast(onSurface, bg, MIN_FOREGROUND_CONTRAST, isDark);
+        }
+        return foreground;
+    }
+
+    private static int resolveCursor(int cursorRole, int onSurface, int bg, boolean isDark) {
+        return ColorMath.contrast(cursorRole, bg) >= MIN_CURSOR_CONTRAST
+                ? cursorRole
+                : enforceContrast(onSurface, bg, MIN_CURSOR_CONTRAST, isDark);
+    }
+
+    private static void setBaseSlots(Properties props, MonetOptions options, int bg,
+                                     int foreground, int cursor, int brightRef, boolean isDark,
+                                     MonetSource source, double rampLo) {
         props.setProperty("background", ColorMath.hex(bg));
         props.setProperty("foreground", ColorMath.hex(foreground));
         props.setProperty("cursor", ColorMath.hex(cursor));
@@ -175,18 +157,67 @@ public final class TerminalPaletteBuilder {
                 isDark
                         ? ColorMath.blend(bg, brightRef, 0.80)
                         : ColorMath.tone(source.neutral, Math.max(8.0, rampLo - 6))));
+    }
 
+    private static void setAccentSlots(Properties props, int[] accents, int ref,
+                                       int intensePaper, int bg, double minAccent,
+                                       boolean isDark) {
         for (int i = 0; i < accents.length; i++) {
-            int accent = enforceContrast(accents[i], bg, minAccent, isDark);
+            final int accent = enforceContrast(accents[i], bg, minAccent, isDark);
             accents[i] = accent;
             props.setProperty("color" + (i + 1), ColorMath.hex(ColorMath.blend(ref, accent, 0.95)));
             props.setProperty("color" + (i + 9), ColorMath.hex(ColorMath.blend(intensePaper, accent, 0.82)));
         }
-
-        return props;
     }
 
     // ------------------------------------------------------------------ roles ---
+
+    private static int buildAccent(int c, int bg, double minAccent, boolean isDark,
+                                   int contrastRef, double chroma) {
+        // kde cranks saturation to the maximum in the LIGHT scheme only (scale_saturation 1.0
+        // == HSV s = 1). Doing it before the contrast step keeps the tone guarantee intact:
+        // the 12 % pull below only moves the color further away from the background.
+        if (!isDark) {
+            c = ColorMath.maximizeSaturation(c);
+        }
+
+        c = enforceContrast(c, bg, minAccent, isDark);
+        c = ColorMath.blend(c, contrastRef, ACCENT_NEUTRAL_PULL);
+
+        if (chroma != 1.0) {
+            Hct h = ColorMath.hct(c);
+            h.setChroma(h.getChroma() * chroma);
+            c = h.toInt();
+        }
+        return c;
+    }
+
+    /** Re-space the accent ramp on a light background; returns its low end. */
+    private static double respaceLightRamp(int[] accents, double bgTone, double minAccent,
+                                           boolean isDark, int foreground, int bg) {
+        if (isDark) {
+            return 0.0;
+        }
+        // The end that faces the background: the closest an accent may get to it while still
+        // clearing the contrast floor (this is the *lightest* readable tone on light).
+        double near = ColorMath.darkerTone(bgTone, minAccent);
+        if (Double.isNaN(near) || near < 0.0 || near > 100.0) {
+            near = 70.0;
+        }
+        // The far end: as dark as the foreground goes, so the ramp uses the whole range.
+        final double far = Math.max(20.0, ColorMath.toneOf(foreground));
+        final double rampLo = Math.min(near, far);
+        final double rampHi = Math.max(near, far);
+        for (int i = 0; i < accents.length; i++) {
+            final double t = accents.length == 1
+                    ? rampHi
+                    : rampLo + (rampHi - rampLo) * i / (accents.length - 1);
+            final Hct h = ColorMath.hct(accents[i]);
+            h.setTone(t);
+            accents[i] = enforceContrast(h.toInt(), bg, minAccent, isDark);
+        }
+        return rampLo;
+    }
 
     /**
      * Resolve the background role and apply kde's {@code tone_mult}.

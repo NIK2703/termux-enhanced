@@ -170,33 +170,45 @@ public final class MinifontGeometry {
         final int r = height % 9;
         int y = height / 2 - lineWidth / 2 + (value - 5) * h;
         if (value < 5) {
-            if (r >= 2) {
-                y--;
-            }
-            if (value <= 3 && r >= 6) {
-                y--;
-            }
-            if (value <= 2 && r >= 4) {
-                y--;
-            }
-            if (value == 1 && r >= 8) {
-                y--;
-            }
+            y -= upperScanlineAdjustment(value, r);
         } else if (value > 5) {
-            if (r >= 1) {
-                y++;
-            }
-            if (value >= 7 && r >= 5) {
-                y++;
-            }
-            if (value >= 8 && r >= 3) {
-                y++;
-            }
-            if (value >= 9 && r >= 7) {
-                y++;
-            }
+            y += lowerScanlineAdjustment(value, r);
         }
         return y;
+    }
+
+    private static int upperScanlineAdjustment(int value, int remainder) {
+        int adjust = 0;
+        if (remainder >= 2) {
+            adjust++;
+        }
+        if (value <= 3 && remainder >= 6) {
+            adjust++;
+        }
+        if (value <= 2 && remainder >= 4) {
+            adjust++;
+        }
+        if (value == 1 && remainder >= 8) {
+            adjust++;
+        }
+        return adjust;
+    }
+
+    private static int lowerScanlineAdjustment(int value, int remainder) {
+        int adjust = 0;
+        if (remainder >= 1) {
+            adjust++;
+        }
+        if (value >= 7 && remainder >= 5) {
+            adjust++;
+        }
+        if (value >= 8 && remainder >= 3) {
+            adjust++;
+        }
+        if (value >= 9 && remainder >= 7) {
+            adjust++;
+        }
+        return adjust;
     }
 
     /** Natural advance used for line thickness, rounded to the integer VTE cell metric. */

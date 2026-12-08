@@ -122,13 +122,17 @@ final class HistorySyntax {
     /** Parse the trimmed sentence offsets for one entry. */
     @NonNull
     static HistorySnapshot.SentenceSpans parseSentences(@NonNull String entry) {
-        int lines = 1;
-        for (int j = 0; j < entry.length(); j++) {
-            if (entry.charAt(j) == '\n') {
-                lines++;
-            }
-        }
-        int[] starts = new int[lines];
+        final int[] starts = lineStarts(entry);
+        final int count = countSentencesInLines(entry, starts);
+        final int[] sStarts = new int[count];
+        final int[] sEnds = new int[count];
+        fillSentenceSpans(entry, starts, sStarts, sEnds);
+        return new HistorySnapshot.SentenceSpans(sStarts, sEnds, count);
+    }
+
+    @NonNull
+    private static int[] lineStarts(@NonNull String entry) {
+        final int[] starts = new int[countLines(entry)];
         starts[0] = 0;
         int line = 1;
         for (int j = 0; j < entry.length(); j++) {
@@ -136,20 +140,36 @@ final class HistorySyntax {
                 starts[line++] = j + 1;
             }
         }
+        return starts;
+    }
 
+    private static int countLines(@NonNull String entry) {
+        int lines = 1;
+        for (int j = 0; j < entry.length(); j++) {
+            if (entry.charAt(j) == '\n') {
+                lines++;
+            }
+        }
+        return lines;
+    }
+
+    private static int countSentencesInLines(@NonNull String entry, @NonNull int[] starts) {
         int count = 0;
-        for (int l = 0; l < lines; l++) {
+        for (int l = 0; l < starts.length; l++) {
             count += countSentences(entry, starts[l], lineEnd(entry, starts, l));
         }
-        int[] sStarts = new int[count];
-        int[] sEnds = new int[count];
+        return count;
+    }
+
+    private static void fillSentenceSpans(@NonNull String entry, @NonNull int[] starts,
+                                          @NonNull int[] sStarts, @NonNull int[] sEnds) {
         int si = 0;
-        for (int l = 0; l < lines; l++) {
-            int lineStart = starts[l];
-            int lineEnd = lineEnd(entry, starts, l);
+        for (int l = 0; l < starts.length; l++) {
+            final int lineStart = starts[l];
+            final int lineEnd = lineEnd(entry, starts, l);
             int pos = lineStart;
             while (pos < lineEnd) {
-                int sentEnd = findSentenceEnd(entry, pos, lineEnd);
+                final int sentEnd = findSentenceEnd(entry, pos, lineEnd);
                 int sentStart = pos;
                 while (sentStart < sentEnd && isWhitespace(entry.charAt(sentStart))) {
                     sentStart++;
@@ -171,7 +191,6 @@ final class HistorySyntax {
                 pos = next;
             }
         }
-        return new HistorySnapshot.SentenceSpans(sStarts, sEnds, count);
     }
 
     /** Case-folded copy of {@code entry}, matching the per-character fold used by the engine. */

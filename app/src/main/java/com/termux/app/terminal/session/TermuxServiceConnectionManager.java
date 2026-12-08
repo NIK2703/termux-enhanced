@@ -113,70 +113,15 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         final Intent intent = mActivity.getIntent();
         mActivity.setIntent(null);
 
-        // After a data restore, close all stale sessions and open a fresh one so the user
-        // is not left looking at a terminal whose shell/config no longer matches the container.
-        boolean resetSessions = intent != null
-            && intent.getBooleanExtra(TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_RESET_SESSIONS, false);
-        if (resetSessions && mTermuxService != null) {
-            mTermuxService.removeAllTermuxSessions();
-        }
-
-        if (mTermuxService.isTermuxSessionsEmpty()) {
-            if (!TermuxInstaller.isBootstrapInstalled(mActivity)) {
-                if (mActivity.isVisible()) {
-                    TermuxInstaller.cleanupInterruptedInstall();
-                    Intent selectorIntent = new Intent(mActivity, com.termux.installer.BootstrapSelectorActivity.class);
-                    mActivity.startActivityForResult(selectorIntent, TermuxActivity.REQUEST_BOOTSTRAP_SETUP);
-                } else {
-                    TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
-                }
-                return;
-            }
-            if (mActivity.isVisible()) {
-                TermuxInstaller.setupBootstrapIfNeeded(mActivity, () -> {
-                    if (mTermuxService == null) {
-                        return;
-                    } // Activity might have been destroyed.
-                    try {
-                        boolean launchFailsafe = false;
-                        if (intent != null && intent.getExtras() != null) {
-                            launchFailsafe = intent.getExtras().getBoolean(TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
-                        }
-                        // Reopen the tabs from the last session if the feature is on and a
-                        // snapshot exists; otherwise fall back to a single fresh session.
-                        if (!launchFailsafe && mActivity.restoreSessionSnapshot()) {
-                            restoreSessionSnapshotAndScheduleSync();
-                            return;
-                        }
-                        mActivity.getTermuxTerminalSessionClient().addNewSession(launchFailsafe, null);
-                    } catch (android.view.WindowManager.BadTokenException e) {
-                        // Activity finished - ignore.
-                    }
-                });
-            } else {
-                // The service connected while not in foreground - just bail out.
-                TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
-            }
-        } else {
-            // If termux was started from launcher "New session" shortcut and activity is recreated,
-            // then the original intent will be re-delivered, resulting in a new session being re-added
-            // each time.
-            if (!mActivity.isActivityRecreated() && intent != null && Intent.ACTION_RUN.equals(intent.getAction())) {
-                // Android 7.1 app shortcut from res/xml/shortcuts.xml.
-                boolean isFailSafe = intent.getBooleanExtra(TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
-                mActivity.getTermuxTerminalSessionClient().addNewSession(isFailSafe, null);
-            } else {
-                mActivity.getTermuxTerminalSessionClient().setCurrentSession(mActivity.getTermuxTerminalSessionClient().getCurrentStoredSessionOrLast());
-            }
-        }
+        resetSessionsIfRequested(intent);
+        ensureSessionAvailable(intent);
 
         mTermuxService.setTermuxTerminalSessionClient(mActivity.getTermuxTerminalSessionClient());
 
         // Re-apply terminal fonts/colors now that the session is bound. This is required when the
         // activity was recreated (e.g. on a system day/night theme change) while the session was
         // not yet attached, so checkForFontAndColors() called earlier had no session to repaint.
-        if (mActivity.getTermuxTerminalSessionClient() != null)
-        {
+        if (mActivity.getTermuxTerminalSessionClient() != null) {
             mActivity.getTermuxTerminalSessionClient().checkForFontAndColors();
         }
 
@@ -191,6 +136,85 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         // created tabs controller still has only the (+) button.
         if (mTermuxService != null && !mTermuxService.isTermuxSessionsEmpty()) {
             mActivity.termuxSessionListNotifyUpdated();
+        }
+    }
+
+    /**
+     * After a data restore, close all stale sessions and open a fresh one so the user is not
+     * left looking at a terminal whose shell/config no longer matches the container.
+     */
+    private void resetSessionsIfRequested(@Nullable Intent intent) {
+        final boolean resetSessions = intent != null
+                && intent.getBooleanExtra(TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_RESET_SESSIONS, false);
+        if (resetSessions && mTermuxService != null) {
+            mTermuxService.removeAllTermuxSessions();
+        }
+    }
+
+    private void ensureSessionAvailable(@Nullable Intent intent) {
+        if (!mTermuxService.isTermuxSessionsEmpty()) {
+            handleExistingSessions(intent);
+            return;
+        }
+        if (!TermuxInstaller.isBootstrapInstalled(mActivity)) {
+            launchBootstrapSelector();
+            return;
+        }
+        if (mActivity.isVisible()) {
+            TermuxInstaller.setupBootstrapIfNeeded(mActivity, () -> createFirstSession(intent));
+        } else {
+            // The service connected while not in foreground - just bail out.
+            TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
+        }
+    }
+
+    private void launchBootstrapSelector() {
+        if (!mActivity.isVisible()) {
+            TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
+            return;
+        }
+        TermuxInstaller.cleanupInterruptedInstall();
+        final Intent selectorIntent = new Intent(mActivity,
+                com.termux.installer.BootstrapSelectorActivity.class);
+        mActivity.startActivityForResult(selectorIntent, TermuxActivity.REQUEST_BOOTSTRAP_SETUP);
+    }
+
+    private void createFirstSession(@Nullable Intent intent) {
+        if (mTermuxService == null) {
+            return; // Activity might have been destroyed.
+        }
+        try {
+            boolean launchFailsafe = false;
+            if (intent != null && intent.getExtras() != null) {
+                launchFailsafe = intent.getExtras().getBoolean(
+                        TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+            }
+            // Reopen the tabs from the last session if the feature is on and a snapshot exists;
+            // otherwise fall back to a single fresh session.
+            if (!launchFailsafe && mActivity.restoreSessionSnapshot()) {
+                restoreSessionSnapshotAndScheduleSync();
+                return;
+            }
+            mActivity.getTermuxTerminalSessionClient().addNewSession(launchFailsafe, null);
+        } catch (android.view.WindowManager.BadTokenException e) {
+            // Activity finished - ignore.
+        }
+    }
+
+    private void handleExistingSessions(@Nullable Intent intent) {
+        // If termux was started from launcher "New session" shortcut and activity is recreated,
+        // then the original intent will be re-delivered, resulting in a new session being re-added
+        // each time.
+        final boolean runShortcut = !mActivity.isActivityRecreated()
+                && intent != null && Intent.ACTION_RUN.equals(intent.getAction());
+        if (runShortcut) {
+            // Android 7.1 app shortcut from res/xml/shortcuts.xml.
+            final boolean isFailSafe = intent.getBooleanExtra(
+                    TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+            mActivity.getTermuxTerminalSessionClient().addNewSession(isFailSafe, null);
+        } else {
+            mActivity.getTermuxTerminalSessionClient().setCurrentSession(
+                    mActivity.getTermuxTerminalSessionClient().getCurrentStoredSessionOrLast());
         }
     }
 

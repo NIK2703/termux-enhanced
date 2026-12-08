@@ -54,6 +54,12 @@ public class ResultSender {
         }
     }
 
+    private static boolean hasRequiredParameters(Context context, ResultConfig resultConfig,
+                                                 ResultData resultData) {
+        return context != null && resultConfig != null && resultData != null
+                && resultConfig.resultPendingIntent != null && resultConfig.resultBundleKey != null;
+    }
+
     /**
      * Send result stored in {@link ResultConfig} to command caller via {@link ResultConfig#resultPendingIntent}.
      *
@@ -63,7 +69,7 @@ public class ResultSender {
      * @return the {@link Error} if failed to send the result, otherwise {@code null}.
      */
     public static Error sendCommandResultDataWithPendingIntent(Context context, String logTag, String label, ResultConfig resultConfig, ResultData resultData, boolean logStdoutAndStderr) {
-        if (context == null || resultConfig == null || resultData == null || resultConfig.resultPendingIntent == null || resultConfig.resultBundleKey == null)
+        if (!hasRequiredParameters(context, resultConfig, resultData))
         {
             return FunctionErrno.ERRNO_NULL_OR_EMPTY_PARAMETER.getError("context, resultConfig, resultData, resultConfig.resultPendingIntent or resultConfig.resultBundleKey", "sendCommandResultDataWithPendingIntent");
         }
@@ -186,126 +192,129 @@ public class ResultSender {
         }
 
         if (resultConfig.resultSingleFile) {
-            if (DataUtils.isNullOrEmpty(resultConfig.resultFileBasename) ||
-                    resultConfig.resultFileBasename.contains("/")) {
-                error = ResultSenderErrno.ERROR_RESULT_FILE_BASENAME_NULL_OR_INVALID.getError(resultConfig.resultFileBasename);
-                return error;
-            }
+            return writeSingleResultFile(resultConfig, resultData, resultDataStdout,
+                resultDataStderr, resultDataExitCode, resultDataErrmsg);
+        }
+        return writeMultipleResultFiles(resultConfig, resultData, resultDataStdout,
+            resultDataStderr, resultDataExitCode, resultDataErrmsg);
+    }
 
-            String errorOrOutput;
+    private static Error writeSingleResultFile(ResultConfig resultConfig, ResultData resultData,
+            String stdout, String stderr, String exitCode, String errmsg) {
+        if (DataUtils.isNullOrEmpty(resultConfig.resultFileBasename)
+                || resultConfig.resultFileBasename.contains("/")) {
+            return ResultSenderErrno.ERROR_RESULT_FILE_BASENAME_NULL_OR_INVALID
+                .getError(resultConfig.resultFileBasename);
+        }
 
-            if (resultData.isStateFailed()) {
-                try {
-                    if (DataUtils.isNullOrEmpty(resultConfig.resultFileErrorFormat)) {
-                        errorOrOutput = String.format(RESULT_SENDER.FORMAT_FAILED_ERR__ERRMSG__STDOUT__STDERR__EXIT_CODE,
-                            MarkdownUtils.getMarkdownCodeForString(String.valueOf(resultData.getErrCode()), false),
-                            MarkdownUtils.getMarkdownCodeForString(resultDataErrmsg, true),
-                            MarkdownUtils.getMarkdownCodeForString(resultDataStdout, true),
-                            MarkdownUtils.getMarkdownCodeForString(resultDataStderr, true),
-                            MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
-                    } else {
-                        errorOrOutput = String.format(resultConfig.resultFileErrorFormat,
-                            resultData.getErrCode(), resultDataErrmsg, resultDataStdout, resultDataStderr, resultDataExitCode);
-                    }
-                } catch (Exception e) {
-                    error = ResultSenderErrno.ERROR_FORMAT_RESULT_ERROR_FAILED_WITH_EXCEPTION.getError(e.getMessage());
-                    return error;
-                }
-            } else {
-                try {
-                    if (DataUtils.isNullOrEmpty(resultConfig.resultFileOutputFormat)) {
-                        if (resultDataStderr.isEmpty() && "0".equals(resultDataExitCode))
-                        {
-                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT, resultDataStdout);
-                        }
-                        else if (resultDataStderr.isEmpty())
-                        {
-                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__EXIT_CODE,
-                                resultDataStdout,
-                                MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
-                        }
-                        else
-                        {
-                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__STDERR__EXIT_CODE,
-                                MarkdownUtils.getMarkdownCodeForString(resultDataStdout, true),
-                                MarkdownUtils.getMarkdownCodeForString(resultDataStderr, true),
-                                MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
-                        }
-                    } else {
-                        errorOrOutput = String.format(resultConfig.resultFileOutputFormat,
-                            resultDataStdout, resultDataStderr, resultDataExitCode);
-                    }
-                } catch (Exception e) {
-                    error = ResultSenderErrno.ERROR_FORMAT_RESULT_OUTPUT_FAILED_WITH_EXCEPTION.getError(e.getMessage());
-                    return error;
-                }
-            }
+        final String errorOrOutput;
+        try {
+            errorOrOutput = resultData.isStateFailed()
+                ? formatFailedResult(resultConfig, resultData, errmsg, stdout, stderr, exitCode)
+                : formatSuccessResult(resultConfig, stdout, stderr, exitCode);
+        } catch (Exception e) {
+            return resultData.isStateFailed()
+                ? ResultSenderErrno.ERROR_FORMAT_RESULT_ERROR_FAILED_WITH_EXCEPTION.getError(e.getMessage())
+                : ResultSenderErrno.ERROR_FORMAT_RESULT_OUTPUT_FAILED_WITH_EXCEPTION.getError(e.getMessage());
+        }
 
-            // Temp file first: see the errCode note below — a partial read of the final file is worse.
-            String tempFilename = resultConfig.resultFileBasename + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
-            error = writeTempFileAndMove(resultConfig, tempFilename, errorOrOutput,
-                resultConfig.resultFileBasename, "error or output temp file");
-            if (error != null) {
-                return error;
-            }
-        } else {
-            String filename;
+        // Temp file first: see the errCode note below — a partial read of the final file is worse.
+        final String tempFilename = resultConfig.resultFileBasename + "-"
+            + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
+        return writeTempFileAndMove(resultConfig, tempFilename, errorOrOutput,
+            resultConfig.resultFileBasename, "error or output temp file");
+    }
 
-            // Default to no suffix, useful if user expects result in an empty directory, like created with mktemp
-            if (resultConfig.resultFilesSuffix == null)
-            {
-                resultConfig.resultFilesSuffix = "";
-            }
+    private static Error writeMultipleResultFiles(ResultConfig resultConfig, ResultData resultData,
+            String stdout, String stderr, String exitCode, String errmsg) {
+        // Default to no suffix, useful if user expects result in an empty directory, like created with mktemp
+        if (resultConfig.resultFilesSuffix == null) {
+            resultConfig.resultFilesSuffix = "";
+        }
 
-            if (resultConfig.resultFilesSuffix.contains("/")) {
-                error = ResultSenderErrno.ERROR_RESULT_FILES_SUFFIX_INVALID.getError(resultConfig.resultFilesSuffix);
-                return error;
-            }
+        if (resultConfig.resultFilesSuffix.contains("/")) {
+            return ResultSenderErrno.ERROR_RESULT_FILES_SUFFIX_INVALID
+                .getError(resultConfig.resultFilesSuffix);
+        }
 
-            error = writeResultFile(resultConfig, RESULT_SENDER.RESULT_FILE_STDOUT_PREFIX, resultDataStdout);
-            if (error != null) {
-                return error;
-            }
+        final Error error = writeResultFiles(resultConfig, stdout, stderr, exitCode, errmsg,
+            resultData.isStateFailed());
+        if (error != null) {
+            return error;
+        }
 
-            error = writeResultFile(resultConfig, RESULT_SENDER.RESULT_FILE_STDERR_PREFIX, resultDataStderr);
-            if (error != null) {
-                return error;
-            }
+        // Write errCode to file
+        // This must be created after writing to other result files has already finished since
+        // caller should wait for this file to be created to be notified that the command has
+        // finished and should then start reading from the rest of the result files if they exist.
+        // Since there may be a delay between creation of errCode file and writing to it or flushing
+        // to disk, we create a temp file first and then move it to the final destination, since
+        // caller may otherwise read from an empty file in some cases.
 
-            error = writeResultFile(resultConfig, RESULT_SENDER.RESULT_FILE_EXIT_CODE_PREFIX, resultDataExitCode);
-            if (error != null) {
-                return error;
-            }
+        // Write errCode to temp file
+        String tempFilename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + "-"
+            + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
+        if (!resultConfig.resultFilesSuffix.isEmpty()) {
+            tempFilename = tempFilename + "-" + resultConfig.resultFilesSuffix;
+        }
+        final String filename =
+            RESULT_SENDER.RESULT_FILE_ERR_PREFIX + resultConfig.resultFilesSuffix;
+        return writeTempFileAndMove(resultConfig, tempFilename,
+            String.valueOf(resultData.getErrCode()), filename,
+            RESULT_SENDER.RESULT_FILE_ERR_PREFIX + " temp file");
+    }
 
-            if (resultData.isStateFailed()) {
-                error = writeResultFile(resultConfig, RESULT_SENDER.RESULT_FILE_ERRMSG_PREFIX, resultDataErrmsg);
-                if (error != null) {
-                    return error;
-                }
-            }
-
-            // Write errCode to file
-            // This must be created after writing to other result files has already finished since
-            // caller should wait for this file to be created to be notified that the command has
-            // finished and should then start reading from the rest of the result files if they exist.
-            // Since there may be a delay between creation of errCode file and writing to it or flushing
-            // to disk, we create a temp file first and then move it to the final destination, since
-            // caller may otherwise read from an empty file in some cases.
-
-            // Write errCode to temp file
-            String tempFilename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
-            if (!resultConfig.resultFilesSuffix.isEmpty()) {
-                tempFilename = tempFilename + "-" + resultConfig.resultFilesSuffix;
-            }
-            filename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + resultConfig.resultFilesSuffix;
-            error = writeTempFileAndMove(resultConfig, tempFilename, String.valueOf(resultData.getErrCode()),
-                filename, RESULT_SENDER.RESULT_FILE_ERR_PREFIX + " temp file");
+    private static Error writeResultFiles(ResultConfig resultConfig, String stdout, String stderr,
+            String exitCode, String errmsg, boolean stateFailed) {
+        final String[] prefixes = {
+            RESULT_SENDER.RESULT_FILE_STDOUT_PREFIX,
+            RESULT_SENDER.RESULT_FILE_STDERR_PREFIX,
+            RESULT_SENDER.RESULT_FILE_EXIT_CODE_PREFIX
+        };
+        final String[] contents = { stdout, stderr, exitCode };
+        for (int i = 0; i < prefixes.length; i++) {
+            final Error error = writeResultFile(resultConfig, prefixes[i], contents[i]);
             if (error != null) {
                 return error;
             }
         }
+        if (!stateFailed) {
+            return null;
+        }
+        return writeResultFile(resultConfig, RESULT_SENDER.RESULT_FILE_ERRMSG_PREFIX, errmsg);
+    }
 
-        return null;
+    private static String formatFailedResult(ResultConfig resultConfig, ResultData resultData,
+            String resultDataErrmsg, String stdout, String stderr, String exitCode) {
+        if (DataUtils.isNullOrEmpty(resultConfig.resultFileErrorFormat)) {
+            return String.format(RESULT_SENDER.FORMAT_FAILED_ERR__ERRMSG__STDOUT__STDERR__EXIT_CODE,
+                MarkdownUtils.getMarkdownCodeForString(String.valueOf(resultData.getErrCode()), false),
+                MarkdownUtils.getMarkdownCodeForString(resultDataErrmsg, true),
+                MarkdownUtils.getMarkdownCodeForString(stdout, true),
+                MarkdownUtils.getMarkdownCodeForString(stderr, true),
+                MarkdownUtils.getMarkdownCodeForString(exitCode, false));
+        }
+        return String.format(resultConfig.resultFileErrorFormat,
+            resultData.getErrCode(), resultDataErrmsg, stdout, stderr, exitCode);
+    }
+
+    private static String formatSuccessResult(ResultConfig resultConfig, String stdout,
+            String stderr, String exitCode) {
+        if (!DataUtils.isNullOrEmpty(resultConfig.resultFileOutputFormat)) {
+            return String.format(resultConfig.resultFileOutputFormat, stdout, stderr, exitCode);
+        }
+        if (stderr.isEmpty() && "0".equals(exitCode)) {
+            return String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT, stdout);
+        }
+        if (stderr.isEmpty()) {
+            return String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__EXIT_CODE,
+                stdout,
+                MarkdownUtils.getMarkdownCodeForString(exitCode, false));
+        }
+        return String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__STDERR__EXIT_CODE,
+            MarkdownUtils.getMarkdownCodeForString(stdout, true),
+            MarkdownUtils.getMarkdownCodeForString(stderr, true),
+            MarkdownUtils.getMarkdownCodeForString(exitCode, false));
     }
 
     private static String applyTruncationIfShorter(String logTag, String label, String name, String original, String truncated) {

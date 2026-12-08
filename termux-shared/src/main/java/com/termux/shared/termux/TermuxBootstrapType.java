@@ -37,6 +37,18 @@ public enum TermuxBootstrapType {
         return TERMUX;
     }
 
+    private static boolean isNixStoreEntry(@NonNull String name) {
+        return name.startsWith("nix/store/") || name.contains("/nix/store/");
+    }
+
+    private static boolean isProotEntry(@NonNull String name) {
+        return "bin/proot-static".equals(name) || name.endsWith("/proot-static");
+    }
+
+    private static boolean isUsrEntry(@NonNull String name) {
+        return name.startsWith("usr/") || "usr".equals(name);
+    }
+
     /**
      * Fallback detection when no manifest is present: scan zip entry names.
      */
@@ -51,13 +63,13 @@ public enum TermuxBootstrapType {
         boolean hasUsrDir = false;
 
         for (String name : entryNames) {
-            if (name.startsWith("nix/store/") || name.contains("/nix/store/")) {
+            if (isNixStoreEntry(name)) {
                 hasNixStore = true;
             }
-            if ("bin/proot-static".equals(name) || name.endsWith("/proot-static")) {
+            if (isProotEntry(name)) {
                 hasProotStatic = true;
             }
-            if (name.startsWith("usr/") || "usr".equals(name)) {
+            if (isUsrEntry(name)) {
                 hasUsrDir = true;
             }
         }

@@ -583,38 +583,12 @@ public final class WcWidth {
         if (isZeroWidthCodePoint(ucs)) {
             return 0;
         }
-
-        // C0/C1 control characters
-        // Termux change: Return 0 instead of -1.
-        if (ucs < 32 || 0x07F <= ucs && ucs < 0x0A0) {
+        if (isControlCodePoint(ucs)) {
             return 0;
         }
-
-        // The generated emoji table is the authority for emoji code points. This
-        // keeps new emoji wide even when the hand-maintained jquast tables have
-        // not caught up, and keeps skin-tone modifiers, VS16, keycap and tag
-        // characters zero-width. It deliberately covers only code points with
-        // an emoji property, so the general tables remain in charge elsewhere.
-        final int emojiWidth = EmojiWidthData.width(ucs);
-        if (emojiWidth >= 0) {
-            return emojiWidth;
-        }
-
-        if (intable(ZERO_WIDTH, ucs)) {
-            return 0;
-        }
-        if (intable(ZERO_WIDTH_NOT_MARKS, ucs)) {
-            return 0;
-        }
-
-        // The wide table before the combining-mark rule. The order does not change the answer — the
-        // wide table holds no Mn/Mc/Me code point (checked over all 1 114 112: 182 500 wide, none of
-        // them a mark) — but it decides who pays: BMP_WIDTH_CACHE memoizes the whole computation, so
-        // below 0x10000 the order is irrelevant, whereas everything outside the BMP is recomputed on
-        // every call and the renderer calls width() once per cell per frame. A binary search over a
-        // small sorted table short-circuits that first.
-        if (intable(WIDE_EASTASIAN, ucs)) {
-            return 2;
+        final int classified = classifiedWidth(ucs);
+        if (classified >= 0) {
+            return classified;
         }
 
         // Any Unicode combining mark is zero width, whatever the tables above happen to list. Those
@@ -636,6 +610,40 @@ public final class WcWidth {
         // cell. The handful of code points that really are spacing in a terminal (Thai SARA AM and
         // friends) are {@code Lo}, not {@code Mc}, so they are unaffected.
         return isCombiningMark(ucs) ? 0 : 1;
+    }
+
+    /** C0/C1 control characters. Termux change: return 0 instead of -1. */
+    private static boolean isControlCodePoint(int ucs) {
+        return ucs < 32 || 0x07F <= ucs && ucs < 0x0A0;
+    }
+
+    /**
+     * Width from the generated tables, or {@code -1} when no table classifies the code point.
+     *
+     * <p>The generated emoji table is the authority for emoji code points. This keeps new emoji
+     * wide even when the hand-maintained jquast tables have not caught up, and keeps skin-tone
+     * modifiers, VS16, keycap and tag characters zero-width. It deliberately covers only code
+     * points with an emoji property, so the general tables remain in charge elsewhere.
+     *
+     * <p>The wide table comes before the combining-mark rule. The order does not change the answer
+     * — the wide table holds no Mn/Mc/Me code point (checked over all 1 114 112: 182 500 wide,
+     * none of them a mark) — but it decides who pays: BMP_WIDTH_CACHE memoizes the whole
+     * computation, so below 0x10000 the order is irrelevant, whereas everything outside the BMP is
+     * recomputed on every call and the renderer calls width() once per cell per frame. A binary
+     * search over a small sorted table short-circuits that first.
+     */
+    private static int classifiedWidth(int ucs) {
+        final int emojiWidth = EmojiWidthData.width(ucs);
+        if (emojiWidth >= 0) {
+            return emojiWidth;
+        }
+        if (intable(ZERO_WIDTH, ucs) || intable(ZERO_WIDTH_NOT_MARKS, ucs)) {
+            return 0;
+        }
+        if (intable(WIDE_EASTASIAN, ucs)) {
+            return 2;
+        }
+        return -1;
     }
 
     /**

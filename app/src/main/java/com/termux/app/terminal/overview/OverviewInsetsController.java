@@ -60,6 +60,11 @@ public final class OverviewInsetsController {
         mHost = host;
     }
 
+    private static boolean hasViews(@Nullable FrameLayout overlay, @Nullable SessionOverviewGridView grid,
+                                    @Nullable ViewGroup rootView) {
+        return overlay != null && grid != null && rootView != null;
+    }
+
     /**
      * Claim the system-bar strips for the overview.
      *
@@ -73,7 +78,7 @@ public final class OverviewInsetsController {
         final FrameLayout overlay = mHost.overlay();
         final SessionOverviewGridView grid = mHost.grid();
         final ViewGroup rootView = mHost.rootView();
-        if (overlay == null || grid == null || rootView == null) {
+        if (!hasViews(overlay, grid, rootView)) {
             return false;
         }
 

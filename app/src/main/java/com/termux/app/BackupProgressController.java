@@ -142,6 +142,39 @@ public final class BackupProgressController {
         mBackupPoll.post(mBackupPollRunnable);
     }
 
+    private void showDeterminateProgress(long copied, long effective) {
+        if (mLastIndeterminate) {
+            mBackupDialog.setIndeterminate(false);
+            mBackupDialog.setMessage(null);
+            // LOLLIPOP_MR1+: clear the "current / max" number format so only the built-in
+            // percent label remains (older versions show it by default).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                mBackupDialog.setProgressNumberFormat(null);
+                mBackupDialog.setProgressPercentFormat(
+                    java.text.NumberFormat.getPercentInstance());
+            }
+            mLastIndeterminate = false;
+        }
+        int pct = (int) Math.min(copied * 100 / effective, 100);
+        mBackupDialog.setProgress(pct);
+    }
+
+    private void showIndeterminateProgress() {
+        if (mLastIndeterminate) {
+            return;
+        }
+        mBackupDialog.setIndeterminate(true);
+        // Restore the hint if the total becomes unknown again.
+        mBackupDialog.setMessage(mBackupEstimated <= 0
+            ? mBackupDialog.getContext().getString(R.string.backup_progress_calculating_size)
+            : null);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            mBackupDialog.setProgressNumberFormat(null);
+            mBackupDialog.setProgressPercentFormat(null);
+        }
+        mLastIndeterminate = true;
+    }
+
     private final Runnable mBackupPollRunnable = new Runnable() {
         @Override
         public void run() {
@@ -157,34 +190,9 @@ public final class BackupProgressController {
                 long total = svc.getProgressTotal();
                 long effective = total > 0 ? total : mBackupEstimated;
                 if (effective > 0) {
-                    if (mLastIndeterminate) {
-                        mBackupDialog.setIndeterminate(false);
-                        mBackupDialog.setMessage(null);
-                        // LOLLIPOP_MR1+: clear the "current / max" number format so only the
-                        // built-in percent label remains (older versions show it by default).
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-                            mBackupDialog.setProgressNumberFormat(null);
-                            mBackupDialog.setProgressPercentFormat(
-                                java.text.NumberFormat.getPercentInstance());
-                        }
-                        mLastIndeterminate = false;
-                    }
-                    int pct = (int) Math.min(copied * 100 / effective, 100);
-                    mBackupDialog.setProgress(pct);
+                    showDeterminateProgress(copied, effective);
                 } else {
-                    if (!mLastIndeterminate) {
-                        mBackupDialog.setIndeterminate(true);
-                        // Restore the hint if the total becomes unknown again.
-                        mBackupDialog.setMessage(mBackupEstimated <= 0
-                            ? mBackupDialog.getContext().getString(
-                                R.string.backup_progress_calculating_size)
-                            : null);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-                            mBackupDialog.setProgressNumberFormat(null);
-                            mBackupDialog.setProgressPercentFormat(null);
-                        }
-                        mLastIndeterminate = true;
-                    }
+                    showIndeterminateProgress();
                 }
             }
             if (mBackupPoll != null) {

@@ -94,55 +94,77 @@ public class UserUtils {
 
         ReflectionUtils.bypassHiddenAPIReflectionRestrictions();
         try {
-            String libcoreClassName = "libcore.io.Libcore";
-            Class<?> clazz = Class.forName(libcoreClassName);
-            Object os; // libcore.io.BlockGuardOs
-            try {
-                os = ReflectionUtils.invokeField(Class.forName(libcoreClassName), "os", null).value;
-            } catch (Exception e) {
-                // ClassCastException may be thrown
-                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get \"os\" field value for " + libcoreClassName + " class", e);
-                return null;
-            }
-
+            final Object os = getLibcoreOs();
             if (os == null) {
-                Logger.logError(LOG_TAG, "Failed to get BlockGuardOs class obj from Libcore");
                 return null;
             }
-
-            clazz = os.getClass().getSuperclass();  // libcore.io.ForwardingOs
-            if (clazz == null) {
-                Logger.logError(LOG_TAG, "Failed to find super class ForwardingOs from object of class " + os.getClass().getName());
+            final Class<?> forwardingOs = forwardingOsClass(os);
+            if (forwardingOs == null) {
                 return null;
             }
-
-            Object structPasswd; // android.system.StructPasswd
-            try {
-                Method getpwuidMethod = ReflectionUtils.getDeclaredMethod(clazz, "getpwuid", int.class);
-                if (getpwuidMethod == null) {
-                    return null;
-                }
-                structPasswd = ReflectionUtils.invokeMethod(getpwuidMethod, os, uid).value;
-            } catch (Exception e) {
-                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to invoke getpwuid() method of " + clazz.getName() + " class", e);
-                return null;
-            }
-
+            final Object structPasswd = getStructPasswd(forwardingOs, os, uid);
             if (structPasswd == null) {
-                Logger.logError(LOG_TAG, "Failed to get StructPasswd obj from call to ForwardingOs.getpwuid()");
                 return null;
             }
-
-            try {
-                clazz = structPasswd.getClass();
-                return (String) ReflectionUtils.invokeField(clazz, "pw_name", structPasswd).value;
-            } catch (Exception e) {
-                // ClassCastException may be thrown
-                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get \"pw_name\" field value for " + clazz.getName() + " class", e);
-                return null;
-            }
+            return structPasswdName(structPasswd);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get name for uid \"" + uid + "\" from Libcore", e);
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Object getLibcoreOs() {
+        final String libcoreClassName = "libcore.io.Libcore";
+        final Object os; // libcore.io.BlockGuardOs
+        try {
+            os = ReflectionUtils.invokeField(Class.forName(libcoreClassName), "os", null).value;
+        } catch (Exception e) {
+            // ClassCastException may be thrown
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get \"os\" field value for " + libcoreClassName + " class", e);
+            return null;
+        }
+        if (os == null) {
+            Logger.logError(LOG_TAG, "Failed to get BlockGuardOs class obj from Libcore");
+        }
+        return os;
+    }
+
+    @Nullable
+    private static Class<?> forwardingOsClass(Object os) {
+        final Class<?> clazz = os.getClass().getSuperclass();  // libcore.io.ForwardingOs
+        if (clazz == null) {
+            Logger.logError(LOG_TAG, "Failed to find super class ForwardingOs from object of class " + os.getClass().getName());
+        }
+        return clazz;
+    }
+
+    @Nullable
+    private static Object getStructPasswd(Class<?> clazz, Object os, int uid) {
+        try {
+            final Method getpwuidMethod = ReflectionUtils.getDeclaredMethod(clazz, "getpwuid", int.class);
+            if (getpwuidMethod == null) {
+                return null;
+            }
+            final Object structPasswd = ReflectionUtils.invokeMethod(getpwuidMethod, os, uid).value;
+            if (structPasswd == null) {
+                Logger.logError(LOG_TAG, "Failed to get StructPasswd obj from call to ForwardingOs.getpwuid()");
+            }
+            return structPasswd;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to invoke getpwuid() method of " + clazz.getName() + " class", e);
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String structPasswdName(Object structPasswd) {
+        final Class<?> clazz = structPasswd.getClass();
+        try {
+            return (String) ReflectionUtils.invokeField(clazz, "pw_name", structPasswd).value;
+        } catch (Exception e) {
+            // ClassCastException may be thrown
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get \"pw_name\" field value for " + clazz.getName() + " class", e);
             return null;
         }
     }

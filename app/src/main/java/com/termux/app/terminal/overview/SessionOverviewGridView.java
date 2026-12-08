@@ -213,6 +213,14 @@ public class SessionOverviewGridView extends ViewGroup {
         return mLayout != null ? mLayout.cardHeight : 0;
     }
 
+    private static boolean hasVisibleCards(SessionOverviewGridMath.Layout layout, int childCount) {
+        return layout != null && layout.hasCards() && childCount > 0;
+    }
+
+    private static boolean intersectsViewport(int top, int bottom, int viewportTop, int viewportBottom) {
+        return bottom > viewportTop && top < viewportBottom;
+    }
+
     /**
      * First (inclusive) and exclusive end child index whose slot intersects the viewport. This
      * scans the same slot rectangles that {@link #onLayout} uses, so no row/column arithmetic is
@@ -223,7 +231,7 @@ public class SessionOverviewGridView extends ViewGroup {
         out[0] = 0;
         out[1] = childCount;
         final SessionOverviewGridMath.Layout layout = mLayout;
-        if (layout == null || !layout.hasCards() || childCount == 0) {
+        if (!hasVisibleCards(layout, childCount)) {
             return;
         }
         if (viewportHeight <= 0) {
@@ -241,7 +249,7 @@ public class SessionOverviewGridView extends ViewGroup {
             }
             final int top = getPaddingTop() + slot.top;
             final int bottom = top + layout.cardHeight;
-            if (bottom > viewportTop && top < viewportBottom) {
+            if (intersectsViewport(top, bottom, viewportTop, viewportBottom)) {
                 if (i < first) {
                     first = i;
                 }
@@ -355,7 +363,11 @@ public class SessionOverviewGridView extends ViewGroup {
             return;
         }
         final boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        layoutChildren(layout, rtl);
+        applyLayoutIfChanged(layout);
+    }
 
+    private void layoutChildren(SessionOverviewGridMath.Layout layout, boolean rtl) {
         for (int i = 0; i < getChildCount(); i++) {
             final SessionOverviewGridMath.Slot slot = layout.slot(i);
             final View child = getChildAt(i);
@@ -371,29 +383,42 @@ public class SessionOverviewGridView extends ViewGroup {
                     childLeft + layout.cardWidth + inset * 2,
                     childTop + layout.cardHeight + inset * 2);
         }
+    }
 
-        final boolean cardChanged = layout.cardWidth != mLastCardWidth
-                || layout.cardHeight != mLastCardHeight;
-        final boolean gridChanged = layout.columns != mLastColumns
-                || layout.rows != mLastRows
-                || layout.top != mLastTop
-                || layout.left != mLastLeft;
-        final boolean heightChanged = layout.gridHeight != mLastGridHeight
-                || layout.visibleHeight != mLastVisibleHeight;
-        if (cardChanged || gridChanged || heightChanged
-                || layout.sessionCount != mLastSessionCount) {
-            mLastCardWidth = layout.cardWidth;
-            mLastCardHeight = layout.cardHeight;
-            mLastColumns = layout.columns;
-            mLastRows = layout.rows;
-            mLastTop = layout.top;
-            mLastLeft = layout.left;
-            mLastGridHeight = layout.gridHeight;
-            mLastVisibleHeight = layout.visibleHeight;
-            mLastSessionCount = layout.sessionCount;
-            if (mOnGridLayoutListener != null) {
-                mOnGridLayoutListener.onGridLayout(layout);
-            }
+    private void applyLayoutIfChanged(SessionOverviewGridMath.Layout layout) {
+        if (!cardMetricsChanged(layout) && !gridMetricsChanged(layout)
+                && !heightMetricsChanged(layout)
+                && layout.sessionCount == mLastSessionCount) {
+            return;
         }
+        storeLayout(layout);
+        if (mOnGridLayoutListener != null) {
+            mOnGridLayoutListener.onGridLayout(layout);
+        }
+    }
+
+    private boolean cardMetricsChanged(SessionOverviewGridMath.Layout layout) {
+        return layout.cardWidth != mLastCardWidth || layout.cardHeight != mLastCardHeight;
+    }
+
+    private boolean gridMetricsChanged(SessionOverviewGridMath.Layout layout) {
+        return layout.columns != mLastColumns || layout.rows != mLastRows
+                || layout.top != mLastTop || layout.left != mLastLeft;
+    }
+
+    private boolean heightMetricsChanged(SessionOverviewGridMath.Layout layout) {
+        return layout.gridHeight != mLastGridHeight || layout.visibleHeight != mLastVisibleHeight;
+    }
+
+    private void storeLayout(SessionOverviewGridMath.Layout layout) {
+        mLastCardWidth = layout.cardWidth;
+        mLastCardHeight = layout.cardHeight;
+        mLastColumns = layout.columns;
+        mLastRows = layout.rows;
+        mLastTop = layout.top;
+        mLastLeft = layout.left;
+        mLastGridHeight = layout.gridHeight;
+        mLastVisibleHeight = layout.visibleHeight;
+        mLastSessionCount = layout.sessionCount;
     }
 }

@@ -66,6 +66,11 @@ public final class SoftKeyboardRestore {
         attempt(target, probe, 0, 0, new Once(onSettled));
     }
 
+    /** The IME never serves a detached or zero-sized view. */
+    private static boolean isServable(@NonNull View target) {
+        return target.isAttachedToWindow() && target.getWidth() > 0 && target.getHeight() > 0;
+    }
+
     private static void attempt(@NonNull final View target,
                                 @NonNull final ImeVisibilityProbe probe,
                                 final int n, final int wait,
@@ -74,7 +79,7 @@ public final class SoftKeyboardRestore {
             return; }     // already there
         // Not attached OR zero-sized → the IME never serves such a view
         // ("Ignoring showSoftInput ... is not served"). Wait a frame, but boundedly.
-        if (!target.isAttachedToWindow() || target.getWidth() <= 0 || target.getHeight() <= 0) {
+        if (!isServable(target)) {
             if (wait < 10) {
                 target.post(() -> attempt(target, probe, n, wait + 1, settled));
             }

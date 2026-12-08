@@ -4,6 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Xml;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.termux.installer.TermuxBootstrapState;
 import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
@@ -85,16 +88,16 @@ public final class TermuxSettingsBackupUtils {
             if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
                 return; }
             report(progress, "config files");
-            writeFileEntry(zos, "config/colors.properties", TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE_PATH);
-            writeFileEntry(zos, "config/colors.light.properties", TermuxConstants.TERMUX_COLOR_LIGHT_PROPERTIES_FILE_PATH);
-            writeFileEntry(zos, "config/colors.dark.properties", TermuxConstants.TERMUX_COLOR_DARK_PROPERTIES_FILE_PATH);
-            writeFileEntry(zos, "config/font.ttf", TermuxConstants.TERMUX_FONT_FILE_PATH);
-            writeFileEntry(zos, "config/termux.float.properties", TermuxConstants.TERMUX_FLOAT_PROPERTIES_PRIMARY_FILE_PATH);
+            FileEntryIo.writeFileEntry(zos, "config/colors.properties", TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE_PATH);
+            FileEntryIo.writeFileEntry(zos, "config/colors.light.properties", TermuxConstants.TERMUX_COLOR_LIGHT_PROPERTIES_FILE_PATH);
+            FileEntryIo.writeFileEntry(zos, "config/colors.dark.properties", TermuxConstants.TERMUX_COLOR_DARK_PROPERTIES_FILE_PATH);
+            FileEntryIo.writeFileEntry(zos, "config/font.ttf", TermuxConstants.TERMUX_FONT_FILE_PATH);
+            FileEntryIo.writeFileEntry(zos, "config/termux.float.properties", TermuxConstants.TERMUX_FLOAT_PROPERTIES_PRIMARY_FILE_PATH);
 
             if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
                 return; }
             report(progress, "bootstrap marker");
-            writeFileEntry(zos, "marker/bootstrap_variant",
+            FileEntryIo.writeFileEntry(zos, "marker/bootstrap_variant",
                 TermuxConstants.TERMUX_CONFIG_PREFIX_DIR_PATH + "/bootstrap_variant");
 
             listener.onResult(null);
@@ -111,137 +114,198 @@ public final class TermuxSettingsBackupUtils {
                                       ResultListener listener,
                                       ProgressCallback progress,
                                       AtomicBoolean cancelled) {
-        int manifestCount = 0;
-        int preferenceEntries = 0;
-        int configEntries = 0;
-        int markerEntries = 0;
-        int unrecognizedEntries = 0;
-        List<String> sampleUnrecognized = new ArrayList<>(5);
-
+        ImportStats stats = new ImportStats();
         try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(in))) {
             ZipEntry entry;
 
             while ((entry = zis.getNextEntry()) != null) {
-                if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
-                    return; }
+                if (isCancelled(cancelled)) {
+                    listener.onResult(CANCELLED_ERROR);
+                    return;
+                }
                 String rawName = entry.getName();
                 report(progress, rawName);
 
-                if (entry.isDirectory()) {
-                    zis.closeEntry();
-                    continue;
+                if (!entry.isDirectory()) {
+                    processEntry(context, zis, rawName, stats);
                 }
-
-                String normalizedName = normalizeZipEntryName(rawName);
-                if (normalizedName == null || normalizedName.isEmpty()) {
-                    Logger.logWarn(LOG_TAG, "Skipping unsafe or empty ZIP entry: \"" + rawName + "\"");
-                    zis.closeEntry();
-                    continue;
-                }
-
-                boolean matched = false;
-
-                // --- Strict matching (current export format) ---
-                if (!matched && "manifest.properties".equals(normalizedName)) {
-                    matched = handleManifestEntry(zis);
-                    if (matched) {
-                        manifestCount++;
-                    }
-                }
-
-                if (!matched && normalizedName.startsWith("preferences/")) {
-                    matched = handleStrictPrefsEntry(context, normalizedName, rawName, zis);
-                    if (matched) {
-                        preferenceEntries++;
-                    }
-                }
-
-                if (!matched && normalizedName.startsWith("config/")) {
-                    matched = handleStrictConfigEntry(normalizedName, rawName, zis);
-                    if (matched) {
-                        configEntries++;
-                    }
-                }
-
-                if (!matched && normalizedName.startsWith("marker/")) {
-                    matched = handleStrictMarkerEntry(context, normalizedName, rawName, zis);
-                    if (matched) {
-                        markerEntries++;
-                    }
-                }
-
-                // --- Fallback matching (basename-based, works with any directory structure) ---
-                if (!matched) {
-                    String basename = getBasename(normalizedName);
-
-                    if ("manifest.properties".equals(basename)) {
-                        matched = handleManifestEntry(zis);
-                        if (matched) {
-                            manifestCount++;
-                        }
-                    }
-
-                    if (!matched && isConfigBasename(basename)) {
-                        matched = handleConfigBasenameEntry(basename, zis);
-                        if (matched) {
-                            configEntries++;
-                        }
-                    }
-
-                    if (!matched && "bootstrap_variant".equals(basename)) {
-                        matched = handleMarkerBasenameEntry(context, zis);
-                        if (matched) {
-                            markerEntries++;
-                        }
-                    }
-
-                    if (!matched && basename.endsWith(".xml")) {
-                        matched = tryImportSharedPreferencesXml(context, basename, zis);
-                        if (matched) {
-                            preferenceEntries++;
-                        }
-                    }
-                }
-
-                if (!matched) {
-                    unrecognizedEntries++;
-                    if (sampleUnrecognized.size() < 5) {
-                        sampleUnrecognized.add(rawName);
-                    }
-                }
-
                 zis.closeEntry();
             }
 
-            if (manifestCount == 0) {
-                Logger.logWarn(LOG_TAG, "Backup file is missing manifest.properties; proceeding without format check");
-            }
-
-            if (preferenceEntries == 0 && configEntries == 0 && markerEntries == 0) {
-                StringBuilder msg = new StringBuilder("Backup file contained no recognizable Termux settings data"
-                    + " (unrecognized entries: " + unrecognizedEntries + ")");
-                if (!sampleUnrecognized.isEmpty()) {
-                    msg.append(". Sample entries: ");
-                    for (int i = 0; i < sampleUnrecognized.size(); i++) {
-                        if (i > 0) {
-                            msg.append(", ");
-                        }
-                        msg.append('"').append(sampleUnrecognized.get(i)).append('"');
-                    }
-                }
-                listener.onResult(new Error(msg.toString()));
-                return;
-            }
-
-            Logger.logInfo(LOG_TAG, "Settings restore complete: "
-                + preferenceEntries + " preference files, "
-                + configEntries + " config files, "
-                + markerEntries + " markers"
-                + (unrecognizedEntries > 0 ? ", " + unrecognizedEntries + " unrecognized entries" : ""));
-            listener.onResult(null);
+            finishImport(listener, stats);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Settings import failed", e);
             listener.onResult(new Error(e.getMessage(), e));
+        }
+    }
+
+    private static void processEntry(Context context, ZipInputStream zis, String rawName,
+                                     ImportStats stats) throws IOException {
+        String normalizedName = normalizeZipEntryName(rawName);
+        if (normalizedName == null || normalizedName.isEmpty()) {
+            Logger.logWarn(LOG_TAG, "Skipping unsafe or empty ZIP entry: \"" + rawName + "\"");
+            return;
+        }
+        if (!matchStrictEntry(context, zis, normalizedName, rawName, stats)) {
+            matchFallbackEntry(context, zis, normalizedName, stats);
+        }
+    }
+
+    /** Strict matching for the current export format. */
+    private static boolean matchStrictEntry(Context context, ZipInputStream zis,
+                                            String normalizedName, String rawName,
+                                            ImportStats stats) throws IOException {
+        boolean matched;
+        if ("manifest.properties".equals(normalizedName)) {
+            matched = handleManifestEntry(zis);
+            if (matched) {
+                stats.manifestCount++;
+            }
+        } else if (normalizedName.startsWith("preferences/")) {
+            matched = handleStrictPrefsEntry(context, normalizedName, rawName, zis);
+            if (matched) {
+                stats.preferenceEntries++;
+            }
+        } else if (normalizedName.startsWith("config/")) {
+            matched = handleStrictConfigEntry(normalizedName, rawName, zis);
+            if (matched) {
+                stats.configEntries++;
+            }
+        } else if (normalizedName.startsWith("marker/")) {
+            matched = handleStrictMarkerEntry(context, normalizedName, rawName, zis);
+            if (matched) {
+                stats.markerEntries++;
+            }
+        } else {
+            matched = false;
+        }
+        return matched;
+    }
+
+    /** Fallback matching is basename-based and works with any directory structure. */
+    private static void matchFallbackEntry(Context context, ZipInputStream zis,
+                                           String normalizedName, ImportStats stats)
+            throws IOException {
+        String basename = getBasename(normalizedName);
+        if (handleFallbackManifest(zis, basename, stats)
+                || handleFallbackConfig(zis, basename, stats)
+                || handleFallbackMarker(context, zis, basename, stats)
+                || handleFallbackPrefs(context, zis, basename, stats)) {
+            return;
+        }
+        stats.addUnrecognized(normalizedName);
+    }
+
+    private static boolean handleFallbackManifest(ZipInputStream zis, @NonNull String basename,
+                                                  ImportStats stats) throws IOException {
+        if (!"manifest.properties".equals(basename)) {
+            return false;
+        }
+        if (!handleManifestEntry(zis)) {
+            return false;
+        }
+        stats.manifestCount++;
+        return true;
+    }
+
+    private static boolean handleFallbackConfig(ZipInputStream zis, @NonNull String basename,
+                                                ImportStats stats) throws IOException {
+        if (!isConfigBasename(basename)) {
+            return false;
+        }
+        if (!handleConfigBasenameEntry(basename, zis)) {
+            return false;
+        }
+        stats.configEntries++;
+        return true;
+    }
+
+    private static boolean handleFallbackMarker(Context context, ZipInputStream zis,
+                                                @NonNull String basename, ImportStats stats)
+            throws IOException {
+        if (!"bootstrap_variant".equals(basename)) {
+            return false;
+        }
+        if (!handleMarkerBasenameEntry(context, zis)) {
+            return false;
+        }
+        stats.markerEntries++;
+        return true;
+    }
+
+    private static boolean handleFallbackPrefs(Context context, ZipInputStream zis,
+                                               @NonNull String basename, ImportStats stats)
+            throws IOException {
+        if (!basename.endsWith(".xml")) {
+            return false;
+        }
+        if (!tryImportSharedPreferencesXml(context, basename, zis)) {
+            return false;
+        }
+        stats.preferenceEntries++;
+        return true;
+    }
+
+    private static void finishImport(ResultListener listener, ImportStats stats) {
+        if (stats.manifestCount == 0) {
+            Logger.logWarn(LOG_TAG, "Backup file is missing manifest.properties; proceeding without format check");
+        }
+
+        if (stats.hasNoRecognizableData()) {
+            listener.onResult(new Error(stats.buildNoDataMessage()));
+            return;
+        }
+
+        Logger.logInfo(LOG_TAG, "Settings restore complete: "
+            + stats.preferenceEntries + " preference files, "
+            + stats.configEntries + " config files, "
+            + stats.markerEntries + " markers"
+            + (stats.unrecognizedEntries > 0
+                ? ", " + stats.unrecognizedEntries + " unrecognized entries" : ""));
+        listener.onResult(null);
+    }
+
+    private static final class ImportStats {
+        int manifestCount;
+        int preferenceEntries;
+        int configEntries;
+        int markerEntries;
+        int unrecognizedEntries;
+        final List<String> sampleUnrecognized = new ArrayList<>(5);
+
+        private ImportStats() {
+        }
+
+        boolean hasNoRecognizableData() {
+            return preferenceEntries == 0 && configEntries == 0 && markerEntries == 0;
+        }
+
+        void addUnrecognized(@NonNull String rawName) {
+            unrecognizedEntries++;
+            if (sampleUnrecognized.size() < 5) {
+                sampleUnrecognized.add(rawName);
+            }
+        }
+
+        @NonNull
+        String buildNoDataMessage() {
+            StringBuilder msg = new StringBuilder(
+                "Backup file contained no recognizable Termux settings data"
+                    + " (unrecognized entries: " + unrecognizedEntries + ")");
+            if (!sampleUnrecognized.isEmpty()) {
+                msg.append(". Sample entries: ");
+                appendSampleEntries(msg);
+            }
+            return msg.toString();
+        }
+
+        private void appendSampleEntries(@NonNull StringBuilder msg) {
+            for (int i = 0; i < sampleUnrecognized.size(); i++) {
+                if (i > 0) {
+                    msg.append(", ");
+                }
+                msg.append('"').append(sampleUnrecognized.get(i)).append('"');
+            }
         }
     }
 
@@ -289,7 +353,7 @@ public final class TermuxSettingsBackupUtils {
             Logger.logWarn(LOG_TAG, "Rejected config file entry: \"" + rawName + "\"");
             return false;
         }
-        writeFileFromStream(destPath, zis);
+        FileEntryIo.writeFileFromStream(destPath, zis);
         return true;
     }
 
@@ -344,7 +408,7 @@ public final class TermuxSettingsBackupUtils {
         if (destPath == null) {
             return false;
         }
-        writeFileFromStream(destPath, zis);
+        FileEntryIo.writeFileFromStream(destPath, zis);
         return true;
     }
 
@@ -360,9 +424,7 @@ public final class TermuxSettingsBackupUtils {
      * @return true if the entry was successfully parsed and imported
      */
     private static boolean tryImportSharedPreferencesXml(Context context, String basename, ZipInputStream zis) {
-        String prefName = basename.endsWith(".xml")
-            ? basename.substring(0, basename.length() - ".xml".length())
-            : basename;
+        final String prefName = stripXmlExtension(basename);
         SharedPreferences prefs = prefsForName(context, prefName);
         if (prefs == null) {
             prefs = context.getSharedPreferences(prefName, Context.MODE_PRIVATE);
@@ -405,60 +467,67 @@ public final class TermuxSettingsBackupUtils {
         }
     }
 
+    private static String stripXmlExtension(String basename) {
+        return basename.endsWith(".xml")
+            ? basename.substring(0, basename.length() - ".xml".length())
+            : basename;
+    }
+
     private static void parseXmlMap(XmlPullParser parser, SharedPreferences.Editor editor) throws Exception {
         int depth = 1;
         while (depth > 0) {
             int eventType = parser.next();
-            switch (eventType) {
-                case XmlPullParser.START_TAG: {
-                    String tag = parser.getName();
-                    String key = parser.getAttributeValue(null, "name");
-                    if (key == null) {
-                        break;
-                    }
-                    switch (tag) {
-                        case "string":
-                            editor.putString(key, parser.nextText());
-                            break;
-                        case "int":
-                            editor.putInt(key, Integer.parseInt(parser.getAttributeValue(null, "value")));
-                            break;
-                        case "boolean":
-                            editor.putBoolean(key, Boolean.parseBoolean(parser.getAttributeValue(null, "value")));
-                            break;
-                        case "long":
-                            editor.putLong(key, Long.parseLong(parser.getAttributeValue(null, "value")));
-                            break;
-                        case "float":
-                            editor.putFloat(key, Float.parseFloat(parser.getAttributeValue(null, "value")));
-                            break;
-                        case "set": {
-                            Set<String> set = new LinkedHashSet<>();
-                            int setDepth = 1;
-                            while (setDepth > 0) {
-                                int se = parser.next();
-                                if (se == XmlPullParser.START_TAG && "string".equals(parser.getName())) {
-                                    set.add(parser.nextText());
-                                } else if (se == XmlPullParser.END_TAG && "set".equals(parser.getName())) {
-                                    setDepth--;
-                                }
-                            }
-                            editor.putStringSet(key, set);
-                            break;
-                        }
-                        default: break;
-                    }
-                    break;
-                }
-                case XmlPullParser.END_TAG: {
-                    if ("map".equals(parser.getName())) {
-                        depth--;
-                    }
-                    break;
-                }
-                default: break;
+            if (eventType == XmlPullParser.START_TAG) {
+                applyStartTag(parser, editor);
+            } else if (eventType == XmlPullParser.END_TAG && "map".equals(parser.getName())) {
+                depth--;
             }
         }
+    }
+
+    private static void applyStartTag(XmlPullParser parser, SharedPreferences.Editor editor)
+            throws Exception {
+        String tag = parser.getName();
+        String key = parser.getAttributeValue(null, "name");
+        if (key == null) {
+            return;
+        }
+        switch (tag) {
+            case "string":
+                editor.putString(key, parser.nextText());
+                break;
+            case "int":
+                editor.putInt(key, Integer.parseInt(parser.getAttributeValue(null, "value")));
+                break;
+            case "boolean":
+                editor.putBoolean(key, Boolean.parseBoolean(parser.getAttributeValue(null, "value")));
+                break;
+            case "long":
+                editor.putLong(key, Long.parseLong(parser.getAttributeValue(null, "value")));
+                break;
+            case "float":
+                editor.putFloat(key, Float.parseFloat(parser.getAttributeValue(null, "value")));
+                break;
+            case "set":
+                editor.putStringSet(key, readStringSet(parser));
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static Set<String> readStringSet(XmlPullParser parser) throws Exception {
+        Set<String> set = new LinkedHashSet<>();
+        int setDepth = 1;
+        while (setDepth > 0) {
+            int se = parser.next();
+            if (se == XmlPullParser.START_TAG && "string".equals(parser.getName())) {
+                set.add(parser.nextText());
+            } else if (se == XmlPullParser.END_TAG && "set".equals(parser.getName())) {
+                setDepth--;
+            }
+        }
+        return set;
     }
 
     // ------------------------------------------------------------------
@@ -518,6 +587,28 @@ public final class TermuxSettingsBackupUtils {
         editor.commit();
     }
 
+    private static Set<String> parseStringSet(String value) {
+        Set<String> set = new LinkedHashSet<>();
+        StringBuilder buf = new StringBuilder();
+        boolean escaped = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (escaped) {
+                buf.append(c);
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == ',') {
+                set.add(buf.toString());
+                buf.setLength(0);
+            } else {
+                buf.append(c);
+            }
+        }
+        set.add(buf.toString());
+        return set;
+    }
+
     @SuppressWarnings("unchecked")
     private static void putTypedValue(SharedPreferences.Editor editor, String key, String type, String value) {
         try {
@@ -538,25 +629,7 @@ public final class TermuxSettingsBackupUtils {
                     editor.putString(key, value);
                     break;
                 case "stringset":
-                    Set<String> set = new LinkedHashSet<>();
-                    StringBuilder buf = new StringBuilder();
-                    boolean escaped = false;
-                    for (int i = 0; i < value.length(); i++) {
-                        char c = value.charAt(i);
-                        if (escaped) {
-                            buf.append(c);
-                            escaped = false;
-                        } else if (c == '\\') {
-                            escaped = true;
-                        } else if (c == ',') {
-                            set.add(buf.toString());
-                            buf.setLength(0);
-                        } else {
-                            buf.append(c);
-                        }
-                    }
-                    set.add(buf.toString());
-                    editor.putStringSet(key, set);
+                    editor.putStringSet(key, parseStringSet(value));
                     break;
                 default: break;
             }
@@ -566,25 +639,23 @@ public final class TermuxSettingsBackupUtils {
     }
 
     private static String typeSuffix(Object val) {
+        final String suffix;
         if (val instanceof Boolean) {
-            return "bool";
+            suffix = "bool";
+        } else if (val instanceof Integer) {
+            suffix = "int";
+        } else if (val instanceof Long) {
+            suffix = "long";
+        } else if (val instanceof Float) {
+            suffix = "float";
+        } else if (val instanceof String) {
+            suffix = "string";
+        } else if (val instanceof Set) {
+            suffix = "stringset";
+        } else {
+            suffix = "string";
         }
-        if (val instanceof Integer) {
-            return "int";
-        }
-        if (val instanceof Long) {
-            return "long";
-        }
-        if (val instanceof Float) {
-            return "float";
-        }
-        if (val instanceof String) {
-            return "string";
-        }
-        if (val instanceof Set) {
-            return "stringset";
-        }
-        return "string";
+        return suffix;
     }
 
     @SuppressWarnings("unchecked")
@@ -603,30 +674,6 @@ public final class TermuxSettingsBackupUtils {
         return String.valueOf(val);
     }
 
-    private static void writeFileEntry(ZipOutputStream zos, String entryName, String filePath) throws IOException {
-        File f = new File(filePath);
-        if (!f.isFile()) {
-            return;
-        }
-        zos.putNextEntry(new ZipEntry(entryName));
-        try (FileInputStream fis = new FileInputStream(f)) {
-            copyStream(fis, zos);
-        } finally {
-            zos.closeEntry();
-        }
-    }
-
-    private static void writeFileFromStream(String destPath, InputStream in) throws IOException {
-        File f = new File(destPath);
-        File parent = f.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Failed to create directory: " + parent);
-        }
-        try (FileOutputStream fos = new FileOutputStream(f)) {
-            copyStream(in, fos);
-        }
-    }
-
     /**
      * Normalize a ZIP entry name by removing leading {@code ./} and {@code /} prefixes,
      * collapsing duplicate slashes and {@code /./} segments, and rejecting path traversal.
@@ -636,18 +683,26 @@ public final class TermuxSettingsBackupUtils {
         if (name == null) {
             return null;
         }
-        name = name.replace('\\', '/');
+        name = stripLeadingZipSeparators(name.replace('\\', '/'));
+        if (isUnsafeZipEntryName(name)) {
+            return null;
+        }
+        return joinZipParts(name.split("/"));
+    }
+
+    @NonNull
+    private static String stripLeadingZipSeparators(@NonNull String name) {
         while (name.startsWith("/")) {
             name = name.substring(1);
         }
         while (name.startsWith("./")) {
             name = name.substring(2);
         }
-        if ("..".equals(name) || name.startsWith("../")
-            || name.contains("/../") || name.endsWith("/..")) {
-            return null;
-        }
-        String[] parts = name.split("/");
+        return name;
+    }
+
+    @Nullable
+    private static String joinZipParts(@NonNull String[] parts) {
         StringBuilder sb = new StringBuilder();
         for (String part : parts) {
             if (part.isEmpty() || ".".equals(part)) {
@@ -662,6 +717,11 @@ public final class TermuxSettingsBackupUtils {
             sb.append(part);
         }
         return sb.toString();
+    }
+
+    private static boolean isUnsafeZipEntryName(String name) {
+        return "..".equals(name) || name.startsWith("../")
+            || name.contains("/../") || name.endsWith("/..");
     }
 
     private static String readLine(InputStream in) throws IOException {
@@ -725,4 +785,36 @@ public final class TermuxSettingsBackupUtils {
         }
         return false;
     }
+
+    /** Copies files into ZIP entries and ZIP entries back to files. */
+    private static final class FileEntryIo {
+
+        private FileEntryIo() {}
+
+        static void writeFileEntry(ZipOutputStream zos, String entryName, String filePath)
+                throws IOException {
+            File f = new File(filePath);
+            if (!f.isFile()) {
+                return;
+            }
+            zos.putNextEntry(new ZipEntry(entryName));
+            try (FileInputStream fis = new FileInputStream(f)) {
+                copyStream(fis, zos);
+            } finally {
+                zos.closeEntry();
+            }
+        }
+
+        static void writeFileFromStream(String destPath, InputStream in) throws IOException {
+            File f = new File(destPath);
+            File parent = f.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                throw new IOException("Failed to create directory: " + parent);
+            }
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                copyStream(in, fos);
+            }
+        }
+    }
+
 }

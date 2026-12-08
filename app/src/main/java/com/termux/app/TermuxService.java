@@ -524,18 +524,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             return;
         }
 
-        if (executionCommand.executableUri != null) {
-            Logger.logVerbose(LOG_TAG, "uri: \"" + executionCommand.executableUri + "\", path: \"" + executionCommand.executableUri.getPath() + "\", fragment: \"" + executionCommand.executableUri.getFragment() + "\"");
-
-            // Get full path including fragment (anything after last "#")
-            executionCommand.executable = UriUtils.getUriFilePathWithFragment(executionCommand.executableUri);
-            executionCommand.arguments = IntentUtils.getStringArrayExtraIfSet(intent, TERMUX_SERVICE.EXTRA_ARGUMENTS, null);
-            if (Runner.APP_SHELL.equalsRunner(executionCommand.runner))
-            {
-                executionCommand.stdin = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_STDIN, null);
-            }
-            executionCommand.backgroundCustomLogLevel = IntentUtils.getIntegerExtraIfSet(intent, TERMUX_SERVICE.EXTRA_BACKGROUND_CUSTOM_LOG_LEVEL, null);
-        }
+        applyExecutableExtras(intent, executionCommand);
 
         executionCommand.workingDirectory = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_WORKDIR, null);
         executionCommand.isFailsafe = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
@@ -548,13 +537,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         executionCommand.pluginAPIHelp = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_PLUGIN_API_HELP, null);
         executionCommand.resultConfig.resultPendingIntent = intent.getParcelableExtra(TERMUX_SERVICE.EXTRA_PENDING_INTENT);
         executionCommand.resultConfig.resultDirectoryPath = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_DIRECTORY, null);
-        if (executionCommand.resultConfig.resultDirectoryPath != null) {
-            executionCommand.resultConfig.resultSingleFile = intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_RESULT_SINGLE_FILE, false);
-            executionCommand.resultConfig.resultFileBasename = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_BASENAME, null);
-            executionCommand.resultConfig.resultFileOutputFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT, null);
-            executionCommand.resultConfig.resultFileErrorFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT, null);
-            executionCommand.resultConfig.resultFilesSuffix = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILES_SUFFIX, null);
-        }
+        applyResultDirectoryExtras(intent, executionCommand);
 
         if (executionCommand.shellCreateMode == null)
         {
@@ -576,6 +559,32 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), errmsg);
             TermuxPluginUtils.processPluginExecutionCommandError(this, LOG_TAG, executionCommand, false);
         }
+    }
+
+    private void applyExecutableExtras(Intent intent, ExecutionCommand executionCommand) {
+        if (executionCommand.executableUri == null) {
+            return;
+        }
+        Logger.logVerbose(LOG_TAG, "uri: \"" + executionCommand.executableUri + "\", path: \"" + executionCommand.executableUri.getPath() + "\", fragment: \"" + executionCommand.executableUri.getFragment() + "\"");
+
+        // Get full path including fragment (anything after last "#")
+        executionCommand.executable = UriUtils.getUriFilePathWithFragment(executionCommand.executableUri);
+        executionCommand.arguments = IntentUtils.getStringArrayExtraIfSet(intent, TERMUX_SERVICE.EXTRA_ARGUMENTS, null);
+        if (Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
+            executionCommand.stdin = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_STDIN, null);
+        }
+        executionCommand.backgroundCustomLogLevel = IntentUtils.getIntegerExtraIfSet(intent, TERMUX_SERVICE.EXTRA_BACKGROUND_CUSTOM_LOG_LEVEL, null);
+    }
+
+    private void applyResultDirectoryExtras(Intent intent, ExecutionCommand executionCommand) {
+        if (executionCommand.resultConfig.resultDirectoryPath == null) {
+            return;
+        }
+        executionCommand.resultConfig.resultSingleFile = intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_RESULT_SINGLE_FILE, false);
+        executionCommand.resultConfig.resultFileBasename = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_BASENAME, null);
+        executionCommand.resultConfig.resultFileOutputFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT, null);
+        executionCommand.resultConfig.resultFileErrorFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT, null);
+        executionCommand.resultConfig.resultFilesSuffix = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILES_SUFFIX, null);
     }
 
     private void executeTermuxTaskCommand(ExecutionCommand executionCommand) {
@@ -970,7 +979,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
         // otherwise use a low priority
-        int priority = wakeLockHeld ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+        int priority = notificationPriority(wakeLockHeld);
 
         Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
             TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
@@ -993,29 +1002,49 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         Intent exitIntent = new Intent(this, TermuxService.class).setAction(TERMUX_SERVICE.ACTION_STOP_SERVICE);
         builder.addAction(android.R.drawable.ic_delete, res.getString(R.string.notification_action_exit), PendingIntent.getService(this, 0, exitIntent, 0));
 
-        String newWakeAction = wakeLockHeld ? TERMUX_SERVICE.ACTION_WAKE_UNLOCK : TERMUX_SERVICE.ACTION_WAKE_LOCK;
-        Intent toggleWakeLockIntent = new Intent(this, TermuxService.class).setAction(newWakeAction);
-        String actionTitle = res.getString(wakeLockHeld ? R.string.notification_action_wake_unlock : R.string.notification_action_wake_lock);
-        int actionIcon = wakeLockHeld ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
-        builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 0, toggleWakeLockIntent, 0));
+        addWakeLockAction(builder, res, wakeLockHeld);
+        addBubbleAction(builder, res, notificationText, wakeLockHeld);
 
+        return builder.build();
+    }
+
+    private static int notificationPriority(boolean wakeLockHeld) {
+        return wakeLockHeld ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+    }
+
+    private void addWakeLockAction(@NonNull Notification.Builder builder, @NonNull Resources res,
+                                   boolean wakeLockHeld) {
+        final String newWakeAction = wakeLockHeld
+                ? TERMUX_SERVICE.ACTION_WAKE_UNLOCK : TERMUX_SERVICE.ACTION_WAKE_LOCK;
+        final Intent toggleWakeLockIntent =
+                new Intent(this, TermuxService.class).setAction(newWakeAction);
+        final String actionTitle = res.getString(wakeLockHeld
+                ? R.string.notification_action_wake_unlock
+                : R.string.notification_action_wake_lock);
+        final int actionIcon = wakeLockHeld
+                ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
+        builder.addAction(actionIcon, actionTitle,
+                PendingIntent.getService(this, 0, toggleWakeLockIntent, 0));
+    }
+
+    private void addBubbleAction(@NonNull Notification.Builder builder, @NonNull Resources res,
+                                 String notificationText, boolean wakeLockHeld) {
         // "Bubble" action, only when the system will show a bubble and none is posted already:
         // re-posting would un-collapse a bubble the user collapsed. Note the support test lives
         // inside areBubblesAvailable() — this call site must not grow an SDK_INT of its own that
         // could disagree with it. A broadcast, not an activity: the button is tapped from the shade
         // with the app backgrounded. The notification goes stale on bubble state changes, so every
         // post/cancel asks the service to rebuild it.
-        if (TermuxBubbleManager.areBubblesAvailable(this) && !TermuxBubbleManager.isBubblePosted(this)) {
-            Intent openBubbleIntent = new Intent(this, TermuxBubbleReceiver.class)
-                .setAction(TermuxBubbleManager.ACTION_OPEN_BUBBLE)
-                // Carried in the intent because the receiver has no session to ask for a label.
-                .putExtra(TermuxBubbleManager.EXTRA_BUBBLE_TITLE, notificationText);
-            builder.addAction(R.drawable.ic_bubble, res.getString(R.string.action_open_in_bubble),
-                PendingIntent.getBroadcast(this, 0, openBubbleIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        if (!TermuxBubbleManager.areBubblesAvailable(this) || TermuxBubbleManager.isBubblePosted(this)) {
+            return;
         }
-
-        return builder.build();
+        final Intent openBubbleIntent = new Intent(this, TermuxBubbleReceiver.class)
+            .setAction(TermuxBubbleManager.ACTION_OPEN_BUBBLE)
+            // Carried in the intent because the receiver has no session to ask for a label.
+            .putExtra(TermuxBubbleManager.EXTRA_BUBBLE_TITLE, notificationText);
+        builder.addAction(R.drawable.ic_bubble, res.getString(R.string.action_open_in_bubble),
+            PendingIntent.getBroadcast(this, 0, openBubbleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     }
 
     private void setupNotificationChannel() {

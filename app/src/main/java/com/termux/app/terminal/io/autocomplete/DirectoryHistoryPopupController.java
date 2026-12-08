@@ -397,29 +397,8 @@ public final class DirectoryHistoryPopupController {
 
         // P1 hit-test: one getLocationOnScreen, then derive each row's screen rect from
         // getTop()/getLeft() + scroll offset — not a hierarchy walk per row (~12k/sec).
-        int newIndex = -1;
-        TextView newView = null;
-        mScroll.getLocationOnScreen(mTmpLoc);
-        final int scrollTop = mTmpLoc[1] - mScroll.getScrollY();
-        final int scrollLeft = mTmpLoc[0] - mScroll.getScrollX();
-        final int scrollBottom = mTmpLoc[1] + mScroll.getHeight();
-        if (rawY >= scrollTop && rawY <= scrollBottom) {
-            for (TextView tv : mItemViews) {
-                int tvTop = scrollTop + tv.getTop();
-                int tvBottom = tvTop + tv.getHeight();
-                int tvLeft = scrollLeft + tv.getLeft();
-                int tvRight = tvLeft + tv.getWidth();
-                if (rawX >= tvLeft && rawX <= tvRight
-                        && rawY >= tvTop && rawY <= tvBottom) {
-                    Object tag = tv.getTag();
-                    if (tag instanceof Integer) {
-                        newIndex = (Integer) tag;
-                        newView = tv;
-                    }
-                    break;
-                }
-            }
-        }
+        final TextView newView = findRowAt(rawX, rawY);
+        final int newIndex = newView != null ? (Integer) newView.getTag() : -1;
         if (newIndex == mHighlightIndex) {
             return;
         }
@@ -434,6 +413,29 @@ public final class DirectoryHistoryPopupController {
             mActiveHighlightView = newView;
         }
         mHighlightIndex = newIndex;
+    }
+
+    @Nullable
+    private TextView findRowAt(float rawX, float rawY) {
+        mScroll.getLocationOnScreen(mTmpLoc);
+        final int scrollTop = mTmpLoc[1] - mScroll.getScrollY();
+        final int scrollLeft = mTmpLoc[0] - mScroll.getScrollX();
+        final int scrollBottom = mTmpLoc[1] + mScroll.getHeight();
+        if (rawY < scrollTop || rawY > scrollBottom) {
+            return null;
+        }
+        for (TextView tv : mItemViews) {
+            final int tvTop = scrollTop + tv.getTop();
+            final int tvBottom = tvTop + tv.getHeight();
+            final int tvLeft = scrollLeft + tv.getLeft();
+            final int tvRight = tvLeft + tv.getWidth();
+            if (rawX >= tvLeft && rawX <= tvRight
+                    && rawY >= tvTop && rawY <= tvBottom) {
+                final Object tag = tv.getTag();
+                return tag instanceof Integer ? tv : null;
+            }
+        }
+        return null;
     }
 
     /** Scroll continuously while the finger rests/drags in a 36dp edge band (postOnAnimation loop). */

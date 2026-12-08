@@ -264,26 +264,51 @@ public final class TerminalFrameSource {
     /** Select an offscreen buffer that is neither the bitmap on screen nor already in flight. */
     @Nullable
     private Bitmap obtainBack() {
-        if (mBack != null && !mBack.isRecycled() && matchesBackSize(mBack)) {
-            return mBack;
+        final Bitmap reusable = takeReusableBack();
+        if (reusable != null) {
+            return reusable;
         }
-        if (mBack != null && !mBack.isRecycled() && mBack != mFront && mBack != mSpare) {
-            recycleBitmap(mBack);
-        }
-        if (mSpare != null && !mSpare.isRecycled() && matchesBackSize(mSpare)) {
-            mBack = mSpare;
-            mSpare = null;
-            return mBack;
-        }
-        if (mSpare != null && !mSpare.isRecycled()) {
-            recycleBitmap(mSpare);
-        }
+        recycleStaleSpare();
         try {
             mBack = Bitmap.createBitmap(mWidth, mHeight, TerminalPreviewRenderer.BITMAP_CONFIG);
             return mBack;
         } catch (OutOfMemoryError ignored) {
             mBack = null;
             return null;
+        }
+    }
+
+    @Nullable
+    private Bitmap takeReusableBack() {
+        if (isBackReusable()) {
+            return mBack;
+        }
+        if (canRecycleBack()) {
+            recycleBitmap(mBack);
+        }
+        if (canAdoptSpare()) {
+            mBack = mSpare;
+            mSpare = null;
+            return mBack;
+        }
+        return null;
+    }
+
+    private boolean isBackReusable() {
+        return mBack != null && !mBack.isRecycled() && matchesBackSize(mBack);
+    }
+
+    private boolean canRecycleBack() {
+        return mBack != null && !mBack.isRecycled() && mBack != mFront && mBack != mSpare;
+    }
+
+    private boolean canAdoptSpare() {
+        return mSpare != null && !mSpare.isRecycled() && matchesBackSize(mSpare);
+    }
+
+    private void recycleStaleSpare() {
+        if (mSpare != null && !mSpare.isRecycled()) {
+            recycleBitmap(mSpare);
         }
     }
 

@@ -154,166 +154,216 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         mPrefs = TermuxAppSharedPreferences.build(requireContext());
         loadCurrentExtraKeys();
 
+        wireColumnsPreference();
+        wireRowsPreference();
+        wireToolbarHeightPreference();
+        wireCornerRadiusPreference();
+        wireButtonMarginPreference();
+        wireStylePreference();
+        wireTextAllCapsPreference();
+        wireDynamicFontPreference();
+        wireFontSizePreference();
+        wireEdgeIndicatorsPreference();
+        wireCompactLandscapePreference();
+        wireCompactModePreference();
+    }
+
+    private void wireColumnsPreference() {
         SeekBarPreference colsPref = findPreference("extra_keys_editor_columns");
-        if (colsPref != null) {
-            colsPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                int cols = (Integer) newValue;
-                if (cols < 1) {
-                    cols = 1;
-                }
-                mCols = cols;
-                String previewJsonCols = rebuildPreview();
-                if (mPreviewView != null) {
-                    mPreviewView.requestDynamicFontUpdate();
-                }
-                save(previewJsonCols);
-                return true;
-            });
+        if (colsPref == null) {
+            return;
         }
+        colsPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            int cols = (Integer) newValue;
+            if (cols < 1) {
+                cols = 1;
+            }
+            mCols = cols;
+            String previewJsonCols = rebuildPreview();
+            if (mPreviewView != null) {
+                mPreviewView.requestDynamicFontUpdate();
+            }
+            save(previewJsonCols);
+            return true;
+        });
+    }
 
+    private void wireRowsPreference() {
         SeekBarPreference rowsPref = findPreference("extra_keys_editor_rows");
-        if (rowsPref != null) {
-            rowsPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                int rows = (Integer) newValue;
-                if (rows < 1) {
-                    rows = 1;
-                }
-                mRows = rows;
-                save(rebuildPreview());
-                return true;
-            });
+        if (rowsPref == null) {
+            return;
         }
+        rowsPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            int rows = (Integer) newValue;
+            if (rows < 1) {
+                rows = 1;
+            }
+            mRows = rows;
+            save(rebuildPreview());
+            return true;
+        });
+    }
 
+    private void wireToolbarHeightPreference() {
         SeekBarPreference heightPref = findPreference("terminal-toolbar-height");
-        if (heightPref != null) {
-            // Sync to actual value from TermuxAppSharedPreferences
-            float scaleFactor = mPrefs.getTerminalToolbarHeightScaleFactor();
-            heightPref.setValue(Math.round(scaleFactor * 100f));
-            heightPref.setPersistent(false); // we handle persistence ourselves
-
-            heightPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setTerminalToolbarHeightScaleFactor(((Integer) newValue) / 100f);
-                rebuildPreview();
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true; // true = accept the change in SeekBarPreference (persistent=false prevents disk save, mPrefs call above writes the actual value)
-            });
+        if (heightPref == null) {
+            return;
         }
+        // Sync to actual value from TermuxAppSharedPreferences
+        float scaleFactor = mPrefs.getTerminalToolbarHeightScaleFactor();
+        heightPref.setValue(Math.round(scaleFactor * 100f));
+        heightPref.setPersistent(false); // we handle persistence ourselves
 
+        heightPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setTerminalToolbarHeightScaleFactor(((Integer) newValue) / 100f);
+            rebuildPreview();
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true; // true = accept the change in SeekBarPreference (persistent=false prevents disk save, mPrefs call above writes the actual value)
+        });
+    }
+
+    private void wireCornerRadiusPreference() {
         SeekBarPreference cornerPref = findPreference(TermuxPropertyConstants.KEY_EXTRA_KEYS_CORNER_RADIUS);
-        if (cornerPref != null) {
-            cornerPref.setPersistent(false);
-            cornerPref.setValue(mPrefs.getExtraKeysCornerRadius());
-            cornerPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setExtraKeysCornerRadius((Integer) newValue);
-                rebuildPreview();
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
-                return true;
-            });
+        if (cornerPref == null) {
+            return;
         }
+        cornerPref.setPersistent(false);
+        cornerPref.setValue(mPrefs.getExtraKeysCornerRadius());
+        cornerPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setExtraKeysCornerRadius((Integer) newValue);
+            rebuildPreview();
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+            return true;
+        });
+    }
 
+    private void wireButtonMarginPreference() {
         SeekBarPreference marginPref = findPreference("extra-keys-button-margin");
-        if (marginPref != null) {
-            marginPref.setPersistent(false);
-            marginPref.setValue(Math.round(mPrefs.getExtraKeysButtonMargin() * 10f));
-            marginPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                float margin = ((Integer) newValue) / 10f;
-                mPrefs.setExtraKeysButtonMargin(margin);
-                if (mPreviewView != null) {
-                    mPreviewView.setButtonMargins(margin);
-                }
-                rebuildPreview();
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+        if (marginPref == null) {
+            return;
         }
+        marginPref.setPersistent(false);
+        marginPref.setValue(Math.round(mPrefs.getExtraKeysButtonMargin() * 10f));
+        marginPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            float margin = ((Integer) newValue) / 10f;
+            mPrefs.setExtraKeysButtonMargin(margin);
+            if (mPreviewView != null) {
+                mPreviewView.setButtonMargins(margin);
+            }
+            rebuildPreview();
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
+    private void wireStylePreference() {
         ListPreference stylePref = findPreference(TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE);
-        if (stylePref != null) {
-            stylePref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setExtraKeysStyle((String) newValue);
-                rebuildPreview();
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+        if (stylePref == null) {
+            return;
         }
+        stylePref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setExtraKeysStyle((String) newValue);
+            rebuildPreview();
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
-        SwitchPreferenceCompat capsPref = findPreference(TermuxPropertyConstants.KEY_EXTRA_KEYS_TEXT_ALL_CAPS);
-        if (capsPref != null) {
-            capsPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setExtraKeysTextAllCaps((Boolean) newValue);
-                rebuildPreview();
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+    private void wireTextAllCapsPreference() {
+        SwitchPreferenceCompat capsPref =
+            findPreference(TermuxPropertyConstants.KEY_EXTRA_KEYS_TEXT_ALL_CAPS);
+        if (capsPref == null) {
+            return;
         }
+        capsPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setExtraKeysTextAllCaps((Boolean) newValue);
+            rebuildPreview();
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
+    private void wireDynamicFontPreference() {
         SwitchPreferenceCompat dynFontPref = findPreference("extra-keys-dynamic-font-size");
-        if (dynFontPref != null) {
-            dynFontPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                boolean enabled = (Boolean) newValue;
-                mPrefs.setExtraKeysDynamicFontSize(enabled);
-                rebuildPreview();
-                if (mPreviewView != null) {
-                    mPreviewView.setDynamicFontSize(enabled);
-                }
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+        if (dynFontPref == null) {
+            return;
         }
+        dynFontPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            boolean enabled = (Boolean) newValue;
+            mPrefs.setExtraKeysDynamicFontSize(enabled);
+            rebuildPreview();
+            if (mPreviewView != null) {
+                mPreviewView.setDynamicFontSize(enabled);
+            }
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
+    private void wireFontSizePreference() {
         SeekBarPreference fontSizePref = findPreference("extra-keys-font-size");
-        if (fontSizePref != null) {
-            fontSizePref.setPersistent(false);
-            fontSizePref.setValue(mPrefs.getExtraKeysFontSize());
-            fontSizePref.setOnPreferenceChangeListener((preference, newValue) -> {
-                int size = (Integer) newValue;
-                mPrefs.setExtraKeysFontSize(size);
-                if (mPreviewView != null) {
-                    mPreviewView.setBaseFontSizeSp(size);
-                }
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+        if (fontSizePref == null) {
+            return;
         }
+        fontSizePref.setPersistent(false);
+        fontSizePref.setValue(mPrefs.getExtraKeysFontSize());
+        fontSizePref.setOnPreferenceChangeListener((preference, newValue) -> {
+            int size = (Integer) newValue;
+            mPrefs.setExtraKeysFontSize(size);
+            if (mPreviewView != null) {
+                mPreviewView.setBaseFontSizeSp(size);
+            }
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
+    private void wireEdgeIndicatorsPreference() {
         SwitchPreferenceCompat edgePref = findPreference("extra-keys-edge-indicators");
-        if (edgePref != null) {
-            edgePref.setOnPreferenceChangeListener((preference, newValue) -> {
-                boolean enabled = (Boolean) newValue;
-                if (mPreviewView != null) {
-                    mPreviewView.setRuntimeEdgeIndicatorsEnabled(enabled);
-                }
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-                return true;
-            });
+        if (edgePref == null) {
+            return;
         }
+        edgePref.setOnPreferenceChangeListener((preference, newValue) -> {
+            boolean enabled = (Boolean) newValue;
+            if (mPreviewView != null) {
+                mPreviewView.setRuntimeEdgeIndicatorsEnabled(enabled);
+            }
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            return true;
+        });
+    }
 
+    private void wireCompactLandscapePreference() {
         SwitchPreferenceCompat compactPref =
             findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_EXTRA_KEYS_COMPACT_LANDSCAPE);
-        if (compactPref != null) {
-            // Default is device-dependent (phones on, tablets off) and app:defaultValue cannot
-            // express it — seed from the same getter the panel uses, or a phone shows the switch
-            // off while its panel folds. Stored value wins after the first write.
-            compactPref.setChecked(mPrefs.isExtraKeysCompactLandscapeEnabled(requireContext()));
-
-            compactPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setExtraKeysCompactLandscapeEnabled((Boolean) newValue);
-                // Nothing on this screen shows the fold — just save and push the preference to the
-                // live panel via a styling reload.
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
-                return true;
-            });
+        if (compactPref == null) {
+            return;
         }
+        // Default is device-dependent (phones on, tablets off) and app:defaultValue cannot
+        // express it — seed from the same getter the panel uses, or a phone shows the switch
+        // off while its panel folds. Stored value wins after the first write.
+        compactPref.setChecked(mPrefs.isExtraKeysCompactLandscapeEnabled(requireContext()));
 
+        compactPref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setExtraKeysCompactLandscapeEnabled((Boolean) newValue);
+            // Nothing on this screen shows the fold — just save and push the preference to the
+            // live panel via a styling reload.
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+            return true;
+        });
+    }
+
+    private void wireCompactModePreference() {
         ListPreference compactModePref =
             findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_EXTRA_KEYS_COMPACT_MODE);
-        if (compactModePref != null) {
-            compactModePref.setOnPreferenceChangeListener((preference, newValue) -> {
-                mPrefs.setExtraKeysCompactMode((String) newValue);
-                TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
-                return true;
-            });
+        if (compactModePref == null) {
+            return;
         }
+        compactModePref.setOnPreferenceChangeListener((preference, newValue) -> {
+            mPrefs.setExtraKeysCompactMode((String) newValue);
+            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+            return true;
+        });
     }
 
     @Override
@@ -921,28 +971,61 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             return null;
         }
 
-        String style = mPrefs.getExtraKeysStyle();
-        if (style == null) {
-            style = "default";
-        }
+        final String style = resolvePreviewStyle();
         mDisplayMap = ExtraKeysInfo.getCharDisplayMapForStyle(style);
 
-        String json;
+        final String json = buildJsonMatrixOrNull();
+        if (json == null) {
+            return null;
+        }
+        final ExtraKeysInfo info = parseExtraKeysInfoOrNull(json, style);
+        if (info == null) {
+            return null;
+        }
+
+        applyPreviewAppearance();
+        ensurePreviewColorScheme();
+        applyPreviewColors();
+        mPreviewView.setRepetitiveKeys(ExtraKeysConstants.primaryRepetitiveKeys);
+
+        final float rowHeightPx = resolveRowHeightPx();
+        mPreviewView.reload(info, rowHeightPx);
+        mPreviewView.setButtonColors(mCachedButtonText, mCachedButtonText,
+            mCachedButtonBg, mCachedButtonActiveBg);
+
+        applyCellTags();
+        applyPreviewHeight(rowHeightPx);
+        mPreviewView.requestLayout();
+        return json;
+    }
+
+    @NonNull
+    private String resolvePreviewStyle() {
+        String style = mPrefs.getExtraKeysStyle();
+        return style != null ? style : "default";
+    }
+
+    @Nullable
+    private String buildJsonMatrixOrNull() {
         try {
-            json = buildJsonMatrix();
+            return buildJsonMatrix();
         } catch (JSONException e) {
             Log.e(TAG, "Failed to build extra-keys JSON matrix", e);
             return null;
         }
+    }
 
-        ExtraKeysInfo info;
+    @Nullable
+    private ExtraKeysInfo parseExtraKeysInfoOrNull(@NonNull String json, @NonNull String style) {
         try {
-            info = new ExtraKeysInfo(json, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+            return new ExtraKeysInfo(json, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
             Log.e(TAG, "Failed to parse extra-keys JSON", e);
             return null;
         }
+    }
 
+    private void applyPreviewAppearance() {
         mPreviewView.setButtonTextAllCaps(mPrefs.shouldExtraKeysTextBeAllCaps());
         mPreviewView.setDynamicFontSize(mPrefs.isExtraKeysDynamicFontSizeEnabled(requireContext()));
         mPreviewView.setBaseFontSizeSp(mPrefs.getExtraKeysFontSize());
@@ -950,40 +1033,46 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         mPreviewView.setSpecialButtonMode("hold".equals(mPrefs.getExtraKeysSpecialButtonMode())
             ? ExtraKeysView.SpecialButtonMode.HOLD
             : ExtraKeysView.SpecialButtonMode.STICKY);
+    }
 
+    private void ensurePreviewColorScheme() {
         // C5: derive once and cache — see mColorSchemeReady.
-        if (!mColorSchemeReady) {
-            boolean isNight = ThemeUtils.isNightModeEnabled(requireContext());
-            // The light scheme's values live in termux-shared, next to the picker that previews
-            // them; see ColorSchemeUtils.getBuiltinLightSchemeProperties.
-            Properties lightScheme = isNight ? null
-                    : ColorSchemeUtils.getBuiltinLightSchemeProperties(requireContext());
-            ColorSchemeUtils.ensureColorSchemeForTheme(requireContext(), isNight, lightScheme);
-
-            TermuxColorSchemeManager cm = TermuxColorSchemeManager.shared();
-            cm.recompute(mPrefs);
-            mCachedEdgeGray = cm.isSchemeLight() ? 0xFF555555 : 0xFFAAAAAA;
-            mCachedSchemeBg = cm.getSchemeBackground();
-            mCachedButtonText = cm.getButtonText();
-            mCachedButtonBg = TermuxColorSchemeManager.compositeColors(mCachedSchemeBg, cm.getButtonBg());
-            mCachedButtonActiveBg = TermuxColorSchemeManager.compositeColors(mCachedSchemeBg, cm.getButtonActiveBg());
-            mColorSchemeReady = true;
+        if (mColorSchemeReady) {
+            return;
         }
+        boolean isNight = ThemeUtils.isNightModeEnabled(requireContext());
+        // The light scheme's values live in termux-shared, next to the picker that previews
+        // them; see ColorSchemeUtils.getBuiltinLightSchemeProperties.
+        Properties lightScheme = isNight ? null
+                : ColorSchemeUtils.getBuiltinLightSchemeProperties(requireContext());
+        ColorSchemeUtils.ensureColorSchemeForTheme(requireContext(), isNight, lightScheme);
 
+        TermuxColorSchemeManager cm = TermuxColorSchemeManager.shared();
+        cm.recompute(mPrefs);
+        mCachedEdgeGray = cm.isSchemeLight() ? 0xFF555555 : 0xFFAAAAAA;
+        mCachedSchemeBg = cm.getSchemeBackground();
+        mCachedButtonText = cm.getButtonText();
+        mCachedButtonBg = TermuxColorSchemeManager.compositeColors(mCachedSchemeBg, cm.getButtonBg());
+        mCachedButtonActiveBg = TermuxColorSchemeManager.compositeColors(mCachedSchemeBg, cm.getButtonActiveBg());
+        mColorSchemeReady = true;
+    }
+
+    private void applyPreviewColors() {
         mPreviewView.setEditorEdgeColor(mCachedEdgeGray);
         mPreviewView.setBackgroundColor(mCachedSchemeBg);
+    }
 
-        mPreviewView.setRepetitiveKeys(ExtraKeysConstants.primaryRepetitiveKeys);
-
+    private float resolveRowHeightPx() {
         float scale = 1.0f;
-        try { scale = mPrefs.getTerminalToolbarHeightScaleFactor(); } catch (Exception e) {
-            Log.e(TAG, "Failed to get toolbar height scale", e); }
-        float rowHeightPx = 37.5f * getResources().getDisplayMetrics().density * scale;
-        mPreviewView.reload(info, rowHeightPx);
+        try {
+            scale = mPrefs.getTerminalToolbarHeightScaleFactor();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to get toolbar height scale", e);
+        }
+        return 37.5f * getResources().getDisplayMetrics().density * scale;
+    }
 
-        mPreviewView.setButtonColors(mCachedButtonText, mCachedButtonText,
-            mCachedButtonBg, mCachedButtonActiveBg);
-
+    private void applyCellTags() {
         // B7: derive row/col from a button counter, NOT the raw child index. The loop above skips
         // non-MaterialButton children, so using `i` would shift every coordinate once any non-button
         // child is present, corrupting onCellMove/onKeyTap/onKeySwipe target cells.
@@ -1004,14 +1093,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             child.setTag(new int[]{row, col, flags});
             btnIndex++;
         }
+    }
 
+    private void applyPreviewHeight(float rowHeightPx) {
         ViewGroup.LayoutParams lp = mPreviewView.getLayoutParams();
         if (lp != null) {
             lp.height = Math.round(rowHeightPx * mRows);
             mPreviewView.setLayoutParams(lp);
         }
-        mPreviewView.requestLayout();
-        return json;
     }
 
     private void loadCurrentExtraKeys() {
@@ -1020,56 +1109,68 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
 
     /** Loads the given JSON layout into mGrid (null/empty → default). */
     private void loadLayoutIntoGrid(@Nullable String layoutJson) {
-        String style = mPrefs.getExtraKeysStyle();
-        if (style == null) {
-            style = "default";
-        }
+        final String style = resolvePreviewStyle();
         mDisplayMap = ExtraKeysInfo.getCharDisplayMapForStyle(style);
 
-        // Always allocate full-size grid so data is never lost on resize
-        mGrid = new KeyCell[MAX_ROWS][MAX_COLS];
-        for (int r = 0; r < MAX_ROWS; r++)
-        {
-            for (int c = 0; c < MAX_COLS; c++)
-            {
-                mGrid[r][c] = new KeyCell();
-            }
-        }
+        allocateGrid();
 
-        String current = layoutJson;
-        if (current == null || current.isEmpty()) {
-            current = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS;
-        }
-
-        ExtraKeysInfo info;
-        try {
-            info = new ExtraKeysInfo(current, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
-        } catch (JSONException e) {
-            Log.e(TAG, "Failed to parse extra-keys JSON", e);
+        final String current = resolveLayoutJson(layoutJson);
+        final ExtraKeysInfo info = parseExtraKeysInfoOrNull(current, style);
+        if (info == null) {
             mRows = 2;
             mCols = 5;
             syncRowColSeekbars();
             return;
         }
 
-        ExtraKeyButton[][] matrix = info.getMatrix();
+        final ExtraKeyButton[][] matrix = info.getMatrix();
+        final int loadedRows = Math.max(1, Math.min(matrix.length, 4));
+        final int loadedCols = computeLoadedCols(matrix);
+        // Load data into bottom-right corner of the fixed grid
+        final int gridStartRow = MAX_ROWS - loadedRows;
+        final int gridStartCol = MAX_COLS - loadedCols;
+        copyMatrixToGrid(matrix, loadedRows, loadedCols, gridStartRow, gridStartCol);
+        applyCustomLabels(current, loadedRows, loadedCols, gridStartRow, gridStartCol);
 
-        int loadedRows = Math.max(1, Math.min(matrix.length, 4));
+        mRows = loadedRows;
+        mCols = loadedCols;
+
+        syncRowColSeekbars();
+    }
+
+    private void allocateGrid() {
+        // Always allocate full-size grid so data is never lost on resize
+        mGrid = new KeyCell[MAX_ROWS][MAX_COLS];
+        for (int r = 0; r < MAX_ROWS; r++) {
+            for (int c = 0; c < MAX_COLS; c++) {
+                mGrid[r][c] = new KeyCell();
+            }
+        }
+    }
+
+    @NonNull
+    private static String resolveLayoutJson(@Nullable String layoutJson) {
+        return layoutJson == null || layoutJson.isEmpty()
+                ? TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS : layoutJson;
+    }
+
+    private static int computeLoadedCols(@NonNull ExtraKeyButton[][] matrix) {
         int loadedCols = 1;
         for (ExtraKeyButton[] rowArr : matrix) {
             if (rowArr != null && rowArr.length > loadedCols) {
                 loadedCols = rowArr.length;
             }
         }
-        loadedCols = Math.max(1, Math.min(loadedCols, 10));
+        return Math.max(1, Math.min(loadedCols, 10));
+    }
 
-        // Load data into bottom-right corner of the fixed grid
-        int gridStartRow = MAX_ROWS - loadedRows;
-        int gridStartCol = MAX_COLS - loadedCols;
+    private void copyMatrixToGrid(@NonNull ExtraKeyButton[][] matrix, int loadedRows,
+                                  int loadedCols, int gridStartRow, int gridStartCol) {
         for (int r = 0; r < loadedRows; r++) {
             for (int c = 0; c < loadedCols; c++) {
                 KeyCell cell = mGrid[gridStartRow + r][gridStartCol + c];
-                if (r < matrix.length && matrix[r] != null && c < matrix[r].length && matrix[r][c] != null) {
+                if (r < matrix.length && matrix[r] != null && c < matrix[r].length
+                        && matrix[r][c] != null) {
                     ExtraKeyButton btn = matrix[r][c];
                     setCellBinding(cell.tap, btn);
                     setCellBinding(cell.swipeUp, btn.getSwipeUp());
@@ -1079,42 +1180,48 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                 }
             }
         }
+    }
 
+    private void applyCustomLabels(@NonNull String current, int loadedRows, int loadedCols,
+                                   int gridStartRow, int gridStartCol) {
         // Explicit {display: ...} is only meaningful when it was authored manually. The OLD editor
-// wrote auto-composed displays for macros; such entries must NOT fill the custom label, so
-// ignore any display that equals the legacy composition of the main action.
-try {
+        // wrote auto-composed displays for macros; such entries must NOT fill the custom label, so
+        // ignore any display that equals the legacy composition of the main action.
+        try {
             JSONArray layoutArr = new JSONArray(current);
             for (int r = 0; r < loadedRows && r < layoutArr.length(); r++) {
                 Object line = layoutArr.opt(r);
-                if (!(line instanceof JSONArray)) {
-                    continue;
-                }
-                JSONArray rowArr = (JSONArray) line;
-                for (int c = 0; c < loadedCols && c < rowArr.length(); c++) {
-                    Object cellObj = rowArr.opt(c);
-                    if (!(cellObj instanceof JSONObject)) {
-                        continue;
-                    }
-                    JSONObject obj = (JSONObject) cellObj;
-                    if (obj.has(ExtraKeyButton.KEY_DISPLAY_NAME)) {
-                        String d = obj.optString(ExtraKeyButton.KEY_DISPLAY_NAME, "");
-                        KeyCell cell = mGrid[gridStartRow + r][gridStartCol + c];
-                        String legacyAuto = computeDisplay(cell.tap);
-                        if (!d.isEmpty() && !d.equals(legacyAuto)) {
-                            cell.display = d;
-                        }
-                    }
+                if (line instanceof JSONArray) {
+                    applyRowCustomLabels((JSONArray) line, r, loadedCols, gridStartRow,
+                            gridStartCol);
                 }
             }
         } catch (JSONException e) {
             Log.e(TAG, "Failed to parse custom labels", e);
         }
+    }
 
-        mRows = loadedRows;
-        mCols = loadedCols;
+    private void applyRowCustomLabels(@NonNull JSONArray rowArr, int r, int loadedCols,
+                                      int gridStartRow, int gridStartCol) {
+        for (int c = 0; c < loadedCols && c < rowArr.length(); c++) {
+            Object cellObj = rowArr.opt(c);
+            if (cellObj instanceof JSONObject) {
+                applyCellCustomLabel((JSONObject) cellObj, r, c, gridStartRow, gridStartCol);
+            }
+        }
+    }
 
-        syncRowColSeekbars();
+    private void applyCellCustomLabel(@NonNull JSONObject obj, int r, int c, int gridStartRow,
+                                      int gridStartCol) {
+        if (!obj.has(ExtraKeyButton.KEY_DISPLAY_NAME)) {
+            return;
+        }
+        String d = obj.optString(ExtraKeyButton.KEY_DISPLAY_NAME, "");
+        KeyCell cell = mGrid[gridStartRow + r][gridStartCol + c];
+        String legacyAuto = computeDisplay(cell.tap);
+        if (!d.isEmpty() && !d.equals(legacyAuto)) {
+            cell.display = d;
+        }
     }
 
     /**
@@ -1171,8 +1278,8 @@ try {
                 String swipeLeftValue = joinBinding(cell.swipeLeft);
                 String swipeRightValue = joinBinding(cell.swipeRight);
 
-                if (tapValue.isEmpty() && swipeUpValue.isEmpty() && swipeDownValue.isEmpty()
-                    && swipeLeftValue.isEmpty() && swipeRightValue.isEmpty()) {
+                if (allSignalsEmpty(tapValue, swipeUpValue, swipeDownValue,
+                        swipeLeftValue, swipeRightValue)) {
                     row.put("");
                     continue;
                 }
@@ -1217,6 +1324,12 @@ try {
             // (e.g. custom text "ls -la" is sent as the literal text "ls -la").
             obj.put(key, value);
         }
+    }
+
+    private static boolean allSignalsEmpty(String tap, String up, String down,
+                                           String left, String right) {
+        return tap.isEmpty() && up.isEmpty() && down.isEmpty()
+                && left.isEmpty() && right.isEmpty();
     }
 
     private void putSwipe(JSONObject obj, String jsonKey, String value, List<String> signals) throws JSONException {
@@ -1347,22 +1460,33 @@ try {
         }
 
         KeyCell cell = mGrid[visibleRowStart() + row][visibleColStart() + col];
-        ArrayList<String> newSignals = new ArrayList<>(signals);
-        switch (target) {
-            case TAP: cell.tap = newSignals;
-                break;
-            case SWIPE_UP: cell.swipeUp = newSignals;
-                break;
-            case SWIPE_DOWN: cell.swipeDown = newSignals;
-                break;
-            case SWIPE_LEFT: cell.swipeLeft = newSignals;
-                break;
-            case SWIPE_RIGHT: cell.swipeRight = newSignals;
-                break;
-            default: break;
-        }
+        applyTargetSignals(cell, target, new ArrayList<>(signals));
 
         save(rebuildPreview());
+    }
+
+    private static void applyTargetSignals(@NonNull KeyCell cell,
+                                            @NonNull SignalPickerDialogFragment.BindTarget target,
+                                            @NonNull ArrayList<String> newSignals) {
+        switch (target) {
+            case TAP:
+                cell.tap = newSignals;
+                break;
+            case SWIPE_UP:
+                cell.swipeUp = newSignals;
+                break;
+            case SWIPE_DOWN:
+                cell.swipeDown = newSignals;
+                break;
+            case SWIPE_LEFT:
+                cell.swipeLeft = newSignals;
+                break;
+            case SWIPE_RIGHT:
+                cell.swipeRight = newSignals;
+                break;
+            default:
+                break;
+        }
     }
 
     private void save() {

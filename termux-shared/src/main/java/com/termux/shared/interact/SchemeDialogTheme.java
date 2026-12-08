@@ -173,6 +173,10 @@ public final class SchemeDialogTheme {
             if (id == R.color.scheme_dialog_button_background) {
                 return mButtonBg;
             }
+            return mapRemainingSchemeColor(id);
+        }
+
+        private int mapRemainingSchemeColor(int id) {
             if (id == R.color.scheme_dialog_button_active_background) {
                 return mButtonActiveBg;
             }

@@ -53,23 +53,31 @@ public final class TabTitleRenderer {
         if (text == null || text.isEmpty()) {
             return text == null ? "" : text;
         }
-        int end = text.length();
-        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
-            end--;
-        }
-        final boolean unicodeEllipsis = end > 0 && text.charAt(end - 1) == '\u2026';
-        final boolean asciiEllipsis = end >= 3
-                && text.charAt(end - 1) == '.'
-                && text.charAt(end - 2) == '.'
-                && text.charAt(end - 3) == '.';
+        final int end = trailingWhitespaceStart(text, text.length());
+        final boolean unicodeEllipsis = hasUnicodeEllipsis(text, end);
+        final boolean asciiEllipsis = hasAsciiEllipsis(text, end);
         if (!unicodeEllipsis && !asciiEllipsis) {
             return text;
         }
-        end -= unicodeEllipsis ? 1 : 3;
+        final int markerStart = end - (unicodeEllipsis ? 1 : 3);
+        return text.substring(0, trailingWhitespaceStart(text, markerStart));
+    }
+
+    private static int trailingWhitespaceStart(String text, int from) {
+        int end = from;
         while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
             end--;
         }
-        return text.substring(0, end);
+        return end;
+    }
+
+    private static boolean hasUnicodeEllipsis(String text, int end) {
+        return end > 0 && text.charAt(end - 1) == '\u2026';
+    }
+
+    private static boolean hasAsciiEllipsis(String text, int end) {
+        return end >= 3 && text.charAt(end - 1) == '.'
+            && text.charAt(end - 2) == '.' && text.charAt(end - 3) == '.';
     }
 
     /** Fades the tail of an already visible title without changing its width decision. */
@@ -115,20 +123,14 @@ public final class TabTitleRenderer {
         if (source.isEmpty() || maxWidthPx <= 0) {
             return new TitleRender(source, false);
         }
-        final boolean hardBreak = source.indexOf('\n') >= 0 || source.indexOf('\r') >= 0;
         // Short single-line titles are the common case; avoid a StaticLayout.
-        if (!hardBreak && tv.getPaint().measureText(source) <= maxWidthPx) {
+        if (fitsSingleLine(tv, source, maxWidthPx)) {
             return markedTruncated ? fadeTail(source, false) : new TitleRender(source, false);
         }
 
-        int maxLines = tv.getMaxLines();
-        if (maxLines <= 0) {
-            maxLines = Integer.MAX_VALUE;
-        }
+        final int maxLines = effectiveMaxLines(tv);
         final int safeWidth = Math.max(1, maxWidthPx);
-        final int safeFirstWidth = maxLines == 1
-                ? safeWidth
-                : Math.max(1, Math.min(firstLineWidthPx, safeWidth));
+        final int safeFirstWidth = firstLineWidth(maxLines, safeWidth, firstLineWidthPx);
         final TitleRender render =
                 renderLines(tv, source, safeWidth, safeFirstWidth, maxLines, maxLines > 1);
         if (!markedTruncated) {
@@ -137,6 +139,26 @@ public final class TabTitleRenderer {
         // The source may still fit both lines now that the marker and its preceding space are
         // gone (the overview card is wide enough); fade the tail in that case too.
         return fadeTail(render.text.toString(), render.truncated);
+    }
+
+    private static boolean fitsSingleLine(TextView tv, String source, int maxWidthPx) {
+        final boolean hardBreak = source.indexOf('\n') >= 0 || source.indexOf('\r') >= 0;
+        return !hardBreak && tv.getPaint().measureText(source) <= maxWidthPx;
+    }
+
+    private static int effectiveMaxLines(TextView tv) {
+        final int maxLines = tv.getMaxLines();
+        return maxLines <= 0 ? Integer.MAX_VALUE : maxLines;
+    }
+
+    private static final int LINE_CONTINUE = 0;
+    private static final int LINE_DONE = 1;
+    private static final int LINE_FADED = 2;
+
+    private static int firstLineWidth(int maxLines, int safeWidth, int firstLineWidthPx) {
+        return maxLines == 1
+                ? safeWidth
+                : Math.max(1, Math.min(firstLineWidthPx, safeWidth));
     }
 
     /**
@@ -174,73 +196,102 @@ public final class TabTitleRenderer {
                                            boolean characterWrap) {
         final Paint paint = tv.getPaint();
         final StringBuilder visible = new StringBuilder(source.length());
-        int lineStart = 0;
-        int lineIndex = 0;
+        final LineCursor cursor = new LineCursor();
+        int step = LINE_CONTINUE;
+        while (step == LINE_CONTINUE && cursor.index < maxLines) {
+            step = renderNextLine(tv, source, paint, visible, cursor, maxWidthPx,
+                    firstLineWidthPx, maxLines, characterWrap);
+        }
+        if (step == LINE_FADED) {
+            return buildFadedTitle(visible.toString(), visible.length());
+        }
+        return new TitleRender(visible.toString(), false);
+    }
 
-        while (lineIndex < maxLines) {
-            final int lineLimit = lineLimit(source, lineStart);
-            final int lineWidth = lineIndex == 0 ? firstLineWidthPx : maxWidthPx;
-            final int remaining = lineLimit - lineStart;
-            final boolean hardBreak = lineLimit < source.length();
+    private static int renderNextLine(TextView tv, String source, Paint paint,
+                                      StringBuilder visible, LineCursor cursor, int maxWidthPx,
+                                      int firstLineWidthPx, int maxLines, boolean characterWrap) {
+        final int lineLimit = lineLimit(source, cursor.start);
+        final int lineWidth = cursor.index == 0 ? firstLineWidthPx : maxWidthPx;
+        final int remaining = lineLimit - cursor.start;
+        final boolean hardBreak = lineLimit < source.length();
 
-            if (remaining == 0) {
-                if (!hardBreak) {
-                    // A trailing line break does not create a visible extra line.
-                    return new TitleRender(visible.toString(), false);
-                }
-                if (lineIndex >= maxLines - 1) {
-                    return buildFadedTitle(visible.toString(), visible.length());
-                }
-                appendLine(visible, source, lineStart, lineStart, lineIndex);
-                lineStart = skipLineBreak(source, lineLimit);
-                lineIndex++;
-                continue;
-            }
-
-            if (paint.measureText(source, lineStart, lineLimit) <= lineWidth) {
-                appendLine(visible, source, lineStart, lineLimit, lineIndex);
-                if (!hardBreak) {
-                    return new TitleRender(visible.toString(), false);
-                }
-                if (lineIndex >= maxLines - 1) {
-                    return buildFadedTitle(visible.toString(), visible.length());
-                }
-                lineStart = skipLineBreak(source, lineLimit);
-                lineIndex++;
-                continue;
-            }
-
-            final int end = lineIndex >= maxLines - 1
-                    ? breakTextEnd(paint, source, lineStart, lineLimit, lineWidth)
-                    : softBreakEnd(tv, source, lineStart, lineLimit, lineWidth,
-                            lineIndex == 0 ? maxWidthPx : lineWidth, characterWrap);
-            final int safeEnd = end > lineStart
-                    ? Math.min(end, lineLimit)
-                    : Math.min(lineLimit, lineStart
-                            + Character.charCount(source.codePointAt(lineStart)));
-            appendLine(visible, source, lineStart, safeEnd, lineIndex);
-
-            if (lineIndex >= maxLines - 1) {
-                final boolean truncated = safeEnd < lineLimit || hardBreak;
-                return truncated
-                        ? buildFadedTitle(visible.toString(), visible.length())
-                        : new TitleRender(visible.toString(), false);
-            }
-
-            lineStart = safeEnd;
-            if (lineStart >= lineLimit) {
-                lineStart = hardBreak ? skipLineBreak(source, lineLimit) : lineLimit;
-            } else {
-                // A soft break may leave the separating space at the start of the next line.
-                while (lineStart < lineLimit
-                        && Character.isWhitespace(source.charAt(lineStart))) {
-                    lineStart++;
-                }
-            }
-            lineIndex++;
+        if (remaining == 0) {
+            return finishEmptyLine(source, visible, cursor, lineLimit, hardBreak, maxLines);
+        }
+        if (paint.measureText(source, cursor.start, lineLimit) <= lineWidth) {
+            appendLine(visible, source, cursor.start, lineLimit, cursor.index);
+            return finishWholeLine(source, cursor, lineLimit, hardBreak, maxLines);
         }
 
-        return new TitleRender(visible.toString(), false);
+        final int end = cursor.index >= maxLines - 1
+                ? breakTextEnd(paint, source, cursor.start, lineLimit, lineWidth)
+                : softBreakEnd(tv, source, cursor.start, lineLimit, lineWidth,
+                        cursor.index == 0 ? maxWidthPx : lineWidth, characterWrap);
+        final int safeEnd = end > cursor.start
+                ? Math.min(end, lineLimit)
+                : Math.min(lineLimit, cursor.start
+                        + Character.charCount(source.codePointAt(cursor.start)));
+        appendLine(visible, source, cursor.start, safeEnd, cursor.index);
+
+        if (cursor.index >= maxLines - 1) {
+            final boolean truncated = safeEnd < lineLimit || hardBreak;
+            return truncated ? LINE_FADED : LINE_DONE;
+        }
+        cursor.start = nextLineStart(source, safeEnd, lineLimit, hardBreak);
+        cursor.index++;
+        return LINE_CONTINUE;
+    }
+
+    private static int finishEmptyLine(String source, StringBuilder visible, LineCursor cursor,
+                                       int lineLimit, boolean hardBreak, int maxLines) {
+        if (!hardBreak) {
+            // A trailing line break does not create a visible extra line.
+            return LINE_DONE;
+        }
+        if (cursor.index >= maxLines - 1) {
+            return LINE_FADED;
+        }
+        appendLine(visible, source, cursor.start, cursor.start, cursor.index);
+        cursor.start = skipLineBreak(source, lineLimit);
+        cursor.index++;
+        return LINE_CONTINUE;
+    }
+
+    private static int finishWholeLine(String source, LineCursor cursor, int lineLimit,
+                                       boolean hardBreak, int maxLines) {
+        if (!hardBreak) {
+            return LINE_DONE;
+        }
+        if (cursor.index >= maxLines - 1) {
+            return LINE_FADED;
+        }
+        cursor.start = skipLineBreak(source, lineLimit);
+        cursor.index++;
+        return LINE_CONTINUE;
+    }
+
+    private static int nextLineStart(String source, int safeEnd, int lineLimit,
+                                     boolean hardBreak) {
+        if (safeEnd >= lineLimit) {
+            return hardBreak ? skipLineBreak(source, lineLimit) : lineLimit;
+        }
+        // A soft break may leave the separating space at the start of the next line.
+        int start = safeEnd;
+        while (start < lineLimit
+                && Character.isWhitespace(source.charAt(start))) {
+            start++;
+        }
+        return start;
+    }
+
+    /** Mutable line position shared by the render helpers. */
+    private static final class LineCursor {
+        private int start;
+        private int index;
+
+        private LineCursor() {
+        }
     }
 
     /** Index of the next hard line break at or after {@code start}. */
@@ -288,27 +339,32 @@ public final class TabTitleRenderer {
     private static int softBreakEnd(TextView tv, String source, int start, int end,
                                     int lineWidth, int wideWidth, boolean characterWrap) {
         if (characterWrap) {
-            final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
-            if (charEnd > start) {
-                return charEnd;
-            }
-            return Math.min(end, start + Character.charCount(source.codePointAt(start)));
+            return characterBreakEnd(tv.getPaint(), source, start, end, lineWidth);
         }
         if (start == 0 && end == source.length()) {
             final int shared = sharedFirstLineEnd(tv, source, lineWidth, wideWidth);
-            if (shared > 0 && shared < end
-                    && tv.getPaint().measureText(source, 0, shared) <= lineWidth) {
+            if (fitsRange(tv.getPaint(), source, 0, shared, end, lineWidth)) {
                 return shared;
             }
         }
 
         final int wordEnd = wordBreakEnd(tv, source, start, end, lineWidth);
-        if (wordEnd > start && wordEnd < end
-                && tv.getPaint().measureText(source, start, wordEnd) <= lineWidth) {
+        if (fitsRange(tv.getPaint(), source, start, wordEnd, end, lineWidth)) {
             return wordEnd;
         }
 
-        final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
+        return characterBreakEnd(tv.getPaint(), source, start, end, lineWidth);
+    }
+
+    private static boolean fitsRange(Paint paint, String text, int start, int candidateEnd,
+                                     int limit, int width) {
+        return candidateEnd > start && candidateEnd < limit
+            && paint.measureText(text, start, candidateEnd) <= width;
+    }
+
+    private static int characterBreakEnd(Paint paint, String source, int start, int end,
+                                         int width) {
+        final int charEnd = breakTextEnd(paint, source, start, end, width);
         if (charEnd > start) {
             return charEnd;
         }
@@ -388,24 +444,30 @@ public final class TabTitleRenderer {
      * whose breakText returns the whole range instead of wrapping it.
      */
     private static int breakTextEnd(Paint paint, String text, int start, int end, int maxWidthPx) {
-        if (start < 0) {
-            start = 0;
-        }
-        if (end > text.length()) {
-            end = text.length();
-        }
-        if (start >= end || maxWidthPx <= 0) {
-            return start;
+        final int from = Math.max(start, 0);
+        final int to = Math.min(end, text.length());
+        if (from >= to || maxWidthPx <= 0) {
+            return from;
         }
 
-        final int fit = paint.breakText(text, start, end, true, maxWidthPx, null);
-        if (fit > 0 && fit < end - start) {
-            return start + fit;
+        final int fit = paint.breakText(text, from, to, true, maxWidthPx, null);
+        if (fit > 0 && fit < to - from) {
+            return from + fit;
         }
-        if (paint.measureText(text, start, end) <= maxWidthPx) {
-            return end;
+        if (paint.measureText(text, from, to) <= maxWidthPx) {
+            return to;
         }
 
+        int low = longestFittingPrefix(paint, text, from, to, maxWidthPx);
+        // Never expose half of a surrogate pair.
+        if (splitsSurrogatePair(text, from, to, low)) {
+            low--;
+        }
+        return from + low;
+    }
+
+    private static int longestFittingPrefix(Paint paint, String text, int start, int end,
+                                            int maxWidthPx) {
         int low = 0;
         int high = end - start;
         while (low < high) {
@@ -416,13 +478,13 @@ public final class TabTitleRenderer {
                 high = mid - 1;
             }
         }
-        // Never expose half of a surrogate pair.
-        if (low > 0 && start + low < end
-                && Character.isHighSurrogate(text.charAt(start + low - 1))
-                && Character.isLowSurrogate(text.charAt(start + low))) {
-            low--;
-        }
-        return start + low;
+        return low;
+    }
+
+    private static boolean splitsSurrogatePair(String text, int start, int end, int length) {
+        return length > 0 && start + length < end
+            && Character.isHighSurrogate(text.charAt(start + length - 1))
+            && Character.isLowSurrogate(text.charAt(start + length));
     }
 
     /**
@@ -471,18 +533,18 @@ public final class TabTitleRenderer {
             return 0;
         }
         final Paint paint = tv.getPaint();
-        final int maxLines = tv.getMaxLines();
-        if (maxLines <= 1) {
+        if (tv.getMaxLines() <= 1) {
             return Math.min(maxWidthPx,
                     ceilTextWidth(paint, source, 0, trimmedLineEnd(source, 0, source.length())));
         }
+        return widestHardLine(paint, source, maxWidthPx);
+    }
 
+    private static int widestHardLine(Paint paint, String source, int maxWidthPx) {
         int max = 0;
         int lineStart = 0;
         for (int i = 0; i <= source.length(); i++) {
-            final boolean end = i == source.length();
-            final char c = end ? 0 : source.charAt(i);
-            if (!end && c != '\n' && c != '\r') {
+            if (!isHardLineBoundary(source, i)) {
                 continue;
             }
 
@@ -494,13 +556,26 @@ public final class TabTitleRenderer {
             if (width > max) {
                 max = width;
             }
-            if (!end && c == '\r' && i + 1 < source.length()
-                    && source.charAt(i + 1) == '\n') {
-                i++;
-            }
+            i = skipCrlfTail(source, i);
             lineStart = i + 1;
         }
         return max;
+    }
+
+    private static boolean isHardLineBoundary(String source, int index) {
+        if (index == source.length()) {
+            return true;
+        }
+        final char c = source.charAt(index);
+        return c == '\n' || c == '\r';
+    }
+
+    private static int skipCrlfTail(String source, int index) {
+        if (index >= source.length() || source.charAt(index) != '\r'
+                || index + 1 >= source.length()) {
+            return index;
+        }
+        return source.charAt(index + 1) == '\n' ? index + 1 : index;
     }
 
     /** End of a visible line, excluding the trailing whitespace the renderer trims. */
@@ -518,21 +593,28 @@ public final class TabTitleRenderer {
         return (int) Math.ceil(paint.measureText(text, start, end));
     }
 
+    private static boolean differs(@Nullable CharSequence current, @Nullable CharSequence next) {
+        return current == null || next == null || !TextUtils.equals(current, next);
+    }
+
+    private static boolean areSpansEmpty(@Nullable Spanned spanned) {
+        return spanned == null || spanned.getSpans(0, spanned.length(), Object.class).length == 0;
+    }
+
     /** True when the rendered text and its fade spans are already what the view holds. */
     public static boolean sameTitleText(@Nullable CharSequence current,
                                   @Nullable CharSequence next) {
         if (current == next) {
             return true;
         }
-        if (current == null || next == null || !TextUtils.equals(current, next)) {
+        if (differs(current, next)) {
             return false;
         }
         final Spanned currentSpanned = current instanceof Spanned ? (Spanned) current : null;
         final Spanned nextSpanned = next instanceof Spanned ? (Spanned) next : null;
         if (currentSpanned == null || nextSpanned == null) {
             final Spanned spanned = currentSpanned != null ? currentSpanned : nextSpanned;
-            return spanned == null
-                    || spanned.getSpans(0, spanned.length(), Object.class).length == 0;
+            return areSpansEmpty(spanned);
         }
         return TextFade.sameFades(currentSpanned, nextSpanned);
     }

@@ -314,24 +314,13 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
             Logger.showToast(currentPackageContext, notificationTextString, true);
         }
 
-        if (title == null || title.toString().isEmpty())
-        {
-            title = currentPackageContext.getString(com.termux.shared.R.string.title_crash_report, TermuxConstants.TERMUX_APP_NAME);
-        }
+        title = ensureCrashTitle(currentPackageContext, title);
 
         Logger.logDebug(logTag, "Sending \"" + title + "\" notification.");
 
-        StringBuilder reportString = new StringBuilder(message);
-
-        if (appInfoMode != null)
-        {
-            reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode, currentPackageName));
-        }
-
-        if (addDeviceInfo)
-        {
-            reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
-        }
+        final StringBuilder reportString = new StringBuilder(message);
+        appendAppInfo(reportString, currentPackageContext, currentPackageName, appInfoMode);
+        appendDeviceInfo(reportString, currentPackageContext, addDeviceInfo);
 
         String userActionName = UserAction.CRASH_REPORT.getName();
 
@@ -348,33 +337,73 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
             return;
         }
 
-        // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
-        int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
+        postCrashReportNotification(currentPackageContext, termuxPackageContext, title,
+            notificationTextString, result);
+    }
 
-        PendingIntent contentIntent = PendingIntent.getActivity(termuxPackageContext, nextNotificationId, result.contentIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-
-        PendingIntent deleteIntent = null;
-        if (result.deleteIntent != null)
-        {
-            deleteIntent = PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+    private static CharSequence ensureCrashTitle(Context currentPackageContext,
+                                                 CharSequence title) {
+        if (title != null && !title.toString().isEmpty()) {
+            return title;
         }
+        return currentPackageContext.getString(
+            com.termux.shared.R.string.title_crash_report, TermuxConstants.TERMUX_APP_NAME);
+    }
+
+    private static void appendAppInfo(StringBuilder reportString, Context currentPackageContext,
+                                      String currentPackageName,
+                                      TermuxUtils.AppInfoMode appInfoMode) {
+        if (appInfoMode == null) {
+            return;
+        }
+        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
+            .append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode, currentPackageName));
+    }
+
+    private static void appendDeviceInfo(StringBuilder reportString, Context currentPackageContext,
+                                         boolean addDeviceInfo) {
+        if (!addDeviceInfo) {
+            return;
+        }
+        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
+            .append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
+    }
+
+    private static void postCrashReportNotification(Context currentPackageContext,
+                                                    Context termuxPackageContext,
+                                                    CharSequence title,
+                                                    String notificationTextString,
+                                                    ReportActivity.NewInstanceResult result) {
+        // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
+        final int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
+
+        final PendingIntent contentIntent = PendingIntent.getActivity(termuxPackageContext, nextNotificationId, result.contentIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+        final PendingIntent deleteIntent = createDeleteIntent(termuxPackageContext, nextNotificationId, result);
 
         setupCrashReportsNotificationChannel(termuxPackageContext);
 
-        CharSequence notificationTextCharSequence = MarkdownUtils.getSpannedMarkdownText(termuxPackageContext, notificationTextString);
+        final CharSequence notificationTextCharSequence = MarkdownUtils.getSpannedMarkdownText(termuxPackageContext, notificationTextString);
 
-        Notification.Builder builder = getCrashReportsNotificationBuilder(currentPackageContext, termuxPackageContext,
+        final Notification.Builder builder = getCrashReportsNotificationBuilder(currentPackageContext, termuxPackageContext,
             title, notificationTextCharSequence, notificationTextCharSequence, contentIntent, deleteIntent,
             NotificationUtils.NOTIFICATION_MODE_VIBRATE);
         if (builder == null) {
             return;
         }
 
-        NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
-        if (notificationManager != null)
-        {
+        final NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
+        if (notificationManager != null) {
             notificationManager.notify(nextNotificationId, builder.build());
         }
+    }
+
+    private static PendingIntent createDeleteIntent(Context termuxPackageContext,
+                                                    int nextNotificationId,
+                                                    ReportActivity.NewInstanceResult result) {
+        if (result.deleteIntent == null) {
+            return null;
+        }
+        return PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /**

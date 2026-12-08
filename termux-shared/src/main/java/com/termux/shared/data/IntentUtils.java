@@ -94,34 +94,7 @@ public class IntentUtils {
             }
 
             bundleString.append(key).append(": `");
-
-            Object value = bundle.get(key);
-            if (value instanceof int[]) {
-                bundleString.append(Arrays.toString((int[]) value));
-            } else if (value instanceof byte[]) {
-                bundleString.append(Arrays.toString((byte[]) value));
-            } else if (value instanceof boolean[]) {
-                bundleString.append(Arrays.toString((boolean[]) value));
-            } else if (value instanceof short[]) {
-                bundleString.append(Arrays.toString((short[]) value));
-            } else if (value instanceof long[]) {
-                bundleString.append(Arrays.toString((long[]) value));
-            } else if (value instanceof float[]) {
-                bundleString.append(Arrays.toString((float[]) value));
-            } else if (value instanceof double[]) {
-                bundleString.append(Arrays.toString((double[]) value));
-            } else if (value instanceof String[]) {
-                bundleString.append(Arrays.toString((String[]) value));
-            } else if (value instanceof CharSequence[]) {
-                bundleString.append(Arrays.toString((CharSequence[]) value));
-            } else if (value instanceof Parcelable[]) {
-                bundleString.append(Arrays.toString((Parcelable[]) value));
-            } else if (value instanceof Bundle) {
-                bundleString.append(getBundleString((Bundle) value));
-            } else {
-                bundleString.append(value);
-            }
-
+            bundleString.append(formatBundleValue(bundle.get(key)));
             bundleString.append("`");
 
             first = false;
@@ -129,6 +102,50 @@ public class IntentUtils {
 
         bundleString.append("\n]");
         return bundleString.toString();
+    }
+
+    private static String formatBundleValue(Object value) {
+        final String formatted;
+        if (value instanceof int[]) {
+            formatted = Arrays.toString((int[]) value);
+        } else if (value instanceof byte[]) {
+            formatted = Arrays.toString((byte[]) value);
+        } else if (value instanceof boolean[]) {
+            formatted = Arrays.toString((boolean[]) value);
+        } else if (value instanceof short[]) {
+            formatted = Arrays.toString((short[]) value);
+        } else if (value instanceof long[]) {
+            formatted = Arrays.toString((long[]) value);
+        } else {
+            formatted = formatBundleValueTail(value);
+        }
+        return formatted;
+    }
+
+    private static String formatBundleValueTail(Object value) {
+        if (value instanceof float[]) {
+            return Arrays.toString((float[]) value);
+        }
+        if (value instanceof double[]) {
+            return Arrays.toString((double[]) value);
+        }
+        return formatBundleObjectValue(value);
+    }
+
+    private static String formatBundleObjectValue(Object value) {
+        if (value instanceof String[]) {
+            return Arrays.toString((String[]) value);
+        }
+        if (value instanceof CharSequence[]) {
+            return Arrays.toString((CharSequence[]) value);
+        }
+        if (value instanceof Parcelable[]) {
+            return Arrays.toString((Parcelable[]) value);
+        }
+        if (value instanceof Bundle) {
+            return getBundleString((Bundle) value);
+        }
+        return String.valueOf(value);
     }
 
     private IntentUtils() {}

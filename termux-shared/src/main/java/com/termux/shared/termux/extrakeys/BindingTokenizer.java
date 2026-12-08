@@ -69,6 +69,24 @@ public class BindingTokenizer {
         return result;
     }
 
+    /** Index of the first character at or after {@code from} that is not whitespace. */
+    private static int skipWhitespace(@NonNull String text, int from) {
+        int i = from;
+        while (i < text.length() && isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    /** Index of the first whitespace at or after {@code from}. */
+    private static int skipToken(@NonNull String text, int from) {
+        int i = from;
+        while (i < text.length() && !isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
     /**
      * Split a macro binding into tokens, keeping double-quoted spans together so a literal like
      * {@code "ls -la"} stays one token (quotes stripped).
@@ -91,9 +109,7 @@ public class BindingTokenizer {
         int i = 0;
         while (i < len) {
             // Skip the whitespace separating two tokens.
-            while (i < len && isWhitespace(macro.charAt(i))) {
-                i++;
-            }
+            i = skipWhitespace(macro, i);
             if (i >= len) {
                 break;
             }
@@ -114,9 +130,7 @@ public class BindingTokenizer {
             }
 
             int start = i;
-            while (i < len && !isWhitespace(macro.charAt(i))) {
-                i++;
-            }
+            i = skipToken(macro, i);
             result.add(normalize(macro.substring(start, i)));
         }
         return result;

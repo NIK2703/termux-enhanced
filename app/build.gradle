@@ -234,6 +234,8 @@ apply plugin: 'checkstyle'
 checkstyle {
     toolVersion = '10.21.4'
     configFile = rootProject.file('config/checkstyle/checkstyle.xml')
+    configProperties = ['suppressionsFile': rootProject.hasProperty('strictCheckstyle')
+            ? 'suppressions.xml' : 'empty-suppressions.xml']
 }
 
 tasks.register('checkstyle', Checkstyle) {

@@ -162,10 +162,7 @@ public final class TermuxTerminalNotificationDispatcher {
         }
 
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) {
-            return -1;
-        }
-        if (!areNotificationsEnabled(manager)) {
+        if (manager == null || !areNotificationsEnabled(manager)) {
             return -1;
         }
 
@@ -175,19 +172,10 @@ public final class TermuxTerminalNotificationDispatcher {
         CharSequence title = notification.getTitle();
         CharSequence body = notification.getBody();
 
+        boolean deduplicate = prefs != null && prefs.isNotificationDeduplicationEnabled(true);
         // Check before an id is allocated or the duplicate window is extended: a filtered
         // notification must affect neither.
-        if (prefs != null && NotificationPrefixFilter.matchesAny(
-            prefs.getNotificationPrefixFilters(true), title, body)) {
-            Logger.logDebug(LOG_TAG, "Filtered notification " + notification.getId()
-                + " for " + session.mHandle + ": prefix filter");
-            return -1;
-        }
-
-        boolean deduplicate = prefs != null && prefs.isNotificationDeduplicationEnabled(true);
-        if (deduplicate && insideDuplicateWindow()) {
-            Logger.logDebug(LOG_TAG, "Dropped notification " + notification.getId() + " for "
-                + session.mHandle + ": inside the " + DUPLICATE_WINDOW_MS + " ms window");
+        if (isDropped(prefs, title, body, deduplicate, session, notification.getId())) {
             return -1;
         }
 
@@ -200,55 +188,9 @@ public final class TermuxTerminalNotificationDispatcher {
             return -1;
         }
 
-        // bigText is the body only when a title exists, so a one-field notification is not printed
-        // twice.
-        CharSequence summary = title == null ? body : title;
-        CharSequence bigText = title == null || body == null ? null : body;
-        boolean silent = notification.isSilent();
-
-        // The `s` key, honoured on the builder: below API 26 that is what decides, from API 26 the
-        // channel does and these two arguments are ignored (see createChannel).
-        PendingIntent contentIntent = PendingIntent.getActivity(context, requestCode(id, 0),
-            TermuxActivityUtils.newInstance(context)
-                .putExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE, session.mHandle),
-            PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
-
-        PendingIntent reportIntent = null;
-        if (notification.isReportOnActivate()) {
-            Intent report = new Intent(context, TermuxTerminalNotificationReceiver.class)
-                .setAction(TermuxConstants.ACTION_TERMINAL_NOTIFICATION_ACTIVATED)
-                .putExtra(TermuxConstants.EXTRA_TERMINAL_NOTIFICATION_ID, notification.getId())
-                .putExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE, session.mHandle);
-            reportIntent = PendingIntent.getBroadcast(context, requestCode(id, 1), report,
-                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
-        }
-
-        Notification.Builder builder = NotificationUtils.geNotificationBuilder(context,
-            TermuxConstants.TERMUX_TERMINAL_NOTIFICATION_CHANNEL_ID,
-            silent ? Notification.PRIORITY_LOW : Notification.PRIORITY_HIGH,
-            summary, body, bigText, contentIntent, reportIntent,
-            silent ? NotificationUtils.NOTIFICATION_MODE_SILENT : NotificationUtils.NOTIFICATION_MODE_ALL);
+        Notification.Builder builder = buildNotification(context, prefs, session, notification, id);
         if (builder == null) {
             return -1;
-        }
-
-        builder.setSmallIcon(R.drawable.ic_service_notification);
-        builder.setColor(0xFF607D8B);
-        builder.setShowWhen(true);
-        builder.setAutoCancel(true);
-        builder.setOngoing(false);
-        // Only reached by a re-send of the same i=, which is an update of a card already on screen.
-        builder.setOnlyAlertOnce(true);
-        // No setShortcutId and no setGroup: either would make the platform collect these together.
-        CharSequence subText = sessionSubText(session);
-        if (subText != null) {
-            builder.setSubText(subText);
-        }
-
-        // From the multi-process preferences, since the service posts and must see the value as it is
-        // on disk now.
-        if (prefs != null && prefs.areNotificationInlineRepliesEnabled(true)) {
-            builder.addAction(buildReplyAction(context, session, id));
         }
 
         manager.notify(id, builder.build());
@@ -262,6 +204,96 @@ public final class TermuxTerminalNotificationDispatcher {
         // This card opens full-screen. A bubble is a separate request, so only record its session.
         TermuxBubbleManager.noteSessionAskedForAttention(session.mHandle);
         return id;
+    }
+
+    private static boolean isDropped(TermuxAppSharedPreferences prefs, CharSequence title,
+                                     CharSequence body, boolean deduplicate,
+                                     TerminalSession session, String notificationId) {
+        if (prefs != null && NotificationPrefixFilter.matchesAny(
+            prefs.getNotificationPrefixFilters(true), title, body)) {
+            Logger.logDebug(LOG_TAG, "Filtered notification " + notificationId
+                + " for " + session.mHandle + ": prefix filter");
+            return true;
+        }
+        if (deduplicate && insideDuplicateWindow()) {
+            Logger.logDebug(LOG_TAG, "Dropped notification " + notificationId + " for "
+                + session.mHandle + ": inside the " + DUPLICATE_WINDOW_MS + " ms window");
+            return true;
+        }
+        return false;
+    }
+
+    private static Notification.Builder buildNotification(Context context,
+                                                          TermuxAppSharedPreferences prefs,
+                                                          TerminalSession session,
+                                                          TerminalNotification notification,
+                                                          int id) {
+        // bigText is the body only when a title exists, so a one-field notification is not printed
+        // twice.
+        CharSequence title = notification.getTitle();
+        CharSequence body = notification.getBody();
+        CharSequence summary = title == null ? body : title;
+        CharSequence bigText = title == null || body == null ? null : body;
+        boolean silent = notification.isSilent();
+
+        // The `s` key, honoured on the builder: below API 26 that is what decides, from API 26 the
+        // channel does and these two arguments are ignored (see createChannel).
+        PendingIntent contentIntent = createContentIntent(context, session, id);
+        PendingIntent reportIntent = createReportIntent(context, session, notification, id);
+
+        Notification.Builder builder = NotificationUtils.geNotificationBuilder(context,
+            TermuxConstants.TERMUX_TERMINAL_NOTIFICATION_CHANNEL_ID,
+            silent ? Notification.PRIORITY_LOW : Notification.PRIORITY_HIGH,
+            summary, body, bigText, contentIntent, reportIntent,
+            silent ? NotificationUtils.NOTIFICATION_MODE_SILENT : NotificationUtils.NOTIFICATION_MODE_ALL);
+        if (builder == null) {
+            return null;
+        }
+
+        builder.setSmallIcon(R.drawable.ic_service_notification);
+        builder.setColor(0xFF607D8B);
+        builder.setShowWhen(true);
+        builder.setAutoCancel(true);
+        builder.setOngoing(false);
+        // Only reached by a re-send of the same i=, which is an update of a card already on screen.
+        builder.setOnlyAlertOnce(true);
+        // No setShortcutId and no setGroup: either would make the platform collect these together.
+        applySubText(builder, session);
+
+        // From the multi-process preferences, since the service posts and must see the value as it is
+        // on disk now.
+        if (prefs != null && prefs.areNotificationInlineRepliesEnabled(true)) {
+            builder.addAction(buildReplyAction(context, session, id));
+        }
+        return builder;
+    }
+
+    private static PendingIntent createContentIntent(Context context, TerminalSession session,
+                                                     int id) {
+        return PendingIntent.getActivity(context, requestCode(id, 0),
+            TermuxActivityUtils.newInstance(context)
+                .putExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE, session.mHandle),
+            PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+    }
+
+    private static PendingIntent createReportIntent(Context context, TerminalSession session,
+                                                    TerminalNotification notification, int id) {
+        if (!notification.isReportOnActivate()) {
+            return null;
+        }
+        Intent report = new Intent(context, TermuxTerminalNotificationReceiver.class)
+            .setAction(TermuxConstants.ACTION_TERMINAL_NOTIFICATION_ACTIVATED)
+            .putExtra(TermuxConstants.EXTRA_TERMINAL_NOTIFICATION_ID, notification.getId())
+            .putExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE, session.mHandle);
+        return PendingIntent.getBroadcast(context, requestCode(id, 1), report,
+            PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+    }
+
+    private static void applySubText(Notification.Builder builder, TerminalSession session) {
+        CharSequence subText = sessionSubText(session);
+        if (subText != null) {
+            builder.setSubText(subText);
+        }
     }
 
     /**

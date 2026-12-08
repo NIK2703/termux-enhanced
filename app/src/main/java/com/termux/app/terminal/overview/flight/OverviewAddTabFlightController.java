@@ -199,17 +199,7 @@ public final class OverviewAddTabFlightController {
     public boolean prepare() {
         final ImageButton button = mHost.addButton();
         final FrameLayout ghostLayer = mHost.ghostLayer();
-        if (!mHost.isShowing() || button == null || ghostLayer == null) {
-            return false;
-        }
-        if (button.getVisibility() != View.VISIBLE || !button.isShown()
-                || !button.isEnabled() || !button.isLaidOut()) {
-            return false;
-        }
-        if (button.getWidth() <= 0 || button.getHeight() <= 0) {
-            return false;
-        }
-        if (mHost.isReturnMorphActive() || mHost.isAtSessionLimit()) {
+        if (!canPrepare(button, ghostLayer)) {
             return false;
         }
         if (isActive()) {
@@ -226,31 +216,12 @@ public final class OverviewAddTabFlightController {
         }
         mSourceRadius = SessionOverviewTransitionMath.sourceRadius(
                 mSource.width(), mSource.height());
-        // Copy the live button paint, not a theme approximation. The fill and stroke carry the
-        // floating-control alpha (50%), and the shadow is the same 4dp/60% pair the button uses.
-        mButtonFill = mHost.floatingButtonFill();
-        mButtonStroke = mHost.floatingButtonStroke();
-        final Resources res = mHost.resources();
-        mButtonStrokeWidth = Math.round(
-                res.getDimension(R.dimen.terminal_text_input_stroke));
-        mButtonElevation = FloatingShadow.elevationPx(res);
-        mButtonShadowColor = FloatingShadow.color(
-                res, mHost.isCachedSchemeLight(), R.fraction.floating_shadow_alpha);
+        captureButtonPaint();
 
         final TermuxService service = mHost.service();
         mSessionCountBefore = service != null ? service.getTermuxSessionsSize() : 0;
 
-        final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mHost.context());
-        ghost.setStroke(mButtonStrokeWidth, mButtonStroke);
-        ghost.setFlightShadow(mButtonElevation, mButtonShadowColor);
-        final int padding = button.getPaddingLeft() + button.getPaddingRight();
-        final float iconSize = Math.max(1f,
-                Math.min(mSource.width(), mSource.height()) - padding);
-        final Drawable plus = OverviewGhostStyle.cloneDrawable(button.getDrawable(), button.getImageTintList());
-        if (plus != null) {
-            plus.setColorFilter(button.getColorFilter());
-        }
-        ghost.setPlusIcon(plus, iconSize);
+        final OverviewAddTabGhostView ghost = createGhost(button);
         ghostLayer.addView(ghost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mGhost = ghost;
@@ -270,6 +241,55 @@ public final class OverviewAddTabFlightController {
         mArmed = true;
         mButtonRevealed = false;
         return true;
+    }
+
+    private boolean canPrepare(@Nullable ImageButton button, @Nullable FrameLayout ghostLayer) {
+        if (!mHost.isShowing() || button == null || ghostLayer == null) {
+            return false;
+        }
+        return buttonIsReady(button) && buttonHasSize(button) && !isMorphOrLimitBlocking();
+    }
+
+    private static boolean buttonIsReady(@NonNull ImageButton button) {
+        return button.getVisibility() == View.VISIBLE && button.isShown()
+                && button.isEnabled() && button.isLaidOut();
+    }
+
+    private static boolean buttonHasSize(@NonNull ImageButton button) {
+        return button.getWidth() > 0 && button.getHeight() > 0;
+    }
+
+    private boolean isMorphOrLimitBlocking() {
+        return mHost.isReturnMorphActive() || mHost.isAtSessionLimit();
+    }
+
+    private void captureButtonPaint() {
+        // Copy the live button paint, not a theme approximation. The fill and stroke carry the
+        // floating-control alpha (50%), and the shadow is the same 4dp/60% pair the button uses.
+        mButtonFill = mHost.floatingButtonFill();
+        mButtonStroke = mHost.floatingButtonStroke();
+        final Resources res = mHost.resources();
+        mButtonStrokeWidth = Math.round(
+                res.getDimension(R.dimen.terminal_text_input_stroke));
+        mButtonElevation = FloatingShadow.elevationPx(res);
+        mButtonShadowColor = FloatingShadow.color(
+                res, mHost.isCachedSchemeLight(), R.fraction.floating_shadow_alpha);
+    }
+
+    @NonNull
+    private OverviewAddTabGhostView createGhost(@NonNull ImageButton button) {
+        final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mHost.context());
+        ghost.setStroke(mButtonStrokeWidth, mButtonStroke);
+        ghost.setFlightShadow(mButtonElevation, mButtonShadowColor);
+        final int padding = button.getPaddingLeft() + button.getPaddingRight();
+        final float iconSize = Math.max(1f,
+                Math.min(mSource.width(), mSource.height()) - padding);
+        final Drawable plus = OverviewGhostStyle.cloneDrawable(button.getDrawable(), button.getImageTintList());
+        if (plus != null) {
+            plus.setColorFilter(button.getColorFilter());
+        }
+        ghost.setPlusIcon(plus, iconSize);
+        return ghost;
     }
 
     /**

@@ -178,18 +178,7 @@ public final class TerminalRow {
         if (length <= 0) {
             return true;
         }
-        if (sourceX < 0 || destinationX < 0) {
-            return false;
-        }
-        if (mHasNonOneWidthOrSurrogateChars || line.mHasNonOneWidthOrSurrogateChars) {
-            return false;
-        }
-        // Both rows are one char per column, but their column counts may differ (reflow), so bound
-        // against both. mStyle.length == mColumns; mText is over-allocated.
-        if (sourceX + length > line.mStyle.length || destinationX + length > mStyle.length) {
-            return false;
-        }
-        if (sourceX + length > line.mText.length || destinationX + length > mText.length) {
+        if (!canCopyPlainInterval(line, sourceX, destinationX, length)) {
             return false;
         }
 
@@ -215,6 +204,25 @@ public final class TerminalRow {
             mSpaceUsed = (short) (destinationX + length);
         }
         return true;
+    }
+
+    /**
+     * Whether {@link #copyPlainInterval} can use two array copies. Both rows are one char per
+     * column, but their column counts may differ (reflow), so bound against both.
+     * {@code mStyle.length == mColumns}; {@code mText} is over-allocated.
+     */
+    private boolean canCopyPlainInterval(TerminalRow line, int sourceX, int destinationX,
+                                         int length) {
+        if (sourceX < 0 || destinationX < 0) {
+            return false;
+        }
+        if (mHasNonOneWidthOrSurrogateChars || line.mHasNonOneWidthOrSurrogateChars) {
+            return false;
+        }
+        if (sourceX + length > line.mStyle.length || destinationX + length > mStyle.length) {
+            return false;
+        }
+        return sourceX + length <= line.mText.length && destinationX + length <= mText.length;
     }
 
     /** NOTE: The sourceX2 is exclusive. */
@@ -265,7 +273,7 @@ public final class TerminalRow {
         // which is the common case for left-to-right output. Otherwise scan from the start.
         int currentColumn;
         int currentCharIndex;
-        if (column >= mCachedColumn && mCachedColumn >= 0 && mCachedCharIndex >= 0 && mCachedCharIndex <= mSpaceUsed) {
+        if (canResumeColumnMemo(column)) {
             currentColumn = mCachedColumn;
             currentCharIndex = mCachedCharIndex;
         } else {
@@ -372,7 +380,7 @@ public final class TerminalRow {
         }
         int currentColumn;
         int currentCharIndex;
-        if (column >= mCachedColumn && mCachedColumn >= 0 && mCachedCharIndex >= 0 && mCachedCharIndex <= mSpaceUsed) {
+        if (canResumeColumnMemo(column)) {
             // Resume from the A1 memo; the invariant is the one findStartOfColumn() already relies on.
             currentColumn = mCachedColumn;
             currentCharIndex = mCachedCharIndex;
@@ -395,6 +403,15 @@ public final class TerminalRow {
             currentCharIndex = newCharIndex;
         }
         return false;
+    }
+
+    /**
+     * Whether the column-walk memo can be reused for a query starting at {@code column}.
+     * The invariant is the one findStartOfColumn() already relies on.
+     */
+    private boolean canResumeColumnMemo(int column) {
+        return column >= mCachedColumn && mCachedColumn >= 0
+            && mCachedCharIndex >= 0 && mCachedCharIndex <= mSpaceUsed;
     }
 
     public void clear(long style) {
@@ -432,13 +449,7 @@ public final class TerminalRow {
      * only the final width visible to the row.</p>
      */
     void setOneCellCluster(int columnToSet, char[] chars, int start, int end, long style) {
-        if (columnToSet < 0 || columnToSet >= mColumns || start < 0 || end > chars.length || start >= end) {
-            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): columnToSet=" + columnToSet
-                + ", start=" + start + ", end=" + end);
-        }
-        if (EmojiWidth.clusterWidthAtEnd(chars, start, end) != 1) {
-            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): cluster is not one cell wide");
-        }
+        validateOneCellCluster(columnToSet, chars, start, end);
 
         // If the target is the spacer of a wide character, clear that wide
         // character first so the target becomes an ordinary cell.
@@ -479,6 +490,16 @@ public final class TerminalRow {
         mCachedCharIndex = -1;
     }
 
+    private void validateOneCellCluster(int columnToSet, char[] chars, int start, int end) {
+        if (columnToSet < 0 || columnToSet >= mColumns || start < 0 || end > chars.length || start >= end) {
+            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): columnToSet=" + columnToSet
+                + ", start=" + start + ", end=" + end);
+        }
+        if (EmojiWidth.clusterWidthAtEnd(chars, start, end) != 1) {
+            throw new IllegalArgumentException("TerminalRow.setOneCellCluster(): cluster is not one cell wide");
+        }
+    }
+
     /**
      * Write a contiguous run of printable ASCII bytes into one row.
      *
@@ -492,12 +513,7 @@ public final class TerminalRow {
         if (length <= 0) {
             return;
         }
-        if (columnToSet < 0 || columnToSet + length > mColumns
-                || offset < 0 || offset + length > bytes.length) {
-            throw new IllegalArgumentException("TerminalRow.setAsciiRun(): column=" + columnToSet
-                + ", length=" + length + ", columns=" + mColumns + ", offset=" + offset
-                + ", bytes=" + bytes.length);
-        }
+        validateAsciiRun(columnToSet, bytes, offset, length);
         if (mHasNonOneWidthOrSurrogateChars) {
             for (int i = 0; i < length; i++) {
                 setChar(columnToSet + i, bytes[offset + i] & 0xFF, style);
@@ -514,14 +530,7 @@ public final class TerminalRow {
         // fill is required as usual.
         final boolean keepUniformStyle = wasBlankAndUniform && style == uniformStyle;
         noteContentChanged();
-        boolean hasNonSpace = false;
-        for (int i = 0; i < length; i++) {
-            final int value = bytes[offset + i] & 0xFF;
-            mText[columnToSet + i] = (char) value;
-            if (value != ' ') {
-                hasNonSpace = true;
-            }
-        }
+        final boolean hasNonSpace = copyAsciiBytes(bytes, offset, columnToSet, length);
         if (!keepUniformStyle) {
             Arrays.fill(mStyle, columnToSet, end, style);
             noteStyleRangeWritten(end);
@@ -529,8 +538,8 @@ public final class TerminalRow {
         // A full-row space run with one new style leaves the row blank and uniform even though
         // that style differs from the old one: every cell was overwritten and the style fill
         // covered the whole row. Only a partial overwrite, or any non-space byte, splits it.
-        if (wasBlankAndUniform && (hasNonSpace
-                || !keepUniformStyle && (columnToSet != 0 || end != mColumns))) {
+        if (splitsBlankUniformRow(wasBlankAndUniform, hasNonSpace, keepUniformStyle,
+                columnToSet, end)) {
             mBlankAndUniform = false;
         }
         if (mSpaceUsed < end) {
@@ -539,6 +548,39 @@ public final class TerminalRow {
             mCachedColumn = -1;
             mCachedCharIndex = -1;
         }
+    }
+
+    private void validateAsciiRun(int columnToSet, byte[] bytes, int offset, int length) {
+        if (columnToSet < 0 || columnToSet + length > mColumns
+                || offset < 0 || offset + length > bytes.length) {
+            throw new IllegalArgumentException("TerminalRow.setAsciiRun(): column=" + columnToSet
+                + ", length=" + length + ", columns=" + mColumns + ", offset=" + offset
+                + ", bytes=" + bytes.length);
+        }
+    }
+
+    /** Copy one byte per cell into {@code mText}; true when any byte is not a space. */
+    private boolean copyAsciiBytes(byte[] bytes, int offset, int columnToSet, int length) {
+        boolean hasNonSpace = false;
+        for (int i = 0; i < length; i++) {
+            final int value = bytes[offset + i] & 0xFF;
+            mText[columnToSet + i] = (char) value;
+            if (value != ' ') {
+                hasNonSpace = true;
+            }
+        }
+        return hasNonSpace;
+    }
+
+    private boolean splitsBlankUniformRow(boolean wasBlankAndUniform, boolean hasNonSpace,
+            boolean keepUniformStyle, int columnToSet, int end) {
+        if (!wasBlankAndUniform) {
+            return false;
+        }
+        if (hasNonSpace) {
+            return true;
+        }
+        return !keepUniformStyle && (columnToSet != 0 || end != mColumns);
     }
 
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26

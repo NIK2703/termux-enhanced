@@ -83,57 +83,71 @@ public class FileReceiverActivity extends AppCompatActivity {
         final String sharedTitle = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_TITLE, null);
 
         if (Intent.ACTION_SEND.equals(action) && type != null) {
-            final String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
-            final Uri sharedUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-
-            if (sharedUri != null) {
-                handleContentUri(sharedUri, sharedTitle);
-            } else if (sharedText != null) {
-                if (isSharedTextAnUrl(sharedText)) {
-                    handleUrlAndFinish(sharedText);
-                } else {
-                    String subject = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_SUBJECT, null);
-                    if (subject == null) {
-                        subject = sharedTitle;
-                    }
-                    if (subject != null) {
-                        subject += ".txt";
-                    }
-                    promptNameAndSave(new ByteArrayInputStream(sharedText.getBytes(StandardCharsets.UTF_8)), subject);
-                }
-            } else {
-                showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_content));
-            }
+            handleSendIntent(intent, sharedTitle);
         } else {
-            Uri dataUri = intent.getData();
+            handleDataUri(intent, scheme, sharedTitle);
+        }
+    }
 
-            if (dataUri == null) {
-                showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_data_uri));
-                return;
-            }
+    private void handleSendIntent(Intent intent, String sharedTitle) {
+        final String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        final Uri sharedUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
 
-            if (UriScheme.SCHEME_CONTENT.equals(scheme)) {
-                handleContentUri(dataUri, sharedTitle);
-            } else if (UriScheme.SCHEME_FILE.equals(scheme)) {
-                Logger.logVerbose(LOG_TAG, "uri: \"" + dataUri + "\", path: \"" + dataUri.getPath() + "\", fragment: \"" + dataUri.getFragment() + "\"");
+        if (sharedUri != null) {
+            handleContentUri(sharedUri, sharedTitle);
+        } else if (sharedText != null) {
+            saveSharedText(intent, sharedText, sharedTitle);
+        } else {
+            showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_content));
+        }
+    }
 
-                // Get full path including fragment (anything after last "#")
-                String path = UriUtils.getUriFilePathWithFragment(dataUri);
-                if (DataUtils.isNullOrEmpty(path)) {
-                    showErrorDialogAndQuit(getString(R.string.file_receiver_error_invalid_path));
-                    return;
-                }
+    private void saveSharedText(Intent intent, String sharedText, String sharedTitle) {
+        if (isSharedTextAnUrl(sharedText)) {
+            handleUrlAndFinish(sharedText);
+            return;
+        }
+        String subject = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_SUBJECT, null);
+        if (subject == null) {
+            subject = sharedTitle;
+        }
+        if (subject != null) {
+            subject += ".txt";
+        }
+        promptNameAndSave(new ByteArrayInputStream(sharedText.getBytes(StandardCharsets.UTF_8)), subject);
+    }
 
-                File file = new File(path);
-                try {
-                    FileInputStream in = new FileInputStream(file);
-                    promptNameAndSave(in, file.getName());
-                } catch (FileNotFoundException e) {
-                    showErrorDialogAndQuit(getString(R.string.file_receiver_error_cannot_open, e.getMessage()));
-                }
-            } else {
-                showErrorDialogAndQuit(getString(R.string.file_receiver_error_cannot_receive));
-            }
+    private void handleDataUri(Intent intent, String scheme, String sharedTitle) {
+        final Uri dataUri = intent.getData();
+        if (dataUri == null) {
+            showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_data_uri));
+            return;
+        }
+
+        if (UriScheme.SCHEME_CONTENT.equals(scheme)) {
+            handleContentUri(dataUri, sharedTitle);
+        } else if (UriScheme.SCHEME_FILE.equals(scheme)) {
+            openFileUri(dataUri);
+        } else {
+            showErrorDialogAndQuit(getString(R.string.file_receiver_error_cannot_receive));
+        }
+    }
+
+    private void openFileUri(Uri dataUri) {
+        Logger.logVerbose(LOG_TAG, "uri: \"" + dataUri + "\", path: \"" + dataUri.getPath() + "\", fragment: \"" + dataUri.getFragment() + "\"");
+
+        // Get full path including fragment (anything after last "#")
+        final String path = UriUtils.getUriFilePathWithFragment(dataUri);
+        if (DataUtils.isNullOrEmpty(path)) {
+            showErrorDialogAndQuit(getString(R.string.file_receiver_error_invalid_path));
+            return;
+        }
+
+        final File file = new File(path);
+        try {
+            promptNameAndSave(new FileInputStream(file), file.getName());
+        } catch (FileNotFoundException e) {
+            showErrorDialogAndQuit(getString(R.string.file_receiver_error_cannot_open, e.getMessage()));
         }
     }
 

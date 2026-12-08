@@ -76,88 +76,121 @@ final class HistoryJsonCodec {
             return null;
         }
         try {
-            JSONObject root = new JSONObject(json);
-            int version = root.optInt("v", -1);
-            if (version != VERSION && version != VERSION_V2) {
+            return decodeRoot(new JSONObject(json));
+        } catch (JSONException | ClassCastException e) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static HistoryDocument decodeRoot(@NonNull JSONObject root) {
+        int version = root.optInt("v", -1);
+        if (version != VERSION && version != VERSION_V2) {
+            return null;
+        }
+
+        IdAllocator ids = decodeIdAllocator(root);
+        if (ids == null) {
+            return null;
+        }
+        ArrayList<HistoryEntry> global = decodeArrayField(root, "global", ids);
+        if (global == null) {
+            return null;
+        }
+
+        LinkedHashMap<String, ArrayList<HistoryEntry>> dirs = decodeDirs(root, ids);
+        if (dirs == null) {
+            return null;
+        }
+
+        return decodeDocumentTail(root, version, ids, global, dirs);
+    }
+
+    @Nullable
+    private static IdAllocator decodeIdAllocator(@NonNull JSONObject root) {
+        Object rawNext = root.opt("nextId");
+        if (!(rawNext instanceof Number)) {
+            return null;
+        }
+        return new IdAllocator(((Number) rawNext).longValue());
+    }
+
+    @Nullable
+    private static ArrayList<HistoryEntry> decodeArrayField(@NonNull JSONObject root,
+                                                            @NonNull String key,
+                                                            @NonNull IdAllocator ids) {
+        Object raw = root.opt(key);
+        if (!(raw instanceof JSONArray)) {
+            return null;
+        }
+        return decodeList((JSONArray) raw, ids);
+    }
+
+    @Nullable
+    private static LinkedHashMap<String, ArrayList<HistoryEntry>> decodeDirs(
+            @NonNull JSONObject root, @NonNull IdAllocator ids) {
+        Object rawDirs = root.opt("dirs");
+        if (!(rawDirs instanceof JSONObject)) {
+            return null;
+        }
+        JSONObject dirsObject = (JSONObject) rawDirs;
+        LinkedHashMap<String, ArrayList<HistoryEntry>> dirs = new LinkedHashMap<>();
+        for (String key : sortedKeys(dirsObject)) {
+            if (key.isEmpty()) {
                 return null;
             }
-
-            Object rawNext = root.opt("nextId");
-            if (!(rawNext instanceof Number)) {
+            Object rawArray = dirsObject.opt(key);
+            if (!(rawArray instanceof JSONArray)) {
                 return null;
             }
-            IdAllocator ids = new IdAllocator(((Number) rawNext).longValue());
-
-            Object rawGlobal = root.opt("global");
-            if (!(rawGlobal instanceof JSONArray)) {
+            ArrayList<HistoryEntry> list = decodeList((JSONArray) rawArray, ids);
+            if (list == null) {
                 return null;
             }
-            ArrayList<HistoryEntry> global = decodeList((JSONArray) rawGlobal, ids);
-            if (global == null) {
+            if (!list.isEmpty()) {
+                dirs.put(key, list);
+            }
+        }
+        return dirs;
+    }
+
+    @Nullable
+    private static HistoryDocument decodeDocumentTail(@NonNull JSONObject root, int version,
+                                                      @NonNull IdAllocator ids,
+                                                      ArrayList<HistoryEntry> global,
+                                                      LinkedHashMap<String, ArrayList<HistoryEntry>> dirs) {
+        ArrayList<HistoryEntry> pending = new ArrayList<>();
+        String epoch = HistoryDocument.NO_EPOCH;
+        boolean initialized = !dirs.isEmpty() || global.isEmpty();
+        if (version == VERSION) {
+            ArrayList<HistoryEntry> decodedPending = decodeArrayField(root, "pending", ids);
+            if (decodedPending == null) {
                 return null;
             }
+            pending = decodedPending;
 
-            Object rawDirs = root.opt("dirs");
-            if (!(rawDirs instanceof JSONObject)) {
+            Object rawEpoch = root.opt("epoch");
+            if (!(rawEpoch instanceof String) || ((String) rawEpoch).isEmpty()) {
                 return null;
             }
-            JSONObject dirsObject = (JSONObject) rawDirs;
-            LinkedHashMap<String, ArrayList<HistoryEntry>> dirs = new LinkedHashMap<>();
-            for (String key : sortedKeys(dirsObject)) {
-                if (key.isEmpty()) {
-                    return null;
-                }
-                Object rawArray = dirsObject.opt(key);
-                if (!(rawArray instanceof JSONArray)) {
-                    return null;
-                }
-                ArrayList<HistoryEntry> list = decodeList((JSONArray) rawArray, ids);
-                if (list == null) {
-                    return null;
-                }
-                if (!list.isEmpty()) {
-                    dirs.put(key, list);
-                }
+            epoch = (String) rawEpoch;
+
+            Object rawInitialized = root.opt("perDirInitialized");
+            if (!(rawInitialized instanceof Boolean)) {
+                return null;
             }
-
-            ArrayList<HistoryEntry> pending = new ArrayList<>();
-            String epoch = HistoryDocument.NO_EPOCH;
-            boolean initialized = !dirs.isEmpty() || global.isEmpty();
-            if (version == VERSION) {
-                Object rawPending = root.opt("pending");
-                if (!(rawPending instanceof JSONArray)) {
-                    return null;
-                }
-                pending = decodeList((JSONArray) rawPending, ids);
-                if (pending == null) {
-                    return null;
-                }
-
-                Object rawEpoch = root.opt("epoch");
-                if (!(rawEpoch instanceof String) || ((String) rawEpoch).isEmpty()) {
-                    return null;
-                }
-                epoch = (String) rawEpoch;
-
-                Object rawInitialized = root.opt("perDirInitialized");
+            initialized = (Boolean) rawInitialized;
+        } else {
+            Object rawInitialized = root.opt("perDirInitialized");
+            if (rawInitialized != null) {
                 if (!(rawInitialized instanceof Boolean)) {
                     return null;
                 }
                 initialized = (Boolean) rawInitialized;
-            } else {
-                Object rawInitialized = root.opt("perDirInitialized");
-                if (rawInitialized != null) {
-                    if (!(rawInitialized instanceof Boolean)) {
-                        return null;
-                    }
-                    initialized = (Boolean) rawInitialized;
-                }
             }
-
-            return new HistoryDocument(global, pending, dirs, ids.nextId(), epoch, initialized);
-        } catch (JSONException | ClassCastException e) {
-            return null;
         }
+
+        return new HistoryDocument(global, pending, dirs, ids.nextId(), epoch, initialized);
     }
 
     /**

@@ -267,37 +267,23 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         showSettingsProgressDialog(activity, R.string.settings_backup_progress);
 
         final Context appContext = activity.getApplicationContext();
-        final String errOpenOutput = appContext.getString(R.string.backup_error_open_output);
-        new Thread(() -> {
-            final Error[] result = new Error[1];
-            try (OutputStream os = appContext.getContentResolver().openOutputStream(uri)) {
-                if (os == null) {
-                    result[0] = new Error(errOpenOutput);
-                } else {
-                    TermuxSettingsBackupUtils.exportSettings(appContext, os,
-                        error -> result[0] = error, null, new AtomicBoolean(false));
-                }
-            } catch (IOException e) {
-                result[0] = new Error(e.getMessage(), e);
-            }
-
-            new Handler(Looper.getMainLooper()).post(this::dismissSettingsDialog);
-            new Handler(Looper.getMainLooper()).post(() -> {
+        SettingsArchiveTask.runExport(appContext, uri,
+            appContext.getString(R.string.backup_error_open_output),
+            this::dismissSettingsDialog, error -> {
                 mSettingsRunning = false;
                 FragmentActivity a = getActivity();
                 if (a == null || a.isFinishing()) {
                     return;
                 }
-                if (result[0] == null) {
+                if (error == null) {
                     showToast(a, R.string.settings_backup_success);
-                } else if (result[0] == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
+                } else if (error == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
                     showToast(a, R.string.backup_restore_cancelled);
                 } else {
                     showToast(a, a.getString(R.string.settings_backup_failed)
-                        + ": " + com.termux.shared.errors.Error.getMinimalErrorString(result[0]));
+                        + ": " + Error.getMinimalErrorString(error));
                 }
             });
-        }, "SettingsExport").start();
     }
 
     private void runSettingsImport(FragmentActivity activity, Uri uri) {
@@ -308,37 +294,24 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         showSettingsProgressDialog(activity, R.string.settings_restore_progress);
 
         final Context appContext = activity.getApplicationContext();
-        new Thread(() -> {
-            final Error[] result = new Error[1];
-            try (InputStream is = appContext.getContentResolver().openInputStream(uri)) {
-                if (is == null) {
-                    result[0] = new Error(appContext.getString(R.string.error_settings_restore_open_input));
-                } else {
-                    TermuxSettingsBackupUtils.importSettings(appContext, is,
-                        error -> result[0] = error, null, new AtomicBoolean(false));
-                }
-            } catch (IOException e) {
-                result[0] = new Error(e.getMessage(), e);
-            }
-
-            new Handler(Looper.getMainLooper()).post(this::dismissSettingsDialog);
-            new Handler(Looper.getMainLooper()).post(() -> {
+        SettingsArchiveTask.runImport(appContext, uri,
+            appContext.getString(R.string.error_settings_restore_open_input),
+            this::dismissSettingsDialog, error -> {
                 mSettingsRunning = false;
                 FragmentActivity a = getActivity();
                 if (a == null || a.isFinishing()) {
                     return;
                 }
-                if (result[0] == null) {
+                if (error == null) {
                     showToast(a, R.string.settings_restore_success);
                     showToast(a, R.string.settings_restart_required);
-                } else if (result[0] == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
+                } else if (error == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
                     showToast(a, R.string.backup_restore_cancelled);
                 } else {
                     showToast(a, a.getString(R.string.settings_restore_failed)
-                        + ": " + com.termux.shared.errors.Error.getMinimalErrorString(result[0]));
+                        + ": " + Error.getMinimalErrorString(error));
                 }
             });
-        }, "SettingsRestore").start();
     }
 
     private void showSettingsProgressDialog(@NonNull FragmentActivity activity, int titleRes) {
@@ -408,6 +381,81 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             }
         } catch (IOException ignored) { /* Ignored. */ }
         return -1;
+    }
+
+    /**
+     * Runs a settings export/import on a worker thread and delivers the result on the main
+     * thread, so the fragment only deals with the dialog and the outcome.
+     */
+    private static final class SettingsArchiveTask {
+
+        private interface Callback {
+            void onFinished(@Nullable Error error);
+        }
+
+        private interface Operation {
+            @Nullable
+            Error run();
+        }
+
+        private SettingsArchiveTask() {}
+
+        static void runExport(@NonNull Context appContext, @NonNull Uri uri,
+                              @NonNull String openError, @NonNull Runnable onDismiss,
+                              @NonNull Callback callback) {
+            start("SettingsExport", () -> export(appContext, uri, openError), onDismiss, callback);
+        }
+
+        static void runImport(@NonNull Context appContext, @NonNull Uri uri,
+                              @NonNull String openError, @NonNull Runnable onDismiss,
+                              @NonNull Callback callback) {
+            start("SettingsRestore", () -> importSettings(appContext, uri, openError),
+                onDismiss, callback);
+        }
+
+        private static void start(@NonNull String threadName, @NonNull Operation operation,
+                                  @NonNull Runnable onDismiss, @NonNull Callback callback) {
+            new Thread(() -> {
+                final Error result = operation.run();
+                Handler handler = new Handler(Looper.getMainLooper());
+                handler.post(onDismiss);
+                handler.post(() -> callback.onFinished(result));
+            }, threadName).start();
+        }
+
+        @Nullable
+        private static Error export(@NonNull Context appContext, @NonNull Uri uri,
+                                    @NonNull String openError) {
+            final Error[] result = new Error[1];
+            try (OutputStream os = appContext.getContentResolver().openOutputStream(uri)) {
+                if (os == null) {
+                    result[0] = new Error(openError);
+                } else {
+                    TermuxSettingsBackupUtils.exportSettings(appContext, os,
+                        error -> result[0] = error, null, new AtomicBoolean(false));
+                }
+            } catch (IOException e) {
+                result[0] = new Error(e.getMessage(), e);
+            }
+            return result[0];
+        }
+
+        @Nullable
+        private static Error importSettings(@NonNull Context appContext, @NonNull Uri uri,
+                                            @NonNull String openError) {
+            final Error[] result = new Error[1];
+            try (InputStream is = appContext.getContentResolver().openInputStream(uri)) {
+                if (is == null) {
+                    result[0] = new Error(openError);
+                } else {
+                    TermuxSettingsBackupUtils.importSettings(appContext, is,
+                        error -> result[0] = error, null, new AtomicBoolean(false));
+                }
+            } catch (IOException e) {
+                result[0] = new Error(e.getMessage(), e);
+            }
+            return result[0];
+        }
     }
 
     public BackupRestorePreferencesFragment() {}

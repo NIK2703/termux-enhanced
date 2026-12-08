@@ -152,32 +152,49 @@ public final class MonetSchemeStore {
             MonetOptions.invalidate();
             readWallpaperLocked(appContext);
 
-            final boolean wallpaperChanged = sWallpaperId != oldWallpaperId
-                    || (sWallpaperColors == null ? oldColors != null : !sWallpaperColors.equals(oldColors));
+            final boolean wallpaperChanged = hasWallpaperChanged(oldWallpaperId, oldColors);
             // Nothing to refresh if neither the wallpaper nor any previously built scheme exists.
             if (!wallpaperChanged && built.isEmpty()) {
                 return false;
             }
 
-            final Map<SchemeVariant, Long> oldTokens = new HashMap<>();
-            for (SchemeVariant variant : built) {
-                Entry e = ENTRIES.get(variant);
-                if (e != null) {
-                    oldTokens.put(variant, e.token);
-                }
-            }
+            final Map<SchemeVariant, Long> oldTokens = snapshotTokens(built);
             ENTRIES.clear();
 
-            boolean changed = false;
-            for (SchemeVariant variant : built) {
-                Entry e = ensure(appContext, variant);
-                Long before = oldTokens.get(variant);
-                if (e != null && (before == null || before != e.token)) {
-                    changed = true;
-                }
-            }
-            return changed;
+            return rebuildSchemes(appContext, built, oldTokens);
         }
+    }
+
+    private static boolean hasWallpaperChanged(int oldWallpaperId,
+                                               android.app.WallpaperColors oldColors) {
+        return sWallpaperId != oldWallpaperId
+                || (sWallpaperColors == null
+                    ? oldColors != null
+                    : !sWallpaperColors.equals(oldColors));
+    }
+
+    private static Map<SchemeVariant, Long> snapshotTokens(List<SchemeVariant> built) {
+        final Map<SchemeVariant, Long> oldTokens = new HashMap<>();
+        for (SchemeVariant variant : built) {
+            final Entry e = ENTRIES.get(variant);
+            if (e != null) {
+                oldTokens.put(variant, e.token);
+            }
+        }
+        return oldTokens;
+    }
+
+    private static boolean rebuildSchemes(Context appContext, List<SchemeVariant> built,
+                                          Map<SchemeVariant, Long> oldTokens) {
+        boolean changed = false;
+        for (SchemeVariant variant : built) {
+            final Entry e = ensure(appContext, variant);
+            final Long before = oldTokens.get(variant);
+            if (e != null && (before == null || before != e.token)) {
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     /** {@link #refresh(Context)} on a background thread, with the listeners fired on the main one. */

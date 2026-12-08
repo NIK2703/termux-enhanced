@@ -74,25 +74,31 @@ public final class TerminalGridGeometry {
      */
     static FillGeometry fill(int viewWidth, int viewHeight, int columns, int rows,
                              float naturalCellWidth, float naturalRowHeight) {
-        final boolean viewValid = viewWidth > 0 && viewHeight > 0;
-        final boolean gridValid = columns > 0 && rows > 0;
-        final boolean cellValid = naturalCellWidth > 0f && FiniteMath.isFinite(naturalCellWidth);
-        final boolean rowValid = naturalRowHeight > 0f && FiniteMath.isFinite(naturalRowHeight);
-        if (!viewValid || !gridValid || !cellValid || !rowValid) {
+        if (!hasValidView(viewWidth, viewHeight) || !hasValidGrid(columns, rows)
+                || !isPositiveFinite(naturalCellWidth) || !isPositiveFinite(naturalRowHeight)) {
             return null;
         }
         final float cellWidth = viewWidth / (float) columns;
         final float rowHeight = viewHeight / (float) rows;
         final float scaleX = cellWidth / naturalCellWidth;
         final float scaleY = rowHeight / naturalRowHeight;
-        final boolean cellWidthValid = cellWidth > 0f && FiniteMath.isFinite(cellWidth);
-        final boolean rowHeightValid = rowHeight > 0f && FiniteMath.isFinite(rowHeight);
-        final boolean scaleXValid = scaleX > 0f && FiniteMath.isFinite(scaleX);
-        final boolean scaleYValid = scaleY > 0f && FiniteMath.isFinite(scaleY);
-        if (!cellWidthValid || !rowHeightValid || !scaleXValid || !scaleYValid) {
+        if (!isPositiveFinite(cellWidth) || !isPositiveFinite(rowHeight)
+                || !isPositiveFinite(scaleX) || !isPositiveFinite(scaleY)) {
             return null;
         }
         return new FillGeometry(cellWidth, rowHeight, scaleX, scaleY);
+    }
+
+    private static boolean hasValidView(int viewWidth, int viewHeight) {
+        return viewWidth > 0 && viewHeight > 0;
+    }
+
+    private static boolean hasValidGrid(int columns, int rows) {
+        return columns > 0 && rows > 0;
+    }
+
+    private static boolean isPositiveFinite(float value) {
+        return value > 0f && FiniteMath.isFinite(value);
     }
 
     /**

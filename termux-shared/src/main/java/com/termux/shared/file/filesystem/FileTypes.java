@@ -84,38 +84,25 @@ public class FileTypes {
     }
 
     public static FileType getFileType(@NonNull final FileAttributes fileAttributes) {
-        if (fileAttributes.isRegularFile())
-        {
-            return FileType.REGULAR;
+        final FileType fileType;
+        if (fileAttributes.isRegularFile()) {
+            fileType = FileType.REGULAR;
+        } else if (fileAttributes.isDirectory()) {
+            fileType = FileType.DIRECTORY;
+        } else if (fileAttributes.isSymbolicLink()) {
+            fileType = FileType.SYMLINK;
+        } else if (fileAttributes.isSocket()) {
+            fileType = FileType.SOCKET;
+        } else if (fileAttributes.isCharacter()) {
+            fileType = FileType.CHARACTER;
+        } else if (fileAttributes.isFifo()) {
+            fileType = FileType.FIFO;
+        } else if (fileAttributes.isBlock()) {
+            fileType = FileType.BLOCK;
+        } else {
+            fileType = FileType.UNKNOWN;
         }
-        else if (fileAttributes.isDirectory())
-        {
-            return FileType.DIRECTORY;
-        }
-        else if (fileAttributes.isSymbolicLink())
-        {
-            return FileType.SYMLINK;
-        }
-        else if (fileAttributes.isSocket())
-        {
-            return FileType.SOCKET;
-        }
-        else if (fileAttributes.isCharacter())
-        {
-            return FileType.CHARACTER;
-        }
-        else if (fileAttributes.isFifo())
-        {
-            return FileType.FIFO;
-        }
-        else if (fileAttributes.isBlock())
-        {
-            return FileType.BLOCK;
-        }
-        else
-        {
-            return FileType.UNKNOWN;
-        }
+        return fileType;
     }
 
     private FileTypes() {}

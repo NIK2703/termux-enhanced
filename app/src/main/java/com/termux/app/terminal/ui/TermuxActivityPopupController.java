@@ -90,6 +90,8 @@ public final class TermuxActivityPopupController {
     }
 
     @NonNull private final Context mContext;
+    @NonNull private final HistoryRowBuilder mRowBuilder;
+    @NonNull private final ContextMenuHandler mContextMenuHandler;
     @NonNull private final Host mHost;
 
     // History popup state
@@ -145,6 +147,8 @@ public final class TermuxActivityPopupController {
         mHost = host;
         mColorSchemeManager = colorSchemeManager;
         mOutlineRadiusPx = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_corner_radius);
+        mRowBuilder = new HistoryRowBuilder(this);
+        mContextMenuHandler = new ContextMenuHandler(this);
         mSwipeDeleteFloorPx = mContext.getResources().getDimensionPixelSize(R.dimen.swipe_delete_threshold);
     }
 
@@ -177,134 +181,116 @@ public final class TermuxActivityPopupController {
         // the last swap (e.g. after `cd` or a tab switch where the client
         // callback was missed). Without this, the popup would show the
         // previous directory's history until the user sends a message.
-        if (mMessageHistoryCtrl != null && mMessageHistoryCtrl.isPerDirectoryEnabled()) {
-            // P2: resolve the CWD once and pass it straight through, so the host
-            // does not pay a SECOND /proc readlink inside onHistoryDirectoryChanged().
-            String cwd = mHost.getCurrentCwdForHistory();
-            if (!cwd.equals(mMessageHistoryCtrl.getHistoryCurrentDirectory())) {
-                mHost.onHistoryDirectoryChanged(cwd);
-            }
-        }
+        syncHistoryDirectory();
 
         // Empty state detection: no history and no typed text.
-        boolean hasHistory = mMessageHistoryCtrl != null && !mMessageHistoryCtrl.getHistoryList().isEmpty();
+        boolean historyAvailable = hasHistoryEntries();
         final String inputText = getInputFieldText();
-        boolean emptyState = !hasHistory && TextUtils.isEmpty(inputText);
         LinearLayout content = new LinearLayout(mContext);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(Color.TRANSPARENT);
 
-        int padH = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_row_padding_horizontal);
-        int padV = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_row_padding_vertical);
+        int padH = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_horizontal);
+        int padV = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_vertical);
 
         // Empty state: no history and no typed text → render the hint inside the same
         // scheme-styled popup. Previously this was a system Toast, which is drawn by
         // SystemUI's own theme: it ignores the app's color scheme entirely and came
         // out white-on-white in light mode on some ROMs.
-        if (emptyState) {
-            TextView hint = new TextView(mContext);
-            hint.setText(mContext.getString(R.string.input_history_empty));
-            hint.setGravity(Gravity.CENTER);
-            styleHistoryRowText(hint, padH, padV);
-            addFullWidthRow(content, hint);
+        if (!historyAvailable && TextUtils.isEmpty(inputText)) {
+            mRowBuilder.addEmptyHistoryRow(content, padH, padV);
         }
 
-        // Synthetic "CLEAR HISTORY…" row pinned at the TOP. Selecting it opens a confirmation
-        // dialog; confirming wipes all history. Shown only when there is history to clear.
-        if (mMessageHistoryCtrl != null && !mMessageHistoryCtrl.getHistoryList().isEmpty()) {
-            addSyntheticHistoryRow(content, mContext.getString(R.string.input_history_clear_all),
-                    MESSAGE_HISTORY_CLEAR_ALL_TAG, padH, padV);
-
-            // Thin separator below the clear all row to visually group it.
-            content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
-        }
-        // Newest at the bottom (first reached by a swipe-up), oldest at the top. Render only
-        // the newest TermuxAppConstants.History.MESSAGE_POPUP_LIMIT entries; older ones stay available to
-        // autocomplete. Iterate the slice in reverse so the newest is added last.
-        if (mMessageHistoryCtrl != null) {
-            final java.util.List<String> history = mMessageHistoryCtrl.getHistoryList();
-            final int visibleCount = Math.min(history.size(),
-                    TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
-            for (int i = visibleCount - 1; i >= 0; i--) {
-                final String message = history.get(i);
-                FadeTextView tv = new FadeTextView(mContext);
-                // Preview: collapse newlines to spaces, wrap to at most 2 lines with an alpha fade.
-                // Only allocate when the message actually has a newline or outer whitespace.
-                String display = message;
-                if (message.indexOf('\n') >= 0) {
-                    display = message.replace("\n", " ");
-                }
-                if (display.length() == 0
-                        || display.charAt(0) <= ' '
-                        || display.charAt(display.length() - 1) <= ' ') {
-                    display = display.trim();
-                }
-                tv.setMaxLines(2);
-                tv.setText(display);
-                styleHistoryRowText(tv, padH, padV);
-                tv.setClickable(true);
-                // Tag with the real history index so highlight/selection maps back.
-                tv.setTag(i);
-                addFullWidthRow(content, interactive ? createSwipeableHistoryRow(tv) : tv);
-                mHistoryItemViews.add(tv);
-            }
-        }
-
-        // Blank or already saved: show only Clear.
-        if (!TextUtils.isEmpty(inputText)) {
-            if (mMessageHistoryCtrl != null && !mMessageHistoryCtrl.getHistoryList().isEmpty()) {
-                content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
-            }
-            final boolean clearOnly = MessageHistoryController.isBlankMessage(inputText)
-                    || mMessageHistoryCtrl != null
-                        && mMessageHistoryCtrl.containsMessage(inputText);
-            if (clearOnly) {
-                addSyntheticHistoryRow(content, mContext.getString(R.string.input_history_clear),
-                        MESSAGE_HISTORY_CLEAR_ONLY_TAG, padH, padV);
-            } else {
-                addFullWidthRow(content, createInputHistoryActionRow(padV));
-            }
-        }
+        mRowBuilder.addHistoryRows(content, interactive, padH, padV);
+        mRowBuilder.addInputActionRowIfNeeded(content, inputText, padH, padV);
 
         if (interactive) {
-            for (View row : mHistoryItemViews) {
-                if (row == mHistoryActionRow) {
-                    bindInteractiveInputHistoryActionRow();
-                } else if (row.getTag() instanceof Integer && (Integer) row.getTag() >= 0) {
-                    int index = (Integer) row.getTag();
-                    if (mMessageHistoryCtrl != null
-                            && index < mMessageHistoryCtrl.getHistoryList().size()) {
-                        bindInteractiveMessageRow(row,
-                                mMessageHistoryCtrl.getHistoryList().get(index));
-                    }
-                } else {
-                    bindInteractiveHistoryRow(row);
-                }
-            }
+            bindInteractiveHistoryRows();
         }
 
-        int popupWidth = Math.min(
-                mContext.getResources().getDisplayMetrics().widthPixels - mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_horizontal_inset),
-                mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_max_width));
+        int popupWidth = resolveHistoryPopupWidth();
 
         // Wrap in a ScrollView: the popup is a bounded box (never edge-to-edge) and a taller
         // history scrolls inside it. Kept for edge auto-scroll while the finger drags near
         // the top/bottom of the box.
+        android.widget.ScrollView scroll = createHistoryScroll(content, interactive);
+        mHistoryScroll = scroll;
+
+        showHistoryPopup(scroll, content, interactive, anchor, popupWidth);
+    }
+
+    private void syncHistoryDirectory() {
+        if (mMessageHistoryCtrl == null || !mMessageHistoryCtrl.isPerDirectoryEnabled()) {
+            return;
+        }
+        // P2: resolve the CWD once and pass it straight through, so the host
+        // does not pay a SECOND /proc readlink inside onHistoryDirectoryChanged().
+        String cwd = mHost.getCurrentCwdForHistory();
+        if (!cwd.equals(mMessageHistoryCtrl.getHistoryCurrentDirectory())) {
+            mHost.onHistoryDirectoryChanged(cwd);
+        }
+    }
+
+    private boolean hasHistoryEntries() {
+        return mMessageHistoryCtrl != null && !mMessageHistoryCtrl.getHistoryList().isEmpty();
+    }
+
+    private void bindInteractiveHistoryRows() {
+        for (View row : mHistoryItemViews) {
+            bindInteractiveHistoryRowByTag(row);
+        }
+    }
+
+    private void bindInteractiveHistoryRowByTag(@NonNull View row) {
+        if (row == mHistoryActionRow) {
+            bindInteractiveInputHistoryActionRow();
+            return;
+        }
+        if (row.getTag() instanceof Integer && (Integer) row.getTag() >= 0) {
+            bindIndexedMessageRow(row, (Integer) row.getTag());
+            return;
+        }
+        bindInteractiveHistoryRow(row);
+    }
+
+    private void bindIndexedMessageRow(@NonNull View row, int index) {
+        if (mMessageHistoryCtrl != null
+                && index < mMessageHistoryCtrl.getHistoryList().size()) {
+            bindInteractiveMessageRow(row, mMessageHistoryCtrl.getHistoryList().get(index));
+        }
+    }
+
+    private int resolveHistoryPopupWidth() {
+        return Math.min(
+                mContext.getResources().getDisplayMetrics().widthPixels
+                        - mContext.getResources().getDimensionPixelSize(
+                                R.dimen.history_popup_horizontal_inset),
+                mContext.getResources().getDimensionPixelSize(
+                        R.dimen.history_popup_max_width));
+    }
+
+    @NonNull
+    private android.widget.ScrollView createHistoryScroll(@NonNull LinearLayout content,
+                                                          boolean interactive) {
         android.widget.ScrollView scroll = new android.widget.ScrollView(mContext);
         scroll.setVerticalScrollBarEnabled(interactive);
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        mHistoryScroll = scroll;
         // Clip children to the popup's rounded corners so highlights and
         // separators near the edges don't spill outside the rounded shape.
         // Guard against 0 dims during WRAP_CONTENT resize: if w or h is 0
         // the outline is left empty (no clipping) instead of clipping to nothing.
         scroll.setOutlineProvider(ViewUtils.roundRectOutline(mOutlineRadiusPx));
         scroll.setClipToOutline(true);
+        return scroll;
+    }
 
+    private void showHistoryPopup(@NonNull android.widget.ScrollView scroll,
+                                  @NonNull LinearLayout content, boolean interactive,
+                                  @NonNull View anchor, int popupWidth) {
         mHistoryPopup = new PopupWindow(scroll, popupWidth,
                 ViewGroup.LayoutParams.WRAP_CONTENT, false);
         // Force the "grow from the BOTTOM" dropdown animation (pivotY=100%), what the popup ABOVE
@@ -314,26 +300,12 @@ public final class TermuxActivityPopupController {
         // window visibly unfolds downward. Byte-for-byte replica of the framework's
         // anim/grow_fade_in_from_bottom + shrink_fade_out_from_bottom.
         mHistoryPopup.setAnimationStyle(R.style.HistoryPopupGrowFromBottomAnimation);
-        mHistoryPopup.setElevation(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_elevation));
+        mHistoryPopup.setElevation(mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_elevation));
         // Rounded scheme-colour background; opaque so WindowManager derives a valid outline
         // (GradientDrawable.getOutline bails when alpha < 255). Soften the shadow on S+ via
         // outline.setAlpha; 10% visual transparency is applied to the ScrollView instead.
-        GradientDrawable popupBgDrawable = new GradientDrawable() {
-            @Override
-            public void getOutline(@NonNull Outline outline) {
-                super.getOutline(outline);
-                if (!outline.isEmpty()) {
-                    // setAlpha requires API 31+.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
-                    }
-                }
-            }
-        };
-        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
-        popupBgDrawable.setCornerRadius(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_corner_radius));
-        popupBgDrawable.setColor(mColorSchemeManager.getHistoryPopupBg()); // must be opaque for getOutline
-        mHistoryPopup.setBackgroundDrawable(popupBgDrawable);
+        mHistoryPopup.setBackgroundDrawable(createHistoryPopupBackground());
         // Content transparency only — keeps the elevation outline valid.
         scroll.setAlpha(TermuxAppConstants.HistoryPopup.CONTENT_ALPHA);
         mHistoryPopup.setClippingEnabled(true);
@@ -357,7 +329,8 @@ public final class TermuxActivityPopupController {
 
         // Bounded box: min(content, configured max, room above the button).
         // Gap between the button's top and the popup's bottom edge.
-        int popupGap = mContext.getResources().getDimensionPixelSize(R.dimen.message_history_popup_gap);
+        int popupGap = mContext.getResources().getDimensionPixelSize(
+                R.dimen.message_history_popup_gap);
         int[] anchorLoc = new int[2];
         anchor.getLocationOnScreen(anchorLoc);
         // P1: measure content FIRST so we know its height before showing — positions the popup
@@ -367,11 +340,16 @@ public final class TermuxActivityPopupController {
                 View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int contentHeight = content.getMeasuredHeight();
-        int roomAbove = Math.max(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_min_room_above), anchorLoc[1] - mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_anchor_edge) - popupGap);
-        int maxHeight = Math.min(mContext.getResources().getDimensionPixelSize(R.dimen.message_history_popup_max_height), roomAbove);
+        int roomAbove = Math.max(mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_min_room_above),
+                anchorLoc[1] - mContext.getResources().getDimensionPixelSize(
+                        R.dimen.history_popup_anchor_edge) - popupGap);
+        int maxHeight = Math.min(mContext.getResources().getDimensionPixelSize(
+                R.dimen.message_history_popup_max_height), roomAbove);
         int popupHeight = Math.min(contentHeight, maxHeight);
         mHistoryPopup.setHeight(popupHeight);
-        mHistoryPopup.showAsDropDown(anchor, 0, -(anchor.getHeight() + popupHeight + popupGap), Gravity.START);
+        mHistoryPopup.showAsDropDown(anchor, 0,
+                -(anchor.getHeight() + popupHeight + popupGap), Gravity.START);
         mHistoryAnchor = anchor;
         mHistoryInteractive = interactive;
         mHistoryPopupWidthPx = popupWidth;
@@ -382,13 +360,34 @@ public final class TermuxActivityPopupController {
         // fully down so the newest messages (nearest the button) are visible.
         // jump straight to the bottom — fullScroll(FOCUS_DOWN) animates, which looks
         // like the list is scrolling past entries as the popup appears.
-        final android.widget.ScrollView scrollRef1 = scroll;
-        scrollRef1.post(() -> {
-            View child = scrollRef1.getChildAt(0);
+        scroll.post(() -> {
+            View child = scroll.getChildAt(0);
             if (child != null) {
-                scrollRef1.scrollTo(0, child.getHeight());
+                scroll.scrollTo(0, child.getHeight());
             }
         });
+    }
+
+    @NonNull
+    private GradientDrawable createHistoryPopupBackground() {
+        GradientDrawable popupBgDrawable = new GradientDrawable() {
+            @Override
+            public void getOutline(@NonNull Outline outline) {
+                super.getOutline(outline);
+                if (!outline.isEmpty()) {
+                    // setAlpha requires API 31+.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
+                    }
+                }
+            }
+        };
+        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
+        popupBgDrawable.setCornerRadius(mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_corner_radius));
+        // Must be opaque for getOutline.
+        popupBgDrawable.setColor(mColorSchemeManager.getHistoryPopupBg());
+        return popupBgDrawable;
     }
 
     /** Wipe message history for ALL directories (per-directory mode only). */
@@ -412,106 +411,6 @@ public final class TermuxActivityPopupController {
     /** Whether the history popup is currently showing. */
     public boolean isHistoryPopupShowing() {
         return mHistoryPopup != null && mHistoryPopup.isShowing();
-    }
-
-    /** Shared history-row text styling: scheme colour, 15 sp, horizontal/vertical padding. */
-    private void styleHistoryRowText(TextView tv, int padH, int padV) {
-        tv.setTextColor(mColorSchemeManager.getHistoryTextColor());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-        tv.setPadding(padH, padV, padH, padV);
-    }
-
-    /** Append {@code child} as a full-width wrap-content row of a history popup column. */
-    private static void addFullWidthRow(LinearLayout content, View child) {
-        content.addView(child, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    /** Wrap a tappable row in the red delete underlay revealed by a left swipe. */
-    @NonNull
-    private View createSwipeableHistoryRow(@NonNull TextView row) {
-        FrameLayout holder = new FrameLayout(mContext);
-        holder.setBackgroundColor(TermuxAppConstants.SwipeDelete.BACKGROUND);
-        // Keep the row opaque so the red underlay shows only where it slid away.
-        row.setBackgroundColor(mColorSchemeManager.getHistoryPopupBg());
-
-        ImageView icon = new ImageView(mContext);
-        icon.setImageResource(R.drawable.ic_delete);
-        icon.setColorFilter(Color.WHITE);
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int iconSize = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_delete_icon_size);
-        FrameLayout.LayoutParams iconParams = new FrameLayout.LayoutParams(
-                iconSize, iconSize, Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        iconParams.rightMargin = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_delete_icon_margin);
-        holder.addView(icon, iconParams);
-
-        holder.addView(row, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        return holder;
-    }
-
-    /** Centred all-caps bold synthetic action row ("CLEAR HISTORY…" / "Clear"). */
-    private void addSyntheticHistoryRow(LinearLayout content, String text, Object tag,
-                                        int padH, int padV) {
-        TextView tv = new TextView(mContext);
-        tv.setText(text);
-        tv.setGravity(Gravity.CENTER);
-        tv.setAllCaps(true);
-        styleHistoryRowText(tv, padH, padV);
-        tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
-        tv.setClickable(true);
-        tv.setTag(tag);
-        addFullWidthRow(content, tv);
-        mHistoryItemViews.add(tv);
-    }
-
-    private View createInputHistoryActionRow(int padV) {
-        LinearLayout row = new LinearLayout(mContext);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setBaselineAligned(false);
-        mHistoryActionRow = row;
-
-        GradientDrawable divider = new GradientDrawable();
-        divider.setColor(mColorSchemeManager.getHistoryPopupSepColor());
-        divider.setSize(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider), 1);
-        row.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
-        row.setDividerDrawable(divider);
-
-        mHistorySaveActionView = createInputHistoryActionSegment(
-                R.string.input_history_save, MESSAGE_HISTORY_SAVE_TAG, padV);
-        mHistoryAndActionView = createInputHistoryActionSegment(
-                R.string.input_history_and, MESSAGE_HISTORY_SAVE_AND_CLEAR_TAG, padV);
-        mHistoryClearActionView = createInputHistoryActionSegment(
-                R.string.input_history_clear, MESSAGE_HISTORY_CLEAR_ONLY_TAG, padV);
-
-        row.addView(mHistorySaveActionView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
-        row.addView(mHistoryAndActionView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(mHistoryClearActionView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
-
-        // The row is one hit-test target; x selects the segment.
-        mHistoryItemViews.add(row);
-        return row;
-    }
-
-    private TextView createInputHistoryActionSegment(int textRes, int tag, int padV) {
-        TextView tv = new TextView(mContext);
-        tv.setText(textRes);
-        tv.setGravity(Gravity.CENTER);
-        tv.setAllCaps(true);
-        tv.setTextColor(mColorSchemeManager.getHistoryTextColor());
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-        tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        int padH = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_action_row_padding);
-        tv.setPadding(padH, padV, padH, padV);
-        tv.setTag(tag);
-        return tv;
     }
 
     private void bindInteractiveInputHistoryActionRow() {
@@ -609,96 +508,8 @@ public final class TermuxActivityPopupController {
         final boolean[] armed = { false };
         final Runnable onWordsRestored = this::dismissMessageHistoryPopup;
 
-        row.setOnTouchListener((v, event) -> {
-            final int action = event.getActionMasked();
-            final boolean gestureEnd = action == MotionEvent.ACTION_UP
-                    || action == MotionEvent.ACTION_CANCEL;
-
-            if (action == MotionEvent.ACTION_DOWN) {
-                v.animate().cancel();
-                v.setTranslationX(0f);
-                v.setPressed(true);
-                v.setBackgroundColor(highlight);
-                down[0] = event.getRawX();
-                down[1] = event.getRawY();
-                engaged[0] = false;
-                rejected[0] = false;
-                armed[0] = false;
-            }
-
-            if (!engaged[0] && (!rejected[0] || gestureEnd)
-                    && mHost.onHistoryRowWordSwipe(v, event, message, onWordsRestored)) {
-                if (gestureEnd) {
-                    v.setPressed(false);
-                    v.setBackgroundColor(normal);
-                    v.setTranslationX(0f);
-                }
-                return true;
-            }
-
-            switch (action) {
-                case MotionEvent.ACTION_DOWN:
-                    return false;
-                case MotionEvent.ACTION_MOVE: {
-                    if (rejected[0]) {
-                        return false;
-                    }
-                    float dx = event.getRawX() - down[0];
-                    float dy = event.getRawY() - down[1];
-                    if (!engaged[0]) {
-                        if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
-                            rejected[0] = true;
-                            v.cancelLongPress();
-                            return false;
-                        }
-                        if (dx >= -touchSlop || Math.abs(dx) <= Math.abs(dy)) {
-                            return false;
-                        }
-                        engaged[0] = true;
-                        v.cancelLongPress();
-                        mHost.cancelHistoryRowWordSwipe();
-                        if (v.getParent() != null) {
-                            v.getParent().requestDisallowInterceptTouchEvent(true);
-                        }
-                    }
-                    float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
-                    v.setTranslationX(translation);
-                    boolean nowArmed = -translation >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
-                    if (nowArmed != armed[0]) {
-                        armed[0] = nowArmed;
-                        if (nowArmed) {
-                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        }
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    if (v.getParent() != null) {
-                        v.getParent().requestDisallowInterceptTouchEvent(false);
-                    }
-                    v.setPressed(false);
-                    v.setBackgroundColor(normal);
-                    if (!engaged[0]) {
-                        return false;
-                    }
-                    boolean remove = action == MotionEvent.ACTION_UP
-                            && -v.getTranslationX() >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
-                    if (remove) {
-                        v.setOnTouchListener(null);
-                        v.setOnClickListener(null);
-                        v.setClickable(false);
-                        animateHistoryRowAway(v, message);
-                    } else {
-                        v.animate().translationX(0f)
-                                .setDuration(TermuxAppConstants.SwipeDelete.RESTORE_ANIM_MS).start();
-                    }
-                    return true;
-                }
-                default: break;
-            }
-            return false;
-        });
+        row.setOnTouchListener((v, event) -> onHistoryRowTouch(v, event, message,
+                normal, highlight, touchSlop, down, engaged, rejected, armed, onWordsRestored));
 
         row.setOnClickListener(v -> {
             dismissMessageHistoryPopup();
@@ -709,6 +520,121 @@ public final class TermuxActivityPopupController {
             mHost.onHistoryMessagePickedAtCursor(message);
             return true;
         });
+    }
+
+    private boolean onHistoryRowTouch(View v, MotionEvent event, String message,
+            int normal, int highlight, int touchSlop, float[] down, boolean[] engaged,
+            boolean[] rejected, boolean[] armed, Runnable onWordsRestored) {
+        final int action = event.getActionMasked();
+        final boolean gestureEnd = action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL;
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            startHistoryRowTouch(v, event, highlight, down, engaged, rejected, armed);
+        }
+
+        if (tryWordSwipe(v, event, message, normal, gestureEnd, engaged, rejected,
+                onWordsRestored)) {
+            return true;
+        }
+
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                return handleHistoryRowMove(v, event, touchSlop, down, engaged, rejected, armed);
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                return finishHistoryRowTouch(v, action, normal, message, engaged);
+            default:
+                return false;
+        }
+    }
+
+    private static void startHistoryRowTouch(View v, MotionEvent event, int highlight,
+            float[] down, boolean[] engaged, boolean[] rejected, boolean[] armed) {
+        v.animate().cancel();
+        v.setTranslationX(0f);
+        v.setPressed(true);
+        v.setBackgroundColor(highlight);
+        down[0] = event.getRawX();
+        down[1] = event.getRawY();
+        engaged[0] = false;
+        rejected[0] = false;
+        armed[0] = false;
+    }
+
+    private boolean tryWordSwipe(View v, MotionEvent event, String message, int normal,
+            boolean gestureEnd, boolean[] engaged, boolean[] rejected, Runnable onWordsRestored) {
+        if (engaged[0] || rejected[0] && !gestureEnd
+                || !mHost.onHistoryRowWordSwipe(v, event, message, onWordsRestored)) {
+            return false;
+        }
+        if (gestureEnd) {
+            v.setPressed(false);
+            v.setBackgroundColor(normal);
+            v.setTranslationX(0f);
+        }
+        return true;
+    }
+
+    private boolean handleHistoryRowMove(View v, MotionEvent event, int touchSlop,
+            float[] down, boolean[] engaged, boolean[] rejected, boolean[] armed) {
+        if (rejected[0]) {
+            return false;
+        }
+        float dx = event.getRawX() - down[0];
+        float dy = event.getRawY() - down[1];
+        if (!engaged[0]) {
+            if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+                rejected[0] = true;
+                v.cancelLongPress();
+                return false;
+            }
+            if (dx >= -touchSlop || Math.abs(dx) <= Math.abs(dy)) {
+                return false;
+            }
+            engaged[0] = true;
+            v.cancelLongPress();
+            mHost.cancelHistoryRowWordSwipe();
+            if (v.getParent() != null) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+        }
+        float translation = Math.max(-v.getWidth(), Math.min(0f, dx));
+        v.setTranslationX(translation);
+        boolean nowArmed = -translation >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
+        if (nowArmed != armed[0]) {
+            armed[0] = nowArmed;
+            if (nowArmed) {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+        }
+        return true;
+    }
+
+    private boolean finishHistoryRowTouch(View v, int action, int normal, String message,
+            boolean[] engaged) {
+        if (v.getParent() != null) {
+            v.getParent().requestDisallowInterceptTouchEvent(false);
+        }
+        v.setPressed(false);
+        v.setBackgroundColor(normal);
+        if (!engaged[0]) {
+            return false;
+        }
+        boolean remove = action == MotionEvent.ACTION_UP
+                && -v.getTranslationX() >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
+        if (remove) {
+            v.setOnTouchListener(null);
+            v.setOnClickListener(null);
+            v.setClickable(false);
+            animateHistoryRowAway(v, message);
+        } else {
+            v.animate().translationX(0f)
+                    .setDuration(TermuxAppConstants.SwipeDelete.RESTORE_ANIM_MS).start();
+        }
+        return true;
     }
 
     /** Tapping a synthetic action row runs the same action as the pencil release. */
@@ -758,18 +684,12 @@ public final class TermuxActivityPopupController {
     private void finishHistoryRowRemoval(@NonNull View row, @NonNull String message,
                                          int removedIndex, int generation) {
         mHistoryItemViews.remove(row);
-        if (row.getParent() instanceof FrameLayout) {
-            FrameLayout holder = (FrameLayout) row.getParent();
-            if (holder.getParent() instanceof ViewGroup) {
-                ((ViewGroup) holder.getParent()).removeView(holder);
-            }
-        }
+        removeHistoryRowHolder(row);
         if (generation != mHistoryPopupGeneration || !isHistoryPopupShowing()) {
             return;
         }
 
-        final int historySize = mMessageHistoryCtrl == null
-                ? 0 : mMessageHistoryCtrl.getHistoryList().size();
+        final int historySize = historySize();
         final int expectedRows = Math.min(historySize,
                 TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
         if (historySize == 0 || visibleHistoryRowCount() < expectedRows) {
@@ -779,23 +699,46 @@ public final class TermuxActivityPopupController {
         }
 
         // Tags are list indices, so every later row shifts down by one.
-        if (removedIndex >= 0) {
-            for (View view : mHistoryItemViews) {
-                Object tag = view.getTag();
-                if (tag instanceof Integer && (Integer) tag > removedIndex) {
-                    view.setTag((Integer) tag - 1);
-                }
-            }
-        }
+        reindexHistoryRowTags(removedIndex);
 
-        final String inputText = getInputFieldText();
-        if (!TextUtils.isEmpty(inputText)
-                && MessageHistoryController.messagesEqual(inputText, message)) {
+        if (typedTextMatches(message)) {
             // The typed text is no longer saved, so its Clear row must become Save + Clear.
             rebuildHistoryPopup();
             return;
         }
         resizeHistoryPopupAfterDeletion();
+    }
+
+    private void removeHistoryRowHolder(@NonNull View row) {
+        if (!(row.getParent() instanceof FrameLayout)) {
+            return;
+        }
+        final FrameLayout holder = (FrameLayout) row.getParent();
+        if (holder.getParent() instanceof ViewGroup) {
+            ((ViewGroup) holder.getParent()).removeView(holder);
+        }
+    }
+
+    private int historySize() {
+        return mMessageHistoryCtrl == null ? 0 : mMessageHistoryCtrl.getHistoryList().size();
+    }
+
+    private void reindexHistoryRowTags(int removedIndex) {
+        if (removedIndex < 0) {
+            return;
+        }
+        for (View view : mHistoryItemViews) {
+            Object tag = view.getTag();
+            if (tag instanceof Integer && (Integer) tag > removedIndex) {
+                view.setTag((Integer) tag - 1);
+            }
+        }
+    }
+
+    private boolean typedTextMatches(@NonNull String message) {
+        final String inputText = getInputFieldText();
+        return !TextUtils.isEmpty(inputText)
+                && MessageHistoryController.messagesEqual(inputText, message);
     }
 
     private int visibleHistoryRowCount() {
@@ -869,13 +812,6 @@ public final class TermuxActivityPopupController {
         }
     }
 
-    /** 1 dp full-width history separator in the scheme's separator colour. */
-    private View createHistorySeparator() {
-        View sep = new View(mContext);
-        sep.setBackgroundColor(mColorSchemeManager.getHistoryPopupSepColor());
-        return sep;
-    }
-
     /** Get the currently highlighted history index (or -1 / tag value for synthetic rows). */
     public int getHistoryHighlightIndex() {
         return mHistoryHighlightIndex;
@@ -884,7 +820,7 @@ public final class TermuxActivityPopupController {
     /** Update the history highlight based on finger position (raw screen coords). */
     public void updateHistoryHighlight(float rawX, float rawY) {
         mHistoryFingerY = rawY;
-        if (mHistoryScroll == null || !isHistoryPopupShowing()) {
+        if (!isHistoryTracking()) {
             mHistoryAutoScrolling = false;
         }
         // Kick off the edge auto-scroll loop at most once; the loop reschedules
@@ -903,27 +839,15 @@ public final class TermuxActivityPopupController {
         final int scrollBottom = loc[1] + mHistoryScroll.getHeight();
         if (rawY >= scrollTop && rawY <= scrollBottom) {
             for (View tv : mHistoryItemViews) {
-                int tvTop = scrollTop + tv.getTop();
-                int tvBottom = tvTop + tv.getHeight();
-                int tvLeft = scrollLeft + tv.getLeft();
-                int tvRight = tvLeft + tv.getWidth();
-                if (rawX >= tvLeft && rawX <= tvRight
-                        && rawY >= tvTop && rawY <= tvBottom) {
-                    if (tv == mHistoryActionRow) {
-                        int action = resolveInputHistoryActionAt(rawX, tvLeft, tv.getWidth());
-                        if (action != Integer.MIN_VALUE) {
-                            newIndex = action;
-                            newView = tv;
-                        }
-                    } else {
-                        Object tag = tv.getTag();
-                        if (tag instanceof Integer) {
-                            newIndex = (Integer) tag;
-                            newView = tv;
-                        }
-                    }
-                    break;
+                if (!isInsideRow(tv, rawX, rawY, scrollTop, scrollLeft)) {
+                    continue;
                 }
+                final int index = resolveHighlightIndex(tv, rawX, scrollLeft + tv.getLeft());
+                if (index != Integer.MIN_VALUE) {
+                    newIndex = index;
+                    newView = tv;
+                }
+                break;
             }
         }
         if (newIndex == mHistoryHighlightIndex) {
@@ -932,16 +856,42 @@ public final class TermuxActivityPopupController {
 
         // P1 repaint: touch only the previously-active and now-active rows, not
         // the entire list, so a drag repaint is O(1) rather than O(N) invalidates.
-        clearHistoryHighlight();
-        if (newView != null) {
-            if (newView == mHistoryActionRow) {
-                paintInputHistoryAction(newIndex);
-            } else {
-                newView.setBackgroundColor(mColorSchemeManager.getHistoryHighlightFill());
-                mActiveHighlightView = newView;
-            }
-            mHistoryHighlightIndex = newIndex;
+        repaintHistoryHighlight(newView, newIndex);
+    }
+
+    private boolean isHistoryTracking() {
+        return mHistoryScroll != null && isHistoryPopupShowing();
+    }
+
+    private static boolean isInsideRow(View tv, float rawX, float rawY,
+                                       int scrollTop, int scrollLeft) {
+        final int tvTop = scrollTop + tv.getTop();
+        final int tvBottom = tvTop + tv.getHeight();
+        final int tvLeft = scrollLeft + tv.getLeft();
+        final int tvRight = tvLeft + tv.getWidth();
+        return rawX >= tvLeft && rawX <= tvRight && rawY >= tvTop && rawY <= tvBottom;
+    }
+
+    private int resolveHighlightIndex(View tv, float rawX, int tvLeft) {
+        if (tv == mHistoryActionRow) {
+            return resolveInputHistoryActionAt(rawX, tvLeft, tv.getWidth());
         }
+        final Object tag = tv.getTag();
+        return tag instanceof Integer ? (Integer) tag : Integer.MIN_VALUE;
+    }
+
+    private void repaintHistoryHighlight(@Nullable View newView, int newIndex) {
+        clearHistoryHighlight();
+        if (newView == null) {
+            return;
+        }
+        if (newView == mHistoryActionRow) {
+            paintInputHistoryAction(newIndex);
+        } else {
+            newView.setBackgroundColor(mColorSchemeManager.getHistoryHighlightFill());
+            mActiveHighlightView = newView;
+        }
+        mHistoryHighlightIndex = newIndex;
     }
 
     private void clearHistoryHighlight() {
@@ -1052,6 +1002,14 @@ public final class TermuxActivityPopupController {
         dialog.show();
     }
 
+    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
+        mContextMenuHandler.onCreateContextMenu(menu, v, menuInfo);
+    }
+
+    public boolean onContextItemSelected(MenuItem item) {
+        return mContextMenuHandler.onContextItemSelected(item);
+    }
+
     public void onBackPressed() {
         mHost.finishActivity();
     }
@@ -1061,95 +1019,342 @@ public final class TermuxActivityPopupController {
         ((TermuxActivity) mContext).showToast(text, longDuration);
     }
 
-    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
-        TerminalSession currentSession = mHost.getCurrentSession();
-        if (currentSession == null) {
-            return;
+    /**
+     * Builds the history popup rows (message rows, synthetic action rows, separators) so the
+     * controller keeps the popup lifecycle and gesture handling.
+     */
+    private static final class HistoryRowBuilder {
+
+        private final TermuxActivityPopupController mController;
+
+        HistoryRowBuilder(@NonNull TermuxActivityPopupController controller) {
+            mController = controller;
         }
 
-        TerminalView terminalView = mHost.getTerminalView();
-        if (terminalView == null) {
-            return;
+        private void addEmptyHistoryRow(@NonNull LinearLayout content, int padH, int padV) {
+            TextView hint = new TextView(mController.mContext);
+            hint.setText(mController.mContext.getString(R.string.input_history_empty));
+            hint.setGravity(Gravity.CENTER);
+            styleHistoryRowText(hint, padH, padV);
+            addFullWidthRow(content, hint);
         }
 
-        TermuxActivityViewHelper.buildContextMenu(menu, mContext, mContext.getResources(), terminalView,
-            currentSession.getPid(), currentSession.isRunning(), mHost.isKeepScreenOn());
-    }
+        private void addHistoryRows(@NonNull LinearLayout content, boolean interactive,
+                                    int padH, int padV) {
+            // Synthetic "CLEAR HISTORY…" row pinned at the TOP. Selecting it opens a confirmation
+            // dialog; confirming wipes all history. Shown only when there is history to clear.
+            if (mController.hasHistoryEntries()) {
+                addSyntheticHistoryRow(content, mController.mContext.getString(R.string.input_history_clear_all),
+                        MESSAGE_HISTORY_CLEAR_ALL_TAG, padH, padV);
 
-    public boolean onContextItemSelected(MenuItem item) {
-        TerminalSession session = mHost.getCurrentSession();
-        TerminalView terminalView = mHost.getTerminalView();
+                // Thin separator below the clear all row to visually group it.
+                content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
+            }
+            if (mController.mMessageHistoryCtrl == null) {
+                return;
+            }
+            // Newest at the bottom (first reached by a swipe-up), oldest at the top. Render only
+            // the newest TermuxAppConstants.History.MESSAGE_POPUP_LIMIT entries; older ones stay available to
+            // autocomplete. Iterate the slice in reverse so the newest is added last.
+            final java.util.List<String> history = mController.mMessageHistoryCtrl.getHistoryList();
+            final int visibleCount = Math.min(history.size(),
+                    TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
+            for (int i = visibleCount - 1; i >= 0; i--) {
+                final String message = history.get(i);
+                FadeTextView tv = new FadeTextView(mController.mContext);
+                tv.setMaxLines(2);
+                tv.setText(formatHistoryPreview(message));
+                styleHistoryRowText(tv, padH, padV);
+                tv.setClickable(true);
+                // Tag with the real history index so highlight/selection maps back.
+                tv.setTag(i);
+                addFullWidthRow(content, interactive ? createSwipeableHistoryRow(tv) : tv);
+                mController.mHistoryItemViews.add(tv);
+            }
+        }
 
-        switch (item.getItemId()) {
-            case TermuxAppConstants.ContextMenu.SELECT_URL:
-                mHost.showUrlSelection();
-                return true;
-            case TermuxAppConstants.ContextMenu.SHARE_TRANSCRIPT:
-                mHost.shareSessionTranscript();
-                return true;
-            case TermuxAppConstants.ContextMenu.SHARE_SELECTED_TEXT:
-                mHost.shareSelectedText();
-                return true;
-            case TermuxAppConstants.ContextMenu.AUTOFILL_USERNAME:
-                if (terminalView != null) {
-                    terminalView.requestAutoFillUsername();
-                }
-                return true;
-            case TermuxAppConstants.ContextMenu.AUTOFILL_PASSWORD:
-                if (terminalView != null) {
-                    terminalView.requestAutoFillPassword();
-                }
-                return true;
-            case TermuxAppConstants.ContextMenu.RESET_TERMINAL:
-                mHost.onResetTerminalSession(session);
-                return true;
-            case TermuxAppConstants.ContextMenu.KILL_PROCESS:
-                mHost.showKillSessionDialog(session);
-                return true;
-            case TermuxAppConstants.ContextMenu.STYLING:
-                showStylingDialog();
-                return true;
-            case TermuxAppConstants.ContextMenu.FONT:
-                showFontPicker();
-                return true;
-            case TermuxAppConstants.ContextMenu.TOGGLE_KEEP_SCREEN_ON:
-                mHost.toggleKeepScreenOn();
-                return true;
-            case TermuxAppConstants.ContextMenu.HELP:
-                mHost.startHelpActivity();
-                return true;
-            case TermuxAppConstants.ContextMenu.SETTINGS:
-                mHost.startSettingsActivity();
-                return true;
-            case TermuxAppConstants.ContextMenu.REPORT:
-                mHost.reportIssueFromTranscript();
-                return true;
-            default:
-                return false;
+        @NonNull
+        private static String formatHistoryPreview(@NonNull String message) {
+            // Preview: collapse newlines to spaces, wrap to at most 2 lines with an alpha fade.
+            // Only allocate when the message actually has a newline or outer whitespace.
+            String display = message.indexOf('\n') >= 0 ? message.replace("\n", " ") : message;
+            if (display.isEmpty()) {
+                return "";
+            }
+            if (display.charAt(0) <= ' ' || display.charAt(display.length() - 1) <= ' ') {
+                return display.trim();
+            }
+            return display;
+        }
+
+        private void addInputActionRowIfNeeded(@NonNull LinearLayout content,
+                                               @NonNull String inputText, int padH, int padV) {
+            // Blank or already saved: show only Clear.
+            if (TextUtils.isEmpty(inputText)) {
+                return;
+            }
+            addInputActionRow(content, inputText, padH, padV);
+        }
+
+        private void addInputActionRow(@NonNull LinearLayout content, @NonNull String inputText,
+                                       int padH, int padV) {
+            if (mController.hasHistoryEntries()) {
+                content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
+            }
+            if (isClearOnlyMessage(inputText)) {
+                addSyntheticHistoryRow(content, mController.mContext.getString(R.string.input_history_clear),
+                        MESSAGE_HISTORY_CLEAR_ONLY_TAG, padH, padV);
+            } else {
+                addFullWidthRow(content, createInputHistoryActionRow(padV));
+            }
+        }
+
+        private boolean isClearOnlyMessage(@NonNull String inputText) {
+            return MessageHistoryController.isBlankMessage(inputText)
+                    || mController.mMessageHistoryCtrl != null && mController.mMessageHistoryCtrl.containsMessage(inputText);
+        }
+
+        /** Shared history-row text styling: scheme colour, 15 sp, horizontal/vertical padding. */
+        private void styleHistoryRowText(TextView tv, int padH, int padV) {
+            tv.setTextColor(mController.mColorSchemeManager.getHistoryTextColor());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mController.mContext.getResources().getDimension(R.dimen.history_popup_text_size));
+            tv.setPadding(padH, padV, padH, padV);
+        }
+
+        /** Append {@code child} as a full-width wrap-content row of a history popup column. */
+        private static void addFullWidthRow(LinearLayout content, View child) {
+            content.addView(child, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        /** Wrap a tappable row in the red delete underlay revealed by a left swipe. */
+        @NonNull
+        private View createSwipeableHistoryRow(@NonNull TextView row) {
+            FrameLayout holder = new FrameLayout(mController.mContext);
+            holder.setBackgroundColor(TermuxAppConstants.SwipeDelete.BACKGROUND);
+            // Keep the row opaque so the red underlay shows only where it slid away.
+            row.setBackgroundColor(mController.mColorSchemeManager.getHistoryPopupBg());
+
+            ImageView icon = new ImageView(mController.mContext);
+            icon.setImageResource(R.drawable.ic_delete);
+            icon.setColorFilter(Color.WHITE);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int iconSize = mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_delete_icon_size);
+            FrameLayout.LayoutParams iconParams = new FrameLayout.LayoutParams(
+                    iconSize, iconSize, Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+            iconParams.rightMargin = mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_delete_icon_margin);
+            holder.addView(icon, iconParams);
+
+            holder.addView(row, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            return holder;
+        }
+
+        /** Centred all-caps bold synthetic action row ("CLEAR HISTORY…" / "Clear"). */
+        private void addSyntheticHistoryRow(LinearLayout content, String text, Object tag,
+                                            int padH, int padV) {
+            TextView tv = new TextView(mController.mContext);
+            tv.setText(text);
+            tv.setGravity(Gravity.CENTER);
+            tv.setAllCaps(true);
+            styleHistoryRowText(tv, padH, padV);
+            tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+            tv.setClickable(true);
+            tv.setTag(tag);
+            addFullWidthRow(content, tv);
+            mController.mHistoryItemViews.add(tv);
+        }
+
+        private View createInputHistoryActionRow(int padV) {
+            LinearLayout row = new LinearLayout(mController.mContext);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setBaselineAligned(false);
+            mController.mHistoryActionRow = row;
+
+            GradientDrawable divider = new GradientDrawable();
+            divider.setColor(mController.mColorSchemeManager.getHistoryPopupSepColor());
+            divider.setSize(mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider), 1);
+            row.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+            row.setDividerDrawable(divider);
+
+            mController.mHistorySaveActionView = createInputHistoryActionSegment(
+                    R.string.input_history_save, MESSAGE_HISTORY_SAVE_TAG, padV);
+            mController.mHistoryAndActionView = createInputHistoryActionSegment(
+                    R.string.input_history_and, MESSAGE_HISTORY_SAVE_AND_CLEAR_TAG, padV);
+            mController.mHistoryClearActionView = createInputHistoryActionSegment(
+                    R.string.input_history_clear, MESSAGE_HISTORY_CLEAR_ONLY_TAG, padV);
+
+            row.addView(mController.mHistorySaveActionView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+            row.addView(mController.mHistoryAndActionView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(mController.mHistoryClearActionView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+
+            // The row is one hit-test target; x selects the segment.
+            mController.mHistoryItemViews.add(row);
+            return row;
+        }
+
+        private TextView createInputHistoryActionSegment(int textRes, int tag, int padV) {
+            TextView tv = new TextView(mController.mContext);
+            tv.setText(textRes);
+            tv.setGravity(Gravity.CENTER);
+            tv.setAllCaps(true);
+            tv.setTextColor(mController.mColorSchemeManager.getHistoryTextColor());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mController.mContext.getResources().getDimension(R.dimen.history_popup_text_size));
+            tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            int padH = mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_action_row_padding);
+            tv.setPadding(padH, padV, padH, padV);
+            tv.setTag(tag);
+            return tv;
+        }
+
+        /** 1 dp full-width history separator in the scheme's separator colour. */
+        private View createHistorySeparator() {
+            View sep = new View(mController.mContext);
+            sep.setBackgroundColor(mController.mColorSchemeManager.getHistoryPopupSepColor());
+            return sep;
         }
     }
 
-    private void showStylingDialog() {
-        // Show our own color-scheme picker (the same dialog used in Settings) for the currently
-        // active theme, applying the choice live to that theme. This assigns the scheme to the
-        // active light/dark theme instead of the shared colors.properties, so per-theme selection
-        // stays consistent whether chosen from here or from Settings.
-        final boolean isNight = TermuxActivity.isNightModeActive();
-        ColorSchemeUtils.showColorSchemeDialog(mContext, isNight, mContext.getString(R.string.color_scheme_dialog_title),
-            mContext.getString(R.string.error_styling_not_installed),
-            () -> TermuxActivityUtils.updateTermuxActivityStyling(mContext, false));
-    }
 
     /**
-     * Show the Termux:Style font picker dialog. Lists every font shipped by the installed
-     * Termux:Style plugin and applies the selected one live without an activity restart.
-     * If Termux:Style is not installed, shows a "not installed" message.
+     * Builds and handles the terminal context menu, including the live styling and font pickers.
      */
-    private void showFontPicker() {
-        FontUtils.showFontDialog(mContext, mContext.getString(R.string.error_styling_not_installed),
-            () -> {
-                TermuxActivityUtils.updateTermuxActivityStyling(mContext, false);
-                showToast(mContext.getResources().getString(R.string.msg_terminal_font_applied), true);
-            });
+    private static final class ContextMenuHandler {
+
+        private final TermuxActivityPopupController mController;
+
+        ContextMenuHandler(@NonNull TermuxActivityPopupController controller) {
+            mController = controller;
+        }
+
+        public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
+            TerminalSession currentSession = mController.mHost.getCurrentSession();
+            if (currentSession == null) {
+                return;
+            }
+
+            TerminalView terminalView = mController.mHost.getTerminalView();
+            if (terminalView == null) {
+                return;
+            }
+
+            TermuxActivityViewHelper.buildContextMenu(menu, mController.mContext, mController.mContext.getResources(), terminalView,
+                currentSession.getPid(), currentSession.isRunning(), mController.mHost.isKeepScreenOn());
+        }
+
+        public boolean onContextItemSelected(MenuItem item) {
+            TerminalSession session = mController.mHost.getCurrentSession();
+            TerminalView terminalView = mController.mHost.getTerminalView();
+            int itemId = item.getItemId();
+            return handleSessionContextAction(itemId, session, terminalView)
+                    || handleAppContextAction(itemId);
+        }
+
+        private boolean handleSessionContextAction(int itemId, @Nullable TerminalSession session,
+                                                  @Nullable TerminalView terminalView) {
+            boolean handled = true;
+            switch (itemId) {
+                case TermuxAppConstants.ContextMenu.SELECT_URL:
+                    mController.mHost.showUrlSelection();
+                    break;
+                case TermuxAppConstants.ContextMenu.SHARE_TRANSCRIPT:
+                    mController.mHost.shareSessionTranscript();
+                    break;
+                case TermuxAppConstants.ContextMenu.SHARE_SELECTED_TEXT:
+                    mController.mHost.shareSelectedText();
+                    break;
+                case TermuxAppConstants.ContextMenu.AUTOFILL_USERNAME:
+                    requestAutoFill(terminalView, true);
+                    break;
+                case TermuxAppConstants.ContextMenu.AUTOFILL_PASSWORD:
+                    requestAutoFill(terminalView, false);
+                    break;
+                case TermuxAppConstants.ContextMenu.RESET_TERMINAL:
+                    mController.mHost.onResetTerminalSession(session);
+                    break;
+                case TermuxAppConstants.ContextMenu.KILL_PROCESS:
+                    mController.mHost.showKillSessionDialog(session);
+                    break;
+                default:
+                    handled = false;
+                    break;
+            }
+            return handled;
+        }
+
+        private boolean handleAppContextAction(int itemId) {
+            boolean handled = true;
+            switch (itemId) {
+                case TermuxAppConstants.ContextMenu.STYLING:
+                    showStylingDialog();
+                    break;
+                case TermuxAppConstants.ContextMenu.FONT:
+                    showFontPicker();
+                    break;
+                case TermuxAppConstants.ContextMenu.TOGGLE_KEEP_SCREEN_ON:
+                    mController.mHost.toggleKeepScreenOn();
+                    break;
+                case TermuxAppConstants.ContextMenu.HELP:
+                    mController.mHost.startHelpActivity();
+                    break;
+                case TermuxAppConstants.ContextMenu.SETTINGS:
+                    mController.mHost.startSettingsActivity();
+                    break;
+                case TermuxAppConstants.ContextMenu.REPORT:
+                    mController.mHost.reportIssueFromTranscript();
+                    break;
+                default:
+                    handled = false;
+                    break;
+            }
+            return handled;
+        }
+
+        private static void requestAutoFill(@Nullable TerminalView terminalView, boolean username) {
+            if (terminalView == null) {
+                return;
+            }
+            if (username) {
+                terminalView.requestAutoFillUsername();
+            } else {
+                terminalView.requestAutoFillPassword();
+            }
+        }
+
+        private void showStylingDialog() {
+            // Show our own color-scheme picker (the same dialog used in Settings) for the currently
+            // active theme, applying the choice live to that theme. This assigns the scheme to the
+            // active light/dark theme instead of the shared colors.properties, so per-theme selection
+            // stays consistent whether chosen from here or from Settings.
+            final boolean isNight = TermuxActivity.isNightModeActive();
+            ColorSchemeUtils.showColorSchemeDialog(mController.mContext, isNight, mController.mContext.getString(R.string.color_scheme_dialog_title),
+                mController.mContext.getString(R.string.error_styling_not_installed),
+                () -> TermuxActivityUtils.updateTermuxActivityStyling(mController.mContext, false));
+        }
+
+        /**
+         * Show the Termux:Style font picker dialog. Lists every font shipped by the installed
+         * Termux:Style plugin and applies the selected one live without an activity restart.
+         * If Termux:Style is not installed, shows a "not installed" message.
+         */
+        private void showFontPicker() {
+            FontUtils.showFontDialog(mController.mContext, mController.mContext.getString(R.string.error_styling_not_installed),
+                () -> {
+                    TermuxActivityUtils.updateTermuxActivityStyling(mController.mContext, false);
+                    mController.showToast(mController.mContext.getResources().getString(R.string.msg_terminal_font_applied), true);
+                });
+        }
     }
+
 }

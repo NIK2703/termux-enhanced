@@ -156,82 +156,112 @@ public final class TermuxPrefixRemap {
             // Hmm, approximate check
         }
 
-        String loader = findLoader(libDirPath);
+        final String loader = findLoader(libDirPath);
         if (loader == null) {
             return false;
         }
 
+        return parseElfNeedsWrap(executable);
+    }
+
+    private static boolean parseElfNeedsWrap(@NonNull String executable) {
         try (FileInputStream in = new FileInputStream(executable)) {
-            byte[] hdr = new byte[64];
-            int n = in.read(hdr);
+            final byte[] hdr = new byte[64];
+            final int n = in.read(hdr);
             if (n < 64) {
                 return false;
             }
-            if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F')
-            {
+            if (!isElfHeader(hdr)) {
                 return false;
             } // not ELF
 
-            boolean is64Bit = hdr[4] == 2; // EI_CLASS = ELFCLASS64
-            int ePhoff;
-            int ePhentsize;
-            int ePhnum;
-            if (is64Bit) {
-                ePhoff = bytesToInt(hdr, 32, 8); // Elf64_Ehdr.e_phoff
-                ePhentsize = bytesToInt(hdr, 54, 2); // Elf64_Ehdr.e_phentsize
-                ePhnum = bytesToInt(hdr, 56, 2); // Elf64_Ehdr.e_phnum
-            } else {
-                ePhoff = bytesToInt(hdr, 28, 4); // Elf32_Ehdr.e_phoff
-                ePhentsize = bytesToInt(hdr, 42, 2); // Elf32_Ehdr.e_phentsize
-                ePhnum = bytesToInt(hdr, 44, 2); // Elf32_Ehdr.e_phnum
-            }
-
-            if (ePhentsize < 32) {
+            final boolean is64Bit = hdr[4] == 2; // EI_CLASS = ELFCLASS64
+            final int[] meta = elfProgramHeaderMeta(hdr, is64Bit);
+            if (meta[1] < 32) {
                 return false;
             } // sanity
 
-            for (int i = 0; i < ePhnum; i++) {
-                byte[] ph = new byte[ePhentsize];
-                if (!readAt(executable, ePhoff + (long) i * ePhentsize, ph)) {
-                    return false;
-                }
-
-                int pType = bytesToInt(ph, 0, 4); // p_type
-                if (pType == 3) { // PT_INTERP
-                    long pOffset = is64Bit ?
-                        ((long)bytesToInt(ph, 8, 4) | ((long)bytesToInt(ph, 12, 4) << 32)) :
-                        ((long)bytesToInt(ph, 4, 4));
-                    long pFilesz = is64Bit ?
-                        ((long)bytesToInt(ph, 32, 4) | ((long)bytesToInt(ph, 36, 4) << 32)) :
-                        ((long)bytesToInt(ph, 16, 4));
-
-                    if (pFilesz > 4096 || pFilesz <= 0) {
-                        return false;
-                    }
-
-                    byte[] interpBytes = new byte[(int) pFilesz];
-                    if (!readAt(executable, pOffset, interpBytes)) {
-                        return false;
-                    }
-
-                    // Find null terminator
-                    int nullPos = 0;
-                    while (nullPos < interpBytes.length && interpBytes[nullPos] != 0) {
-                        nullPos++;
-                    }
-                    String interp = new String(interpBytes, 0, nullPos, java.nio.charset.StandardCharsets.UTF_8);
-
-                    if (interp.startsWith("/") && !new File(interp).exists()) {
-                        return true;
-                    }
-                    return false;
-                }
-            }
+            return scanProgramHeaders(executable, is64Bit, meta[0], meta[1], meta[2]);
         } catch (IOException e) {
             // Ignore
         }
 
         return false;
+    }
+
+    private static boolean isElfHeader(byte[] hdr) {
+        return hdr[0] == 0x7f && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F';
+    }
+
+    /** @return {e_phoff, e_phentsize, e_phnum} for the header's ELF class. */
+    private static int[] elfProgramHeaderMeta(byte[] hdr, boolean is64Bit) {
+        if (is64Bit) {
+            return new int[] {
+                bytesToInt(hdr, 32, 8), // Elf64_Ehdr.e_phoff
+                bytesToInt(hdr, 54, 2), // Elf64_Ehdr.e_phentsize
+                bytesToInt(hdr, 56, 2)  // Elf64_Ehdr.e_phnum
+            };
+        }
+        return new int[] {
+            bytesToInt(hdr, 28, 4), // Elf32_Ehdr.e_phoff
+            bytesToInt(hdr, 42, 2), // Elf32_Ehdr.e_phentsize
+            bytesToInt(hdr, 44, 2)  // Elf32_Ehdr.e_phnum
+        };
+    }
+
+    private static boolean scanProgramHeaders(@NonNull String executable, boolean is64Bit,
+                                              int ePhoff, int ePhentsize, int ePhnum)
+            throws IOException {
+        for (int i = 0; i < ePhnum; i++) {
+            final byte[] ph = new byte[ePhentsize];
+            if (!readAt(executable, ePhoff + (long) i * ePhentsize, ph)) {
+                return false;
+            }
+            final Boolean needsWrap = checkInterpHeader(executable, ph, is64Bit);
+            if (needsWrap != null) {
+                return needsWrap;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return whether the PT_INTERP loader is stale, or {@code null} when this header is not
+     *         PT_INTERP and scanning should continue.
+     */
+    @Nullable
+    private static Boolean checkInterpHeader(@NonNull String executable, byte[] ph,
+                                             boolean is64Bit) throws IOException {
+        final int pType = bytesToInt(ph, 0, 4); // p_type
+        if (pType != 3) { // PT_INTERP
+            return null;
+        }
+        final long pOffset = is64Bit
+                ? ((long) bytesToInt(ph, 8, 4) | ((long) bytesToInt(ph, 12, 4) << 32))
+                : ((long) bytesToInt(ph, 4, 4));
+        final long pFilesz = is64Bit
+                ? ((long) bytesToInt(ph, 32, 4) | ((long) bytesToInt(ph, 36, 4) << 32))
+                : ((long) bytesToInt(ph, 16, 4));
+
+        if (pFilesz > 4096 || pFilesz <= 0) {
+            return false;
+        }
+
+        final byte[] interpBytes = new byte[(int) pFilesz];
+        if (!readAt(executable, pOffset, interpBytes)) {
+            return false;
+        }
+
+        final String interp = readNullTerminated(interpBytes);
+        return interp.startsWith("/") && !new File(interp).exists();
+    }
+
+    private static String readNullTerminated(byte[] bytes) {
+        int nullPos = 0;
+        while (nullPos < bytes.length && bytes[nullPos] != 0) {
+            nullPos++;
+        }
+        return new String(bytes, 0, nullPos, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     // ── Wrapping ──

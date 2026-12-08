@@ -286,6 +286,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         revealTabPanelAfterReturn();
     }
 
+    private boolean canRevealTabPanel() {
+        return mIsVisible && !mIsPaused && !mIsInvalidState && !isFinishing();
+    }
+
     /**
      * Show the strip without stealing the reveal from the overview. Wait one frame so the
      * resumed layout and any pending lift are settled before the fade starts; the auto-hide
@@ -310,7 +314,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
             if (mTabPanelOverlayController != controller) {
                 return;
             }
-            if (!mIsVisible || mIsPaused || mIsInvalidState || isFinishing()) {
+            if (!canRevealTabPanel()) {
                 return;
             }
             if (isSessionOverviewShowing()) {
@@ -1644,14 +1648,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // active before the overview opened. The overview's own resume path re-asserts its
         // focus, backdrop and previews at the end of onResume instead.
         final boolean overviewShowing = isSessionOverviewShowing();
-        if (overviewShowing) {
-            mPendingKeyboardRestore = false;
-            mRestoringKeyboard = false;
-            final TerminalView activeTerminal = getActiveTerminalView();
-            if (activeTerminal != null) {
-                activeTerminal.removeCallbacks(mEndKeyboardRestoreRunnable);
-            }
-        }
+        releaseOverviewKeyboardRestore(overviewShowing);
 
         // Whether this resume runs the keyboard/focus restore (return from background or a
         // recreate). A fresh cold start (first resume after onCreate) keeps the historical
@@ -1665,22 +1662,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Without this, setSoftKeyboardState()'s requestFocus() schedules a +500ms show that
         // outlives the restore's hide (the "keyboard pops back on resume" bug) and the focus
         // listener clobbers the saved per-session panel/focus state before the restore reads it.
-        if (willRestoreKeyboard) {
-            mRestoringKeyboard = true;
-            // Pre-empt the PLATFORM's window-focus-gain auto-show. When the window regains
-            // focus with a focused editor (TerminalView is onCheckIsTextEditor=true) and the
-            // window soft-input state is UNSPECIFIED, the system shows the IME ~30ms AFTER
-            // our restore-hide ran — runKeyboardRestore()'s hide loses that race (measured:
-            // hide at .465, platform SHOW at .494). SOFT_INPUT_STATE_ALWAYS_HIDDEN makes the
-            // platform skip the auto-show entirely. When the intent says the keyboard should
-            // come back, make sure the window state allows showing instead.
-            final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(getCurrentSession());
-            if (kbIntentEarly) {
-                KeyboardUtils.setSoftInputModeAdjustResize(this);
-            } else {
-                KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(this);
-            }
-        }
+        prepareResumeKeyboardRestore(willRestoreKeyboard);
 
         if (mTermuxTerminalSessionActivityClient != null)
         {
@@ -1711,23 +1693,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mPanelRelayoutDone = false;
         mResumeFocusRestore = true;
         try {
-            if (willRestoreKeyboard) {
-                // Restore the pre-background focus target clobbered by the client above.
-                setFocusOnInputForCurrentSession(resumeFocusWasOnInput);
-
-                // Capture the keyboard intent NOW — before any insets churn of the
-                // resume frames can overwrite it (onImeVisibilityChanged is guarded
-                // by mJustResumed/mRestoringKeyboard, but keep the read here too).
-                // Per-session memory first: THIS session's own "keyboard was open"
-                // record; the global flag is only the fallback for sessions without one.
-                final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession);
-                // Slot + text ONLY, no focus/IME: focus and keyboard are driven
-                // exclusively by runKeyboardRestore(), which waits for a clean
-                // toolbar re-layout (fixes the cached zero-height measure).
-                applyTextInputVisibilityForSession(currentSession, false, kbIntent);
-                reassertPanelLayout();
-                scheduleKeyboardRestoreForResumedSession(kbIntent);
-            }
+            restoreResumedSessionState(willRestoreKeyboard, resumeFocusWasOnInput,
+                    currentSession);
         } finally {
             mResumeFocusRestore = false;
         }
@@ -1746,13 +1713,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // The overview kept its cards while the activity was backgrounded. Put its temporary
         // suppression back over the freshly resumed terminal state without rebuilding the grid.
-        if (overviewShowing && mSessionOverviewController != null) {
-            mSessionOverviewController.onActivityResumed();
-        }
-        // Restore an overview that was open when a theme/style change recreated this activity.
-        if (mSessionOverviewController != null) {
-            mSessionOverviewController.restoreAfterActivityRecreate();
-        }
+        resumeOverview(overviewShowing);
 
         // Returning from the background or a screen-off/on cycle should not leave the transient
         // strip hidden until the user happens to scroll the pager.
@@ -1834,18 +1795,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // visible state, not a transient dialog, so returning must land on the same grid. Only
         // release it when this instance is actually going away (finish or configuration change),
         // where the next instance starts with a fresh hierarchy.
-        if (mSessionOverviewController != null) {
-            if (isFinishing() || isChangingConfigurations()) {
-                // A theme/style change recreates the activity. Keep the overview open in the new
-                // instance instead of kicking the user out to the terminal.
-                if (isChangingConfigurations() && mSessionOverviewController.isShowing()) {
-                    SessionOverviewController.saveForActivityRecreate(mSessionOverviewController);
-                }
-                mSessionOverviewController.hideForActivityStop();
-            } else {
-                mSessionOverviewController.onActivityStopped();
-            }
-        }
+        releaseOverviewOnStop();
         // A closing add-button flight must not keep animating after the window stops drawing.
         // If it was already returning, this restores the real toggle instead of leaving the
         // add button frozen halfway between its two homes.
@@ -1865,12 +1815,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // leaving them queued meant a relayout / latch flip firing mid-backgrounding.
         mMainHandler.removeCallbacks(mClearJustResumedRunnable);
 
-        // Dismiss any history popup still showing, to avoid a leaked window when
-        // the activity goes to the background.
-        dismissMessageHistoryPopup();
-        if (mDirectoryHistoryPopupCtrl != null) {
-            mDirectoryHistoryPopupCtrl.dismiss();
-        }
+        dismissHistoryPopupsForStop();
 
         // Remember, for the current session, whether focus was on the input panel
         // or the terminal, and persist the caret position — exactly as a tab
@@ -1878,11 +1823,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // focus target and caret when the app returns from the background.
         // While the overview covers the terminal, its overlay owns focus and the panel is hidden
         // temporarily; neither is the user's per-session focus choice, so keep the memory intact.
-        if (!isSessionOverviewShowing()) {
-            final EditText toolbarTextInput = getTerminalToolbarTextInput();
-            setFocusOnInputForCurrentSession(toolbarTextInput != null && toolbarTextInput.hasFocus());
-        }
-        saveTextInputForCurrentSession();
+        saveFocusAndTextInputOnStop();
 
         if (mTermuxTerminalSessionActivityClient != null)
         {
@@ -1908,9 +1849,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mTermuxTerminalViewClient.onStop();
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            unregisterCrossWindowBlurListener();
-        }
+        maybeUnregisterCrossWindowBlurListener();
 
         // Last, because it decides "the user left the app" from the state the whole app is in, and by
         // this point every other lifecycle callback of this stop has already run.
@@ -1940,23 +1879,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             sInstance = null;
         }
 
-        MonetSchemeStore.removeListener(mMonetChangedListener);
-        MonetSchemeStore.WallpaperObserver.unregister(this);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Safety net: onStop() returns early when the activity is in an invalid state, so a
-            // registered blur listener would otherwise outlive it.
-            unregisterCrossWindowBlurListener();
-        }
-
-        if (mTabPanelOverlayController != null) {
-            mTabPanelOverlayController.destroy();
-            mTabPanelOverlayController = null;
-        }
-
-        if (mSessionPagerManager != null) {
-            mSessionPagerManager.destroy();
-        }
+        destroyActivityOverlays();
 
         if (mIsInvalidState) {
             return;
@@ -1974,9 +1897,143 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // a reference to this activity.
         mServiceConnectionManager.unbindService();
 
-        // Release the auto-complete controller's background executor + debounce
-        // handler so the single-thread shell-fetch worker doesn't leak across
-        // activity destruction.
+        destroyActivityHelpers();
+    }
+
+    /**
+     * The overview stays open across a trip to the background and still owns focus when the
+     * activity resumes. Restoring the terminal's panel and IME underneath it would steal focus,
+     * pop a keyboard over the grid, or overwrite the memory of the state that was active before
+     * the overview opened.
+     */
+    private void releaseOverviewKeyboardRestore(boolean overviewShowing) {
+        if (!overviewShowing) {
+            return;
+        }
+        mPendingKeyboardRestore = false;
+        mRestoringKeyboard = false;
+        final TerminalView activeTerminal = getActiveTerminalView();
+        if (activeTerminal != null) {
+            activeTerminal.removeCallbacks(mEndKeyboardRestoreRunnable);
+        }
+    }
+
+    /**
+     * Raise the restore latch BEFORE the view client runs setSoftKeyboardState(), so the per-page
+     * focus listener suppresses ALL IME / panel churn triggered by its requestFocus().
+     * runKeyboardRestore() owns the final state and clears the latch.
+     */
+    private void prepareResumeKeyboardRestore(boolean willRestoreKeyboard) {
+        if (!willRestoreKeyboard) {
+            return;
+        }
+        mRestoringKeyboard = true;
+        // Pre-empt the PLATFORM's window-focus-gain auto-show. When the window regains focus
+        // with a focused editor (TerminalView is onCheckIsTextEditor=true) and the window
+        // soft-input state is UNSPECIFIED, the system shows the IME ~30ms AFTER our
+        // restore-hide ran — runKeyboardRestore()'s hide loses that race (measured: hide at
+        // .465, platform SHOW at .494). SOFT_INPUT_STATE_ALWAYS_HIDDEN makes the platform skip
+        // the auto-show entirely. When the intent says the keyboard should come back, make
+        // sure the window state allows showing instead.
+        final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(getCurrentSession());
+        if (kbIntentEarly) {
+            KeyboardUtils.setSoftInputModeAdjustResize(this);
+        } else {
+            KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(this);
+        }
+    }
+
+    private void restoreResumedSessionState(boolean willRestoreKeyboard,
+                                            boolean resumeFocusWasOnInput,
+                                            TerminalSession currentSession) {
+        if (!willRestoreKeyboard) {
+            return;
+        }
+        // Restore the pre-background focus target clobbered by the client above.
+        setFocusOnInputForCurrentSession(resumeFocusWasOnInput);
+
+        // Capture the keyboard intent NOW — before any insets churn of the resume frames can
+        // overwrite it (onImeVisibilityChanged is guarded by mJustResumed/mRestoringKeyboard,
+        // but keep the read here too). Per-session memory first: THIS session's own "keyboard
+        // was open" record; the global flag is only the fallback for sessions without one.
+        final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession);
+        // Slot + text ONLY, no focus/IME: focus and keyboard are driven exclusively by
+        // runKeyboardRestore(), which waits for a clean toolbar re-layout (fixes the cached
+        // zero-height measure).
+        applyTextInputVisibilityForSession(currentSession, false, kbIntent);
+        reassertPanelLayout();
+        scheduleKeyboardRestoreForResumedSession(kbIntent);
+    }
+
+    private void resumeOverview(boolean overviewShowing) {
+        if (overviewShowing && mSessionOverviewController != null) {
+            mSessionOverviewController.onActivityResumed();
+        }
+        // Restore an overview that was open when a theme/style change recreated this activity.
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.restoreAfterActivityRecreate();
+        }
+    }
+
+    private void releaseOverviewOnStop() {
+        if (mSessionOverviewController == null) {
+            return;
+        }
+        if (isFinishing() || isChangingConfigurations()) {
+            // A theme/style change recreates the activity. Keep the overview open in the new
+            // instance instead of kicking the user out to the terminal.
+            if (isChangingConfigurations() && mSessionOverviewController.isShowing()) {
+                SessionOverviewController.saveForActivityRecreate(mSessionOverviewController);
+            }
+            mSessionOverviewController.hideForActivityStop();
+        } else {
+            mSessionOverviewController.onActivityStopped();
+        }
+    }
+
+    private void dismissHistoryPopupsForStop() {
+        // Dismiss any history popup still showing, to avoid a leaked window when the activity
+        // goes to the background.
+        dismissMessageHistoryPopup();
+        if (mDirectoryHistoryPopupCtrl != null) {
+            mDirectoryHistoryPopupCtrl.dismiss();
+        }
+    }
+
+    private void saveFocusAndTextInputOnStop() {
+        if (!isSessionOverviewShowing()) {
+            final EditText toolbarTextInput = getTerminalToolbarTextInput();
+            setFocusOnInputForCurrentSession(toolbarTextInput != null && toolbarTextInput.hasFocus());
+        }
+        saveTextInputForCurrentSession();
+    }
+
+    private void maybeUnregisterCrossWindowBlurListener() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Safety net: onStop() returns early when the activity is in an invalid state, so a
+            // registered blur listener would otherwise outlive it.
+            unregisterCrossWindowBlurListener();
+        }
+    }
+
+    private void destroyActivityOverlays() {
+        MonetSchemeStore.removeListener(mMonetChangedListener);
+        MonetSchemeStore.WallpaperObserver.unregister(this);
+        maybeUnregisterCrossWindowBlurListener();
+
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.destroy();
+            mTabPanelOverlayController = null;
+        }
+
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.destroy();
+        }
+    }
+
+    private void destroyActivityHelpers() {
+        // Release the auto-complete controller's background executor + debounce handler so the
+        // single-thread shell-fetch worker doesn't leak across activity destruction.
         if (mAutoCompleteCtrl != null) {
             mAutoCompleteCtrl.destroy();
         }
@@ -2288,6 +2345,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         });
     }
 
+    private static boolean isViewVisible(@Nullable View view) {
+        return view != null && view.getVisibility() == View.VISIBLE;
+    }
+
     /**
      * Whether the toolbar and whichever child owns the shared slot already have real sizes.
      * A zero-height toolbar is valid when no strip child is visible: that is the collapsed
@@ -2300,8 +2361,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         final View slot = findViewById(R.id.terminal_toolbar_text_input_container);
         final ExtraKeysView ekv = getExtraKeysView();
-        final boolean slotVisible = slot != null && slot.getVisibility() == View.VISIBLE;
-        final boolean keysVisible = ekv != null && ekv.getVisibility() == View.VISIBLE;
+        final boolean slotVisible = isViewVisible(slot);
+        final boolean keysVisible = isViewVisible(ekv);
         if (!slotVisible && !keysVisible) {
             return true;
         }
@@ -2862,104 +2923,158 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final float[] downXY = new float[2];
-        final boolean[] gestureActive = { false };
-        // True once a swipe has opened the popup. Kept for the whole gesture so lifting after
-        // the popup closed early still counts as a swipe and cannot turn into a stray click.
-        final boolean[] gestureConsumed = { false };
-        // Guards the deferred selected-state clear against a new press arriving first.
-        final int[] gestureGeneration = { 0 };
+        final DirectorySwipeState swipeState = new DirectorySwipeState();
+        button.setOnTouchListener((v, event) -> handleDirectorySwipeTouch(popup, forcedUpward,
+                touchSlop, swipeState, v, event));
+    }
 
-        button.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downXY[0] = event.getRawX();
-                    downXY[1] = event.getRawY();
-                    gestureActive[0] = true;
-                    gestureConsumed[0] = false;
-                    gestureGeneration[0]++;
-                    // Show the active background immediately on touch-down and keep it lit for
-                    // the whole gesture (tap or swipe). state_pressed is not reliable for the
-                    // strip button because it lives in a HorizontalScrollView that can send
-                    // ACTION_CANCEL, so the selected state is driven explicitly.
-                    v.setSelected(true);
-                    // Stop the tabs' HorizontalScrollView from intercepting the touch stream
-                    // (which would send ACTION_CANCEL and clear the active state / dismiss the
-                    // popup). This is a no-op for the overview button, which has no scrolling
-                    // ancestor.
-                    disallowTabScrollIntercept(v, true);
-                    return false;   // let click / long-press proceed
-                case MotionEvent.ACTION_MOVE: {
-                    if (!gestureActive[0]) {
-                        return false;
-                    }
-                    // Popup already open: track the finger to highlight items.
-                    if (popup.isShowing()) {
-                        popup.updateHighlight(event.getRawX(), event.getRawY());
-                        return true;
-                    }
-                    final float dy = event.getRawY() - downXY[1];
-                    final float dx = event.getRawX() - downXY[0];
-                    // Re-read the preference every move so a settings change takes effect
-                    // without restarting the activity. A fixed direction is used by the
-                    // overview's bottom-pinned button.
-                    final boolean upward = forcedUpward != null
-                            ? forcedUpward : isTabPanelAtBottom();
-                    final boolean triggered = upward ? dy < -touchSlop : dy > touchSlop;
-                    if (triggered && Math.abs(dy) > Math.abs(dx) && popup.shouldShow()) {
-                        gestureConsumed[0] = true;
-                        v.setSelected(true);   // keep the active background lit
-                        v.cancelLongPress();   // cancel pending long-press before it fires
-                        popup.show(v, upward);
-                        return true;   // consume: cancels pending click/long-press
-                    }
-                    return false;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    final boolean wasPopup = popup.isShowing();
-                    if (wasPopup) {
-                        final int selected = popup.getHighlightIndex();
-                        popup.dismiss();
-                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                            if (selected == DirectoryHistoryPopupController.CLEAR_ALL_TAG) {
-                                popup.confirmClear();
-                            } else if (selected >= 0) {
-                                popup.pick(selected);
-                            }
-                        }
-                    }
-                    final boolean consume = wasPopup || gestureConsumed[0];
-                    gestureActive[0] = false;
-                    disallowTabScrollIntercept(v, false);
-                    if (consume) {
-                        v.setSelected(false);
-                        v.setPressed(false);
-                        return true;
-                    }
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        // Do NOT clear the selected state synchronously here: View.setSelected(false)
-                        // calls resetPressedState(), and View.onTouchEvent() only performs the
-                        // click while PFLAG_PRESSED is still set. Clearing it before returning
-                        // false swallowed every plain tap on the add button. Leave pressed alone
-                        // for onTouchEvent(), then clear selected once the click has been posted.
-                        final int generation = gestureGeneration[0];
-                        v.post(() -> {
-                            if (gestureGeneration[0] == generation) {
-                                v.setSelected(false);
-                            }
-                        });
-                        return false;   // let onTouchEvent() decide tap vs long-press
-                    }
-                    // ACTION_CANCEL: there is no click to protect.
-                    v.setSelected(false);
-                    v.setPressed(false);
-                    return false;
-                }
-                default: break;
-            }
+    private boolean handleDirectorySwipeTouch(@NonNull DirectoryHistoryPopupController popup,
+                                              @Nullable Boolean forcedUpward, int touchSlop,
+                                              @NonNull DirectorySwipeState state,
+                                              @NonNull View button,
+                                              @NonNull MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                startDirectorySwipe(state, button, event);
+                return false;   // let click / long-press proceed
+            case MotionEvent.ACTION_MOVE:
+                return moveDirectorySwipe(popup, forcedUpward, touchSlop, state, button, event);
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                return endDirectorySwipe(popup, state, button, event);
+            default:
+                return false;
+        }
+    }
+
+    private void startDirectorySwipe(@NonNull DirectorySwipeState state,
+                                     @NonNull View button,
+                                     @NonNull MotionEvent event) {
+        state.downX = event.getRawX();
+        state.downY = event.getRawY();
+        state.active = true;
+        state.consumed = false;
+        state.generation++;
+        // Show the active background immediately on touch-down and keep it lit for the whole
+        // gesture (tap or swipe). state_pressed is not reliable for the strip button because it
+        // lives in a HorizontalScrollView that can send ACTION_CANCEL, so the selected state is
+        // driven explicitly.
+        button.setSelected(true);
+        // Stop the tabs' HorizontalScrollView from intercepting the touch stream (which would
+        // send ACTION_CANCEL and clear the active state / dismiss the popup). This is a no-op
+        // for the overview button, which has no scrolling ancestor.
+        disallowTabScrollIntercept(button, true);
+    }
+
+    private boolean moveDirectorySwipe(@NonNull DirectoryHistoryPopupController popup,
+                                       @Nullable Boolean forcedUpward, int touchSlop,
+                                       @NonNull DirectorySwipeState state,
+                                       @NonNull View button,
+                                       @NonNull MotionEvent event) {
+        if (!state.active) {
             return false;
+        }
+        // Popup already open: track the finger to highlight items.
+        if (popup.isShowing()) {
+            popup.updateHighlight(event.getRawX(), event.getRawY());
+            return true;
+        }
+        final float dy = event.getRawY() - state.downY;
+        final float dx = event.getRawX() - state.downX;
+        // Re-read the preference every move so a settings change takes effect without
+        // restarting the activity. A fixed direction is used by the overview's bottom-pinned
+        // button.
+        final boolean upward = forcedUpward != null ? forcedUpward : isTabPanelAtBottom();
+        if (!shouldOpenDirectorySwipe(popup, dy, dx, upward, touchSlop)) {
+            return false;
+        }
+        state.consumed = true;
+        button.setSelected(true);   // keep the active background lit
+        button.cancelLongPress();   // cancel pending long-press before it fires
+        popup.show(button, upward);
+        return true;   // consume: cancels pending click/long-press
+    }
+
+    private static boolean shouldOpenDirectorySwipe(
+            @NonNull DirectoryHistoryPopupController popup, float dy, float dx,
+            boolean upward, int touchSlop) {
+        // A drag counts only when it dominates vertically.
+        final boolean triggered = upward ? dy < -touchSlop : dy > touchSlop;
+        return triggered && Math.abs(dy) > Math.abs(dx) && popup.shouldShow();
+    }
+
+    private boolean endDirectorySwipe(@NonNull DirectoryHistoryPopupController popup,
+                                      @NonNull DirectorySwipeState state,
+                                      @NonNull View button,
+                                      @NonNull MotionEvent event) {
+        final boolean wasPopup = popup.isShowing();
+        if (wasPopup) {
+            resolveDirectoryPopupSelection(popup, event.getActionMasked());
+        }
+        final boolean consume = wasPopup || state.consumed;
+        state.active = false;
+        disallowTabScrollIntercept(button, false);
+        if (consume) {
+            button.setSelected(false);
+            button.setPressed(false);
+            return true;
+        }
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+            // Do NOT clear the selected state synchronously here: View.setSelected(false) calls
+            // resetPressedState(), and View.onTouchEvent() only performs the click while
+            // PFLAG_PRESSED is still set. Clearing it before returning false swallowed every
+            // plain tap on the add button. Leave pressed alone for onTouchEvent(), then clear
+            // selected once the click has been posted.
+            postDelayedSelectedClear(state, button);
+            return false;   // let onTouchEvent() decide tap vs long-press
+        }
+        // ACTION_CANCEL: there is no click to protect.
+        button.setSelected(false);
+        button.setPressed(false);
+        return false;
+    }
+
+    private static void resolveDirectoryPopupSelection(
+            @NonNull DirectoryHistoryPopupController popup, int action) {
+        final int selected = popup.getHighlightIndex();
+        popup.dismiss();
+        if (action != MotionEvent.ACTION_UP) {
+            return;
+        }
+        if (selected == DirectoryHistoryPopupController.CLEAR_ALL_TAG) {
+            popup.confirmClear();
+            return;
+        }
+        if (selected >= 0) {
+            popup.pick(selected);
+        }
+    }
+
+    private static void postDelayedSelectedClear(@NonNull DirectorySwipeState state,
+                                                 @NonNull View button) {
+        final int generation = state.generation;
+        button.post(() -> {
+            if (state.generation == generation) {
+                button.setSelected(false);
+            }
         });
+    }
+
+    /** Per-gesture state for one add-session button's directory-history swipe. */
+    private static final class DirectorySwipeState {
+        /**
+         * True once a swipe has opened the popup. Kept for the whole gesture so lifting after
+         * the popup closed early still counts as a swipe and cannot turn into a stray click.
+         */
+        boolean consumed;
+        /** Guards the deferred selected-state clear against a new press arriving first. */
+        int generation;
+        boolean active;
+        float downX;
+        float downY;
+
+        private DirectorySwipeState() {
+        }
     }
 
     /**
@@ -3116,19 +3231,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         onTerminalInteraction();
 
         if (session.isRunning()) {
-            String textToSend = editText.getText().toString();
-            boolean hasText = textToSend.length() > 0;
-            // Remember non-empty sent messages in the history (dedup, newest first).
-            // NOTE: the history stores the raw text WITHOUT the trailing newline.
-            if (hasText) {
-                addToMessageHistory(textToSend);
-                // The keyboard send button appends a carriage return so the line is submitted.
-                // SEND_INPUT passes false and writes the text exactly as typed.
-                session.write(appendEnter ? textToSend + "\r" : textToSend);
-            } else if (sendEnterIfEmpty) {
-                // Empty field from the keyboard send button: send a lone Enter.
-                session.write("\r");
-            }
+            writeTextInput(session, editText, appendEnter, sendEnterIfEmpty);
 
             // Clear the field and the per-session saved text/caret BEFORE
             // hiding the panel. Otherwise setTextInputVisible(false) ->
@@ -3161,10 +3264,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // mode in landscape), collapse the extra keys panel directly so we don't briefly flash
                 // them on screen before the IME-visibility signal catches up. The
                 // panel and keyboard are dismissed in one go.
-                if (hideKeyboard && shouldHideExtraKeysWithKeyboardNow()
-                        && mExtraKeysView != null) {
-                    mExtraKeysView.setVisibility(View.GONE);
-                }
+                collapseExtraKeysForPanelHide(hideKeyboard);
                 updateToggleTextInputButtonIcon();
             }
 
@@ -3174,6 +3274,28 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         } else {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(session);
             editText.getText().clear();
+        }
+    }
+
+    private void writeTextInput(TerminalSession session, EditText editText, boolean appendEnter,
+                                boolean sendEnterIfEmpty) {
+        final String textToSend = editText.getText().toString();
+        if (textToSend.length() > 0) {
+            // Remember non-empty sent messages in the history (dedup, newest first).
+            // NOTE: the history stores the raw text WITHOUT the trailing newline.
+            addToMessageHistory(textToSend);
+            // The keyboard send button appends a carriage return so the line is submitted.
+            // SEND_INPUT passes false and writes the text exactly as typed.
+            session.write(appendEnter ? textToSend + "\r" : textToSend);
+        } else if (sendEnterIfEmpty) {
+            // Empty field from the keyboard send button: send a lone Enter.
+            session.write("\r");
+        }
+    }
+
+    private void collapseExtraKeysForPanelHide(boolean hideKeyboard) {
+        if (hideKeyboard && shouldHideExtraKeysWithKeyboardNow() && mExtraKeysView != null) {
+            mExtraKeysView.setVisibility(View.GONE);
         }
     }
 
@@ -3674,24 +3796,28 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Float above the topmost bottom strip: the tabs, unless the panel floats above them;
         // otherwise the panel when open or the toolbar when closed. In over-terminal mode the
         // tabs are never an anchor — the controls rise over them instead.
-        final int floatingAnchorId;
-        if (overTerminal) {
-            floatingAnchorId = panelVisible
-                    ? panel.getId() : R.id.terminal_toolbar_container;
-        } else if (!panelVisible) {
-            floatingAnchorId = tabsAtBottom
-                    ? R.id.session_tabs_container : R.id.terminal_toolbar_container;
-        } else if (tabsAtBottom && !isTextInputPanelOverTerminal()) {
-            floatingAnchorId = R.id.session_tabs_container;
-        } else {
-            floatingAnchorId = panel.getId();
-        }
+        final int floatingAnchorId = resolveFloatingAnchorId(overTerminal, panelVisible,
+                tabsAtBottom, panel.getId());
         anchorAboveStrip(root, R.id.toggle_text_input_button, floatingAnchorId);
         anchorAboveStrip(root, R.id.input_panel_actions, floatingAnchorId);
 
         if (mTabPanelOverlayController != null) {
             mTabPanelOverlayController.refreshLift();
         }
+    }
+
+    private int resolveFloatingAnchorId(boolean overTerminal, boolean panelVisible,
+                                        boolean tabsAtBottom, int panelId) {
+        if (overTerminal) {
+            return panelVisible ? panelId : R.id.terminal_toolbar_container;
+        }
+        if (!panelVisible) {
+            return tabsAtBottom ? R.id.session_tabs_container : R.id.terminal_toolbar_container;
+        }
+        if (tabsAtBottom && !isTextInputPanelOverTerminal()) {
+            return R.id.session_tabs_container;
+        }
+        return panelId;
     }
 
     /**
@@ -3965,174 +4091,228 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     private void setToggleTextInputButtonView() {
-        ImageButton toggleTextInputButton = findViewById(R.id.toggle_text_input_button);
+        final ImageButton toggleTextInputButton = findViewById(R.id.toggle_text_input_button);
         // Seed the hot-path handle used by the margin setters (see mFloatingButton).
         mFloatingButton = toggleTextInputButton;
         setInputPanelActionButtonsView();
-        if (toggleTextInputButton != null) {
-            SharedPreferences prefs = termuxPrefs();
-            // Load the persisted sent-message history once.
-            mMessageHistoryCtrl.setMaxSize(prefs.getInt(TermuxAppConstants.Preferences.MESSAGE_HISTORY_MAX, TermuxAppConstants.History.MESSAGE_MAX_DEFAULT));
-            mMessageHistoryCtrl.setPerDirectoryEnabled(prefs.getBoolean(TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY, false));
-            mMessageHistoryCtrl.setAbsorbPrefixes(prefs.getBoolean(TermuxAppConstants.Preferences.MESSAGE_HISTORY_ABSORB_PREFIXES, false));
-            loadMessageHistory();
+        if (toggleTextInputButton == null) {
+            return;
+        }
+        loadHistorySettings();
+        attachTextInputToggleGesture(toggleTextInputButton);
 
-            // Apply history mode and retention changes without recreating the activity.
-            prefs.registerOnSharedPreferenceChangeListener(mHistoryPrefListener);
+        final boolean buttonEnabled = isTextInputToggleButtonEnabled();
+        toggleTextInputButton.setVisibility(buttonEnabled ? View.VISIBLE : View.GONE);
+        if (buttonEnabled) {
+            updateToggleTextInputButtonIcon();
+        }
+        updateFloatingButtonMargin();
+        // Apply the configured tab panel position (top/bottom, or bottom/top in landscape).
+        applyTabPanelPosition();
+        // Apply the configured tab height mode (single-line / two-line).
+        applyTabHeightMode();
+    }
 
-            // Load the persisted recent-directories history once. The default working directory is
-            // filtered out (and purged from anything persisted before this filter existed) — set the
-            // exclusion BEFORE loading so it applies to the entries coming off disk.
-            mDirectoryHistoryCtrl.setMaxSize(prefs.getInt(TermuxAppConstants.Preferences.DIRECTORY_HISTORY_MAX, TermuxAppConstants.History.DIRECTORY_MAX_DEFAULT));
-            mDirectoryHistoryCtrl.setExcludedDirectory(mProperties.getDefaultWorkingDirectory());
-            loadDirectoryHistory();
+    /** Load the persisted message and directory history once per activity. */
+    private void loadHistorySettings() {
+        final SharedPreferences prefs = termuxPrefs();
+        mMessageHistoryCtrl.setMaxSize(prefs.getInt(TermuxAppConstants.Preferences.MESSAGE_HISTORY_MAX, TermuxAppConstants.History.MESSAGE_MAX_DEFAULT));
+        mMessageHistoryCtrl.setPerDirectoryEnabled(prefs.getBoolean(TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY, false));
+        mMessageHistoryCtrl.setAbsorbPrefixes(prefs.getBoolean(TermuxAppConstants.Preferences.MESSAGE_HISTORY_ABSORB_PREFIXES, false));
+        loadMessageHistory();
+        // Apply history mode and retention changes without recreating the activity.
+        prefs.registerOnSharedPreferenceChangeListener(mHistoryPrefListener);
 
-            // A touch listener drives four gestures on the pencil button:
-            //   - a plain tap toggles the text input panel (old click behaviour);
-            //   - a swipe up (drag off the button) opens the message-history popup,
-            //     which stays open while the finger is held; releasing over an item
-            //     picks it, releasing elsewhere just dismisses;
-            //   - a swipe down pastes the clipboard;
-            //   - a swipe left opens the system document picker.
-            // With the quick actions enabled the row owns paste and attach, so those two swipes
-            // stay suppressed whether the panel is open or closed. The history swipe remains
-            // available while the panel is closed and is suppressed while the row is on screen.
-            // With the row switched off every swipe is available as the fallback.
-            final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-            final float[] downXY = new float[2];
-            final boolean[] gestureActive = { false };
-            final boolean[] gestureMoved = { false };
-            // Capture the panel state at gesture start — the EditText drops focus on
-            // ACTION_DOWN, which may trigger an IME-hide and (via WindowInsetsListener)
-            // auto-close the panel before ACTION_UP.
-            final boolean[] panelOpenAtDown = { false };
-            // Set once the finger has swiped down past the touch slop: a swipe down on
-            // the button pastes the clipboard text into the text input panel at the cursor
-            // (showing the panel first if it is hidden), and must not fall back to a plain
-            // tap on release.
-            final boolean[] swipeDownPending = { false };
-            // Set once the finger has swiped left past the touch slop: the system document
-            // picker has been opened and the release must not toggle the panel.
-            final boolean[] swipeLeftPending = { false };
+        // Load the persisted recent-directories history once. The default working directory is
+        // filtered out (and purged from anything persisted before this filter existed) — set the
+        // exclusion BEFORE loading so it applies to the entries coming off disk.
+        mDirectoryHistoryCtrl.setMaxSize(prefs.getInt(TermuxAppConstants.Preferences.DIRECTORY_HISTORY_MAX, TermuxAppConstants.History.DIRECTORY_MAX_DEFAULT));
+        mDirectoryHistoryCtrl.setExcludedDirectory(mProperties.getDefaultWorkingDirectory());
+        loadDirectoryHistory();
+    }
 
-            toggleTextInputButton.setOnTouchListener((v, event) -> {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downXY[0] = event.getRawX();
-                        downXY[1] = event.getRawY();
-                        panelOpenAtDown[0] = isTextInputVisible();
-                        // A touchable history popup may be open from the quick actions; close it
-                        // so this press toggles the panel instead of selecting a row.
-                        if (panelOpenAtDown[0] && mPopupCtrl.isHistoryPopupShowing()) {
-                            mPopupCtrl.dismissMessageHistoryPopup();
-                        }
-                        gestureMoved[0] = false;
-                        swipeDownPending[0] = false;
-                        swipeLeftPending[0] = false;
-                        gestureActive[0] = true;
-                        mButtonTouchInProgress = true;
-                        v.setPressed(true);
-                        return true;
-                    case MotionEvent.ACTION_MOVE: {
-                        if (!gestureActive[0]) {
-                            return true;
-                        }
-                        float dy = event.getRawY() - downXY[1];
-                        float dx = event.getRawX() - downXY[0];
-                        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
-                            gestureMoved[0] = true;
-                        }
-                        final boolean quickActionsEnabled =
-                                areInputPanelQuickActionsEnabled();
-                        // The row owns paste and attach as soon as the preference is on, even
-                        // while the panel is closed and the row itself is not on screen.
-                        if (InputPanelToggleGesturePolicy.handlesPasteAndAttachSwipes(
-                                quickActionsEnabled)) {
-                            // Swipe down past the touch slop (more vertical than sideways) pastes
-                            // the clipboard text into the text input panel at the cursor, firing
-                            // immediately upon recognition (not on release). Latched so a wiggle
-                            // back up mid-drag does not paste again or fall back to a toggle.
-                            if (!mPopupCtrl.isHistoryPopupShowing() && !swipeDownPending[0]
-                                    && !swipeLeftPending[0]
-                                    && dy > touchSlop && Math.abs(dy) > Math.abs(dx)) {
-                                swipeDownPending[0] = true;
-                                pasteClipboardIntoTextInput();
-                            }
-                            // Swipe left past the touch slop opens the system document picker
-                            // directly. The selected paths are inserted into the input panel
-                            // when the picker returns.
-                            if (!mPopupCtrl.isHistoryPopupShowing() && !swipeDownPending[0]
-                                    && !swipeLeftPending[0]
-                                    && dx < -touchSlop && Math.abs(dx) > Math.abs(dy)) {
-                                swipeLeftPending[0] = true;
-                                launchAttachmentFilePicker();
-                            }
-                        }
-                        if (InputPanelToggleGesturePolicy.handlesHistorySwipe(
-                                panelOpenAtDown[0], quickActionsEnabled)) {
-                            // Open the history popup once the finger has dragged up past
-                            // the touch slop (and the drag is more vertical than sideways).
-                            if (!mPopupCtrl.isHistoryPopupShowing()
-                                    && !swipeDownPending[0] && !swipeLeftPending[0]
-                                    && dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
-                                mPopupCtrl.showMessageHistoryPopup(v);
-                            }
-                        }
-                        if (mPopupCtrl.isHistoryPopupShowing()) {
-                            // Keep the button visually active (filled with the stroke colour)
-                            // while the finger is still held, even though it has left the button.
-                            v.setPressed(true);
-                            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-                        }
-                        return true;
-                    }
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL: {
-                        v.setPressed(false);
-                        boolean wasPopup = mPopupCtrl.isHistoryPopupShowing();
-                        if (wasPopup) {
-                            int selected = mPopupCtrl.getHistoryHighlightIndex();
-                            mPopupCtrl.dismissMessageHistoryPopup();
-                            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                                mPopupCtrl.activateHistorySelection(selected);
-                            }
-                        } else if (swipeDownPending[0]) {
-                            // The swipe-down paste already fired on recognition in ACTION_MOVE;
-                            // on release (or cancel) it must never fall back to a toggle.
-                        } else if (swipeLeftPending[0]) {
-                            // The picker was already opened on recognition in ACTION_MOVE.
-                        } else if (gestureActive[0] && !gestureMoved[0]
-                                && event.getActionMasked() == MotionEvent.ACTION_UP) {
-                            // A plain tap toggles the panel; a swipe that did nothing does not.
-                            boolean currentlyVisible = panelOpenAtDown[0];
-                            setTextInputVisible(!currentlyVisible);
-                        }
-                        gestureActive[0] = false;
-                        gestureMoved[0] = false;
-                        swipeDownPending[0] = false;
-                        swipeLeftPending[0] = false;
-                        mButtonTouchInProgress = false;
-                        return true;
-                    }
-                    default: break;
-                }
+    /**
+     * A touch listener drives four gestures on the pencil button:
+     * <ul>
+     *   <li>a plain tap toggles the text input panel (old click behaviour);</li>
+     *   <li>a swipe up (drag off the button) opens the message-history popup, which stays open
+     *       while the finger is held; releasing over an item picks it, releasing elsewhere just
+     *       dismisses;</li>
+     *   <li>a swipe down pastes the clipboard;</li>
+     *   <li>a swipe left opens the system document picker.</li>
+     * </ul>
+     * With the quick actions enabled the row owns paste and attach, so those two swipes stay
+     * suppressed whether the panel is open or closed. The history swipe remains available while
+     * the panel is closed and is suppressed while the row is on screen. With the row switched
+     * off every swipe is available as the fallback.
+     */
+    private void attachTextInputToggleGesture(@NonNull ImageButton button) {
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        final TextInputToggleGestureState state = new TextInputToggleGestureState();
+        button.setOnTouchListener((v, event) -> handleTextInputToggleTouch(state, v, event,
+                touchSlop));
+    }
+
+    private boolean handleTextInputToggleTouch(@NonNull TextInputToggleGestureState state,
+                                               @NonNull View button,
+                                               @NonNull MotionEvent event,
+                                               int touchSlop) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                beginTextInputGesture(state, button, event);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                return moveTextInputGesture(state, button, event, touchSlop);
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                return endTextInputGesture(state, button, event);
+            default:
                 return false;
-            });
+        }
+    }
 
-            boolean buttonEnabled = isTextInputToggleButtonEnabled();
-            toggleTextInputButton.setVisibility(buttonEnabled ? View.VISIBLE : View.GONE);
+    private void beginTextInputGesture(@NonNull TextInputToggleGestureState state,
+                                       @NonNull View button, @NonNull MotionEvent event) {
+        state.downX = event.getRawX();
+        state.downY = event.getRawY();
+        // Capture the panel state at gesture start — the EditText drops focus on ACTION_DOWN,
+        // which may trigger an IME-hide and (via WindowInsetsListener) auto-close the panel
+        // before ACTION_UP.
+        state.panelOpenAtDown = isTextInputVisible();
+        // A touchable history popup may be open from the quick actions; close it so this press
+        // toggles the panel instead of selecting a row.
+        if (state.panelOpenAtDown && mPopupCtrl.isHistoryPopupShowing()) {
+            mPopupCtrl.dismissMessageHistoryPopup();
+        }
+        state.moved = false;
+        state.swipeDownPending = false;
+        state.swipeLeftPending = false;
+        state.active = true;
+        mButtonTouchInProgress = true;
+        button.setPressed(true);
+    }
 
-            if (buttonEnabled) {
-                updateToggleTextInputButtonIcon();
-            }
+    private boolean moveTextInputGesture(@NonNull TextInputToggleGestureState state,
+                                         @NonNull View button, @NonNull MotionEvent event,
+                                         int touchSlop) {
+        if (!state.active) {
+            return true;
+        }
+        final float dy = event.getRawY() - state.downY;
+        final float dx = event.getRawX() - state.downX;
+        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
+            state.moved = true;
+        }
+        final boolean quickActionsEnabled = areInputPanelQuickActionsEnabled();
+        if (InputPanelToggleGesturePolicy.handlesPasteAndAttachSwipes(quickActionsEnabled)) {
+            handlePasteAndAttachSwipes(state, dx, dy, touchSlop);
+        }
+        if (InputPanelToggleGesturePolicy.handlesHistorySwipe(
+                state.panelOpenAtDown, quickActionsEnabled)) {
+            showHistorySwipeIfTriggered(state, button, dx, dy, touchSlop);
+        }
+        if (mPopupCtrl.isHistoryPopupShowing()) {
+            // Keep the button visually active (filled with the stroke colour) while the finger
+            // is still held, even though it has left the button.
+            button.setPressed(true);
+            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+        }
+        return true;
+    }
 
-            updateFloatingButtonMargin();
+    /**
+     * The row owns paste and attach as soon as the preference is on, even while the panel is
+     * closed and the row itself is not on screen. Both fire immediately upon recognition, not
+     * on release, and latch so a wiggle back mid-drag cannot fire again or fall back to a toggle.
+     */
+    private void handlePasteAndAttachSwipes(@NonNull TextInputToggleGestureState state,
+                                            float dx, float dy, int touchSlop) {
+        if (mPopupCtrl.isHistoryPopupShowing()) {
+            return;
+        }
+        if (state.swipeDownPending || state.swipeLeftPending) {
+            return;
+        }
+        if (dy > touchSlop && Math.abs(dy) > Math.abs(dx)) {
+            state.swipeDownPending = true;
+            pasteClipboardIntoTextInput();
+            return;
+        }
+        // Swipe left past the touch slop opens the system document picker directly. The selected
+        // paths are inserted into the input panel when the picker returns.
+        if (dx < -touchSlop && Math.abs(dx) > Math.abs(dy)) {
+            state.swipeLeftPending = true;
+            launchAttachmentFilePicker();
+        }
+    }
 
-            // Apply the configured tab panel position (top/bottom, or bottom/top in landscape).
-            applyTabPanelPosition();
+    /** Open the history popup once the finger has dragged up past the touch slop. */
+    private void showHistorySwipeIfTriggered(@NonNull TextInputToggleGestureState state,
+                                             @NonNull View button, float dx, float dy,
+                                             int touchSlop) {
+        if (mPopupCtrl.isHistoryPopupShowing()) {
+            return;
+        }
+        if (state.swipeDownPending || state.swipeLeftPending) {
+            return;
+        }
+        if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
+            mPopupCtrl.showMessageHistoryPopup(button);
+        }
+    }
 
-            // Apply the configured tab height mode (single-line / two-line).
-            applyTabHeightMode();
+    private boolean endTextInputGesture(@NonNull TextInputToggleGestureState state,
+                                        @NonNull View button, @NonNull MotionEvent event) {
+        button.setPressed(false);
+        if (mPopupCtrl.isHistoryPopupShowing()) {
+            finishHistoryGesture(event.getActionMasked());
+        } else {
+            togglePanelOnPlainTap(state, event.getActionMasked());
+        }
+        state.active = false;
+        state.moved = false;
+        state.swipeDownPending = false;
+        state.swipeLeftPending = false;
+        mButtonTouchInProgress = false;
+        return true;
+    }
+
+    private void finishHistoryGesture(int action) {
+        final int selected = mPopupCtrl.getHistoryHighlightIndex();
+        mPopupCtrl.dismissMessageHistoryPopup();
+        if (action == MotionEvent.ACTION_UP) {
+            mPopupCtrl.activateHistorySelection(selected);
+        }
+    }
+
+    /**
+     * A plain tap toggles the panel; a swipe that did nothing does not. The swipe-down paste and
+     * the swipe-left picker already fired on recognition in ACTION_MOVE, so a release after
+     * either must never fall back to a toggle.
+     */
+    private void togglePanelOnPlainTap(@NonNull TextInputToggleGestureState state, int action) {
+        if (state.swipeDownPending || state.swipeLeftPending) {
+            return;
+        }
+        if (!state.active || state.moved || action != MotionEvent.ACTION_UP) {
+            return;
+        }
+        setTextInputVisible(!state.panelOpenAtDown);
+    }
+
+    /** Per-gesture state for the pencil button's tap/swipe recognizer. */
+    private static final class TextInputToggleGestureState {
+        float downX;
+        float downY;
+        boolean active;
+        boolean moved;
+        boolean panelOpenAtDown;
+        /** Set once the finger swiped down past the touch slop; a release must not toggle. */
+        boolean swipeDownPending;
+        /** Set once the finger swiped left past the touch slop; a release must not toggle. */
+        boolean swipeLeftPending;
+
+        private TextInputToggleGestureState() {
         }
     }
 
@@ -4228,79 +4408,119 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void setHistoryActionButtonGesture(@NonNull View historyButton) {
         final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final float[] downXY = new float[2];
-        final boolean[] gestureActive = { false };
-        final boolean[] gestureMoved = { false };
-        final boolean[] closePopupOnly = { false };
+        final HistoryGestureState state = new HistoryGestureState();
+        historyButton.setOnTouchListener((v, event) -> handleHistoryGestureTouch(state, v, event,
+                touchSlop));
+    }
 
-        historyButton.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downXY[0] = event.getRawX();
-                    downXY[1] = event.getRawY();
-                    gestureActive[0] = true;
-                    gestureMoved[0] = false;
-                    // While the popup is open, a press only closes it; the release must not
-                    // reopen it.
-                    closePopupOnly[0] = mPopupCtrl.isHistoryPopupShowing();
-                    mPopupCtrl.dismissMessageHistoryPopup();
-                    mButtonTouchInProgress = true;
-                    v.setPressed(true);
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
-                    if (!gestureActive[0]) {
-                        return true;
-                    }
-                    if (closePopupOnly[0]) {
-                        v.setPressed(true);
-                        return true;
-                    }
-                    if (mPopupCtrl.isHistoryPopupShowing()) {
-                        // Let the popup follow the finger, as with the pencil's swipe-up selection.
-                        v.setPressed(true);
-                        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-                        return true;
-                    }
-                    final float dx = event.getRawX() - downXY[0];
-                    final float dy = event.getRawY() - downXY[1];
-                    if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
-                        gestureMoved[0] = true;
-                    }
-                    if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
-                        mPopupCtrl.showMessageHistoryPopup(v);
-                        // The finger is already at the popup's lower edge; highlight its row
-                        // without waiting for another move event.
-                        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-                        v.setPressed(true);
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    v.setPressed(false);
-                    final boolean wasPopup = mPopupCtrl.isHistoryPopupShowing();
-                    if (wasPopup) {
-                        final int selected = mPopupCtrl.getHistoryHighlightIndex();
-                        mPopupCtrl.dismissMessageHistoryPopup();
-                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                            mPopupCtrl.activateHistorySelection(selected);
-                        }
-                    } else if (!closePopupOnly[0] && gestureActive[0] && !gestureMoved[0]
-                            && event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        // A press without a swipe is a tap; performClick keeps accessibility and
-                        // feedback.
-                        v.performClick();
-                    }
-                    gestureActive[0] = false;
-                    gestureMoved[0] = false;
-                    closePopupOnly[0] = false;
-                    v.post(() -> mButtonTouchInProgress = false);
-                    return true;
-                }
-                default: break;
-            }
+    private boolean handleHistoryGestureTouch(@NonNull HistoryGestureState state,
+                                              @NonNull View historyButton,
+                                              @NonNull MotionEvent event, int touchSlop) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                beginHistoryGesture(state, historyButton, event);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                moveHistoryGesture(state, historyButton, event, touchSlop);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                endHistoryGesture(state, historyButton, event);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void beginHistoryGesture(@NonNull HistoryGestureState state,
+                                     @NonNull View historyButton, @NonNull MotionEvent event) {
+        state.downX = event.getRawX();
+        state.downY = event.getRawY();
+        state.active = true;
+        state.moved = false;
+        // While the popup is open, a press only closes it; the release must not reopen it.
+        state.closePopupOnly = mPopupCtrl.isHistoryPopupShowing();
+        mPopupCtrl.dismissMessageHistoryPopup();
+        mButtonTouchInProgress = true;
+        historyButton.setPressed(true);
+    }
+
+    private void moveHistoryGesture(@NonNull HistoryGestureState state,
+                                    @NonNull View historyButton, @NonNull MotionEvent event,
+                                    int touchSlop) {
+        if (!state.active) {
+            return;
+        }
+        if (state.closePopupOnly) {
+            historyButton.setPressed(true);
+            return;
+        }
+        if (followHistoryPopup(historyButton, event)) {
+            return;
+        }
+        final float dx = event.getRawX() - state.downX;
+        final float dy = event.getRawY() - state.downY;
+        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
+            state.moved = true;
+        }
+        openHistoryPopupOnSwipeUp(historyButton, event, dx, dy, touchSlop);
+    }
+
+    /** Let the popup follow the finger, as with the pencil's swipe-up selection. */
+    private boolean followHistoryPopup(@NonNull View historyButton, @NonNull MotionEvent event) {
+        if (!mPopupCtrl.isHistoryPopupShowing()) {
             return false;
-        });
+        }
+        historyButton.setPressed(true);
+        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+        return true;
+    }
+
+    private void openHistoryPopupOnSwipeUp(@NonNull View historyButton,
+                                           @NonNull MotionEvent event, float dx, float dy,
+                                           int touchSlop) {
+        if (dy >= -touchSlop || Math.abs(dy) <= Math.abs(dx)) {
+            return;
+        }
+        mPopupCtrl.showMessageHistoryPopup(historyButton);
+        // The finger is already at the popup's lower edge; highlight its row
+        // without waiting for another move event.
+        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+        historyButton.setPressed(true);
+    }
+
+    private boolean endHistoryGesture(@NonNull HistoryGestureState state,
+                                      @NonNull View historyButton, @NonNull MotionEvent event) {
+        historyButton.setPressed(false);
+        if (mPopupCtrl.isHistoryPopupShowing()) {
+            finishHistoryGesture(event.getActionMasked());
+        } else if (isHistoryPlainTap(state, event.getActionMasked())) {
+            // A press without a swipe is a tap; performClick keeps accessibility and feedback.
+            historyButton.performClick();
+        }
+        state.active = false;
+        state.moved = false;
+        state.closePopupOnly = false;
+        historyButton.post(() -> mButtonTouchInProgress = false);
+        return true;
+    }
+
+    private static boolean isHistoryPlainTap(@NonNull HistoryGestureState state, int action) {
+        return !state.closePopupOnly && state.active && !state.moved
+                && action == MotionEvent.ACTION_UP;
+    }
+
+    /** Per-gesture state for the history button's tap/swipe recognizer. */
+    private static final class HistoryGestureState {
+        float downX;
+        float downY;
+        boolean active;
+        boolean moved;
+        /** The press only closed an open popup; the release must not reopen it. */
+        boolean closePopupOnly;
+
+        private HistoryGestureState() {
+        }
     }
 
     /**
@@ -4487,11 +4707,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // The closing flight is the mirror image: the add button itself is still visible and is
         // travelling back, so the real toggle must keep its layout but not paint underneath it.
         final boolean returnMorphOwnsToggle = isAddButtonReturnMorphActive();
-        toggleTextInputButton.setVisibility(
-                returnMorphOwnsToggle ? View.INVISIBLE
-                        : morphOwnsPencil ? View.VISIBLE
-                                : overviewShowing || panelOwnsTheButtonSpot || !isTextInputToggleButtonEnabled()
-                                        ? View.GONE : View.VISIBLE);
+        toggleTextInputButton.setVisibility(toggleTextInputVisibility(overviewShowing,
+                panelOwnsTheButtonSpot, morphOwnsPencil, returnMorphOwnsToggle));
         if (!returnMorphOwnsToggle) {
             toggleTextInputButton.setImageResource(isVisible
                     ? R.drawable.ic_keyboard_hide
@@ -4502,6 +4719,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Over the terminal the pencil is gone; drop its reserved slot so the row ends where the
         // pencil would have.
         updateInputPanelActionsEndMargin(toggleTextInputButton);
+    }
+
+    private int toggleTextInputVisibility(boolean overviewShowing, boolean panelOwnsTheButtonSpot,
+                                          boolean morphOwnsPencil, boolean returnMorphOwnsToggle) {
+        if (returnMorphOwnsToggle) {
+            return View.INVISIBLE;
+        }
+        if (morphOwnsPencil) {
+            return View.VISIBLE;
+        }
+        return overviewShowing || panelOwnsTheButtonSpot || !isTextInputToggleButtonEnabled()
+                ? View.GONE : View.VISIBLE;
     }
 
     private boolean isAddButtonMorphHoldingPencil() {
@@ -6578,6 +6807,50 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 || mImeDetector != null && mImeDetector.isImeVisible();
     }
 
+    private boolean isImeTransitionInProgress(boolean imeVisible) {
+        // A system-driven IME drop (NOT a user action) fires when the pager rebuild detaches
+        // the served view: closing a tab, or the rebind right after creating one. Detection:
+        // the window's focused view is null or not attached. In that state the intent must
+        // NOT be recorded — the event belongs to the OLD session being torn down, but
+        // getCurrentSession() already points at the LANDED one, so a "hidden" write here
+        // clobbers the landed session's memory before its reconcile can restore it.
+        View focusedNow = getCurrentFocus();
+        boolean systemDrop = !imeVisible
+                && (focusedNow == null || !focusedNow.isAttachedToWindow());
+        // Not an honest user action to record/react to:
+        //  - mIsPaused / mJustResumed: background or transient post-return insets;
+        //  - mRestoringKeyboard / mPendingKeyboardRestore: restore path is still applying;
+        //  - page switch / mSessionUiChurn: no IME churn mid-switch or create/close rebuild;
+        //  - systemDrop: served view detached by close/create rebind — the HIDE belongs to
+        //    the old session, but getCurrentSession() already points at the landed one, so
+        //    recording "hidden" would clobber the landed session's keyboard memory.
+        return isActivityTransitioning() || isUiTransitioning() || systemDrop;
+    }
+
+    private boolean isActivityTransitioning() {
+        return mIsPaused || mJustResumed || mRestoringKeyboard || mPendingKeyboardRestore;
+    }
+
+    private boolean isUiTransitioning() {
+        return isTerminalPageSwitchInProgress() || mSessionUiChurn
+                || isSessionOverviewShowing() || isSessionOverviewRestoringFocus();
+    }
+
+    private void recordImeIntentIfHonest(boolean inTransition, boolean imeVisible) {
+        if (inTransition) {
+            return;
+        }
+        mTextInputState.setSoftKeyboardVisibleIntent(imeVisible);
+        mTextInputState.setSoftKeyboardIntent(getCurrentSession(), imeVisible);
+    }
+
+    private boolean shouldCollapseTextInput(boolean inTransition, boolean wasVisible,
+                                            boolean imeVisible) {
+        boolean textInputShown = isTextInputVisible() || isTextInputPanelOnScreen();
+        return !inTransition && wasVisible && !imeVisible && textInputShown
+                && !mButtonTouchInProgress;
+    }
+
     /** Recompute the IME visibility and fan out through {@link #onImeVisibilityChanged(boolean)}. */
     private void reevaluateImeVisibility() {
         onImeVisibilityChanged(computeImeVisibility());
@@ -6599,44 +6872,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // (panel open, restore retry) would be silently ignored.
                 KeyboardUtils.setSoftInputModeAdjustResize(this);
             }
-            // A system-driven IME drop (NOT a user action) fires when the pager rebuild detaches
-            // the served view: closing a tab, or the rebind right after creating one. Detection:
-            // the window's focused view is null or not attached. In that state the intent must
-            // NOT be recorded — the event belongs to the OLD session being torn down, but
-            // getCurrentSession() already points at the LANDED one, so a "hidden" write here
-            // clobbers the landed session's memory before its reconcile can restore it.
-            View focusedNow = getCurrentFocus();
-            boolean systemDrop = !imeVisible
-                    && (focusedNow == null || !focusedNow.isAttachedToWindow());
-            // Not an honest user action to record/react to:
-            //  - mIsPaused / mJustResumed: background or transient post-return insets;
-            //  - mRestoringKeyboard / mPendingKeyboardRestore: restore path is still applying;
-            //  - page switch / mSessionUiChurn: no IME churn mid-switch or create/close rebuild;
-            //  - systemDrop: served view detached by close/create rebind — the HIDE belongs to
-            //    the old session, but getCurrentSession() already points at the landed one, so
-            //    recording "hidden" would clobber the landed session's keyboard memory.
-            boolean activityTransition = mIsPaused
-                    || mJustResumed
-                    || mRestoringKeyboard
-                    || mPendingKeyboardRestore;
-            boolean uiTransition = isTerminalPageSwitchInProgress()
-                    || mSessionUiChurn
-                    || isSessionOverviewShowing()
-                    || isSessionOverviewRestoringFocus();
-            boolean inTransition = activityTransition || uiTransition || systemDrop;
-
+            final boolean inTransition = isImeTransitionInProgress(imeVisible);
             // Record keyboard INTENT only in honest foreground states — global fallback plus
             // CURRENT session memory, so returning to a tab re-opens (or hides) its keyboard.
-            if (!inTransition) {
-                mTextInputState.setSoftKeyboardVisibleIntent(imeVisible);
-                mTextInputState.setSoftKeyboardIntent(getCurrentSession(), imeVisible);
-            }
-
-            boolean textInputShown = isTextInputVisible() || isTextInputPanelOnScreen();
-            if (!inTransition
-                    && wasVisible && !imeVisible
-                    && textInputShown
-                    && !mButtonTouchInProgress) {
+            recordImeIntentIfHonest(inTransition, imeVisible);
+            if (shouldCollapseTextInput(inTransition, wasVisible, imeVisible)) {
                 dismissAutoCompleteSuggestions();
                 setTextInputVisible(false);
             }
@@ -6925,20 +7165,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         panel.setLayoutParams(lp);
     }
 
+    private void dismissInputHelpers() {
+        // Use the controller dismiss() so the swipe-gesture suppression guard is also cleared.
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.dismiss();
+        } else {
+            dismissAutoCompleteSuggestions();
+        }
+        dismissMessageHistoryPopup();
+    }
+
     /**
      * Set visibility of the text input panel.
      * @param visible true to show, false to hide
      */
     public void setTextInputVisible(boolean visible) {
         // Use the controller dismiss() so the swipe-gesture suppression guard is also cleared.
-        if (!visible && mAutoCompleteCtrl != null) {
-            mAutoCompleteCtrl.dismiss();
-        }
-        else if (!visible) {
-            dismissAutoCompleteSuggestions();
-        }
         if (!visible) {
-            dismissMessageHistoryPopup();
+            dismissInputHelpers();
         }
 
         View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
@@ -7251,36 +7495,21 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public void applyTextInputVisibilityForSession(@Nullable TerminalSession session,
                                                    boolean applyFocus,
                                                    boolean showKeyboardIfFocusedParam) {
-        View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
+        final View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
         if (textInputContainer == null) {
             return;
         }
 
         // Cold start + "hide keyboard on startup": default keyboard intent is "visible", which
         // would pop the IME after the startup hide (gate: isStartupSoftKeyboardHidePending).
-        final boolean showKeyboardIfFocused = showKeyboardIfFocusedParam
-                && !(mTermuxTerminalViewClient != null
-                        && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending());
-
-        boolean hasRecorded = session != null && mTextInputState.hasVisible(session.mHandle);
-        // No record + tab create: fall back to the CURRENT record would read "hidden" for the new
-        // session and CLOSE the panel the user was typing in (IME drops with the EditText). Use
-        // what is on screen instead so the create reconcile is a no-op for the panel.
-        boolean visible;
-        if (hasRecorded) {
-            visible = mTextInputState.isVisible(session.mHandle);
-        } else if (mKbStateCreateInProgress) {
-            visible = textInputContainer.getVisibility() == View.VISIBLE;
-        } else {
-            visible = isTextInputVisible();
-        }
+        final boolean showKeyboardIfFocused =
+                shouldShowKeyboardIfFocused(showKeyboardIfFocusedParam);
+        final boolean visible = resolveTextInputVisible(session, textInputContainer);
 
         // Record resolved visibility so isTextInputVisible()/onBackPressed() stay authoritative
         // after a tab-switch/startup restore (otherwise Back finished the app instead of hiding
         // the panel).
-        if (session != null) {
-            mTextInputState.setVisible(session.mHandle, visible);
-        }
+        recordTextInputVisible(session, visible);
         setTextInputPanelVisible(visible);
 
         // Bind the shared field to THIS session on every switch (visible panel or not): it is
@@ -7289,110 +7518,193 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         restoreTextInputForSession(session);
 
         if (applyFocus) {
-            // "Keyboard follows tab switch" toggle. ON: land on the target session's remembered
-            // keyboard state. OFF: never change keyboard state on a switch (an open-panel tab
-            // switched onto from a hidden-keyboard tab CLOSES the panel instead of opening
-            // without a keyboard). A tab freshly created inherits the live state on purpose —
-            // exempt from OFF: its IME reading is taken while the served view is detached and
-            // would report "hidden" for a keyboard that is still up (create used to close it).
-            final boolean followKbOnSwitch = mPreferences.isKeyboardStateFollowTabSwitch();
-            final boolean inheritedFromCreate = mKbStateCreateInProgress
-                    || session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
-            retireKbStateInheritance(session);
-            if (!followKbOnSwitch && !inheritedFromCreate && visible
-                    && isFocusOnInputForSession(session) && !computeImeVisibility()) {
-                visible = false;
-                if (session != null) {
-                    mTextInputState.setVisible(session.mHandle, false);
-                }
-                setTextInputPanelVisible(false);
-            }
-            // Inherited-from-create + toggle OFF: re-assert the open keyboard once the rebuild
-            // settles (adding the session detaches the IME target a moment after this reconcile;
-            // without this, creating a tab with the option OFF left the keyboard closed).
-            if (inheritedFromCreate && !followKbOnSwitch && showKeyboardIfFocused) {
-                scheduleSwitchKeyboardReassert(mTerminalView != null
-                        ? mTerminalView : getTerminalToolbarTextInput());
-            }
-            // On switch, restore where focus was last for this session:
-            // on the panel (with keyboard) or on the terminal.
-            if (visible && isFocusOnInputForSession(session)) {
-                final EditText textInput = getTerminalToolbarTextInput();
-                if (textInput != null) {
-                    // Wait for real sizes so requestFocus/showSoftInput hit a served
-                    // view instead of a zero-sized (unservable) one.
-                    whenViewLaidOut(textInput, () -> {
-                        textInput.requestFocus();
-                        if (showKeyboardIfFocused) {
-                            // Explicit show intent: ensure the window is not left in
-                            // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
-                            KeyboardUtils.setSoftInputModeAdjustResize(this);
-                            showSoftKeyboardImplicit(textInput);
-                        } else if (!followKbOnSwitch) {
-                            // Toggle OFF: the keyboard state must not change — leave the IME
-                            // exactly as it is. Usually it is up here (otherwise the panel was
-                            // closed above); on a freshly created tab the panel is open with
-                            // whatever the IME was doing when the tab was created, which is the
-                            // inherited state this branch is meant to preserve.
-                        } else {
-                            // Keyboard must stay hidden on this session. Nothing schedules IME
-                            // shows any more, so the hide below simply sticks.
-                            KeyboardUtils.hideSoftKeyboard(TermuxActivity.this, textInput);
-                        }
-                    }, 6);
-                }
-        } else {
-            // Panel hidden / terminal focused: focus the terminal — UNLESS the panel EditText
-            // still holds focus (it is a pager sibling; stealing focus makes a later long-press
-            // on the panel bubble the terminal menu instead of selecting a word).
-            final EditText currentInput = getTerminalToolbarTextInput();
-            if (currentInput == null || !currentInput.hasFocus()) {
-                // Focus listener never schedules an IME show — focusing cannot pop the keyboard.
-                if (mTerminalView != null) {
-                    mTerminalView.requestFocus();
-                }
-            }
-            // Per-session keyboard reconcile (toggle ON). Against the TARGET session's memory:
-            //   IME up + target hidden -> hide; IME down + target open -> re-show
-            //   (pager rebind detaches the served view and drops the IME by itself);
-            //   otherwise leave the IME alone. Toggle OFF skips the whole reconcile.
-            boolean imeVisibleNow = computeImeVisibility();
-            if (!followKbOnSwitch) {
-                // Toggle OFF: restore the keyboard state live when the switch was requested.
-                // Doing nothing is not enough — the pager detaches the left page and the system
-                // drops the IME after this reconcile. Arm the re-assert if the keyboard was UP at
-                // switch start (it is still attached now, so a "!imeVisibleNow" test would never
-                // arm); a keyboard that was DOWN stays down. Skip a freshly CREATED tab: it
-                // inherited the live state and is already re-asserted above — the generic path
-                // would force-show the keyboard on create.
-                if (!inheritedFromCreate && consumeKeyboardVisibleAtSwitchStart()) {
-                    scheduleKeyboardReassertOnActiveView(true);
-                }
-            } else if (!showKeyboardIfFocused && imeVisibleNow) {
-                KeyboardUtils.hideSoftKeyboard(this, currentInput != null ? currentInput : mTerminalView);
-            } else if (showKeyboardIfFocused && !imeVisibleNow
-                    && !KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
-                            mPreferences.isSoftKeyboardEnabled(),
-                            mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware())) {
-                // SHOW_IMPLICIT is ignored while SOFT_INPUT_STATE_ALWAYS_HIDDEN is set;
-                // an open-intent is an explicit user intent — make the window showable first.
-                KeyboardUtils.setSoftInputModeAdjustResize(this);
-                View showTarget = mTerminalView != null ? mTerminalView : currentInput;
-                if (showTarget != null) {
-                    com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(showTarget,
-                            this::computeImeVisibility);
-                }
-            } else if (showKeyboardIfFocused && imeVisibleNow) {
-                // The IME is up and the landed session wants it up: fine for now, BUT if this
-                // switch came from closing the current tab, the adapter rebuild detaches the
-                // closed page's view (the served IME target) a moment later and the system
-                // drops the IME AFTER this reconcile ran — too late to act. Arm a bounded
-                // re-assert: if the IME ended up down, restore it per the session's memory.
-                scheduleSwitchKeyboardReassert(mTerminalView != null ? mTerminalView : currentInput);
-            }
-        }
+            applySwitchFocus(session, visible, showKeyboardIfFocused);
         }
         updateToggleTextInputButtonIcon();
+    }
+
+    private boolean shouldShowKeyboardIfFocused(boolean requested) {
+        return requested && !(mTermuxTerminalViewClient != null
+                && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending());
+    }
+
+    /**
+     * Resolve the panel state for this session. No record + tab create: falling back to the
+     * CURRENT record would read "hidden" for the new session and CLOSE the panel the user was
+     * typing in (IME drops with the EditText). Use what is on screen instead so the create
+     * reconcile is a no-op for the panel.
+     */
+    private boolean resolveTextInputVisible(@Nullable TerminalSession session,
+                                            @NonNull View textInputContainer) {
+        if (session != null && mTextInputState.hasVisible(session.mHandle)) {
+            return mTextInputState.isVisible(session.mHandle);
+        }
+        if (mKbStateCreateInProgress) {
+            return textInputContainer.getVisibility() == View.VISIBLE;
+        }
+        return isTextInputVisible();
+    }
+
+    private void recordTextInputVisible(@Nullable TerminalSession session, boolean visible) {
+        if (session != null) {
+            mTextInputState.setVisible(session.mHandle, visible);
+        }
+    }
+
+    private void applySwitchFocus(@Nullable TerminalSession session, boolean visible,
+                                  boolean showKeyboardIfFocused) {
+        // "Keyboard follows tab switch" toggle. ON: land on the target session's remembered
+        // keyboard state. OFF: never change keyboard state on a switch (an open-panel tab
+        // switched onto from a hidden-keyboard tab CLOSES the panel instead of opening
+        // without a keyboard). A tab freshly created inherits the live state on purpose —
+        // exempt from OFF: its IME reading is taken while the served view is detached and
+        // would report "hidden" for a keyboard that is still up (create used to close it).
+        final boolean followKbOnSwitch = mPreferences.isKeyboardStateFollowTabSwitch();
+        final boolean inheritedFromCreate = mKbStateCreateInProgress
+                || session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
+        retireKbStateInheritance(session);
+
+        boolean panelVisible = visible;
+        if (shouldClosePanelOnSwitch(session, visible, followKbOnSwitch, inheritedFromCreate)) {
+            recordTextInputVisible(session, false);
+            setTextInputPanelVisible(false);
+            panelVisible = false;
+        }
+
+        // Inherited-from-create + toggle OFF: re-assert the open keyboard once the rebuild
+        // settles (adding the session detaches the IME target a moment after this reconcile;
+        // without this, creating a tab with the option OFF left the keyboard closed).
+        if (inheritedFromCreate && !followKbOnSwitch && showKeyboardIfFocused) {
+            scheduleSwitchKeyboardReassert(mTerminalView != null
+                    ? mTerminalView : getTerminalToolbarTextInput());
+        }
+
+        // On switch, restore where focus was last for this session:
+        // on the panel (with keyboard) or on the terminal.
+        if (panelVisible && isFocusOnInputForSession(session)) {
+            focusTextInputOnSwitch(showKeyboardIfFocused, followKbOnSwitch);
+        } else {
+            focusTerminalOnSwitch(inheritedFromCreate, showKeyboardIfFocused, followKbOnSwitch);
+        }
+    }
+
+    private boolean shouldClosePanelOnSwitch(@Nullable TerminalSession session, boolean visible,
+                                             boolean followKbOnSwitch, boolean inheritedFromCreate) {
+        if (followKbOnSwitch || inheritedFromCreate) {
+            return false;
+        }
+        return visible && isFocusOnInputForSession(session) && !computeImeVisibility();
+    }
+
+    private void focusTextInputOnSwitch(boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
+        final EditText textInput = getTerminalToolbarTextInput();
+        if (textInput == null) {
+            return;
+        }
+        // Wait for real sizes so requestFocus/showSoftInput hit a served
+        // view instead of a zero-sized (unservable) one.
+        whenViewLaidOut(textInput, () -> {
+            textInput.requestFocus();
+            applySwitchKeyboardIntent(textInput, showKeyboardIfFocused, followKbOnSwitch);
+        }, 6);
+    }
+
+    private void applySwitchKeyboardIntent(@NonNull EditText textInput,
+                                           boolean showKeyboardIfFocused,
+                                           boolean followKbOnSwitch) {
+        if (showKeyboardIfFocused) {
+            // Explicit show intent: ensure the window is not left in
+            // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
+            KeyboardUtils.setSoftInputModeAdjustResize(this);
+            showSoftKeyboardImplicit(textInput);
+            return;
+        }
+        if (!followKbOnSwitch) {
+            // Toggle OFF: the keyboard state must not change — leave the IME
+            // exactly as it is. Usually it is up here (otherwise the panel was
+            // closed above); on a freshly created tab the panel is open with
+            // whatever the IME was doing when the tab was created, which is the
+            // inherited state this branch is meant to preserve.
+            return;
+        }
+        // Keyboard must stay hidden on this session. Nothing schedules IME
+        // shows any more, so the hide below simply sticks.
+        KeyboardUtils.hideSoftKeyboard(TermuxActivity.this, textInput);
+    }
+
+    private void focusTerminalOnSwitch(boolean inheritedFromCreate,
+                                       boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
+        // Panel hidden / terminal focused: focus the terminal — UNLESS the panel EditText
+        // still holds focus (it is a pager sibling; stealing focus makes a later long-press
+        // on the panel bubble the terminal menu instead of selecting a word).
+        final EditText currentInput = getTerminalToolbarTextInput();
+        if (currentInput == null || !currentInput.hasFocus()) {
+            // Focus listener never schedules an IME show — focusing cannot pop the keyboard.
+            if (mTerminalView != null) {
+                mTerminalView.requestFocus();
+            }
+        }
+        reconcileKeyboardAfterSwitch(currentInput, inheritedFromCreate, showKeyboardIfFocused,
+                followKbOnSwitch);
+    }
+
+    /**
+     * Per-session keyboard reconcile (toggle ON). Against the TARGET session's memory:
+     * IME up + target hidden -> hide; IME down + target open -> re-show (the pager rebind
+     * detaches the served view and drops the IME by itself); otherwise leave the IME alone.
+     * Toggle OFF skips the whole reconcile.
+     */
+    private void reconcileKeyboardAfterSwitch(@Nullable EditText currentInput,
+                                              boolean inheritedFromCreate,
+                                              boolean showKeyboardIfFocused,
+                                              boolean followKbOnSwitch) {
+        final boolean imeVisibleNow = computeImeVisibility();
+        if (!followKbOnSwitch) {
+            // Toggle OFF: restore the keyboard state live when the switch was requested.
+            // Doing nothing is not enough — the pager detaches the left page and the system
+            // drops the IME after this reconcile. Arm the re-assert if the keyboard was UP at
+            // switch start (it is still attached now, so a "!imeVisibleNow" test would never
+            // arm); a keyboard that was DOWN stays down. Skip a freshly CREATED tab: it
+            // inherited the live state and is already re-asserted above — the generic path
+            // would force-show the keyboard on create.
+            if (!inheritedFromCreate && consumeKeyboardVisibleAtSwitchStart()) {
+                scheduleKeyboardReassertOnActiveView(true);
+            }
+            return;
+        }
+        if (!showKeyboardIfFocused) {
+            if (imeVisibleNow) {
+                KeyboardUtils.hideSoftKeyboard(this,
+                        currentInput != null ? currentInput : mTerminalView);
+            }
+            return;
+        }
+        if (!imeVisibleNow) {
+            showKeyboardAfterSwitch(currentInput);
+            return;
+        }
+        // The IME is up and the landed session wants it up: fine for now, BUT if this
+        // switch came from closing the current tab, the adapter rebuild detaches the
+        // closed page's view (the served IME target) a moment later and the system
+        // drops the IME AFTER this reconcile ran — too late to act. Arm a bounded
+        // re-assert: if the IME ended up down, restore it per the session's memory.
+        scheduleSwitchKeyboardReassert(mTerminalView != null ? mTerminalView : currentInput);
+    }
+
+    private void showKeyboardAfterSwitch(@Nullable EditText currentInput) {
+        if (KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
+                mPreferences.isSoftKeyboardEnabled(),
+                mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware())) {
+            return;
+        }
+        // SHOW_IMPLICIT is ignored while SOFT_INPUT_STATE_ALWAYS_HIDDEN is set;
+        // an open-intent is an explicit user intent — make the window showable first.
+        KeyboardUtils.setSoftInputModeAdjustResize(this);
+        final View showTarget = mTerminalView != null ? mTerminalView : currentInput;
+        if (showTarget != null) {
+            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(showTarget,
+                    this::computeImeVisibility);
+        }
     }
 
     /**
@@ -7477,6 +7789,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }, 300);
     }
 
+    private boolean hasFocusedInput() {
+        final EditText input = getTerminalToolbarTextInput();
+        return input != null && input.hasFocus();
+    }
+
     /**
      * Hand focus (and the IME target) to the active page's view once it is bound/attached.
      *
@@ -7495,8 +7812,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Live focus tests only: a hidden panel can still leave its per-session "focus was on
         // input" record set, which would wrongly refuse the hand-off while the panel still holds
         // the IME target. On-screen panel keeps focus so long-press selects a word, not the menu.
-        final EditText currentInput = getTerminalToolbarTextInput();
-        if (currentInput != null && currentInput.hasFocus()) {
+        if (hasFocusedInput()) {
             return;
         }
         if (isTextInputVisible()) {
@@ -7510,8 +7826,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (isTextInputVisible()) {
                 return;
             }
-            final EditText input = getTerminalToolbarTextInput();
-            if (input != null && input.hasFocus()) {
+            if (hasFocusedInput()) {
                 return;
             }
             view.requestFocus();

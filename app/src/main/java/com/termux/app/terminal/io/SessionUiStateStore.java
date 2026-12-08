@@ -306,58 +306,83 @@ public final class SessionUiStateStore {
             return;
         }
 
-        Bundle textBundle = savedInstanceState.getBundle(ARG_TEXT_INPUT_PER_SESSION);
-        if (textBundle != null) {
-            for (String key : textBundle.keySet()) {
-                String value = textBundle.getString(key);
-                if (value != null) {
-                    state(key).textInput = value;
-                }
-            }
-        }
-        Bundle visBundle = savedInstanceState.getBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION);
-        if (visBundle != null) {
-            for (String key : visBundle.keySet()) {
-                SessionUiState s = state(key);
-                s.panelVisible = visBundle.getBoolean(key);
-                s.hasPanelVisible = true;
-            }
-        }
-        Bundle focusBundle = savedInstanceState.getBundle(ARG_FOCUS_ON_INPUT_PER_SESSION);
-        if (focusBundle != null) {
-            for (String key : focusBundle.keySet()) {
-                state(key).focusOnInput = focusBundle.getBoolean(key);
-            }
-        }
-        Bundle caretBundle = savedInstanceState.getBundle(ARG_TEXT_INPUT_CARET_PER_SESSION);
-        if (caretBundle != null) {
-            for (String key : caretBundle.keySet()) {
-                state(key).caret = caretBundle.getInt(key);
-            }
-        }
-        Bundle scrollRowBundle = savedInstanceState.getBundle(ARG_SCROLL_TOP_PER_SESSION);
-        Bundle scrollRowsBundle = savedInstanceState.getBundle(ARG_SCROLL_ROWS_PER_SESSION);
-        if (scrollRowBundle != null) {
-            for (String key : scrollRowBundle.keySet()) {
-                SessionUiState s = state(key);
-                s.scrollTopRow = scrollRowBundle.getInt(key);
-                if (scrollRowsBundle != null && scrollRowsBundle.containsKey(key)) {
-                    s.scrollTranscriptRows = scrollRowsBundle.getInt(key);
-                }
-            }
-        }
-        Bundle kbBundle = savedInstanceState.getBundle(ARG_KB_INTENT_PER_SESSION);
-        if (kbBundle != null) {
-            for (String key : kbBundle.keySet()) {
-                SessionUiState s = state(key);
-                s.hasKeyboardIntent = true;
-                s.keyboardIntent = kbBundle.getBoolean(key);
-            }
-        }
+        restoreTextInputs(savedInstanceState.getBundle(ARG_TEXT_INPUT_PER_SESSION));
+        restorePanelVisibility(savedInstanceState.getBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION));
+        restoreFocusOnInput(savedInstanceState.getBundle(ARG_FOCUS_ON_INPUT_PER_SESSION));
+        restoreCaret(savedInstanceState.getBundle(ARG_TEXT_INPUT_CARET_PER_SESSION));
+        restoreScroll(savedInstanceState.getBundle(ARG_SCROLL_ROWS_PER_SESSION),
+            savedInstanceState.getBundle(ARG_SCROLL_TOP_PER_SESSION));
+        restoreKeyboardIntent(savedInstanceState.getBundle(ARG_KB_INTENT_PER_SESSION));
         if (savedInstanceState.containsKey(ARG_SOFT_KEYBOARD_VISIBLE)) {
             mSoftKeyboardVisibleIntent = savedInstanceState.getBoolean(ARG_SOFT_KEYBOARD_VISIBLE, true);
         }
         mActiveSessionIndex = savedInstanceState.getInt(ARG_ACTIVE_SESSION_INDEX, -1);
+    }
+
+    private void restoreTextInputs(@Nullable Bundle textBundle) {
+        if (textBundle == null) {
+            return;
+        }
+        for (String key : textBundle.keySet()) {
+            String value = textBundle.getString(key);
+            if (value != null) {
+                state(key).textInput = value;
+            }
+        }
+    }
+
+    private void restorePanelVisibility(@Nullable Bundle visBundle) {
+        if (visBundle == null) {
+            return;
+        }
+        for (String key : visBundle.keySet()) {
+            SessionUiState s = state(key);
+            s.panelVisible = visBundle.getBoolean(key);
+            s.hasPanelVisible = true;
+        }
+    }
+
+    private void restoreFocusOnInput(@Nullable Bundle focusBundle) {
+        if (focusBundle == null) {
+            return;
+        }
+        for (String key : focusBundle.keySet()) {
+            state(key).focusOnInput = focusBundle.getBoolean(key);
+        }
+    }
+
+    private void restoreCaret(@Nullable Bundle caretBundle) {
+        if (caretBundle == null) {
+            return;
+        }
+        for (String key : caretBundle.keySet()) {
+            state(key).caret = caretBundle.getInt(key);
+        }
+    }
+
+    private void restoreScroll(@Nullable Bundle scrollRowsBundle,
+                               @Nullable Bundle scrollRowBundle) {
+        if (scrollRowBundle == null) {
+            return;
+        }
+        for (String key : scrollRowBundle.keySet()) {
+            SessionUiState s = state(key);
+            s.scrollTopRow = scrollRowBundle.getInt(key);
+            if (scrollRowsBundle != null && scrollRowsBundle.containsKey(key)) {
+                s.scrollTranscriptRows = scrollRowsBundle.getInt(key);
+            }
+        }
+    }
+
+    private void restoreKeyboardIntent(@Nullable Bundle kbBundle) {
+        if (kbBundle == null) {
+            return;
+        }
+        for (String key : kbBundle.keySet()) {
+            SessionUiState s = state(key);
+            s.hasKeyboardIntent = true;
+            s.keyboardIntent = kbBundle.getBoolean(key);
+        }
     }
 
     public void saveToBundle(@NonNull Bundle outState) {
@@ -372,77 +397,107 @@ public final class SessionUiStateStore {
         Bundle kbBundle = null;
 
         for (Map.Entry<String, SessionUiState> e : mStates.entrySet()) {
-            String key = e.getKey();
-            SessionUiState s = e.getValue();
-            if (s.textInput != null) {
-                if (textBundle == null) {
-                    textBundle = new Bundle();
-                }
-                textBundle.putString(key, s.textInput);
-            }
-            if (s.hasPanelVisible) {
-                if (visBundle == null) {
-                    visBundle = new Bundle();
-                }
-                visBundle.putBoolean(key, s.panelVisible);
-            }
+            final String key = e.getKey();
+            final SessionUiState s = e.getValue();
+            textBundle = withString(textBundle, key, s.textInput);
+            visBundle = withVisibility(visBundle, key, s);
             // Only TRUE focus is stored: focusOnInput defaults to false and restore reads
             // getBoolean(key) (false for a missing key), so dropping false entries is
             // behaviourally identical and avoids one entry per session for the common case.
-            if (s.focusOnInput) {
-                if (focusBundle == null) {
-                    focusBundle = new Bundle();
-                }
-                focusBundle.putBoolean(key, true);
-            }
-            if (s.caret >= 0) {
-                if (caretBundle == null) {
-                    caretBundle = new Bundle();
-                }
-                caretBundle.putInt(key, s.caret);
-            }
-            if (s.scrollTopRow != 0 || s.scrollTranscriptRows != 0) {
-                if (scrollRowBundle == null) {
-                    scrollRowBundle = new Bundle();
-                }
-                if (scrollRowsBundle == null) {
-                    scrollRowsBundle = new Bundle();
-                }
-                scrollRowBundle.putInt(key, s.scrollTopRow);
-                scrollRowsBundle.putInt(key, s.scrollTranscriptRows);
-            }
-            if (s.hasKeyboardIntent) {
-                if (kbBundle == null) {
-                    kbBundle = new Bundle();
-                }
-                kbBundle.putBoolean(key, s.keyboardIntent);
-            }
+            focusBundle = withFocus(focusBundle, key, s);
+            caretBundle = withCaret(caretBundle, key, s);
+            scrollRowBundle = withScrollTop(scrollRowBundle, key, s);
+            scrollRowsBundle = withScrollRows(scrollRowsBundle, key, s);
+            kbBundle = withKeyboardIntent(kbBundle, key, s);
         }
 
-        if (textBundle != null) {
-            outState.putBundle(ARG_TEXT_INPUT_PER_SESSION, textBundle);
-        }
-        if (visBundle != null) {
-            outState.putBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION, visBundle);
-        }
-        if (focusBundle != null) {
-            outState.putBundle(ARG_FOCUS_ON_INPUT_PER_SESSION, focusBundle);
-        }
-        if (caretBundle != null) {
-            outState.putBundle(ARG_TEXT_INPUT_CARET_PER_SESSION, caretBundle);
-        }
-        if (scrollRowBundle != null) {
-            outState.putBundle(ARG_SCROLL_TOP_PER_SESSION, scrollRowBundle);
-        }
-        if (scrollRowsBundle != null) {
-            outState.putBundle(ARG_SCROLL_ROWS_PER_SESSION, scrollRowsBundle);
-        }
-        if (kbBundle != null) {
-            outState.putBundle(ARG_KB_INTENT_PER_SESSION, kbBundle);
-        }
+        putIfNotNull(outState, ARG_TEXT_INPUT_PER_SESSION, textBundle);
+        putIfNotNull(outState, ARG_TEXT_INPUT_VISIBLE_PER_SESSION, visBundle);
+        putIfNotNull(outState, ARG_FOCUS_ON_INPUT_PER_SESSION, focusBundle);
+        putIfNotNull(outState, ARG_TEXT_INPUT_CARET_PER_SESSION, caretBundle);
+        putIfNotNull(outState, ARG_SCROLL_TOP_PER_SESSION, scrollRowBundle);
+        putIfNotNull(outState, ARG_SCROLL_ROWS_PER_SESSION, scrollRowsBundle);
+        putIfNotNull(outState, ARG_KB_INTENT_PER_SESSION, kbBundle);
 
         outState.putBoolean(ARG_SOFT_KEYBOARD_VISIBLE, mSoftKeyboardVisibleIntent);
         outState.putInt(ARG_ACTIVE_SESSION_INDEX, mActiveSessionIndex);
+    }
+
+    @Nullable
+    private static Bundle withString(@Nullable Bundle bundle, String key, @Nullable String value) {
+        if (value == null) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putString(key, value);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withVisibility(@Nullable Bundle bundle, String key, SessionUiState s) {
+        if (!s.hasPanelVisible) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putBoolean(key, s.panelVisible);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withFocus(@Nullable Bundle bundle, String key, SessionUiState s) {
+        if (!s.focusOnInput) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putBoolean(key, true);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withCaret(@Nullable Bundle bundle, String key, SessionUiState s) {
+        if (s.caret < 0) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putInt(key, s.caret);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withScrollTop(@Nullable Bundle bundle, String key, SessionUiState s) {
+        if (s.scrollTopRow == 0 && s.scrollTranscriptRows == 0) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putInt(key, s.scrollTopRow);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withScrollRows(@Nullable Bundle bundle, String key, SessionUiState s) {
+        if (s.scrollTopRow == 0 && s.scrollTranscriptRows == 0) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putInt(key, s.scrollTranscriptRows);
+        return target;
+    }
+
+    @Nullable
+    private static Bundle withKeyboardIntent(@Nullable Bundle bundle, String key,
+                                             SessionUiState s) {
+        if (!s.hasKeyboardIntent) {
+            return bundle;
+        }
+        final Bundle target = bundle != null ? bundle : new Bundle();
+        target.putBoolean(key, s.keyboardIntent);
+        return target;
+    }
+
+    private static void putIfNotNull(Bundle outState, String key, @Nullable Bundle bundle) {
+        if (bundle != null) {
+            outState.putBundle(key, bundle);
+        }
     }
 
     // ── L3: JSON (process death; re-keyed by index) ─────────────────────

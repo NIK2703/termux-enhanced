@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.animation.AccelerateDecelerateInterpolator;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxAppConstants;
@@ -142,70 +143,122 @@ public final class TabBackgroundRenderer {
      * @param activeRatio blend between idle and selected overlay fills, 0…1
      */
     public void set(View view, int color, float activeRatio) {
-        TabStripRenderer.State state = TabStripRenderer.State.fromView(view);
+        final TabStripRenderer.State state = TabStripRenderer.State.fromView(view);
         if (state != null) {
             state.bgActiveRatio = activeRatio;
         }
-        GradientDrawable d = (state != null) ? state.bgDrawable : null;
-        if (d == null) {
-            d = new GradientDrawable();
-            d.setShape(GradientDrawable.RECTANGLE);
-            d.setCornerRadius(mHost.effectiveCornerRadiusPx());
-            if (state != null) {
-                state.bgDrawable = d;
-            }
+        final GradientDrawable drawable = obtainDrawable(state);
+        final AppearanceSpec spec = resolveAppearance(activeRatio, color);
+        if (isAppearanceInstalled(state, drawable, view, spec)) {
+            // Nothing to do — the drawable already carries this exact appearance and is still
+            // installed. onPageScrolled() calls this twice per swipe frame, and
+            // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
+            // every frame re-recorded the tab's display list even while the blend ratio had not
+            // moved.
+            return;
         }
+        // Mutate the SAME drawable instead of allocating a fresh one per call.
+        applyFill(drawable, view, state, spec);
+        applySurface(view, state, spec);
+    }
 
+    private GradientDrawable obtainDrawable(@Nullable TabStripRenderer.State state) {
+        if (state != null && state.bgDrawable != null) {
+            return state.bgDrawable;
+        }
+        final GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setCornerRadius(mHost.effectiveCornerRadiusPx());
+        if (state != null) {
+            state.bgDrawable = drawable;
+        }
+        return drawable;
+    }
+
+    private AppearanceSpec resolveAppearance(float activeRatio, int color) {
         final boolean overlay = mHost.isOverlayAppearance();
         final int fill = overlay
                 ? TermuxColorSchemeManager.blendColor(
                         mHost.overlayFill(), mHost.overlayActiveFill(), activeRatio)
                 : color;
-        final int strokeWidth = overlay ? mHost.overlayStrokeWidthPx() : 0;
-        final int strokeColor = overlay ? mHost.overlayStrokeColor() : Color.TRANSPARENT;
-        final int elevation = overlay ? mHost.overlayElevationPx() : 0;
-        final int shadowColor = overlay ? mHost.overlayShadowColor() : Color.TRANSPARENT;
+        return new AppearanceSpec(overlay, fill,
+                overlay ? mHost.overlayStrokeWidthPx() : 0,
+                overlay ? mHost.overlayStrokeColor() : Color.TRANSPARENT,
+                overlay ? mHost.overlayElevationPx() : 0,
+                overlay ? mHost.overlayShadowColor() : Color.TRANSPARENT);
+    }
 
-        if (state != null && state.bgValid && state.bgColor == fill
-                && state.bgStrokeWidth == strokeWidth && state.bgStrokeColor == strokeColor) {
-            final boolean surfaceMatches = state.surfaceOverlay == overlay
-                    && state.surfaceElevation == elevation
-                    && state.surfaceShadowColor == shadowColor;
-            if (surfaceMatches && view.getBackground() == d) {
-                // Nothing to do — the drawable already carries this exact appearance and is still
-                // installed. onPageScrolled() calls this twice per swipe frame, and
-                // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
-                // every frame re-recorded the tab's display list even while the blend ratio had not
-                // moved.
-                return;
-            }
+    private boolean isAppearanceInstalled(@Nullable TabStripRenderer.State state,
+                                          GradientDrawable drawable, View view,
+                                          AppearanceSpec spec) {
+        return state != null && view.getBackground() == drawable
+                && hasSameFill(state, spec) && hasSameSurface(state, spec);
+    }
+
+    private static boolean hasSameFill(@NonNull TabStripRenderer.State state,
+                                       AppearanceSpec spec) {
+        return state.bgValid && state.bgColor == spec.fill
+                && state.bgStrokeWidth == spec.strokeWidth
+                && state.bgStrokeColor == spec.strokeColor;
+    }
+
+    private static boolean hasSameSurface(@NonNull TabStripRenderer.State state,
+                                          AppearanceSpec spec) {
+        return state.surfaceOverlay == spec.overlay
+                && state.surfaceElevation == spec.elevation
+                && state.surfaceShadowColor == spec.shadowColor;
+    }
+
+    private void applyFill(GradientDrawable drawable, View view,
+                           @Nullable TabStripRenderer.State state, AppearanceSpec spec) {
+        if (state == null || !state.bgValid || state.bgColor != spec.fill) {
+            drawable.setColor(spec.fill);
         }
-        // Mutate the SAME drawable instead of allocating a fresh one per call.
-        if (state == null || !state.bgValid || state.bgColor != fill) {
-            d.setColor(fill);
+        if (state == null || !state.bgValid || state.bgStrokeWidth != spec.strokeWidth
+                || state.bgStrokeColor != spec.strokeColor) {
+            drawable.setStroke(spec.strokeWidth, spec.strokeColor);
         }
-        if (state == null || !state.bgValid || state.bgStrokeWidth != strokeWidth
-                || state.bgStrokeColor != strokeColor) {
-            d.setStroke(strokeWidth, strokeColor);
+        if (view.getBackground() != drawable) {
+            view.setBackground(drawable);
         }
-        if (view.getBackground() != d) {
-            view.setBackground(d);
+    }
+
+    private void applySurface(View view, @Nullable TabStripRenderer.State state,
+                              AppearanceSpec spec) {
+        if (state == null) {
+            return;
         }
-        if (state != null) {
-            if (state.surfaceOverlay != overlay
-                    || state.surfaceElevation != elevation
-                    || state.surfaceShadowColor != shadowColor) {
-                FloatingShadow.apply(view, elevation, shadowColor);
-            }
-            // Keep the diff cache in sync with what was just painted, so the early-out above stays
-            // honest for callers that do not write state.bgColor themselves.
-            state.bgColor = fill;
-            state.bgValid = true;
-            state.bgStrokeWidth = strokeWidth;
-            state.bgStrokeColor = strokeColor;
-            state.surfaceOverlay = overlay;
-            state.surfaceElevation = elevation;
-            state.surfaceShadowColor = shadowColor;
+        if (!hasSameSurface(state, spec)) {
+            FloatingShadow.apply(view, spec.elevation, spec.shadowColor);
+        }
+        // Keep the diff cache in sync with what was just painted, so the early-out above stays
+        // honest for callers that do not write state.bgColor themselves.
+        state.bgColor = spec.fill;
+        state.bgValid = true;
+        state.bgStrokeWidth = spec.strokeWidth;
+        state.bgStrokeColor = spec.strokeColor;
+        state.surfaceOverlay = spec.overlay;
+        state.surfaceElevation = spec.elevation;
+        state.surfaceShadowColor = spec.shadowColor;
+    }
+
+    /** One resolved tab background appearance, compared against the cached state. */
+    private static final class AppearanceSpec {
+        final boolean overlay;
+        final int fill;
+        final int strokeWidth;
+        final int strokeColor;
+        final int elevation;
+        final int shadowColor;
+
+        AppearanceSpec(boolean overlay, int fill, int strokeWidth, int strokeColor,
+                       int elevation, int shadowColor) {
+            this.overlay = overlay;
+            this.fill = fill;
+            this.strokeWidth = strokeWidth;
+            this.strokeColor = strokeColor;
+            this.elevation = elevation;
+            this.shadowColor = shadowColor;
         }
     }
 }

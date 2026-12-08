@@ -209,13 +209,7 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
      * has just reset to a bare number).
      */
     private String withUnit(String text) {
-        if (mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0) {
-            return text;
-        }
-
-        // An offset is not idempotent: applying it to an already rewritten "15 dp" would show
-        // 22 dp. Only shift a bare number; text that already carries the unit is left alone.
-        if (mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches()) {
+        if (isPlainText(text) || needsOffsetButNotNumber(text)) {
             return text;
         }
 
@@ -223,23 +217,24 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         if (!matcher.find()) {
             return text;
         }
+        return formatNumber(matcher.group());
+    }
 
-        String number = matcher.group();
-        if (!mZeroText.isEmpty()
-                && ("0".equals(number) || "+0".equals(number) || "-0".equals(number))) {
+    private boolean isPlainText(String text) {
+        return mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0;
+    }
+
+    /** An offset is not idempotent: applying it to an already rewritten "15 dp" would show 22 dp. */
+    private boolean needsOffsetButNotNumber(String text) {
+        return mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches();
+    }
+
+    private String formatNumber(String number) {
+        if (isZeroText(number)) {
             return mZeroText;
         }
-        if (mValueOffset != 0) {
-            number = Integer.toString(Integer.parseInt(number) + mValueOffset);
-        }
-        if (mDivisor > 1) {
-            // BigDecimal, not String.format: no locale-dependent decimal separator, and
-            // stripTrailingZeros() gives "2" for 20/10 and "1.5" for 15/10. The MathContext only
-            // matters for a divisor that is not a power of ten, where an exact division would
-            // otherwise throw ArithmeticException in the middle of a bind.
-            number = new BigDecimal(number).divide(BigDecimal.valueOf(mDivisor), MathContext.DECIMAL64)
-                .stripTrailingZeros().toPlainString();
-        }
+        number = applyOffset(number);
+        number = applyDivisor(number);
         if (mUnit.isEmpty()) {
             return number;
         }
@@ -247,5 +242,29 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         // A word-like unit reads as a separate token ("12 dp"); a symbol unit hugs the number ("5%").
         String separator = Character.isLetter(mUnit.charAt(0)) ? " " : "";
         return number + separator + mUnit;
+    }
+
+    private boolean isZeroText(String number) {
+        return !mZeroText.isEmpty()
+                && ("0".equals(number) || "+0".equals(number) || "-0".equals(number));
+    }
+
+    private String applyOffset(String number) {
+        if (mValueOffset == 0) {
+            return number;
+        }
+        return Integer.toString(Integer.parseInt(number) + mValueOffset);
+    }
+
+    private String applyDivisor(String number) {
+        if (mDivisor <= 1) {
+            return number;
+        }
+        // BigDecimal, not String.format: no locale-dependent decimal separator, and
+        // stripTrailingZeros() gives "2" for 20/10 and "1.5" for 15/10. The MathContext only
+        // matters for a divisor that is not a power of ten, where an exact division would
+        // otherwise throw ArithmeticException in the middle of a bind.
+        return new BigDecimal(number).divide(BigDecimal.valueOf(mDivisor), MathContext.DECIMAL64)
+            .stripTrailingZeros().toPlainString();
     }
 }

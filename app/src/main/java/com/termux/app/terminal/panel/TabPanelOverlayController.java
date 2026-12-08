@@ -411,6 +411,14 @@ public final class TabPanelOverlayController {
         applyLift(0);
     }
 
+    private boolean isPanelVisible() {
+        return mEnabled && !mDestroyed && mTabPanel != null && mTabPanel.getAlpha() > 0f;
+    }
+
+    private static boolean isThumbOccludable(@Nullable View thumb) {
+        return thumb != null && thumb.getVisibility() == View.VISIBLE && thumb.isAttachedToWindow();
+    }
+
     /**
      * Fade the scrollbar thumb out while the strip covers it.
      *
@@ -421,14 +429,13 @@ public final class TabPanelOverlayController {
      * so the scrollbar still works normally when it is nowhere near the tabs.</p>
      */
     private void updateScrollbarOcclusion() {
-        if (!mEnabled || mDestroyed || mTabPanel == null || mTabPanel.getAlpha() <= 0f) {
+        if (!isPanelVisible()) {
             restoreFadedScrollbarThumb();
             return;
         }
         final TerminalView terminal = mActivity.getActiveTerminalView();
         final View thumb = terminal != null ? terminal.getScrollbarThumbView() : null;
-        if (thumb == null || thumb.getVisibility() != View.VISIBLE
-                || !thumb.isAttachedToWindow()) {
+        if (!isThumbOccludable(thumb)) {
             restoreFadedScrollbarThumb();
             return;
         }

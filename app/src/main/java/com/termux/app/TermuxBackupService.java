@@ -269,24 +269,11 @@ public final class TermuxBackupService extends Service {
         // The cancel PendingIntent sets ONLY the action (no data URI), so handle it BEFORE the
         // data/action presence guard below — otherwise it would be treated as a malformed start
         // and the service would stopSelf() without ever cancelling the running operation.
-        if (intent != null && ACTION_CANCEL.equals(intent.getAction())) {
-            cancelOperation();
-            // Immediately remove the notification from the shade — the user asked to cancel.
-            cancelBackupNotification();
-            if (mStartedForeground) {
-                stopForegroundRemove();
-                mStartedForeground = false;
-            }
-            mInForeground = false;
-            showBottomToast(getString(R.string.backup_restore_cancelled), Toast.LENGTH_SHORT);
-            // If no live operation exists, clean up entirely. Otherwise the worker eventually
-            // finishes and sees !mInForeground && isCancelled → stopSelf() by itself.
-            if (mWorker == null || !mWorker.isAlive()) {
-                stopSelf();
-            }
+        if (isCancelIntent(intent)) {
+            handleCancelStart();
             return START_NOT_STICKY;
         }
-        if (intent == null || intent.getAction() == null || intent.getData() == null) {
+        if (hasMissingStartData(intent)) {
             Logger.logError(LOG_TAG, "TermuxBackupService started with missing action/uri");
             stopSelf();
             return START_NOT_STICKY;
@@ -297,6 +284,47 @@ public final class TermuxBackupService extends Service {
         }
 
         mEpoch.incrementAndGet(); // new operation => invalidate any pending auto-dismiss timer
+        resetOperationState();
+        mIsRestore = ACTION_RESTORE.equals(intent.getAction());
+        final Uri uri = intent.getData();
+        final long estimatedSize = intent.getLongExtra(EXTRA_ESTIMATED_SIZE, 0);
+        final boolean excludeTmp = !mIsRestore
+                && intent.getBooleanExtra(EXTRA_EXCLUDE_TMP, false);
+
+        sInstance = this;
+        sLastResult = null;
+        mMainHandler = new Handler(Looper.getMainLooper());
+        startWorkerThread(uri, mIsRestore, estimatedSize, excludeTmp);
+
+        return START_NOT_STICKY;
+    }
+
+    private static boolean isCancelIntent(@Nullable Intent intent) {
+        return intent != null && ACTION_CANCEL.equals(intent.getAction());
+    }
+
+    private static boolean hasMissingStartData(@Nullable Intent intent) {
+        return intent == null || intent.getAction() == null || intent.getData() == null;
+    }
+
+    private void handleCancelStart() {
+        cancelOperation();
+        // Immediately remove the notification from the shade — the user asked to cancel.
+        cancelBackupNotification();
+        if (mStartedForeground) {
+            stopForegroundRemove();
+            mStartedForeground = false;
+        }
+        mInForeground = false;
+        showBottomToast(getString(R.string.backup_restore_cancelled), Toast.LENGTH_SHORT);
+        // If no live operation exists, clean up entirely. Otherwise the worker eventually
+        // finishes and sees !mInForeground && isCancelled → stopSelf() by itself.
+        if (mWorker == null || !mWorker.isAlive()) {
+            stopSelf();
+        }
+    }
+
+    private void resetOperationState() {
         // Reset all per-operation state. The service instance can be reused for a second
         // operation before it is destroyed; stale mFinished/mResultShown/mCancelled values
         // would otherwise make the new operation look finished, suppress its result, or
@@ -320,23 +348,17 @@ public final class TermuxBackupService extends Service {
         // New operation: the previous progress notification (if any) is gone; the next
         // publishProgress() must re-post the current state instead of being throttled.
         mLastPostedProgressKey = PROGRESS_KEY_NONE;
-        mIsRestore = ACTION_RESTORE.equals(intent.getAction());
-        final boolean isRestore = mIsRestore;
-        final Uri uri = intent.getData();
-        final long estimatedSize = intent.getLongExtra(EXTRA_ESTIMATED_SIZE, 0);
-        final boolean excludeTmp = !isRestore && intent.getBooleanExtra(EXTRA_EXCLUDE_TMP, false);
-        final AtomicReference<TermuxBackupUtils.Result> result = new AtomicReference<>();
+    }
 
-        sInstance = this;
-        sLastResult = null;
-        mMainHandler = new Handler(Looper.getMainLooper());
-        final boolean fExcludeTmp = excludeTmp;
+    private void startWorkerThread(@Nullable Uri uri, final boolean isRestore,
+                                   final long estimatedSize, final boolean excludeTmp) {
+        final AtomicReference<TermuxBackupUtils.Result> result = new AtomicReference<>();
         mWorker = new Thread(() -> {
             try {
                 if (isRestore) {
                     runRestore(uri, estimatedSize, result);
                 } else {
-                    runBackup(uri, estimatedSize, fExcludeTmp, result);
+                    runBackup(uri, estimatedSize, excludeTmp, result);
                 }
             } finally {
                 // Publish the result BEFORE flipping the finished flag so any reader that sees
@@ -371,8 +393,6 @@ public final class TermuxBackupService extends Service {
             releaseWakeLock();
             stopSelf();
         }
-
-        return START_NOT_STICKY;
     }
 
     @Override
@@ -400,6 +420,39 @@ public final class TermuxBackupService extends Service {
         return null;
     }
 
+    private void startSizeEstimate(AtomicReference<Long> estimateRef, long fallback,
+                                   boolean excludeTmp) {
+        final long e = TermuxBackupUtils.getEstimatedBackupSize(this, excludeTmp);
+        final long est = e > 0 ? e : fallback;
+        estimateRef.set(est);
+        // du just finished: if the operation is already in foreground (notification) mode, push
+        // an immediate update so the shade switches from the indeterminate spinner to the
+        // determinate bar right away — without waiting for the next 1MB progress tick from the
+        // data pump. Harmless if still in dialog mode.
+        if (est > 0 && mInForeground && !mFinished) {
+            publishProgress(false, mProgressCopied, est);
+        }
+    }
+
+    private static long resolvedTotal(long estimate, long pumpTotal) {
+        // Pass the pump-provided total through when the du estimate is not available: the data
+        // pump's end-of-stream snap (total = bytesCopied) then still flips the bar to a
+        // determinate 100% instead of leaving it spinning when du failed or timed out.
+        return estimate > 0 ? estimate : pumpTotal;
+    }
+
+    private static TermuxBackupUtils.Result resolveResult(@Nullable TermuxBackupUtils.Result result) {
+        return result != null ? result : TermuxBackupUtils.Result.success();
+    }
+
+    private void deleteDestination(Uri uri) {
+        try {
+            getContentResolver().delete(uri, null, null);
+        } catch (Exception ignored) {
+            // Partial-destination cleanup is best effort.
+        }
+    }
+
     // ---- Core operations ----
 
     private void runBackup(Uri uri, long estimatedSize, boolean excludeTmp,
@@ -417,44 +470,26 @@ public final class TermuxBackupService extends Service {
             // indeterminate spinner; once it lands, the progress bar switches to
             // determinate (copied vs the du-based total) without restarting tar.
             final AtomicReference<Long> estimateRef = new AtomicReference<>(0L);
-            final Thread duThread = new Thread(() -> {
-                long e = TermuxBackupUtils.getEstimatedBackupSize(this, excludeTmp);
-                long est = e > 0 ? e : estimatedSize;
-                estimateRef.set(est);
-                // du just finished: if the operation is already in foreground (notification)
-                // mode, push an immediate update so the shade switches from the indeterminate
-                // spinner to the determinate bar right away — without waiting for the next
-                // 1MB progress tick from the data pump. Harmless if still in dialog mode.
-                if (est > 0 && mInForeground && !mFinished) {
-                    publishProgress(false, mProgressCopied, est);
-                }
-            }, "BackupDuEstimate");
+            final Thread duThread = new Thread(
+                () -> startSizeEstimate(estimateRef, estimatedSize, excludeTmp),
+                "BackupDuEstimate");
             duThread.start();
             final TermuxBackupUtils.Result[] holder = new TermuxBackupUtils.Result[1];
             TermuxBackupUtils.backup(this, os, result -> holder[0] = result,
-                (copied, total) -> {
-                    long est = estimateRef.get();
-                    // Pass the pump-provided total through when the du estimate is not
-                    // available: the data pump's end-of-stream snap (total = bytesCopied)
-                    // then still flips the bar to a determinate 100% instead of leaving
-                    // it spinning when du failed or timed out.
-                    publishProgress(false, copied, est > 0 ? est : total);
-                },
+                (copied, total) ->
+                    publishProgress(false, copied, resolvedTotal(estimateRef.get(), total)),
                 mCancelled, excludeTmp);
             // The data pump inside TermuxBackupUtils.backup() -> runTar() already closed 'os'.
             // Prevent the finally block from closing it again.
             os = null;
-            TermuxBackupUtils.Result result = holder[0];
-            if (result == null) {
-                result = TermuxBackupUtils.Result.success();
-            }
+            final TermuxBackupUtils.Result result = resolveResult(holder[0]);
             if (!result.isSuccess()) {
                 // A cancelled or failed backup must not leave a partial destination file behind.
-                try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { /* Ignored. */ }
+                deleteDestination(uri);
             }
             out.set(result);
         } catch (IOException | RuntimeException e) {
-            try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { /* Ignored. */ }
+            deleteDestination(uri);
             // Don't overwrite a successful backup result with a close error:
             // the data pump may have already closed 'os', and an IOException on
             // double-close must not be reported as a backup failure.
@@ -622,29 +657,8 @@ public final class TermuxBackupService extends Service {
         String warning = result != null ? result.getWarning() : null;
         boolean warned = success && warning != null;
 
-        CharSequence title;
-        if (cancelled) {
-            title = getString(R.string.backup_restore_cancelled);
-        } else if (warned) {
-            title = getString(isRestore
-                ? R.string.backup_service_notification_restore_success_with_warnings
-                : R.string.backup_service_notification_success_with_warnings);
-        } else if (success) {
-            title = getString(isRestore ? R.string.backup_service_notification_restore_success
-                                        : R.string.backup_service_notification_success);
-        } else {
-            title = getString(isRestore ? R.string.backup_service_notification_restore_failed
-                                        : R.string.backup_service_notification_failed);
-        }
-        CharSequence text = null;
-        if (!cancelled) {
-            if (warned) {
-                text = warning;
-            }
-            else if (!success) {
-                text = Error.getMinimalErrorString(error);
-            }
-        }
+        final CharSequence title = resultTitle(isRestore, cancelled, warned, success);
+        final CharSequence text = resultText(cancelled, warned, success, error, warning);
 
         // Result notification: HIGH priority + sound so it pops heads-up. Progress bar cleared.
         Notification.Builder builder = NotificationUtils.geNotificationBuilder(this,
@@ -662,6 +676,46 @@ public final class TermuxBackupService extends Service {
             .setAutoCancel(true)
             .setProgress(0, 0, false)
             .build();
+    }
+
+    private CharSequence resultTitle(boolean isRestore, boolean cancelled, boolean warned,
+                                     boolean success) {
+        if (cancelled) {
+            return getString(R.string.backup_restore_cancelled);
+        }
+        if (warned) {
+            return getString(isRestore
+                ? R.string.backup_service_notification_restore_success_with_warnings
+                : R.string.backup_service_notification_success_with_warnings);
+        }
+        if (success) {
+            return getString(isRestore ? R.string.backup_service_notification_restore_success
+                                       : R.string.backup_service_notification_success);
+        }
+        return getString(isRestore ? R.string.backup_service_notification_restore_failed
+                                   : R.string.backup_service_notification_failed);
+    }
+
+    private CharSequence resultText(boolean cancelled, boolean warned, boolean success,
+                                    @Nullable Error error, String warning) {
+        if (cancelled) {
+            return null;
+        }
+        if (warned) {
+            return warning;
+        }
+        return success ? null : Error.getMinimalErrorString(error);
+    }
+
+    private void leaveForeground() {
+        if (!mStartedForeground) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            stopForeground(STOP_FOREGROUND_DETACH);
+        } else {
+            stopForeground(false);
+        }
     }
 
     private void showResult(boolean isRestore, @Nullable TermuxBackupUtils.Result result) {
@@ -690,13 +744,7 @@ public final class TermuxBackupService extends Service {
         }
 
         // Leave foreground only if we actually entered it (else stopForeground() would throw).
-        if (mStartedForeground) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                stopForeground(STOP_FOREGROUND_DETACH);
-            } else {
-                stopForeground(false);
-            }
-        }
+        leaveForeground();
 
         // Safety net: auto-dismiss the result notification if the user does not tap it.
         // The teardown (stopSelf) happens INSIDE this runnable, after the timer fires, so

@@ -592,6 +592,45 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         return holder;
     }
 
+    /**
+     * Shows the "New tab" overlay only for the placeholder page and hides it once this slot is
+     * rebound to a real session. The animation owns the container's alpha/visibility while
+     * {@link #mPlaceholderFadingOut} is set, so a fading overlay is left untouched.
+     */
+    private void applyHintVisibility(TerminalPageViewHolder holder, View hint, boolean isPlaceholder) {
+        if (isPlaceholder) {
+            // Tint the hint with the terminal foreground so an unbound (blank) terminal page
+            // reads like a real one.
+            applyPlaceholderHintColors(holder);
+            hint.setVisibility(View.VISIBLE);
+            // The whole overlay fades with the drag (see setPlaceholderScrollOffset). Start it
+            // transparent: the ViewHolder can be created mid-drag, and fading in from 0 costs at
+            // worst one invisible frame, whereas starting at 1 would flash the full overlay.
+            hint.setAlpha(0f);
+            mPlaceholderHintContainer = hint;
+            return;
+        }
+        if (mPlaceholderFadingOut) {
+            // This slot was JUST rebound to the committed session and the overlay is still
+            // fading over it. The animation owns the container's alpha/visibility; setting
+            // INVISIBLE here would swallow the fade — the terminal must appear to fade in
+            // from under the placeholder.
+            return;
+        }
+        // INVISIBLE, never GONE — GONE makes setFlags() call requestLayout(), and this
+        // runs on every bind of a non-placeholder page, including the re-arm a frame
+        // after a commit (inside the swipe's settle). See the layout note.
+        hint.setVisibility(View.INVISIBLE);
+        hint.setAlpha(1f);
+        // Drop the overlay handle ONLY when it refers to this holder's own overlay:
+        // clearing it from an unrelated bind would orphan a cached placeholder page
+        // (never rebound while off screen), and the commit would then find no container
+        // to fade, leaving the reveal frozen at the finger's last slice.
+        if (mPlaceholderHintContainer == hint) {
+            mPlaceholderHintContainer = null;
+        }
+    }
+
     @Override
     public void onBindViewHolder(@NonNull TerminalPageViewHolder holder, int position) {
         boolean isPlaceholder = mPlaceholderActive && position == mSessions.size();
@@ -607,35 +646,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // cost a ColorDrawable and an ancestor invalidation on the first bind of each holder.
         View hint = holder.mHintContainer;
         if (hint != null) {
-            if (isPlaceholder) {
-                // Tint the hint with the terminal foreground so an unbound (blank) terminal page
-                // reads like a real one.
-                applyPlaceholderHintColors(holder);
-                hint.setVisibility(View.VISIBLE);
-                // The whole overlay fades with the drag (see setPlaceholderScrollOffset). Start it
-                // transparent: the ViewHolder can be created mid-drag, and fading in from 0 costs at
-                // worst one invisible frame, whereas starting at 1 would flash the full overlay.
-                hint.setAlpha(0f);
-                mPlaceholderHintContainer = hint;
-            } else if (mPlaceholderFadingOut) {
-                // This slot was JUST rebound to the committed session and the overlay is still
-                // fading over it. The animation owns the container's alpha/visibility; setting
-                // INVISIBLE here would swallow the fade — the terminal must appear to fade in
-                // from under the placeholder.
-            } else {
-                // INVISIBLE, never GONE — GONE makes setFlags() call requestLayout(), and this
-                // runs on every bind of a non-placeholder page, including the re-arm a frame
-                // after a commit (inside the swipe's settle). See the layout note.
-                hint.setVisibility(View.INVISIBLE);
-                hint.setAlpha(1f);
-                // Drop the overlay handle ONLY when it refers to this holder's own overlay:
-                // clearing it from an unrelated bind would orphan a cached placeholder page
-                // (never rebound while off screen), and the commit would then find no container
-                // to fade, leaving the reveal frozen at the finger's last slice.
-                if (mPlaceholderHintContainer == hint) {
-                    mPlaceholderHintContainer = null;
-                }
-            }
+            applyHintVisibility(holder, hint, isPlaceholder);
         }
 
         View hintContent = holder.mHintContent;

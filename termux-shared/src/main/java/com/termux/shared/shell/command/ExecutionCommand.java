@@ -324,41 +324,44 @@ public class ExecutionCommand {
         logString.append("\n").append(executionCommand.getRunnerLogString());
         logString.append("\n").append(executionCommand.getIsFailsafeLogString());
 
-        if (Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
-            if (logStdin && (!ignoreNull || !DataUtils.isNullOrEmpty(executionCommand.stdin)))
-            {
-                logString.append("\n").append(executionCommand.getStdinLogString());
-            }
+        appendAppShellInput(logString, executionCommand, ignoreNull, logStdin);
+        appendInputState(logString, executionCommand, ignoreNull);
 
-            appendLogEntry(logString, ignoreNull, executionCommand.backgroundCustomLogLevel != null,
-                executionCommand.getBackgroundCustomLogLevelLogString());
+        return logString.toString();
+    }
+
+    private static void appendAppShellInput(StringBuilder logString,
+                                            ExecutionCommand executionCommand,
+                                            boolean ignoreNull, boolean logStdin) {
+        if (!Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
+            return;
         }
+        if (logStdin && (!ignoreNull || !DataUtils.isNullOrEmpty(executionCommand.stdin))) {
+            logString.append("\n").append(executionCommand.getStdinLogString());
+        }
+        appendLogEntry(logString, ignoreNull, executionCommand.backgroundCustomLogLevel != null,
+            executionCommand.getBackgroundCustomLogLevelLogString());
+    }
 
+    private static void appendInputState(StringBuilder logString,
+                                         ExecutionCommand executionCommand,
+                                         boolean ignoreNull) {
         appendLogEntry(logString, ignoreNull, executionCommand.sessionAction != null,
             executionCommand.getSessionActionLogString());
-
         if (!ignoreNull || executionCommand.shellName != null) {
             logString.append("\n").append(executionCommand.getShellNameLogString());
         }
-
         if (!ignoreNull || executionCommand.shellCreateMode != null) {
             logString.append("\n").append(executionCommand.getShellCreateModeLogString());
         }
-
         logString.append("\n").append(executionCommand.getSetRunnerShellEnvironmentLogString());
-
-        if (!ignoreNull || executionCommand.commandIntent != null)
-        {
+        if (!ignoreNull || executionCommand.commandIntent != null) {
             logString.append("\n").append(executionCommand.getCommandIntentLogString());
         }
-
         logString.append("\n").append(executionCommand.getIsPluginExecutionCommandLogString());
-        if (executionCommand.isPluginExecutionCommand)
-        {
+        if (executionCommand.isPluginExecutionCommand) {
             logString.append("\n").append(ResultConfig.getResultConfigLogString(executionCommand.resultConfig, ignoreNull));
         }
-
-        return logString.toString();
     }
 
     /**
@@ -423,16 +426,7 @@ public class ExecutionCommand {
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Runner", executionCommand.runner, CommonValues.EMPTY_VALUE_PLACEHOLDER));
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("isFailsafe", executionCommand.isFailsafe, CommonValues.EMPTY_VALUE_PLACEHOLDER));
 
-        if (Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
-            if (!DataUtils.isNullOrEmpty(executionCommand.stdin))
-            {
-                markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry("Stdin", executionCommand.stdin, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            }
-            if (executionCommand.backgroundCustomLogLevel != null)
-            {
-                markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Background Custom Log Level", executionCommand.backgroundCustomLogLevel, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            }
-        }
+        appendAppShellMarkdown(markdownString, executionCommand);
 
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Session Action", executionCommand.sessionAction, CommonValues.EMPTY_VALUE_PLACEHOLDER));
 
@@ -446,24 +440,46 @@ public class ExecutionCommand {
 
         markdownString.append(MarkdownUtils.SECTION_SEPARATOR).append(ResultData.getResultDataMarkdownString(executionCommand.resultData));
 
-        if (executionCommand.commandDescription != null || executionCommand.commandHelp != null) {
-            if (executionCommand.commandDescription != null)
-            {
-                markdownString.append("\n\n### Command Description\n\n").append(executionCommand.commandDescription).append("\n");
-            }
-            if (executionCommand.commandHelp != null)
-            {
-                markdownString.append("\n\n### Command Help\n\n").append(executionCommand.commandHelp).append("\n");
-            }
-            markdownString.append("\n##\n");
-        }
-
-        if (executionCommand.pluginAPIHelp != null) {
-            markdownString.append("\n\n### Plugin API Help\n\n").append(executionCommand.pluginAPIHelp);
-            markdownString.append("\n##\n");
-        }
+        appendCommandDocs(markdownString, executionCommand);
+        appendPluginApiHelp(markdownString, executionCommand);
 
         return markdownString.toString();
+    }
+
+    private static void appendAppShellMarkdown(StringBuilder markdownString,
+                                               ExecutionCommand executionCommand) {
+        if (!Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
+            return;
+        }
+        if (!DataUtils.isNullOrEmpty(executionCommand.stdin)) {
+            markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry("Stdin", executionCommand.stdin, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
+        if (executionCommand.backgroundCustomLogLevel != null) {
+            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Background Custom Log Level", executionCommand.backgroundCustomLogLevel, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
+    }
+
+    private static void appendCommandDocs(StringBuilder markdownString,
+                                          ExecutionCommand executionCommand) {
+        if (executionCommand.commandDescription == null && executionCommand.commandHelp == null) {
+            return;
+        }
+        if (executionCommand.commandDescription != null) {
+            markdownString.append("\n\n### Command Description\n\n").append(executionCommand.commandDescription).append("\n");
+        }
+        if (executionCommand.commandHelp != null) {
+            markdownString.append("\n\n### Command Help\n\n").append(executionCommand.commandHelp).append("\n");
+        }
+        markdownString.append("\n##\n");
+    }
+
+    private static void appendPluginApiHelp(StringBuilder markdownString,
+                                            ExecutionCommand executionCommand) {
+        if (executionCommand.pluginAPIHelp == null) {
+            return;
+        }
+        markdownString.append("\n\n### Plugin API Help\n\n").append(executionCommand.pluginAPIHelp);
+        markdownString.append("\n##\n");
     }
 
     public String getIdLogString() {

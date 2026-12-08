@@ -15,6 +15,14 @@
     <property name="charset" value="UTF-8"/>
     <property name="severity" value="error"/>
 
+    <!-- Baseline suppressions are applied only in strict mode, where the build
+         points suppressionsFile at the generated baseline. Normal runs use an
+         empty file so every warning stays visible in the report. -->
+    <module name="SuppressionFilter">
+        <property name="file" value="${config_loc}/${suppressionsFile}"/>
+        <property name="optional" value="true"/>
+    </module>
+
     <!-- Size and count limits are not enforced; complexity and coupling rules below remain. -->
 
     <!-- Mechanical formatting rules are cheap to keep clean. -->
@@ -164,6 +172,9 @@
         </module>
         <module name="ReturnCount">
             <property name="max" value="6"/>
+            <!-- Void methods follow the same budget. The Checkstyle default of 1
+                 forces guard clauses to be inverted into extra nesting. -->
+            <property name="maxForVoid" value="6"/>
             <property name="severity" value="warning"/>
         </module>
         <module name="ThrowsCount">

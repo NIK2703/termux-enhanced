@@ -23,13 +23,16 @@ public class TermuxShellUtils {
 
     private static final String LOG_TAG = "TermuxShellUtils";
 
+    private static boolean isElf(byte[] header) {
+        return header[0] == 0x7F && header[1] == 'E' && header[2] == 'L' && header[3] == 'F';
+    }
+
     /**
      * Setup shell command arguments for the execute. The file interpreter may be prefixed to
      * command arguments if needed.
      */
     @NonNull
-    public static String[] setupShellCommandArguments(@NonNull String executable, @Nullable String[] arguments) {
-        // The file to execute may either be:
+    public static String[] setupShellCommandArguments(@NonNull String executable, @Nullable String[] arguments) {        // The file to execute may either be:
         // - An elf file, in which we execute it directly.
         // - A script file without shebang, which we execute with our standard shell $PREFIX/bin/sh instead of the
         //   system /system/bin/sh. The system shell may vary and may not work at all due to LD_LIBRARY_PATH.
@@ -41,7 +44,7 @@ public class TermuxShellUtils {
                 byte[] buffer = new byte[256];
                 int bytesRead = in.read(buffer);
                 if (bytesRead > 4) {
-                    if (buffer[0] == 0x7F && buffer[1] == 'E' && buffer[2] == 'L' && buffer[3] == 'F') {
+                    if (isElf(buffer)) {
                         // Elf file, do nothing.
                     } else if (buffer[0] == '#' && buffer[1] == '!') {
                         interpreter = parseShebangInterpreter(buffer, bytesRead);

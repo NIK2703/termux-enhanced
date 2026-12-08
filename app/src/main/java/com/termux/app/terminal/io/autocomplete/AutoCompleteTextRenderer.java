@@ -153,7 +153,6 @@ final class AutoCompleteTextRenderer {
     static SpannableString buildSuggestionSpannable(@NonNull String suggestion,
             @NonNull String input, int inputWordStart, int availWidth,
             @NonNull TextPaint paint) {
-        final String matchStr = input;
         // A full-entry candidate can be multi-line; render it as one logical line
         // so the popup row does not grow to the height of the whole entry.
         final String displaySuggestion = normalizedSuggestion(suggestion);
@@ -161,110 +160,187 @@ final class AutoCompleteTextRenderer {
 
         // The last typed word ends at the input end, but trailing separators are not
         // part of it.
-        int lastWordEnd = Math.min(matchStr.length(), displaySuggestion.length());
+        final int lastWordEnd = typedWordEnd(input, displaySuggestion, wordStart);
+        // While the next word is being typed, the word being completed is the previous one;
+        // otherwise it is the last word the user typed.
+        final boolean midWord = suggestionWordEnd(displaySuggestion, wordStart) > lastWordEnd;
+        final SuggestionSpans spans =
+                resolveSuggestionSpans(input, wordStart, lastWordEnd, midWord);
+        final FadeWindow fade =
+                resolveFadeWindow(input, spans.contextStart, spans.contextLen);
+
+        final String raw = displaySuggestion.substring(fade.visibleStart);
+        final String displayText = truncateForDisplay(
+                displaySuggestion, raw, fade.visibleStart, availWidth, paint);
+
+        final SpannableString ss = new SpannableString(displayText);
+        applySuggestionFades(ss, displaySuggestion, input, displayText, raw, spans, fade);
+        return ss;
+    }
+
+    private static int typedWordEnd(@NonNull String input, @NonNull String displaySuggestion,
+                                    int wordStart) {
+        int lastWordEnd = Math.min(input.length(), displaySuggestion.length());
         while (lastWordEnd > wordStart
-                && isWordSeparator(matchStr.charAt(lastWordEnd - 1))) {
+                && isWordSeparator(input.charAt(lastWordEnd - 1))) {
             lastWordEnd--;
         }
+        return lastWordEnd;
+    }
 
-        // The word in front of the continuation is shown in full at a constant 50% opacity.
-        // While the next word is being typed, that word is the previous one; otherwise it is
-        // the last word the user typed.
+    private static int suggestionWordEnd(@NonNull String displaySuggestion, int wordStart) {
         int suggestionWordEnd = wordStart;
         while (suggestionWordEnd < displaySuggestion.length()
                 && !isWordSeparator(displaySuggestion.charAt(suggestionWordEnd))) {
             suggestionWordEnd++;
         }
-        final boolean midWord = suggestionWordEnd > lastWordEnd;
+        return suggestionWordEnd;
+    }
 
-        int contextStart = 0;
-        int contextLen = 0;
-        int boldStart;
-        int boldEnd;
+    /**
+     * Split the typed prefix into the dimmed context word and the bold range. In mid-word the
+     * context is the previous word; at a word boundary it is the word being completed.
+     */
+    @NonNull
+    private static SuggestionSpans resolveSuggestionSpans(@NonNull String input, int wordStart,
+                                                          int lastWordEnd, boolean midWord) {
+        final SuggestionSpans spans = new SuggestionSpans();
         if (midWord && wordStart > 0) {
-            int prevEnd = wordStart;
-            while (prevEnd > 0 && isWordSeparator(matchStr.charAt(prevEnd - 1))) {
-                prevEnd--;
+            final WordRange previous = previousWord(input, wordStart);
+            if (previous.end > previous.start) {
+                spans.contextStart = previous.start;
+                spans.contextLen = previous.end - previous.start;
             }
-            final int prevStart = wordStartOffset(matchStr.substring(0, prevEnd));
-            if (prevEnd > prevStart) {
-                contextStart = prevStart;
-                contextLen = prevEnd - prevStart;
-            }
-            boldStart = wordStart;
-            boldEnd = lastWordEnd;
+            spans.boldStart = wordStart;
+            spans.boldEnd = lastWordEnd;
         } else if (wordStart > 0) {
-            contextStart = wordStart;
-            contextLen = lastWordEnd - wordStart;
-            boldStart = wordStart;
-            boldEnd = lastWordEnd;
+            spans.contextStart = wordStart;
+            spans.contextLen = lastWordEnd - wordStart;
+            spans.boldStart = wordStart;
+            spans.boldEnd = lastWordEnd;
         } else {
-            boldStart = 0;
-            boldEnd = lastWordEnd;
+            spans.boldStart = 0;
+            spans.boldEnd = lastWordEnd;
         }
+        return spans;
+    }
 
-        // A word before the context word, if there is one, contributes only its last three
-        // letters with the softer 15/30/45 head fade.
-        int visibleStart;
-        int gradientEnd = 0;
-        if (contextLen > 0) {
-            int beforeEnd = contextStart;
-            while (beforeEnd > 0 && isWordSeparator(matchStr.charAt(beforeEnd - 1))) {
-                beforeEnd--;
-            }
-            final int beforeStart = wordStartOffset(matchStr.substring(0, beforeEnd));
-            final int beforeLen = beforeEnd - beforeStart;
-            if (beforeLen > 0) {
-                visibleStart = beforeStart + Math.max(0, beforeLen - TextFade.FADE_CHARS);
-                gradientEnd = beforeEnd - visibleStart;
-            } else {
-                visibleStart = contextStart;
-            }
-        } else {
-            visibleStart = 0;
+    /**
+     * A word before the context word, if there is one, contributes only its last three letters
+     * with the softer 15/30/45 head fade.
+     */
+    @NonNull
+    private static FadeWindow resolveFadeWindow(@NonNull String input, int contextStart,
+                                                int contextLen) {
+        final FadeWindow fade = new FadeWindow();
+        if (contextLen <= 0) {
+            return fade;
         }
-
-        final String raw = displaySuggestion.substring(visibleStart);
-        final String displayText;
-        if (availWidth > 0) {
-            DisplayKey key = new DisplayKey(displaySuggestion, visibleStart, availWidth,
-                    MAX_LINES);
-            String cached = DISPLAY_CACHE.get(key);
-            if (cached != null) {
-                displayText = cached;
-            } else {
-                displayText = truncateToLines(raw, availWidth, paint, MAX_LINES);
-                DISPLAY_CACHE.put(key, displayText);
-            }
-        } else {
-            displayText = raw;
+        final WordRange before = previousWord(input, contextStart);
+        if (before.end <= before.start) {
+            fade.visibleStart = contextStart;
+            return fade;
         }
+        fade.visibleStart = before.start
+                + Math.max(0, before.end - before.start - TextFade.FADE_CHARS);
+        fade.gradientEnd = before.end - fade.visibleStart;
+        return fade;
+    }
 
-        SpannableString ss = new SpannableString(displayText);
+    @NonNull
+    private static WordRange previousWord(@NonNull String input, int from) {
+        final WordRange range = new WordRange();
+        range.end = from;
+        while (range.end > 0 && isWordSeparator(input.charAt(range.end - 1))) {
+            range.end--;
+        }
+        range.start = wordStartOffset(input.substring(0, range.end));
+        return range;
+    }
+
+    @NonNull
+    private static String truncateForDisplay(@NonNull String displaySuggestion,
+                                             @NonNull String raw, int visibleStart,
+                                             int availWidth, @NonNull TextPaint paint) {
+        if (availWidth <= 0) {
+            return raw;
+        }
+        final DisplayKey key = new DisplayKey(displaySuggestion, visibleStart, availWidth,
+                MAX_LINES);
+        final String cached = DISPLAY_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        final String displayText = truncateToLines(raw, availWidth, paint, MAX_LINES);
+        DISPLAY_CACHE.put(key, displayText);
+        return displayText;
+    }
+
+    private static void applySuggestionFades(@NonNull SpannableString ss,
+            @NonNull String displaySuggestion, @NonNull String input, @NonNull String displayText,
+            @NonNull String raw, @NonNull SuggestionSpans spans, @NonNull FadeWindow fade) {
         // Optional tail of the word before the context word: 15/30/45 from the left.
-        if (gradientEnd > 0) {
-            TextFade.fadeHead(ss, 0, Math.min(gradientEnd, displayText.length()));
+        if (fade.gradientEnd > 0) {
+            TextFade.fadeHead(ss, 0, Math.min(fade.gradientEnd, displayText.length()));
         }
+        final int contextFrom = spans.contextStart - fade.visibleStart;
+        final int contextTo = Math.min(contextFrom + spans.contextLen, displayText.length());
         // The context word itself is complete but dimmed to a constant 50%.
-        final int contextFrom = contextStart - visibleStart;
-        final int contextTo = Math.min(contextFrom + contextLen, displayText.length());
-        if (contextLen > 0) {
+        if (spans.contextLen > 0) {
             TextFade.applyAlpha(ss, contextFrom, contextTo, TextFade.HALF_ALPHA);
         }
         // A manual end cut has no ellipsis; its last visible letters fade out.
         if (displayText.length() < raw.length()) {
             TextFade.fadeTail(ss, displayText.length());
         }
-
         // The letters the user typed of the next word are dimmed too, not bolded.
-        final int typedFrom = Math.min(boldStart - visibleStart, displayText.length());
-        final int typedTo = Math.min(boldEnd - visibleStart, displayText.length());
-        if (typedTo > typedFrom
-                && !(typedFrom >= contextFrom && typedTo <= contextTo)
-                && displaySuggestion.regionMatches(true, 0, matchStr, 0, matchStr.length())) {
+        final int typedFrom = Math.min(spans.boldStart - fade.visibleStart, displayText.length());
+        final int typedTo = Math.min(spans.boldEnd - fade.visibleStart, displayText.length());
+        if (shouldDimTypedWord(typedFrom, typedTo, contextFrom, contextTo, displaySuggestion,
+                input)) {
             TextFade.applyAlpha(ss, typedFrom, typedTo, TextFade.HALF_ALPHA);
         }
-        return ss;
+    }
+
+    private static boolean shouldDimTypedWord(int typedFrom, int typedTo, int contextFrom,
+                                              int contextTo, @NonNull String displaySuggestion,
+                                              @NonNull String input) {
+        if (typedTo <= typedFrom) {
+            return false;
+        }
+        if (typedFrom >= contextFrom && typedTo <= contextTo) {
+            return false;
+        }
+        return displaySuggestion.regionMatches(true, 0, input, 0, input.length());
+    }
+
+    /** Dimmed context range and the typed range of the next word. */
+    private static final class SuggestionSpans {
+        private int contextStart;
+        private int contextLen;
+        private int boldStart;
+        private int boldEnd;
+
+        private SuggestionSpans() {
+        }
+    }
+
+    /** First visible character and the length of the head fade. */
+    private static final class FadeWindow {
+        private int visibleStart;
+        private int gradientEnd;
+
+        private FadeWindow() {
+        }
+    }
+
+    /** Start and end of one word inside the typed prefix. */
+    private static final class WordRange {
+        private int start;
+        private int end;
+
+        private WordRange() {
+        }
     }
 
     /** True when {@code old} already has {@code next}'s characters and alpha spans. */

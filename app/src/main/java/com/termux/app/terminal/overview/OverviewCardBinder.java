@@ -151,12 +151,7 @@ public final class OverviewCardBinder {
             card.views.tab.setFullTitle(title);
         }
         if (titleChanged || selectionChanged) {
-            card.views.root.setContentDescription(mHost.getString(selected
-                            ? R.string.session_overview_session_selected_description
-                            : R.string.session_overview_session_description,
-                    title));
-            card.views.close.setContentDescription(mHost.getString(
-                    R.string.session_overview_close_session_description, title));
+            updateContentDescriptions(card, title, selected);
         }
 
         // The strip's tab backgrounds are translucent because they sit on a panel. A card
@@ -165,7 +160,31 @@ public final class OverviewCardBinder {
         // visible through it.
         final int background = tabBackground(colors.getSchemeBackground(),
                 selected ? colors.getButtonActiveBg() : colors.getButtonBg());
-        final boolean tabBackgroundChanged = card.render.tabBackgroundColor != background;
+        final boolean tabBackgroundChanged = updateTabBackground(card, background);
+
+        if (selectionChanged) {
+            applySelection(card, selected);
+        }
+        // The active card's outline follows the configured text-colour highlight. Keep it in
+        // step with selection and palette changes; the transition owns the alpha/suppression.
+        if (selectionChanged || tabBackgroundChanged) {
+            applyCardBorder(card);
+        }
+        updateStateStyling(card, session, colors.getButtonText());
+    }
+
+    private void updateContentDescriptions(@NonNull SessionOverviewCardView.Card card,
+                                           @NonNull String title, boolean selected) {
+        card.views.root.setContentDescription(mHost.getString(selected
+                        ? R.string.session_overview_session_selected_description
+                        : R.string.session_overview_session_description,
+                title));
+        card.views.close.setContentDescription(mHost.getString(
+                R.string.session_overview_close_session_description, title));
+    }
+
+    private boolean updateTabBackground(@NonNull SessionOverviewCardView.Card card, int background) {
+        final boolean changed = card.render.tabBackgroundColor != background;
         if (card.render.tabBackground == null) {
             card.render.tabBackground = new GradientDrawable();
             card.render.tabBackground.setShape(GradientDrawable.RECTANGLE);
@@ -173,40 +192,44 @@ public final class OverviewCardBinder {
             card.render.tabBackground.setColor(background);
             card.render.tabBackgroundColor = background;
             card.views.tab.setBackground(card.render.tabBackground);
-        } else if (tabBackgroundChanged) {
+        } else if (changed) {
             card.render.tabBackground.setColor(background);
             card.render.tabBackgroundColor = background;
         }
+        return changed;
+    }
 
-        if (selectionChanged) {
-            card.model.selected = selected;
-            card.views.tab.setSelected(selected);
-            card.views.root.setSelected(selected);
-        }
-        // The active card's outline follows the configured text-colour highlight. Keep it in
-        // step with selection and palette changes; the transition owns the alpha/suppression.
-        if (selectionChanged || tabBackgroundChanged) {
-            applyCardBorder(card);
-        }
+    private static void applySelection(@NonNull SessionOverviewCardView.Card card, boolean selected) {
+        card.model.selected = selected;
+        card.views.tab.setSelected(selected);
+        card.views.root.setSelected(selected);
+    }
 
-        final int textColor = colors.getButtonText();
+    private void updateStateStyling(@NonNull SessionOverviewCardView.Card card,
+                                    @NonNull TerminalSession session, int textColor) {
         final boolean running = session.isRunning();
         final int exitStatus = session.getExitStatus();
         // OSC titles can arrive at 10-30 Hz. Re-tint the cross and re-style the pill only when the
         // colour or run state actually changed, instead of allocating a ColorStateList and
         // invalidating the cross on every title tick.
-        if (!card.model.stateValid || card.model.running != running
-                || card.model.exitStatus != exitStatus || card.model.textColor != textColor) {
-            card.views.close.setImageTintList(ColorStateList.valueOf(textColor));
-            final int errorColor = ContextCompat.getColor(mHost.context(),
-                    com.termux.shared.R.color.terminal_tab_text_error);
-            SessionAppearanceUtils.applyFinishedSessionStyling(card.views.tab,
-                    running, exitStatus, errorColor, textColor);
-            card.model.stateValid = true;
-            card.model.running = running;
-            card.model.exitStatus = exitStatus;
-            card.model.textColor = textColor;
+        if (!stateDescriptionChanged(card, running, exitStatus, textColor)) {
+            return;
         }
+        card.views.close.setImageTintList(ColorStateList.valueOf(textColor));
+        final int errorColor = ContextCompat.getColor(mHost.context(),
+                com.termux.shared.R.color.terminal_tab_text_error);
+        SessionAppearanceUtils.applyFinishedSessionStyling(card.views.tab,
+                running, exitStatus, errorColor, textColor);
+        card.model.stateValid = true;
+        card.model.running = running;
+        card.model.exitStatus = exitStatus;
+        card.model.textColor = textColor;
+    }
+
+    private static boolean stateDescriptionChanged(@NonNull SessionOverviewCardView.Card card,
+                                                   boolean running, int exitStatus, int textColor) {
+        return !card.model.stateValid || card.model.running != running
+                || card.model.exitStatus != exitStatus || card.model.textColor != textColor;
     }
 
     /**

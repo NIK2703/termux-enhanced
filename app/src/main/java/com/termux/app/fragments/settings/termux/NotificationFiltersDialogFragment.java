@@ -146,6 +146,21 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
         mAdapter.notifyDataSetChanged();
     }
 
+    private static void prefillFilter(NotificationPrefixFilter current, RadioButton titleMode,
+                                      RadioButton bodyMode, EditText prefixInput) {
+        if (current == null) {
+            titleMode.setChecked(true);
+            return;
+        }
+        if (current.getMode() == NotificationPrefixFilter.Mode.BODY) {
+            bodyMode.setChecked(true);
+        } else {
+            titleMode.setChecked(true);
+        }
+        prefixInput.setText(current.getPrefix());
+        prefixInput.setSelection(prefixInput.length());
+    }
+
     /** {@code position < 0} adds a rule; otherwise edits the one at that position. */
     private void openFilterDialog(int position) {
         boolean editing = position >= 0 && position < mFilters.size();
@@ -157,18 +172,7 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
         RadioButton bodyMode = view.findViewById(R.id.notification_filter_mode_body);
         EditText prefixInput = view.findViewById(R.id.notification_filter_prefix);
 
-        if (current != null) {
-            if (current.getMode() == NotificationPrefixFilter.Mode.BODY) {
-                bodyMode.setChecked(true);
-            }
-            else {
-                titleMode.setChecked(true);
-            }
-            prefixInput.setText(current.getPrefix());
-            prefixInput.setSelection(prefixInput.length());
-        } else {
-            titleMode.setChecked(true);
-        }
+        prefillFilter(current, titleMode, bodyMode, prefixInput);
 
         AlertDialog dialog = new MaterialAlertDialogBuilder(context,
             R.style.ThemeOverlay_TermuxActivity_Dialog)

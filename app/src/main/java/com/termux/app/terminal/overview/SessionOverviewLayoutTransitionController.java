@@ -172,19 +172,7 @@ public final class SessionOverviewLayoutTransitionController {
             return;
         }
         final int count = mCards.size();
-        final boolean[] ready = {true};
-        for (int i = 0; i < count; i++) {
-            final View view = mCards.get(i);
-            if (!view.isAttachedToWindow() || view.getWidth() <= 0 || view.getHeight() <= 0) {
-                ready[0] = false;
-                break;
-            }
-            final float baseX = view.getLeft() + view.getWidth() / 2f;
-            final float baseY = view.getTop() + view.getHeight() / 2f;
-            mStartX[i] = mFromX[i] - baseX;
-            mStartY[i] = mFromY[i] - baseY;
-        }
-        if (!ready[0]) {
+        if (!seedStartOffsets(count)) {
             // The seed is posted only after the layout it depends on. A card that still has no
             // bounds cannot be animated safely; apply the final geometry instead of polling.
             finishNow();
@@ -194,66 +182,71 @@ public final class SessionOverviewLayoutTransitionController {
         mBeginRunnable = null;
         mGrid.removeOnLayoutChangeListener(mLayoutListener);
 
-        int offset;
-        if (mScrollView == null) {
-            offset = 0;
-        } else if (mUseClamp) {
-            offset = TransitionMath.offsetAfterClamp(
-                    mSeedVisualOffset, mOldScrollY, mScrollView.getScrollY());
-            mTargetScrollY = mScrollView.getScrollY();
-        } else {
-            final int maxScroll = Math.max(0, mGrid.getHeight() - mScrollView.getHeight());
-            mTargetScrollY = SessionOverviewTransitionMath.clamp(
-                    mTargetScrollY, 0, maxScroll);
-            if (mScrollView.getScrollY() != mTargetScrollY) {
-                mScrollView.scrollTo(0, mTargetScrollY);
-            }
-            offset = TransitionMath.offsetAfterClamp(
-                    mSeedVisualOffset, mOldScrollY, mScrollView.getScrollY());
-        }
-
+        final int offset = resolveBeginScrollOffset();
         if (mScrollView != null) {
             mScrollView.setProgrammaticScrollOffsetPx(offset);
         }
 
-        final float[] motion = new float[count];
-        boolean hasCardMotion = false;
-        for (int i = 0; i < count; i++) {
-            final View view = mCards.get(i);
-            view.setTranslationX(mStartX[i]);
-            view.setTranslationY(mStartY[i]);
-            motion[i] = mStartX[i] != 0f || mStartY[i] != 0f ? 1f : 0f;
-            if (motion[i] != 0f) {
-                hasCardMotion = true;
-            }
-        }
+        final boolean hasCardMotion = applyStartTranslations(count);
         final boolean hasScroll = offset != 0 || mClamped;
         if (!hasCardMotion && !hasScroll) {
             clear();
             return;
         }
+        startBeginAnimator(offset, hasScroll);
+    }
 
+    private boolean seedStartOffsets(int count) {
+        for (int i = 0; i < count; i++) {
+            final View view = mCards.get(i);
+            if (!view.isAttachedToWindow() || view.getWidth() <= 0 || view.getHeight() <= 0) {
+                return false;
+            }
+            final float baseX = view.getLeft() + view.getWidth() / 2f;
+            final float baseY = view.getTop() + view.getHeight() / 2f;
+            mStartX[i] = mFromX[i] - baseX;
+            mStartY[i] = mFromY[i] - baseY;
+        }
+        return true;
+    }
+
+    private int resolveBeginScrollOffset() {
+        if (mScrollView == null) {
+            return 0;
+        }
+        if (mUseClamp) {
+            mTargetScrollY = mScrollView.getScrollY();
+            return TransitionMath.offsetAfterClamp(
+                    mSeedVisualOffset, mOldScrollY, mScrollView.getScrollY());
+        }
+        final int maxScroll = Math.max(0, mGrid.getHeight() - mScrollView.getHeight());
+        mTargetScrollY = SessionOverviewTransitionMath.clamp(mTargetScrollY, 0, maxScroll);
+        if (mScrollView.getScrollY() != mTargetScrollY) {
+            mScrollView.scrollTo(0, mTargetScrollY);
+        }
+        return TransitionMath.offsetAfterClamp(
+                mSeedVisualOffset, mOldScrollY, mScrollView.getScrollY());
+    }
+
+    private boolean applyStartTranslations(int count) {
+        boolean hasCardMotion = false;
+        for (int i = 0; i < count; i++) {
+            final View view = mCards.get(i);
+            view.setTranslationX(mStartX[i]);
+            view.setTranslationY(mStartY[i]);
+            if (mStartX[i] != 0f || mStartY[i] != 0f) {
+                hasCardMotion = true;
+            }
+        }
+        return hasCardMotion;
+    }
+
+    private void startBeginAnimator(int offset, boolean hasScroll) {
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(TransitionMath.durationMs(hasScroll));
         animator.setInterpolator(hasScroll
                 ? SessionOverviewMotion.SCROLL : SessionOverviewMotion.DECELERATE);
-        animator.addUpdateListener(animation -> {
-            if (mAnimator != animation) {
-                return;
-            }
-            final float progress = (float) animation.getAnimatedValue();
-            for (int i = 0; i < mCards.size(); i++) {
-                final View view = mCards.get(i);
-                view.setTranslationX(TransitionMath.remaining(
-                        mStartX[i], progress));
-                view.setTranslationY(TransitionMath.remaining(
-                        mStartY[i], progress));
-            }
-            if (mScrollView != null) {
-                mScrollView.setProgrammaticScrollOffsetPx(
-                        TransitionMath.remaining(offset, progress));
-            }
-        });
+        animator.addUpdateListener(animation -> applyBeginFrame(animation, offset));
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
@@ -265,6 +258,22 @@ public final class SessionOverviewLayoutTransitionController {
         });
         mAnimator = animator;
         animator.start();
+    }
+
+    private void applyBeginFrame(@NonNull Animator animation, int offset) {
+        if (mAnimator != animation) {
+            return;
+        }
+        final float progress = (float) ((ValueAnimator) animation).getAnimatedValue();
+        for (int i = 0; i < mCards.size(); i++) {
+            final View view = mCards.get(i);
+            view.setTranslationX(TransitionMath.remaining(mStartX[i], progress));
+            view.setTranslationY(TransitionMath.remaining(mStartY[i], progress));
+        }
+        if (mScrollView != null) {
+            mScrollView.setProgrammaticScrollOffsetPx(
+                    TransitionMath.remaining(offset, progress));
+        }
     }
 
     /** Apply the final state now: no translation and no visual scroll offset. */

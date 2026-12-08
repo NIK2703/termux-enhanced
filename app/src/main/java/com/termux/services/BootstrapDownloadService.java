@@ -18,6 +18,8 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.StatFs;
 
+import androidx.annotation.NonNull;
+
 import com.termux.app.TermuxInstaller;
 import com.termux.installer.AbiUtils;
 import com.termux.installer.BootstrapSource;
@@ -156,15 +158,6 @@ public class BootstrapDownloadService extends Service {
         } else {
             context.startService(intent);
         }
-    }
-
-    private File bootstrapCacheDir() throws IOException {
-        File cacheDir = new File(getCacheDir(), "bootstrap");
-        if (!cacheDir.isDirectory() && !cacheDir.mkdirs())
-        {
-            throw new IOException(getString(com.termux.R.string.error_bootstrap_download_cache_dir));
-        }
-        return cacheDir;
     }
 
     private void finishSuccess() {
@@ -310,9 +303,10 @@ public class BootstrapDownloadService extends Service {
 
         mExecutor.execute(() -> {
             try {
-                checkStorageSpace(getFilesDir());
+                BootstrapDownloader downloader = new BootstrapDownloader(this);
+                downloader.checkStorageSpace(getFilesDir());
 
-                File downloaded = downloadAndVerify(source);
+                File downloaded = downloader.downloadAndVerify(source);
                 Logger.i(LOG_TAG, "downloadAndVerify returned: " + downloaded.getAbsolutePath() + " size=" + downloaded.length());
 
                 setState(Status.INSTALLING,
@@ -348,30 +342,17 @@ public class BootstrapDownloadService extends Service {
 
         mExecutor.execute(() -> {
             try {
-                checkStorageSpace(getFilesDir());
+                BootstrapDownloader downloader = new BootstrapDownloader(this);
+                downloader.checkStorageSpace(getFilesDir());
 
-                File cacheDir = bootstrapCacheDir();
-                File tempFile = new File(cacheDir, "local_bootstrap.zip");
+                File tempFile = downloader.newLocalCacheFile();
 
                 setState(Status.INSTALLING,
                     getString(com.termux.R.string.bootstrap_download_status_installing),
                     getString(com.termux.R.string.bootstrap_download_progress_copying_internal),
                     10, false, false, false);
 
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     OutputStream out = new FileOutputStream(tempFile)) {
-                    if (in == null) {
-                        throw new IOException(getString(com.termux.R.string.error_bootstrap_download_read_uri));
-                    }
-                    byte[] buf = new byte[65536];
-                    long total = 0;
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                        total += n;
-                    }
-                    Logger.i(LOG_TAG, "Copied local file: " + total + " bytes");
-                }
+                downloader.copyUriToFile(uri, tempFile);
 
                 setState(Status.INSTALLING,
                     getString(com.termux.R.string.bootstrap_download_status_installing),
@@ -394,15 +375,6 @@ public class BootstrapDownloadService extends Service {
                 releaseWakeLock();
             }
         });
-    }
-
-    private void checkStorageSpace(File dir) throws IOException {
-        StatFs stat = new StatFs(dir.getAbsolutePath());
-        long available = (long) stat.getAvailableBlocksLong() * stat.getBlockSizeLong();
-        if (available < MIN_STORAGE_BYTES) {
-            throw new IOException(getString(com.termux.R.string.error_bootstrap_download_storage,
-                humanSize(MIN_STORAGE_BYTES), humanSize(available)));
-        }
     }
 
     private void reloadBootstrapVariant() {
@@ -432,104 +404,6 @@ public class BootstrapDownloadService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.notify(NOTIFICATION_ID, n);
-        }
-    }
-
-    private File downloadAndVerify(BootstrapSource source) throws Exception {
-        String resolvedUrl = source.resolveUrl(AbiUtils.getDeviceArch());
-        Logger.i(LOG_TAG, "downloadAndVerify: url=" + resolvedUrl);
-
-        if (!resolvedUrl.startsWith("https://"))
-        {
-            throw new IOException(getString(com.termux.R.string.error_bootstrap_download_https));
-        }
-
-        File cacheDir = bootstrapCacheDir();
-
-        String hashPart = source.sha256 != null ? source.sha256.toLowerCase() : "download";
-        File finalFile = new File(cacheDir, hashPart + ".zip");
-
-        if (finalFile.exists()) {
-            if (source.sha256 != null) {
-                String existing = Sha256.hexOfFile(BootstrapDownloadService.this, finalFile);
-                Logger.i(LOG_TAG, "cached file exists, sha256=" + existing);
-                if (existing.equalsIgnoreCase(source.sha256)) {
-                    Logger.i(LOG_TAG, "cache hit, returning cached file");
-                    return finalFile;
-                }
-            }
-            finalFile.delete();
-        }
-
-        File tempFile = new File(cacheDir, hashPart + ".part");
-        Logger.i(LOG_TAG, "downloading to tempFile=" + tempFile);
-        if (tempFile.exists()) {
-            tempFile.delete();
-        }
-
-        URL url = new URL(resolvedUrl);
-        HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
-        try {
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(60000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Termux/1.0");
-            conn.setRequestProperty("Accept-Encoding", "identity");
-            conn.connect();
-
-            int responseCode = conn.getResponseCode();
-            Logger.i(LOG_TAG, "HTTP response=" + responseCode + " content-length=" + conn.getContentLengthLong());
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                throw new IOException(getString(com.termux.R.string.error_bootstrap_download_http, responseCode, resolvedUrl));
-            }
-
-            long total = conn.getContentLengthLong();
-            long downloaded = 0;
-
-            try (InputStream in = conn.getInputStream();
-                 OutputStream out = new FileOutputStream(tempFile)) {
-                byte[] buf = new byte[65536];
-                int n;
-                long lastUi = 0;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    downloaded += n;
-                    long now = System.currentTimeMillis();
-                    if (now - lastUi > 250) {
-                        lastUi = now;
-                        final long d = downloaded;
-                        final long t = total;
-                        mMainHandler.post(() -> setState(Status.DOWNLOADING,
-                            getString(com.termux.R.string.bootstrap_download_status_downloading),
-                            getString(com.termux.R.string.human_size_progress_format, humanSize(d), humanSize(t)),
-                            t > 0 ? (int)(100 * d / t) : 0, t <= 0, false, false));
-                    }
-                }
-            }
-
-            Logger.i(LOG_TAG, "download complete: " + downloaded + " bytes");
-
-            if (source.sha256 != null) {
-                setState(Status.VERIFYING,
-                    getString(com.termux.R.string.bootstrap_download_status_verifying),
-                    getString(com.termux.R.string.bootstrap_download_progress_checking_sha),
-                    90, true, false, false);
-                String actual = Sha256.hexOfFile(BootstrapDownloadService.this, tempFile);
-                Logger.i(LOG_TAG, "SHA-256 expected=" + source.sha256 + " actual=" + actual);
-                if (!actual.equalsIgnoreCase(source.sha256)) {
-                    tempFile.delete();
-                    throw new IOException(getString(com.termux.R.string.error_bootstrap_download_sha_mismatch, source.sha256, actual));
-                }
-            }
-
-            if (!tempFile.renameTo(finalFile))
-            {
-                throw new IOException(getString(com.termux.R.string.error_bootstrap_download_rename));
-            }
-
-            return finalFile;
-        } finally {
-            conn.disconnect();
         }
     }
 
@@ -629,6 +503,198 @@ public class BootstrapDownloadService extends Service {
         while (v >= 1024 && u < units.length - 1) { v /= 1024;
             u++; }
         return String.format(java.util.Locale.US, getString(com.termux.R.string.human_size_format), v, units[u]);
+    }
+
+    /**
+     * Acquires the bootstrap zip on a worker thread: checks free space, copies a local URI or
+     * downloads and verifies a remote file.
+     */
+    private static final class BootstrapDownloader {
+
+        private final BootstrapDownloadService mService;
+
+        BootstrapDownloader(@NonNull BootstrapDownloadService service) {
+            mService = service;
+        }
+
+        @NonNull
+        File cacheDir() throws IOException {
+            File cacheDir = new File(mService.getCacheDir(), "bootstrap");
+            if (!cacheDir.isDirectory() && !cacheDir.mkdirs())
+            {
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_cache_dir));
+            }
+            return cacheDir;
+        }
+
+        void checkStorageSpace(@NonNull File dir) throws IOException {
+            StatFs stat = new StatFs(dir.getAbsolutePath());
+            long available = (long) stat.getAvailableBlocksLong() * stat.getBlockSizeLong();
+            if (available < MIN_STORAGE_BYTES) {
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_storage,
+                    mService.humanSize(MIN_STORAGE_BYTES), mService.humanSize(available)));
+            }
+        }
+
+        @NonNull
+        File newLocalCacheFile() throws IOException {
+            return new File(cacheDir(), "local_bootstrap.zip");
+        }
+
+        void copyUriToFile(@NonNull Uri uri, @NonNull File tempFile) throws IOException {
+            try (InputStream in = mService.getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(tempFile)) {
+                if (in == null) {
+                    throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_read_uri));
+                }
+                byte[] buf = new byte[65536];
+                long total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    total += n;
+                }
+                Logger.i(LOG_TAG, "Copied local file: " + total + " bytes");
+            }
+        }
+
+        @NonNull
+        File downloadAndVerify(@NonNull BootstrapSource source) throws Exception {
+            String resolvedUrl = source.resolveUrl(AbiUtils.getDeviceArch());
+            Logger.i(LOG_TAG, "downloadAndVerify: url=" + resolvedUrl);
+
+            requireHttpsUrl(resolvedUrl);
+
+            File cacheDir = cacheDir();
+
+            String hashPart = source.sha256 != null ? source.sha256.toLowerCase() : "download";
+            File finalFile = new File(cacheDir, hashPart + ".zip");
+
+            if (useCachedFile(source, finalFile)) {
+                return finalFile;
+            }
+
+            File tempFile = new File(cacheDir, hashPart + ".part");
+            Logger.i(LOG_TAG, "downloading to tempFile=" + tempFile);
+            deleteIfExists(tempFile);
+
+            HttpsURLConnection conn = openHttpsConnection(resolvedUrl);
+            try {
+                downloadToFile(conn, tempFile, resolvedUrl);
+                verifyDownloadedFile(source, tempFile);
+                requireRename(tempFile, finalFile);
+                return finalFile;
+            } finally {
+                conn.disconnect();
+            }
+        }
+
+        private void requireHttpsUrl(@NonNull String resolvedUrl) throws IOException {
+            if (!resolvedUrl.startsWith("https://")) {
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_https));
+            }
+        }
+
+        private boolean useCachedFile(@NonNull BootstrapSource source, @NonNull File finalFile)
+                throws IOException {
+            if (!finalFile.exists()) {
+                return false;
+            }
+            if (source.sha256 != null) {
+                String existing = Sha256.hexOfFile(mService, finalFile);
+                Logger.i(LOG_TAG, "cached file exists, sha256=" + existing);
+                if (existing.equalsIgnoreCase(source.sha256)) {
+                    Logger.i(LOG_TAG, "cache hit, returning cached file");
+                    return true;
+                }
+            }
+            finalFile.delete();
+            return false;
+        }
+
+        private static void deleteIfExists(@NonNull File file) {
+            if (file.exists()) {
+                file.delete();
+            }
+        }
+
+        @NonNull
+        private HttpsURLConnection openHttpsConnection(@NonNull String resolvedUrl) throws IOException {
+            URL url = new URL(resolvedUrl);
+            HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Termux/1.0");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            conn.connect();
+            return conn;
+        }
+
+        private void downloadToFile(@NonNull HttpsURLConnection conn, @NonNull File tempFile,
+                                    @NonNull String resolvedUrl) throws IOException {
+            int responseCode = conn.getResponseCode();
+            Logger.i(LOG_TAG, "HTTP response=" + responseCode + " content-length=" + conn.getContentLengthLong());
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_http, responseCode, resolvedUrl));
+            }
+
+            long total = conn.getContentLengthLong();
+            long downloaded = 0;
+
+            try (InputStream in = conn.getInputStream();
+                 OutputStream out = new FileOutputStream(tempFile)) {
+                byte[] buf = new byte[65536];
+                int n;
+                long lastUi = 0;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    downloaded += n;
+                    lastUi = reportDownloadProgress(downloaded, total, lastUi);
+                }
+            }
+
+            Logger.i(LOG_TAG, "download complete: " + downloaded + " bytes");
+        }
+
+        private long reportDownloadProgress(long downloaded, long total, long lastUi) {
+            long now = System.currentTimeMillis();
+            if (now - lastUi <= 250) {
+                return lastUi;
+            }
+            final long d = downloaded;
+            final long t = total;
+            mService.mMainHandler.post(() -> mService.setState(Status.DOWNLOADING,
+                mService.getString(com.termux.R.string.bootstrap_download_status_downloading),
+                mService.getString(com.termux.R.string.human_size_progress_format,
+                    mService.humanSize(d), mService.humanSize(t)),
+                t > 0 ? (int)(100 * d / t) : 0, t <= 0, false, false));
+            return now;
+        }
+
+        private void verifyDownloadedFile(@NonNull BootstrapSource source, @NonNull File tempFile)
+                throws IOException {
+            if (source.sha256 == null) {
+                return;
+            }
+            mService.setState(Status.VERIFYING,
+                mService.getString(com.termux.R.string.bootstrap_download_status_verifying),
+                mService.getString(com.termux.R.string.bootstrap_download_progress_checking_sha),
+                90, true, false, false);
+            String actual = Sha256.hexOfFile(mService, tempFile);
+            Logger.i(LOG_TAG, "SHA-256 expected=" + source.sha256 + " actual=" + actual);
+            if (!actual.equalsIgnoreCase(source.sha256)) {
+                tempFile.delete();
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_sha_mismatch, source.sha256, actual));
+            }
+        }
+
+        private void requireRename(@NonNull File tempFile, @NonNull File finalFile)
+                throws IOException {
+            if (!tempFile.renameTo(finalFile)) {
+                throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_rename));
+            }
+        }
     }
 
     private static final class Logger {

@@ -174,7 +174,7 @@ public class TermuxSessionTabsController {
     /** Inflates and repaints each tab view for its session. */
     private final TabStripRenderer mStripRenderer;
     /** Owns intermediate pager-swipe rendering and hand-back. */
-    private final SwipeController mSwipeController;
+    private final TabSwipeController mSwipeController;
     /** Pushes scheme/overlay palettes onto existing tabs and the (+) button. */
     private final Appearance mAppearance;
     /** Draws and retires the incoming close icon during a pager swipe. */
@@ -716,8 +716,8 @@ public class TermuxSessionTabsController {
                 mAppearance.applyAddButtonSchemeBackground();
             }
         }, mTitleLayout, mTabBackground);
-        mSwipeController = new SwipeController(mTabsContainer, mSwipeGhosts,
-                mScroller, mTabBackground, mTitleLayout, new SwipeController.Host() {
+        mSwipeController = new TabSwipeController(mTabsContainer, mSwipeGhosts,
+                mScroller, mTabBackground, mTitleLayout, new TabSwipeController.Host() {
                     @Override
                     public boolean overviewFrozen() {
                         return mOverviewBridge.isFrozen();
@@ -984,13 +984,7 @@ public class TermuxSessionTabsController {
         }
         mTitleRefreshDeferred = false;
 
-        TerminalSession currentSession = preferredActiveSession;
-        int currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
-        if (currentSessionIndex < 0) {
-            // No explicit landing target, or it is no longer live: keep the normal resolution.
-            currentSession = mActivity.getCurrentSession();
-            currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
-        }
+        final int currentSessionIndex = resolveCurrentSessionIndex(sessions, preferredActiveSession);
 
         final int expectedSelectedTabIndex =
                 resolveExpectedSelection(sessionCount, newCount);
@@ -1001,25 +995,8 @@ public class TermuxSessionTabsController {
                 ? expectedSelectedTabIndex : currentSessionIndex;
 
         // Restored tabs appear at full width; later adds expand from 0.
-        final boolean animateOpen = newCount > sessionCount && mBuilt;
-        List<View> openingTabs = null;
-
-        if (newCount > sessionCount) {
-            if (animateOpen) {
-                // Pin before the first width change so the new tab pushes the others left
-                // instead of pushing the (+) button off-screen.
-                mTabsContainer.removeCallbacks(mReleaseInactivePin);
-                setPinRightEdge(true);
-                mPinnedIndex = newCount - 1;
-            }
-            openingTabs = mReconciler.addTabs(sessions, sessionCount, newCount,
-                    selectedIndexForLayout, animateOpen);
-        } else if (newCount < sessionCount) {
-            mReconciler.removeTabs(newCount, sessionCount);
-            // A close invalidates the pin left by an earlier add.
-            clearPin();
-            resetSelectionExpectation();
-        }
+        final List<View> openingTabs = applyStructuralChange(sessions, sessionCount, newCount,
+                selectedIndexForLayout);
 
         // Update titles, colors and selection state on ALL tabs in-place.
         // This covers the equal-count case (no structural change) and also syncs the
@@ -1030,20 +1007,7 @@ public class TermuxSessionTabsController {
         // Cold start centres the restored tab. A user add pins the right edge instead, so the
         // open animation below keeps the (+) button on-screen.
         mCurrentIndex = selectedIndexForLayout;
-        if (!mBuilt) {
-            // Geometry is only valid after layout; the scroller measures after a delay.
-            mScroller.requestCentreScroll(selectedIndexForLayout);
-            mBuilt = true;
-        } else if (newCount > sessionCount) {
-            // Both add paths (button and right-swipe) land here.
-            scrollStripToEnd();
-        } else if (selectedIndexForLayout >= 0) {
-            // Title-only updates must not recentre; while pinned, even the minimal clamp would
-            // pull the strip off the right edge.
-            if (!mEndScrollActive && !mPinned) {
-                mScroller.clampActiveTabVisibleWhenLive();
-            }
-        }
+        applySelectionScroll(selectedIndexForLayout, sessionCount, newCount);
 
         // Start after populateAllTabs() so the target width uses the final title.
         mReconciler.startOpeningAnimations(openingTabs);
@@ -1051,6 +1015,66 @@ public class TermuxSessionTabsController {
         // Hide the (+) add-tab button once the terminal session limit is reached,
         // and restore it whenever a slot frees up (a tab is closed).
         updateAddButtonVisibility(sessions.size());
+    }
+
+    private void applySelectionScroll(int selectedIndexForLayout, int sessionCount, int newCount) {
+        if (!mBuilt) {
+            // Geometry is only valid after layout; the scroller measures after a delay.
+            mScroller.requestCentreScroll(selectedIndexForLayout);
+            mBuilt = true;
+            return;
+        }
+        if (newCount > sessionCount) {
+            // Both add paths (button and right-swipe) land here.
+            scrollStripToEnd();
+            return;
+        }
+        // Title-only updates must not recentre; while pinned, even the minimal clamp would
+        // pull the strip off the right edge.
+        if (selectedIndexForLayout >= 0 && !mEndScrollActive && !mPinned) {
+            mScroller.clampActiveTabVisibleWhenLive();
+        }
+    }
+
+    private int resolveCurrentSessionIndex(List<TermuxSession> sessions,
+                                           @Nullable TerminalSession preferredActiveSession) {
+        final int preferredIndex = indexOfCurrentSession(sessions, preferredActiveSession);
+        if (preferredIndex >= 0) {
+            return preferredIndex;
+        }
+        // No explicit landing target, or it is no longer live: keep the normal resolution.
+        return indexOfCurrentSession(sessions, mActivity.getCurrentSession());
+    }
+
+    @Nullable
+    private List<View> applyStructuralChange(List<TermuxSession> sessions, int sessionCount,
+                                             int newCount, int selectedIndexForLayout) {
+        if (newCount > sessionCount) {
+            return addOpeningTabs(sessions, sessionCount, newCount, selectedIndexForLayout);
+        }
+        if (newCount < sessionCount) {
+            mReconciler.removeTabs(newCount, sessionCount);
+            // A close invalidates the pin left by an earlier add.
+            clearPin();
+            resetSelectionExpectation();
+        }
+        return null;
+    }
+
+    @Nullable
+    private List<View> addOpeningTabs(List<TermuxSession> sessions, int sessionCount,
+                                      int newCount, int selectedIndexForLayout) {
+        // Restored tabs appear at full width; later adds expand from 0.
+        final boolean animateOpen = mBuilt;
+        if (animateOpen) {
+            // Pin before the first width change so the new tab pushes the others left
+            // instead of pushing the (+) button off-screen.
+            mTabsContainer.removeCallbacks(mReleaseInactivePin);
+            setPinRightEdge(true);
+            mPinnedIndex = newCount - 1;
+        }
+        return mReconciler.addTabs(sessions, sessionCount, newCount,
+                selectedIndexForLayout, animateOpen);
     }
 
     /**
@@ -1674,26 +1698,12 @@ public class TermuxSessionTabsController {
         if (index < 0 || index >= mTabsContainer.getChildCount() - 1) {
             return;
         }
-        if (mOverviewBridge.isFrozen()) {
-            // The closing hand-off has already applied the target selection. The pager landing
-            // reports that same index; only a genuinely different selection is deferred.
-            if (index != mCurrentIndex) {
-                mOverviewBridge.deferSelection(index);
-            }
+        if (deferSelectionIfFrozen(index)) {
             return;
         }
 
-        if (mExpectedSelectionIndex >= 0) {
-            if (!selectionExpectationMatches(index)) {
-                // The pager can still report the old page while the freshly added tab is
-                // opening. Honouring that landing would hide the close button mid-expansion and
-                // force a second width animation when the new tab is selected for real.
-                return;
-            }
-            mSelectionExpectationApplied = true;
-            if (!mOpenAnimation.running()) {
-                resetSelectionExpectation();
-            }
+        if (selectionExpectationBlocks(index)) {
+            return;
         }
 
         applyTabSelectionState(index);
@@ -1713,6 +1723,35 @@ public class TermuxSessionTabsController {
             }
             return;
         }
+    }
+
+    private boolean deferSelectionIfFrozen(int index) {
+        if (!mOverviewBridge.isFrozen()) {
+            return false;
+        }
+        // The closing hand-off has already applied the target selection. The pager landing
+        // reports that same index; only a genuinely different selection is deferred.
+        if (index != mCurrentIndex) {
+            mOverviewBridge.deferSelection(index);
+        }
+        return true;
+    }
+
+    private boolean selectionExpectationBlocks(int index) {
+        if (mExpectedSelectionIndex < 0) {
+            return false;
+        }
+        if (!selectionExpectationMatches(index)) {
+            // The pager can still report the old page while the freshly added tab is opening.
+            // Honouring that landing would hide the close button mid-expansion and force a
+            // second width animation when the new tab is selected for real.
+            return true;
+        }
+        mSelectionExpectationApplied = true;
+        if (!mOpenAnimation.running()) {
+            resetSelectionExpectation();
+        }
+        return false;
     }
 
     // ── Intermediate page-scroll support ──────────────────────────────────
@@ -2183,191 +2222,6 @@ public class TermuxSessionTabsController {
      * delegates the title/close interpolation to the swipe ghosts. Resetting on IDLE hands the
      * visuals back to the normal selection renderer.</p>
      */
-    private static final class SwipeController {
-
-        /** Controller gates the swipe path needs; no activity or selection internals leak in. */
-        interface Host {
-            boolean overviewFrozen();
-
-            boolean stripReady();
-
-            boolean schemeApplied();
-
-            boolean pinActive();
-
-            boolean placeholderActive();
-
-            void applySelection(int index);
-
-            void beginSwipe();
-
-            void setPagerOwnsVisuals(boolean owns);
-
-            boolean isSwipeCommitted();
-
-            void setCurrentIndex(int index);
-        }
-
-        @Nullable private final ViewGroup mTabsContainer;
-        private final TabSwipeGhosts mSwipeGhosts;
-        private final TabStripScroller mScroller;
-        private final TabBackgroundRenderer mBackground;
-        private final TabTitleLayoutRenderer mTitleLayout;
-        private final Host mHost;
-
-        SwipeController(@Nullable ViewGroup tabsContainer,
-                        TabSwipeGhosts swipeGhosts,
-                        TabStripScroller scroller,
-                        TabBackgroundRenderer background,
-                        TabTitleLayoutRenderer titleLayout,
-                        Host host) {
-            mTabsContainer = tabsContainer;
-            mSwipeGhosts = swipeGhosts;
-            mScroller = scroller;
-            mBackground = background;
-            mTitleLayout = titleLayout;
-            mHost = host;
-        }
-
-        /**
-         * A new user drag starts. Any previous tap/close landing's selection animation is no longer
-         * authoritative: from here on {@link #onPageScrolled} owns the intermediate appearance again.
-         * Clearing on the gesture rather than only on IDLE also covers programmatic jumps that never
-         * emit IDLE.
-         */
-        void onPageDragStarted() {
-            mHost.beginSwipe();
-            // A tap-selection tint may still be fading when the finger lands. The swipe now owns
-            // the ratio, so stop every tab-local animator before the first scroll frame.
-            for (int i = 0, n = tabCount(); i < n; i++) {
-                final View child = childAt(i);
-                if (child != null) {
-                    TabBackgroundRenderer.cancel(TabStripRenderer.State.forView(child));
-                }
-            }
-        }
-
-        /**
-         * Called during a horizontal page swipe ({@code onPageScrolled} from ViewPager2).
-         * Interpolates the tab strip scroll position and the selection background of the
-         * two adjacent tabs so the user sees a smooth transition between tabs rather than
-         * an abrupt snap.
-         *
-         * @param position       the index of the left (leaving) page
-         * @param positionOffset fraction from 0.0 (left page fully visible) to 1.0 (right
-         *                       page fully visible)
-         */
-        void onPageScrolled(int position, float positionOffset) {
-            if (mHost.overviewFrozen()) {
-                return;
-            }
-            if (!mHost.stripReady()) {
-                return;
-            }
-            if (!mHost.schemeApplied()) {
-                return;
-            }
-            // The right-edge pin owns the strip during an add.
-            if (mHost.pinActive()) {
-                return;
-            }
-            if (mTabsContainer == null) {
-                return;
-            }
-
-            int leftIdx = position;
-            int rightIdx = position + 1;
-
-            // At offset 0 there is no transition, and at the very first frame of a
-            // swipe the blend would be a no-op anyway (ratio ≈ 0). Guard to stay
-            // efficient, but allow offset up to 1.0 so the final frame of a
-            // cancelled gesture is full-strength.
-            if (positionOffset <= 0f) {
-                return;
-            }
-            if (leftIdx < 0) {
-                return;
-            }
-            // Normally the (+) add button (last child) is excluded from blending. While the trailing
-            // placeholder page is present, allow the last real tab (leftIdx == childCount-2) to blend
-            // into the (+) button (rightIdx == childCount-1) so the strip follows the swipe exactly like
-            // a normal tab-to-tab transition.
-            final int childCount = mTabsContainer.getChildCount();
-            if (rightIdx >= childCount - 1
-                    && !(mHost.placeholderActive() && leftIdx == childCount - 2)) {
-                return;
-            }
-
-            final View leftTab = mTabsContainer.getChildAt(leftIdx);
-            final View rightTab = mTabsContainer.getChildAt(rightIdx);
-            if (leftTab == null || rightTab == null) {
-                return;
-            }
-            mHost.setPagerOwnsVisuals(true);
-
-            // 1. The strip follows the finger; a fitted row keeps its centring translation.
-            mScroller.followSwipe(leftTab, rightTab, positionOffset);
-
-            // 2. Interpolate background tints. This must run even after onPageSelected() committed
-            //    the landing at the start of the drag; otherwise the solid tint applied there makes
-            //    the background switch in one frame instead of following the pager.
-            mBackground.applySwipeTint(leftTab, rightTab, positionOffset);
-
-            // A tap/close landing has committed its selection animation; a late settle frame must not
-            // cancel it and snap the label through an intermediate position. A user drag leaves this
-            // false until IDLE, so the finger interpolation below runs for the whole gesture.
-            if (mHost.isSwipeCommitted()) {
-                return;
-            }
-
-            // 3. Interpolate the close icon and the label position. The degree is the pager's
-            //    positionOffset: at 0 the left tab is selected, at 1 the right tab is selected.
-            //    This keeps the motion tied to the finger instead of snapping at 0.5.
-            mSwipeGhosts.beginTransition(position);
-            final int tabCount = tabCount();
-            if (leftIdx < tabCount) {
-                mTitleLayout.applySwipeAppearance(TabStripRenderer.State.forView(leftTab),
-                        1f - positionOffset, mSwipeGhosts);
-            }
-            if (rightIdx < tabCount) {
-                mTitleLayout.applySwipeAppearance(TabStripRenderer.State.forView(rightTab),
-                        positionOffset, mSwipeGhosts);
-            }
-        }
-
-        /**
-         * Reset the visual tab selection state to a clean, non-interpolated state for the given
-         * {@code currentIndex}. Called from {@code onPageScrollStateChanged(IDLE)} to clean up any
-         * intermediate blending left by {@link #onPageScrolled} when a swipe gesture was cancelled
-         * (the user started swiping then released back to the original page, which does not fire
-         * {@code onPageSelected}).
-         *
-         * <p>This mirrors what the controller does for selection state and background tint, but
-         * without scrolling, which would fight the already-correct scroll position.</p>
-         */
-        void resetPageSelection(int currentIndex) {
-            if (mTabsContainer == null) {
-                return;
-            }
-            // The pager no longer owns the visuals. The selection renderer can now apply the exact
-            // selected/inactive targets and finish any leftover swipe ghost hand-off.
-            mHost.setPagerOwnsVisuals(false);
-            mHost.applySelection(currentIndex);
-            mHost.setCurrentIndex(currentIndex);
-            // A later drag will take pager ownership again at its start; keeping the selection
-            // committed until then also suppresses late scroll callbacks from this same settle.
-        }
-
-        private int tabCount() {
-            return mTabsContainer == null ? 0 : Math.max(0, mTabsContainer.getChildCount() - 1);
-        }
-
-        @Nullable
-        private View childAt(int index) {
-            return mTabsContainer == null ? null : mTabsContainer.getChildAt(index);
-        }
-    }
-
     /**
      * Owns the tab row's only {@link LayoutTransition}.
      *

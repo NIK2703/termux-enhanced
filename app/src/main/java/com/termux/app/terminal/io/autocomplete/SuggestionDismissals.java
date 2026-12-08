@@ -254,58 +254,78 @@ final class SuggestionDismissals {
             return;
         }
         mLoaded = true;
-        String json = mPrefs.getString(PREF_KEY, null);
+        final String json = mPrefs.getString(PREF_KEY, null);
         if (json == null) {
             return;
         }
         try {
-            JSONObject root = new JSONObject(json);
-            if (root.optInt(KEY_VERSION, 0) != FORMAT_VERSION
-                    || root.optInt(KEY_SENTENCE_MODEL, 0) != SENTENCE_MODEL) {
+            final JSONObject root = new JSONObject(json);
+            if (!isCompatibleDocument(root)) {
                 mPrefs.edit().remove(PREF_KEY).apply();
                 return;
             }
-            Object rawEpoch = root.opt(KEY_EPOCH);
-            if (!(rawEpoch instanceof String) || ((String) rawEpoch).isEmpty()) {
+            final String epoch = readEpoch(root);
+            if (epoch == null) {
                 mPrefs.edit().remove(PREF_KEY).apply();
                 return;
             }
-            mEpoch = (String) rawEpoch;
-            JSONObject dismissed = root.optJSONObject(KEY_DISMISSED);
-            if (dismissed == null) {
-                return;
-            }
-            ArrayList<String> keys = new ArrayList<>();
-            for (Iterator<String> it = dismissed.keys(); it.hasNext(); ) {
-                keys.add(it.next());
-            }
-            for (String key : keys) {
-                long id;
-                try {
-                    id = Long.parseLong(key);
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                if (id <= 0) {
-                    continue;
-                }
-                JSONArray array = dismissed.optJSONArray(key);
-                if (array == null) {
-                    continue;
-                }
-                BitSet bits = new BitSet();
-                for (int i = 0; i < array.length(); i++) {
-                    int bit = array.optInt(i, -1);
-                    if (bit >= 0 && bit <= MAX_BIT) {
-                        bits.set(bit);
-                    }
-                }
-                if (!bits.isEmpty()) {
-                    mBits.put(id, bits);
-                }
+            mEpoch = epoch;
+            final JSONObject dismissed = root.optJSONObject(KEY_DISMISSED);
+            if (dismissed != null) {
+                loadDismissals(dismissed);
             }
         } catch (JSONException ignored) {
             // A corrupt flags document hides nothing rather than blocking autocomplete.
+        }
+    }
+
+    private static boolean isCompatibleDocument(@NonNull JSONObject root) {
+        return root.optInt(KEY_VERSION, 0) == FORMAT_VERSION
+                && root.optInt(KEY_SENTENCE_MODEL, 0) == SENTENCE_MODEL;
+    }
+
+    @Nullable
+    private static String readEpoch(@NonNull JSONObject root) {
+        final Object rawEpoch = root.opt(KEY_EPOCH);
+        if (!(rawEpoch instanceof String) || ((String) rawEpoch).isEmpty()) {
+            return null;
+        }
+        return (String) rawEpoch;
+    }
+
+    private void loadDismissals(@NonNull JSONObject dismissed) {
+        final ArrayList<String> keys = new ArrayList<>();
+        for (Iterator<String> it = dismissed.keys(); it.hasNext(); ) {
+            keys.add(it.next());
+        }
+        for (String key : keys) {
+            loadDismissal(key, dismissed);
+        }
+    }
+
+    private void loadDismissal(@NonNull String key, @NonNull JSONObject dismissed) {
+        final long id;
+        try {
+            id = Long.parseLong(key);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (id <= 0) {
+            return;
+        }
+        final JSONArray array = dismissed.optJSONArray(key);
+        if (array == null) {
+            return;
+        }
+        final BitSet bits = new BitSet();
+        for (int i = 0; i < array.length(); i++) {
+            final int bit = array.optInt(i, -1);
+            if (bit >= 0 && bit <= MAX_BIT) {
+                bits.set(bit);
+            }
+        }
+        if (!bits.isEmpty()) {
+            mBits.put(id, bits);
         }
     }
 }

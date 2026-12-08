@@ -186,32 +186,11 @@ public class TabPanelLayout extends LinearLayout {
                 mDownY = event.getY();
                 mTracking = true;
                 break;
-            case MotionEvent.ACTION_MOVE: {
-                if (!mTracking || mGestureConsumed) {
-                    break;
+            case MotionEvent.ACTION_MOVE:
+                if (tryStartOverviewGesture(event)) {
+                    return true;
                 }
-                final float dx = event.getX() - mDownX;
-                final float dy = event.getY() - mDownY;
-                if (Math.abs(dy) <= mTouchSlop || Math.abs(dy) <= Math.abs(dx)) {
-                    break;
-                }
-
-                final Listener listener = mListener;
-                if (listener == null || !listener.canOpenOverview()) {
-                    break;
-                }
-                final boolean towardTerminal = listener.opensOnSwipeDown() ? dy > 0 : dy < 0;
-                if (!towardTerminal) {
-                    break;
-                }
-
-                mGestureConsumed = true;
-                mOverviewOpened = true;
-                mOverviewPointerId = event.getPointerId(0);
-                performHapticFeedback(OVERVIEW_GESTURE_FEEDBACK);
-                listener.onOverviewRequested();
-                return true;
-            }
+                break;
             case MotionEvent.ACTION_UP:
                 resetOverviewGesture();
                 break;
@@ -236,32 +215,63 @@ public class TabPanelLayout extends LinearLayout {
             resetOverviewGesture();
             return false;
         }
-        if (mGestureConsumed) {
-            if (action == MotionEvent.ACTION_MOVE) {
-                final Listener listener = mListener;
-                if (mOverviewOpened && listener != null && event.getPointerCount() == 1
-                        && event.getPointerId(0) == mOverviewPointerId) {
-                    notifyOverviewPoint(listener, event, false);
-                }
-            } else if (action == MotionEvent.ACTION_UP) {
-                final Listener listener = mListener;
-                if (mOverviewOpened && listener != null && event.getPointerCount() == 1
-                        && event.getPointerId(0) == mOverviewPointerId) {
-                    // The finger never left the screen: let the controller select whatever card
-                    // is under it now. The card itself never received ACTION_DOWN, so its own
-                    // click handler cannot do this.
-                    notifyOverviewPoint(listener, event, true);
-                }
-                resetOverviewGesture();
-            } else if (action == MotionEvent.ACTION_CANCEL) {
-                if (mOverviewOpened && mListener != null) {
-                    mListener.onOverviewGestureCancelled();
-                }
-                resetOverviewGesture();
-            }
-            return true;
+        if (!mGestureConsumed) {
+            return super.onTouchEvent(event);
         }
-        return super.onTouchEvent(event);
+        handleConsumedGesture(action, event);
+        return true;
+    }
+
+    private boolean tryStartOverviewGesture(MotionEvent event) {
+        if (!mTracking || mGestureConsumed) {
+            return false;
+        }
+        final float dx = event.getX() - mDownX;
+        final float dy = event.getY() - mDownY;
+        if (Math.abs(dy) <= mTouchSlop || Math.abs(dy) <= Math.abs(dx)) {
+            return false;
+        }
+
+        final Listener listener = mListener;
+        if (listener == null || !listener.canOpenOverview()) {
+            return false;
+        }
+        final boolean towardTerminal = listener.opensOnSwipeDown() ? dy > 0 : dy < 0;
+        if (!towardTerminal) {
+            return false;
+        }
+
+        mGestureConsumed = true;
+        mOverviewOpened = true;
+        mOverviewPointerId = event.getPointerId(0);
+        performHapticFeedback(OVERVIEW_GESTURE_FEEDBACK);
+        listener.onOverviewRequested();
+        return true;
+    }
+
+    private void handleConsumedGesture(int action, MotionEvent event) {
+        if (action == MotionEvent.ACTION_MOVE) {
+            forwardOverviewPointIfTracked(event, false);
+        } else if (action == MotionEvent.ACTION_UP) {
+            // The finger never left the screen: let the controller select whatever card is under
+            // it now. The card itself never received ACTION_DOWN, so its own click handler
+            // cannot do this.
+            forwardOverviewPointIfTracked(event, true);
+            resetOverviewGesture();
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            if (mOverviewOpened && mListener != null) {
+                mListener.onOverviewGestureCancelled();
+            }
+            resetOverviewGesture();
+        }
+    }
+
+    private void forwardOverviewPointIfTracked(MotionEvent event, boolean released) {
+        final Listener listener = mListener;
+        if (mOverviewOpened && listener != null && event.getPointerCount() == 1
+                && event.getPointerId(0) == mOverviewPointerId) {
+            notifyOverviewPoint(listener, event, released);
+        }
     }
 
     /**

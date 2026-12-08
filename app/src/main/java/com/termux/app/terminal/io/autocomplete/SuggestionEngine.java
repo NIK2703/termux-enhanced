@@ -78,11 +78,7 @@ final class SuggestionEngine {
 
     private SuggestionEngine() {}
 
-    /**
-     * Append up to {@code maxCount} candidates from both tiers. The full-entry tier
-     * matches the line prefix; the sentence tier matches the active sentence.
-     * {@code seen} holds case-folded keys shared by both tiers.
-     */
+    /** Scan both tiers with the default sentence selection. */
     static void scan(@NonNull HistorySnapshot snap, @NonNull CharSequence text,
             int lineStart, int lineLen, int sentenceStart, int sentenceLen,
             int maxCount, @NonNull ScanPos pos, @NonNull List<Candidate> out,
@@ -92,8 +88,9 @@ final class SuggestionEngine {
     }
 
     /**
-     * Scan with an explicit sentence-tier switch. With {@code includeSentences = false},
-     * tier 1 is the whole scan and {@link ScanPos#atEnd} is set when it finishes.
+     * Append up to {@code maxCount} candidates from both tiers. The full-entry tier
+     * matches the line prefix; the sentence tier matches the active sentence.
+     * {@code seen} holds case-folded keys shared by both tiers.
      */
     static void scan(@NonNull HistorySnapshot snap, @NonNull CharSequence text,
             int lineStart, int lineLen, int sentenceStart, int sentenceLen,
@@ -113,98 +110,156 @@ final class SuggestionEngine {
         final char[] foldedLine = fold(text, lineStart, lineLen);
 
         // Tier 1: whole entries matched by their first line.
-        if (pos.tier == 0) {
-            final String[] entries = snap.entries;
-            for (int e = pos.entry; e < entries.length; e++) {
-                final int windowEnd = snap.firstLineEnd(e);
-                if (snap.isFullDismissed(e)) {
-                    continue;
-                }
-                if (matchesFull(snap, e, foldedLine, lineLen)) {
-                    // Dedup keys are shared by both tiers.
-                    if (!seen.add(new String(snap.fold(e)))) {
-                        continue;
-                    }
-                    out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
-                            0, windowEnd));
-                    if (out.size() >= maxCount) {
-                        pos.entry = e + 1;
-                        pos.sentence = 0;
-                        pos.atEnd = false;
-                        return;
-                    }
-                }
-            }
-            pos.tier = 1;
-            pos.entry = 0;
-            pos.sentence = 0;
+        if (!scanFullTier(snap, foldedLine, lineLen, maxCount, pos, out, seen)) {
+            return;
         }
 
         // Reuse the folded line when the sentence is a suffix of it.
-        final int sentenceOffset = sentenceStart - lineStart;
-        final char[] foldedSentence;
-        final int foldedSentenceStart;
-        if (sentenceOffset >= 0 && sentenceOffset + sentenceLen <= lineLen) {
-            foldedSentence = foldedLine;
-            foldedSentenceStart = sentenceOffset;
-        } else {
-            foldedSentence = fold(text, sentenceStart, sentenceLen);
-            foldedSentenceStart = 0;
-        }
+        final FoldedText folded = foldSentence(text, lineStart, lineLen, sentenceStart,
+                sentenceLen, foldedLine);
+        scanSentenceTier(snap, folded, sentenceLen, maxCount, pos, out, seen);
+    }
 
-        // Tier 2: individual sentences. The first sentence of a shown full entry is
-        // skipped so it does not duplicate the full candidate.
+    private static boolean scanFullTier(@NonNull HistorySnapshot snap, @NonNull char[] foldedLine,
+            int lineLen, int maxCount, @NonNull ScanPos pos, @NonNull List<Candidate> out,
+            @NonNull Set<String> seen) {
+        if (pos.tier != 0) {
+            return true;
+        }
+        final String[] entries = snap.entries;
+        for (int e = pos.entry; e < entries.length; e++) {
+            final int windowEnd = snap.firstLineEnd(e);
+            if (snap.isFullDismissed(e)) {
+                continue;
+            }
+            if (!matchesFull(snap, e, foldedLine, lineLen)) {
+                continue;
+            }
+            // Dedup keys are shared by both tiers.
+            if (!seen.add(new String(snap.fold(e)))) {
+                continue;
+            }
+            out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
+                    0, windowEnd));
+            if (out.size() >= maxCount) {
+                pos.entry = e + 1;
+                pos.sentence = 0;
+                pos.atEnd = false;
+                return false;
+            }
+        }
+        pos.tier = 1;
+        pos.entry = 0;
+        pos.sentence = 0;
+        return true;
+    }
+
+    @NonNull
+    private static FoldedText foldSentence(@NonNull CharSequence text, int lineStart, int lineLen,
+            int sentenceStart, int sentenceLen, @NonNull char[] foldedLine) {
+        final int sentenceOffset = sentenceStart - lineStart;
+        if (sentenceOffset >= 0 && sentenceOffset + sentenceLen <= lineLen) {
+            return new FoldedText(foldedLine, sentenceOffset);
+        }
+        return new FoldedText(fold(text, sentenceStart, sentenceLen), 0);
+    }
+
+    /**
+     * Tier 2: individual sentences. The first sentence of a shown full entry is skipped so it
+     * does not duplicate the full candidate.
+     */
+    private static void scanSentenceTier(@NonNull HistorySnapshot snap,
+            @NonNull FoldedText folded, int sentenceLen, int maxCount, @NonNull ScanPos pos,
+            @NonNull List<Candidate> out, @NonNull Set<String> seen) {
         final String[] entries = snap.entries;
         // Full candidates form a prefix of out; count them instead of allocating a flag array.
+        final int fullCount = countFullCandidates(out);
+        for (int e = pos.entry; e < entries.length; e++) {
+            if (!scanEntrySentences(snap, entries, e, folded, sentenceLen, maxCount, pos, out,
+                    seen, fullCount)) {
+                return;
+            }
+        }
+        pos.atEnd = true;
+    }
+
+    private static boolean scanEntrySentences(@NonNull HistorySnapshot snap,
+            @NonNull String[] entries, int e, @NonNull FoldedText folded, int sentenceLen,
+            int maxCount, @NonNull ScanPos pos, @NonNull List<Candidate> out,
+            @NonNull Set<String> seen, int fullCount) {
+        final HistorySnapshot.SentenceSpans sentences = snap.sentences(e);
+        final int sentenceCount = sentences.count;
+        final int startSentence = (e == pos.entry) ? pos.sentence : 0;
+        final boolean fullShown = isEntryShown(out, e, fullCount);
+        for (int s = startSentence; s < sentenceCount; s++) {
+            if (skipSentence(snap, e, s, fullShown)) {
+                continue;
+            }
+            final int windowStart = sentences.starts[s];
+            final int windowEnd = sentences.ends[s];
+            final int windowLen = windowEnd - windowStart;
+            if (!sentenceMatches(snap, e, windowStart, windowLen, folded, sentenceLen)) {
+                continue;
+            }
+            if (!seen.add(new String(snap.fold(e), windowStart, windowLen))) {
+                continue;
+            }
+            final String sentence = entries[e].substring(windowStart, windowEnd);
+            out.add(new Candidate(sentence, Kind.SENTENCE, e, snap.entryId(e), s,
+                    windowStart, windowEnd));
+            if (out.size() >= maxCount) {
+                pos.entry = e;
+                pos.sentence = s + 1;
+                pos.atEnd = false;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean skipSentence(@NonNull HistorySnapshot snap, int e, int s,
+            boolean fullShown) {
+        return s == 0 && fullShown || snap.isSentenceDismissed(e, s);
+    }
+
+    /**
+     * Whether this window is a real suggestion: non-empty, long enough for the typed prefix,
+     * matching it, and longer than the prefix itself (an exact match has no remainder).
+     */
+    private static boolean sentenceMatches(@NonNull HistorySnapshot snap, int e, int windowStart,
+            int windowLen, @NonNull FoldedText folded, int sentenceLen) {
+        if (sentenceLen <= 0 || windowLen <= sentenceLen) {
+            return false;
+        }
+        return foldedMatches(snap.fold(e), windowStart, folded.data, folded.offset, sentenceLen);
+    }
+
+    private static int countFullCandidates(@NonNull List<Candidate> out) {
         int fullCount = 0;
         while (fullCount < out.size() && out.get(fullCount).kind == Kind.FULL) {
             fullCount++;
         }
-        for (int e = pos.entry; e < entries.length; e++) {
-            final HistorySnapshot.SentenceSpans sentences = snap.sentences(e);
-            final int sentenceCount = sentences.count;
-            final int startSentence = (e == pos.entry) ? pos.sentence : 0;
-            boolean fullShown = false;
-            for (int i = 0; i < fullCount; i++) {
-                if (out.get(i).entryIndex == e) {
-                    fullShown = true;
-                    break;
-                }
-            }
-            for (int s = startSentence; s < sentenceCount; s++) {
-                if (s == 0 && fullShown) {
-                    continue;
-                }
-                if (snap.isSentenceDismissed(e, s)) {
-                    continue;
-                }
-                final int windowStart = sentences.starts[s];
-                final int windowEnd = sentences.ends[s];
-                final int windowLen = windowEnd - windowStart;
-                if (sentenceLen <= 0 || windowLen < sentenceLen
-                        || !foldedMatches(snap.fold(e), windowStart,
-                                foldedSentence, foldedSentenceStart, sentenceLen)) {
-                    continue;
-                }
-                // An exact match has no remainder, so it is not a suggestion.
-                if (windowLen <= sentenceLen) {
-                    continue;
-                }
-                if (!seen.add(new String(snap.fold(e), windowStart, windowLen))) {
-                    continue;
-                }
-                final String sentence = entries[e].substring(windowStart, windowEnd);
-                out.add(new Candidate(sentence, Kind.SENTENCE, e, snap.entryId(e), s,
-                        windowStart, windowEnd));
-                if (out.size() >= maxCount) {
-                    pos.entry = e;
-                    pos.sentence = s + 1;
-                    pos.atEnd = false;
-                    return;
-                }
+        return fullCount;
+    }
+
+    private static boolean isEntryShown(@NonNull List<Candidate> out, int entry, int fullCount) {
+        for (int i = 0; i < fullCount; i++) {
+            if (out.get(i).entryIndex == entry) {
+                return true;
             }
         }
-        pos.atEnd = true;
+        return false;
+    }
+
+    /** A folded match buffer plus the offset of the sentence inside it. */
+    private static final class FoldedText {
+        private final char[] data;
+        private final int offset;
+
+        private FoldedText(@NonNull char[] data, int offset) {
+            this.data = data;
+            this.offset = offset;
+        }
     }
 
     /**

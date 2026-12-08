@@ -124,41 +124,45 @@ public class TermuxAppShellEnvironment {
 
         putTermuxAPKSignature(currentPackageContext, environment);
 
-        Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
-        if (termuxPackageContext != null) {
-            // An app that does not have the same sharedUserId as termux app will not be able to get
-            // get termux context's classloader to get BuildConfig.TERMUX_PACKAGE_VARIANT via reflection.
-            if (TermuxBootstrap.termuxAppPackageManager != null)
-            {
-                environment.put(ENV_TERMUX_APP__PACKAGE_MANAGER, TermuxBootstrap.termuxAppPackageManager.getName());
-            }
-            if (TermuxBootstrap.termuxAppPackageVariant != null)
-            {
-                environment.put(ENV_TERMUX_APP__PACKAGE_VARIANT, TermuxBootstrap.termuxAppPackageVariant.getName());
-            }
-
-            // Will not be set for plugins
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED,
-                TermuxAmSocketServer.getTermuxAppAMSocketServerEnabled(currentPackageContext));
-
-            String filesDirPath = currentPackageContext.getFilesDir().getAbsolutePath();
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__FILES_DIR, filesDirPath);
-
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_PROCESS_CONTEXT, SELinuxUtils.getContext());
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_FILE_CONTEXT, SELinuxUtils.getFileContext(filesDirPath));
-
-            String seInfoUser = PackageUtils.getApplicationInfoSeInfoUserForPackage(applicationInfo);
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_INFO, PackageUtils.getApplicationInfoSeInfoForPackage(applicationInfo) +
-                (DataUtils.isNullOrEmpty(seInfoUser) ? "" : seInfoUser));
-
-            if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-            {
-                ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__USER_ID, String.valueOf(PackageUtils.getUserIdForPackage(currentPackageContext)));
-            }
-            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PROFILE_OWNER, PackageUtils.getProfileOwnerPackageNameForUser(currentPackageContext));
-        }
+        fillTermuxPackageEnvironment(currentPackageContext, applicationInfo, environment);
 
         termuxAppEnvironment = environment;
+    }
+
+    private static void fillTermuxPackageEnvironment(@NonNull Context currentPackageContext,
+                                                     ApplicationInfo applicationInfo,
+                                                     @NonNull HashMap<String, String> environment) {
+        Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
+        if (termuxPackageContext == null) {
+            return;
+        }
+        // An app that does not have the same sharedUserId as termux app will not be able to get
+        // get termux context's classloader to get BuildConfig.TERMUX_PACKAGE_VARIANT via reflection.
+        if (TermuxBootstrap.termuxAppPackageManager != null) {
+            environment.put(ENV_TERMUX_APP__PACKAGE_MANAGER, TermuxBootstrap.termuxAppPackageManager.getName());
+        }
+        if (TermuxBootstrap.termuxAppPackageVariant != null) {
+            environment.put(ENV_TERMUX_APP__PACKAGE_VARIANT, TermuxBootstrap.termuxAppPackageVariant.getName());
+        }
+
+        // Will not be set for plugins
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED,
+            TermuxAmSocketServer.getTermuxAppAMSocketServerEnabled(currentPackageContext));
+
+        String filesDirPath = currentPackageContext.getFilesDir().getAbsolutePath();
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__FILES_DIR, filesDirPath);
+
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_PROCESS_CONTEXT, SELinuxUtils.getContext());
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_FILE_CONTEXT, SELinuxUtils.getFileContext(filesDirPath));
+
+        String seInfoUser = PackageUtils.getApplicationInfoSeInfoUserForPackage(applicationInfo);
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__SE_INFO, PackageUtils.getApplicationInfoSeInfoForPackage(applicationInfo) +
+            (DataUtils.isNullOrEmpty(seInfoUser) ? "" : seInfoUser));
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__USER_ID, String.valueOf(PackageUtils.getUserIdForPackage(currentPackageContext)));
+        }
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PROFILE_OWNER, PackageUtils.getProfileOwnerPackageNameForUser(currentPackageContext));
     }
 
     /** Put {@link #ENV_TERMUX_APP__APK_RELEASE} in {@code environment}. */

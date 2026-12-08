@@ -83,31 +83,42 @@ public enum SchemeVariant {
      */
     @NonNull
     public DynamicScheme create(@NonNull Hct sourceColorHct, boolean isDark, double contrastLevel) {
+        final DynamicScheme scheme;
         switch (this) {
             case CONTENT:
-                return new SchemeContent(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeContent(sourceColorHct, isDark, contrastLevel);
+                break;
             case EXPRESSIVE:
-                return new SchemeExpressive(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeExpressive(sourceColorHct, isDark, contrastLevel);
+                break;
             case FIDELITY:
-                return new SchemeFidelity(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeFidelity(sourceColorHct, isDark, contrastLevel);
+                break;
             case MONOCHROME:
-                return new SchemeMonochrome(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeMonochrome(sourceColorHct, isDark, contrastLevel);
+                break;
             case NEUTRAL:
-                return new SchemeNeutral(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeNeutral(sourceColorHct, isDark, contrastLevel);
+                break;
             case TONAL_SPOT:
-                return new SchemeTonalSpot(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeTonalSpot(sourceColorHct, isDark, contrastLevel);
+                break;
             case VIBRANT:
-                return new SchemeVibrant(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeVibrant(sourceColorHct, isDark, contrastLevel);
+                break;
             case RAINBOW:
-                return new SchemeRainbow(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeRainbow(sourceColorHct, isDark, contrastLevel);
+                break;
             case FRUIT_SALAD:
-                return new SchemeFruitSalad(sourceColorHct, isDark, contrastLevel);
-            case SYSTEM:
+                scheme = new SchemeFruitSalad(sourceColorHct, isDark, contrastLevel);
+                break;
             default:
                 // SYSTEM has no scheme of its own - callers must use the palette-based
                 // DynamicScheme constructor. Falling back to TonalSpot keeps the enum total.
-                return new SchemeTonalSpot(sourceColorHct, isDark, contrastLevel);
+                scheme = new SchemeTonalSpot(sourceColorHct, isDark, contrastLevel);
+                break;
         }
+        return scheme;
     }
 
     /**

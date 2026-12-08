@@ -9,6 +9,9 @@ import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.HorizontalScrollView;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
 
@@ -100,27 +103,18 @@ public final class TabStripScroller {
      * nothing while the right edge is pinned or the pager is moving.
      */
     public void clampActiveTabVisible() {
-        if (!mHost.ready()) {
-            return;
-        }
-        if (mHost.addPinActive()) {
-            return;
-        }
-        if (mHost.pageSwitchInProgress()) {
+        if (!canClampActiveTab()) {
             return;
         }
         // A CHANGING transition has measured widths ahead of laid-out child bounds. Scrolling
         // from that mix moves the strip to a position that is about to change again.
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (scroll instanceof ElasticHorizontalScrollView) {
-            ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) scroll;
-            if (!elastic.isLayoutLive() || elastic.isContentFitted()) {
-                return;
-            }
+        if (!isElasticLayoutLive(scroll)) {
+            return;
         }
         final int idx = mHost.currentSessionIndex();
         final ViewGroup container = mHost.tabsContainer();
-        if (idx < 0 || container == null || idx >= container.getChildCount() - 1) {
+        if (isInvalidTabIndex(idx, container)) {
             return;
         }
         final View tabView = container.getChildAt(idx);
@@ -132,17 +126,37 @@ public final class TabStripScroller {
             return;
         }
         final int scrollX = scroll.getScrollX();
-        final int maxScroll = maxScrollFor(viewport);
-        int target = scrollX;
-        if (tabView.getLeft() < scrollX) {
-            target = tabView.getLeft();                          // clipped on the left
-        } else if (tabView.getRight() > scrollX + viewport) {
-            target = tabView.getRight() - viewport;              // clipped on the right
-        }
-        target = Math.max(0, Math.min(target, maxScroll));
+        final int target = Math.max(0,
+                Math.min(resolveTarget(scrollX, viewport, tabView), maxScrollFor(viewport)));
         if (target != scrollX) {
             scroll.scrollTo(target, 0);
         }
+    }
+
+    private boolean canClampActiveTab() {
+        return mHost.ready() && !mHost.addPinActive() && !mHost.pageSwitchInProgress();
+    }
+
+    private static boolean isElasticLayoutLive(@Nullable HorizontalScrollView scroll) {
+        if (!(scroll instanceof ElasticHorizontalScrollView)) {
+            return true;
+        }
+        ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) scroll;
+        return elastic.isLayoutLive() && !elastic.isContentFitted();
+    }
+
+    private static boolean isInvalidTabIndex(int idx, @Nullable ViewGroup container) {
+        return idx < 0 || container == null || idx >= container.getChildCount() - 1;
+    }
+
+    private static int resolveTarget(int scrollX, int viewport, @NonNull View tabView) {
+        if (tabView.getLeft() < scrollX) {
+            return tabView.getLeft();                          // clipped on the left
+        }
+        if (tabView.getRight() > scrollX + viewport) {
+            return tabView.getRight() - viewport;              // clipped on the right
+        }
+        return scrollX;
     }
 
     /**
@@ -246,6 +260,14 @@ public final class TabStripScroller {
      * the normal delayed centre animation afterwards would make the strip visibly finish the
      * move only after the terminal had already expanded.</p>
      */
+    private static boolean hasScrollViews(ViewGroup container, HorizontalScrollView scroll) {
+        return container != null && scroll != null;
+    }
+
+    private static boolean indexInRange(int index, int childCount) {
+        return index >= 0 && index < childCount - 1;
+    }
+
     public void applyImmediateCentreScroll(int index) {
         applyImmediateCentreScroll(index, false);
     }
@@ -256,10 +278,10 @@ public final class TabStripScroller {
         }
         final ViewGroup container = mHost.tabsContainer();
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (container == null || scroll == null) {
+        if (!hasScrollViews(container, scroll)) {
             return;
         }
-        if (index < 0 || index >= container.getChildCount() - 1) {
+        if (!indexInRange(index, container.getChildCount())) {
             return;
         }
         final View tabView = container.getChildAt(index);
