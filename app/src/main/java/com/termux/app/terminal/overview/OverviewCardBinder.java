@@ -131,7 +131,9 @@ public final class OverviewCardBinder {
      * keep a stationary outline while the thumbnail is somewhere between the terminal and the card.
      */
     public void setOutlineSuppressed(@Nullable SessionOverviewCardView.Card card, boolean suppressed) {
-        if (card == null || card.render.outlineSuppressed == suppressed) return;
+        if (card == null || card.render.outlineSuppressed == suppressed) {
+            return;
+        }
         card.render.outlineSuppressed = suppressed;
         applyCardAppearance(card);
     }

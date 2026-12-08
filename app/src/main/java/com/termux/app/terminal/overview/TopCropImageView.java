@@ -83,9 +83,13 @@ public final class TopCropImageView extends ImageView {
      * view's own bounds, hiding everything outside it.
      */
     public void setSkipClipBounds(boolean skip) {
-        if (mSkipClipBounds == skip) return;
+        if (mSkipClipBounds == skip) {
+            return;
+        }
         mSkipClipBounds = skip;
-        if (skip) setClipBounds(null);
+        if (skip) {
+            setClipBounds(null);
+        }
         else if (getWidth() > 0 && getHeight() > 0) {
             setClipBounds(widthBounds());
         }
@@ -98,7 +102,9 @@ public final class TopCropImageView extends ImageView {
      * square filled with undistorted glyphs and converges to an exact fit at the target rect.
      */
     public void setCenterCrop(boolean centerCrop) {
-        if (mCenterCrop == centerCrop) return;
+        if (mCenterCrop == centerCrop) {
+            return;
+        }
         mCenterCrop = centerCrop;
         updateScaleMatrix();
     }
@@ -110,7 +116,9 @@ public final class TopCropImageView extends ImageView {
      * combined column and row pitch.
      */
     public void setStretchToFill(boolean stretchToFill) {
-        if (mStretchToFill == stretchToFill) return;
+        if (mStretchToFill == stretchToFill) {
+            return;
+        }
         mStretchToFill = stretchToFill;
         updateScaleMatrix();
     }
@@ -146,7 +154,9 @@ public final class TopCropImageView extends ImageView {
         // The ImageView constructor can call setImageDrawable() through an android:src attribute
         // before this subclass's field initializer has run. There is no image content to size yet
         // at that point; the normal setImageDrawable()/onSizeChanged() path will update it later.
-        if (mScaleMatrix == null) return;
+        if (mScaleMatrix == null) {
+            return;
+        }
 
         final Drawable drawable = getDrawable();
         final int drawableWidth = drawable != null ? drawable.getIntrinsicWidth() : -1;
@@ -189,7 +199,9 @@ public final class TopCropImageView extends ImageView {
      * the view outline and clip bounds must stop trimming the outer half of the stroke.
      */
     public void enableOutsideBorder() {
-        if (mOutsideBorder) return;
+        if (mOutsideBorder) {
+            return;
+        }
         mOutsideBorder = true;
         setSkipClipBounds(true);
         setClipToOutline(false);
@@ -201,7 +213,9 @@ public final class TopCropImageView extends ImageView {
         radius = Math.max(0f, radius);
         alpha = Math.max(0f, Math.min(1f, alpha));
         if (mBorderWidth == width && mBorderRadius == radius
-                && mBorderColor == color && mBorderAlpha == alpha) return;
+                && mBorderColor == color && mBorderAlpha == alpha) {
+            return;
+        }
         mBorderWidth = width;
         mBorderRadius = radius;
         mBorderColor = color;
@@ -234,7 +248,9 @@ public final class TopCropImageView extends ImageView {
             super.onDraw(canvas);
         }
         if (mBorderWidth <= 0f || mBorderAlpha <= 0f
-                || width <= mBorderWidth || height <= mBorderWidth) return;
+                || width <= mBorderWidth || height <= mBorderWidth) {
+            return;
+        }
         final float inset = mBorderWidth / 2f;
         if (mOutsideBorder) {
             // Same geometry as SessionOverviewCardView: the stroke starts at the preview edge

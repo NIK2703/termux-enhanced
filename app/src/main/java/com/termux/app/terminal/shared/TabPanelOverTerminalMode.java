@@ -32,7 +32,9 @@ public final class TabPanelOverTerminalMode {
      */
     @NonNull
     public static String read(@Nullable SharedPreferences preferences) {
-        if (preferences == null) return DEFAULT;
+        if (preferences == null) {
+            return DEFAULT;
+        }
 
         final String stored;
         try {
@@ -53,11 +55,13 @@ public final class TabPanelOverTerminalMode {
 
     /** Whether the strip floats over the terminal for the current window shape. */
     public static boolean isEnabled(@Nullable String mode, boolean landscape) {
-        return ON.equals(mode) || (LANDSCAPE.equals(mode) && landscape);
+        return ON.equals(mode) || LANDSCAPE.equals(mode) && landscape;
     }
 
     public static void write(@Nullable SharedPreferences preferences, @Nullable String mode) {
-        if (preferences == null) return;
+        if (preferences == null) {
+            return;
+        }
         preferences.edit().putString(TAB_PANEL_OVER_TERMINAL, normalize(mode)).apply();
     }
 

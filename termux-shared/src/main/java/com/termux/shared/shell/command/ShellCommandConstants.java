@@ -47,6 +47,8 @@ public class ShellCommandConstants {
         public static final String RESULT_FILE_STDERR_PREFIX = "stderr";
         public static final String RESULT_FILE_EXIT_CODE_PREFIX = "exit_code";
 
+        public RESULT_SENDER() {}
     }
 
+    private ShellCommandConstants() {}
 }

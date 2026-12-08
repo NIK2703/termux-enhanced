@@ -116,7 +116,9 @@ public final class TextInputPanelController {
      * Record the designed ceiling and the resting floor, so {@link #updatePanelHeight()} has both ends of the range.
      */
     private void capturePanelHeights() {
-        if (mPanelBaseHeightPx > 0) return;
+        if (mPanelBaseHeightPx > 0) {
+            return;
+        }
         if (mEditText != null) {
             ViewGroup.LayoutParams lp = mEditText.getLayoutParams();
             if (lp != null && lp.height > 0) {
@@ -128,7 +130,9 @@ public final class TextInputPanelController {
             ViewGroup.LayoutParams lp = mToggleTextInputButton.getLayoutParams();
             if (lp != null && lp.height > 0) {
                 mToggleRestHeightPx = lp.height;
-                if (mOverTerminal) mPanelRestHeightPx = lp.height;
+                if (mOverTerminal) {
+                    mPanelRestHeightPx = lp.height;
+                }
             }
         }
     }
@@ -164,14 +168,20 @@ public final class TextInputPanelController {
      *                    ignored — the next layout pass re-applies the limit.
      */
     public void applyPanelHeightLimitForContentView(@NonNull View contentView) {
-        if (mEditText == null || mPanelBaseHeightPx <= 0) return;
+        if (mEditText == null || mPanelBaseHeightPx <= 0) {
+            return;
+        }
 
         final int sharedHeightPx = contentView.getHeight()
             - contentView.getPaddingTop() - contentView.getPaddingBottom();
-        if (sharedHeightPx <= 0) return;
+        if (sharedHeightPx <= 0) {
+            return;
+        }
 
         final int capPx = Math.min(mPanelBaseHeightPx, maxPanelHeightForContentHeight(sharedHeightPx));
-        if (capPx == mHeightCapPx) return;
+        if (capPx == mHeightCapPx) {
+            return;
+        }
 
         mHeightCapPx = capPx;
         // A panel that had grown into the old ceiling has to give the difference back — and one
@@ -186,7 +196,9 @@ public final class TextInputPanelController {
      * with it open.
      */
     public void setOverTerminal(boolean overTerminal) {
-        if (mOverTerminal == overTerminal) return;
+        if (mOverTerminal == overTerminal) {
+            return;
+        }
         mOverTerminal = overTerminal;
         // The floor only means anything for the overlay; dropping it returns the panel to the full height.
         mPanelRestHeightPx = overTerminal ? mToggleRestHeightPx : -1;
@@ -208,7 +220,9 @@ public final class TextInputPanelController {
      */
     public void updatePanelHeight() {
         final EditText editText = mEditText;
-        if (editText == null || mPanelBaseHeightPx <= 0) return;
+        if (editText == null || mPanelBaseHeightPx <= 0) {
+            return;
+        }
 
         final int ceilingPx = mHeightCapPx > 0 ? Math.min(mPanelBaseHeightPx, mHeightCapPx)
             : mPanelBaseHeightPx;
@@ -221,10 +235,14 @@ public final class TextInputPanelController {
             final int floorPx = mPanelRestHeightPx > 0 ? mPanelRestHeightPx : mPanelBaseHeightPx;
             targetPx = Math.max(floorPx, Math.min(ceilingPx, wantedPx));
         }
-        if (targetPx == mAppliedPanelHeightPx) return;
+        if (targetPx == mAppliedPanelHeightPx) {
+            return;
+        }
 
         ViewGroup.LayoutParams lp = editText.getLayoutParams();
-        if (lp == null) return;
+        if (lp == null) {
+            return;
+        }
         lp.height = targetPx;
         editText.setLayoutParams(lp);
         mAppliedPanelHeightPx = targetPx;

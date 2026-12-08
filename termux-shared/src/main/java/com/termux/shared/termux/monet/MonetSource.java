@@ -69,7 +69,9 @@ public final class MonetSource {
         h = mix(h, tertiary.getHct(50).toInt());
         h = mix(h, neutral.getHct(50).toInt());
         h = mix(h, neutralVariant.getHct(50).toInt());
-        for (int accent : accents) h = mix(h, accent);
+        for (int accent : accents) {
+            h = mix(h, accent);
+        }
         return h == 0 ? 1 : h;
     }
 
@@ -91,8 +93,12 @@ public final class MonetSource {
     /** Equality by content, so two identical snapshots compare equal. */
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof MonetSource)) return false;
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof MonetSource)) {
+            return false;
+        }
         MonetSource other = (MonetSource) o;
         return token == other.token
                 && seedArgb == other.seedArgb

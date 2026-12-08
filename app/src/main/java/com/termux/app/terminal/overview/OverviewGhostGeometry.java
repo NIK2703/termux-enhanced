@@ -103,10 +103,14 @@ public final class OverviewGhostGeometry {
      */
     public static float paintedTerminalHeight(int viewWidth, int viewHeight,
                                        @Nullable TerminalFrameSource frame) {
-        if (frame == null || frame.getWidth() <= 0 || viewWidth <= 0) return viewHeight;
+        if (frame == null || frame.getWidth() <= 0 || viewWidth <= 0) {
+            return viewHeight;
+        }
         // Fill mode covers the whole view height on both axes; width-fit mode covers only the
         // height implied by the source aspect.
-        if (frame.isStretchToFill()) return viewHeight;
+        if (frame.isStretchToFill()) {
+            return viewHeight;
+        }
         return Math.min(viewHeight,
                 frame.getHeight() * ((float) viewWidth / frame.getWidth()));
     }
@@ -116,7 +120,9 @@ public final class OverviewGhostGeometry {
                                        @Nullable TerminalFrameSource frame) {
         final float painted = paintedTerminalHeight(rect.width(), rect.height(), frame);
         final int usable = Math.max(1, (int) Math.floor(painted));
-        if (usable < rect.height()) rect.bottom = rect.top + usable;
+        if (usable < rect.height()) {
+            rect.bottom = rect.top + usable;
+        }
     }
 
     /**
@@ -187,7 +193,9 @@ public final class OverviewGhostGeometry {
                 thumbnailVisible, terminalElevation);
         // Z only changes at the thumbnail/endpoint hand-offs; avoid touching the render node
         // on every frame when it is unchanged.
-        if (tabGhost.getTranslationZ() != z) tabGhost.setTranslationZ(z);
+        if (tabGhost.getTranslationZ() != z) {
+            tabGhost.setTranslationZ(z);
+        }
     }
 
 }

@@ -67,9 +67,13 @@ public class TermuxUtils {
      */
     public static Context getTermuxPackageContext(@NonNull Context context) {
         Context cached = sTermuxPackageContext;
-        if (cached != null) return cached;
+        if (cached != null) {
+            return cached;
+        }
         Context ctx = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_PACKAGE_NAME);
-        if (ctx != null) sTermuxPackageContext = ctx; // never cache a failure
+        if (ctx != null) {
+            sTermuxPackageContext = ctx;
+        } // never cache a failure
         return ctx;
     }
 
@@ -84,9 +88,13 @@ public class TermuxUtils {
      */
     public static Context getTermuxPackageContextWithCode(@NonNull Context context) {
         Context cached = sTermuxPackageContextWithCode;
-        if (cached != null) return cached;
+        if (cached != null) {
+            return cached;
+        }
         Context ctx = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_PACKAGE_NAME, Context.CONTEXT_INCLUDE_CODE);
-        if (ctx != null) sTermuxPackageContextWithCode = ctx;
+        if (ctx != null) {
+            sTermuxPackageContextWithCode = ctx;
+        }
         return ctx;
     }
 
@@ -177,7 +185,9 @@ public class TermuxUtils {
         try {
             Context termuxPackageContext = TermuxUtils.getTermuxPackageContextWithCode(currentPackageContext);
             if (termuxPackageContext == null)
+            {
                 return null;
+            }
 
             Class<?> clazz = termuxPackageContext.getClassLoader().loadClass(clazzName);
             return ReflectionUtils.invokeField(clazz, fieldName, null).value;
@@ -238,7 +248,9 @@ public class TermuxUtils {
      * @return Returns the markdown {@link String}.
      */
     public static String getAppInfoMarkdownString(final Context currentPackageContext, final AppInfoMode appInfoMode, @Nullable String callingPackageName) {
-        if (appInfoMode == null) return null;
+        if (appInfoMode == null) {
+            return null;
+        }
 
         StringBuilder appInfo = new StringBuilder();
         switch (appInfoMode) {
@@ -253,7 +265,9 @@ public class TermuxUtils {
 
                 String termuxPluginAppsInfo =  TermuxUtils.getTermuxPluginAppsInfoMarkdownString(currentPackageContext);
                 if (termuxPluginAppsInfo != null)
+                {
                     appInfo.append(MarkdownUtils.SECTION_SEPARATOR).append(termuxPluginAppsInfo);
+                }
                 return appInfo.toString();
 
             case TERMUX_PLUGIN_PACKAGES:
@@ -266,9 +280,13 @@ public class TermuxUtils {
                     if (TermuxConstants.TERMUX_PLUGIN_APP_PACKAGE_NAMES_LIST.contains(callingPackageName)) {
                         Context termuxPluginAppContext = PackageUtils.getContextForPackage(currentPackageContext, callingPackageName);
                         if (termuxPluginAppContext != null)
+                        {
                             appInfo.append(getAppInfoMarkdownString(termuxPluginAppContext, false));
+                        }
                         else
+                        {
                             callingPackageAppInfo = AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
+                        }
                     } else {
                         callingPackageAppInfo = AndroidUtils.getAppInfoMarkdownString(currentPackageContext, callingPackageName);
                     }
@@ -291,38 +309,6 @@ public class TermuxUtils {
     }
 
     /**
-     * Get a markdown {@link String} for the apps info of all/any termux plugin apps installed.
-     *
-     * @param currentPackageContext The context of current package.
-     * @return Returns the markdown {@link String}.
-     */
-    public static String getTermuxPluginAppsInfoMarkdownString(final Context currentPackageContext) {
-        if (currentPackageContext == null) return CommonValues.NULL_STRING;
-
-        StringBuilder markdownString = new StringBuilder();
-
-        List<String> termuxPluginAppPackageNamesList = TermuxConstants.TERMUX_PLUGIN_APP_PACKAGE_NAMES_LIST;
-
-        if (termuxPluginAppPackageNamesList != null) {
-            for (int i = 0; i < termuxPluginAppPackageNamesList.size(); i++) {
-                String termuxPluginAppPackageName = termuxPluginAppPackageNamesList.get(i);
-                Context termuxPluginAppContext = PackageUtils.getContextForPackage(currentPackageContext, termuxPluginAppPackageName);
-                // If the package context for the plugin app is not null, then assume its installed and get its info
-                if (termuxPluginAppContext != null) {
-                    if (i != 0)
-                        markdownString.append(MarkdownUtils.SECTION_SEPARATOR);
-                    markdownString.append(getAppInfoMarkdownString(termuxPluginAppContext, false));
-                }
-            }
-        }
-
-        if (markdownString.toString().isEmpty())
-            return null;
-
-        return markdownString.toString();
-    }
-
-    /**
      * Get a markdown {@link String} for the app info. If the {@code context} passed is different
      * from the {@link TermuxConstants#TERMUX_PACKAGE_NAME} package context, then this function
      * must have been called by a different package like a plugin, so we return info for both packages
@@ -334,7 +320,9 @@ public class TermuxUtils {
      * @return Returns the markdown {@link String}.
      */
     public static String getAppInfoMarkdownString(final Context currentPackageContext, final boolean returnTermuxPackageInfoToo) {
-        if (currentPackageContext == null) return CommonValues.NULL_STRING;
+        if (currentPackageContext == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -350,12 +338,16 @@ public class TermuxUtils {
         String currentPackageName = PackageUtils.getPackageNameForPackage(currentPackageContext);
         String currentAppName = PackageUtils.getAppNameForPackage(currentPackageContext);
 
-        boolean isTermuxPackage = (termuxPackageName != null && termuxPackageName.equals(currentPackageName));
+        boolean isTermuxPackage = termuxPackageName != null && termuxPackageName.equals(currentPackageName);
 
         if (returnTermuxPackageInfoToo && !isTermuxPackage)
+        {
             markdownString.append(MarkdownUtils.HEADING_PREFIX).append(currentAppName).append(" App Info (Current)\n");
+        }
         else
+        {
             markdownString.append(MarkdownUtils.HEADING_PREFIX).append(currentAppName).append(" App Info\n");
+        }
         markdownString.append(getAppInfoMarkdownStringInner(currentPackageContext));
         markdownString.append("\n##\n");
 
@@ -363,6 +355,44 @@ public class TermuxUtils {
             markdownString.append("\n\n## ").append(termuxAppName).append(" App Info\n");
             markdownString.append(getAppInfoMarkdownStringInner(termuxPackageContext));
             markdownString.append("\n##\n");
+        }
+
+        return markdownString.toString();
+    }
+
+    /**
+     * Get a markdown {@link String} for the apps info of all/any termux plugin apps installed.
+     *
+     * @param currentPackageContext The context of current package.
+     * @return Returns the markdown {@link String}.
+     */
+    public static String getTermuxPluginAppsInfoMarkdownString(final Context currentPackageContext) {
+        if (currentPackageContext == null) {
+            return CommonValues.NULL_STRING;
+        }
+
+        StringBuilder markdownString = new StringBuilder();
+
+        List<String> termuxPluginAppPackageNamesList = TermuxConstants.TERMUX_PLUGIN_APP_PACKAGE_NAMES_LIST;
+
+        if (termuxPluginAppPackageNamesList != null) {
+            for (int i = 0; i < termuxPluginAppPackageNamesList.size(); i++) {
+                String termuxPluginAppPackageName = termuxPluginAppPackageNamesList.get(i);
+                Context termuxPluginAppContext = PackageUtils.getContextForPackage(currentPackageContext, termuxPluginAppPackageName);
+                // If the package context for the plugin app is not null, then assume its installed and get its info
+                if (termuxPluginAppContext != null) {
+                    if (i != 0)
+                    {
+                        markdownString.append(MarkdownUtils.SECTION_SEPARATOR);
+                    }
+                    markdownString.append(getAppInfoMarkdownString(termuxPluginAppContext, false));
+                }
+            }
+        }
+
+        if (markdownString.toString().isEmpty())
+        {
+            return null;
         }
 
         return markdownString.toString();
@@ -377,11 +407,11 @@ public class TermuxUtils {
     public static String getAppInfoMarkdownStringInner(@NonNull final Context context) {
         StringBuilder markdownString = new StringBuilder();
 
-        markdownString.append((AndroidUtils.getAppInfoMarkdownString(context)));
+        markdownString.append(AndroidUtils.getAppInfoMarkdownString(context));
 
         if (context.getPackageName().equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
-            AndroidUtils.appendPropertyToMarkdown(markdownString, "TERMUX_APP_PACKAGE_MANAGER", TermuxBootstrap.TERMUX_APP_PACKAGE_MANAGER);
-            AndroidUtils.appendPropertyToMarkdown(markdownString, "TERMUX_APP_PACKAGE_VARIANT", TermuxBootstrap.TERMUX_APP_PACKAGE_VARIANT);
+            AndroidUtils.appendPropertyToMarkdown(markdownString, "TERMUX_APP_PACKAGE_MANAGER", TermuxBootstrap.termuxAppPackageManager);
+            AndroidUtils.appendPropertyToMarkdown(markdownString, "TERMUX_APP_PACKAGE_VARIANT", TermuxBootstrap.termuxAppPackageVariant);
         }
 
         Error error;
@@ -407,7 +437,9 @@ public class TermuxUtils {
      * @return Returns the markdown {@link String}.
      */
     public static String getReportIssueMarkdownString(@NonNull final Context context) {
-        if (context == null) return CommonValues.NULL_STRING;
+        if (context == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -453,7 +485,9 @@ public class TermuxUtils {
      * @return Returns the markdown {@link String}.
      */
     public static String getImportantLinksMarkdownString(@NonNull final Context context) {
-        if (context == null) return CommonValues.NULL_STRING;
+        if (context == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -523,7 +557,9 @@ public class TermuxUtils {
         }
 
         if (!executionCommand.resultData.stderr.toString().isEmpty())
+        {
             Logger.logErrorExtended(LOG_TAG, executionCommand.toString());
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -545,11 +581,17 @@ public class TermuxUtils {
         String logcatInfo = getLogcatDumpMarkdownString(context);
 
         if (statInfo != null && logcatInfo != null)
+        {
             return statInfo + MarkdownUtils.SECTION_SEPARATOR + logcatInfo;
+        }
         else if (statInfo != null)
+        {
             return statInfo;
+        }
         else
+        {
             return logcatInfo;
+        }
 
     }
 
@@ -588,7 +630,9 @@ public class TermuxUtils {
     }
 
     public static String getAPKRelease(String signingCertificateSHA256Digest) {
-        if (signingCertificateSHA256Digest == null) return CommonValues.NULL_STRING;
+        if (signingCertificateSHA256Digest == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         switch (signingCertificateSHA256Digest.toUpperCase()) {
             case TermuxConstants.APK_RELEASE_FDROID_SIGNING_CERTIFICATE_SHA256_DIGEST:
@@ -629,9 +673,12 @@ public class TermuxUtils {
         if (executionCommand.resultData.exitCode != 0 || stderrSet) {
             Logger.logErrorExtended(logTag, executionCommand.toString());
             if (stderrSet)
+            {
                 output.append("\n").append(executionCommand.resultData.stderr.toString());
+            }
             output.append("\n").append("exit code: ").append(executionCommand.resultData.exitCode.toString());
         }
     }
 
+    private TermuxUtils() {}
 }

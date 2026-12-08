@@ -144,8 +144,12 @@ public final class TermuxBubbleManager {
      * {@link #isLowRamDevice}). Gate for the notification's "bubble" button and the Settings switch.
      */
     public static boolean isSupported(@NonNull Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
-        if (BUBBLE_PREFERENCE_METHOD == null) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return false;
+        }
+        if (BUBBLE_PREFERENCE_METHOD == null) {
+            return false;
+        }
         return !isLowRamDevice(context);
     }
 
@@ -179,10 +183,16 @@ public final class TermuxBubbleManager {
      */
     @SuppressLint("NewApi")
     public static boolean areBubblesAvailable(@NonNull Context context) {
-        if (!isSupported(context)) return false;
+        if (!isSupported(context)) {
+            return false;
+        }
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return false;
-        if (!notificationManager.areNotificationsEnabled()) return false;
+        if (notificationManager == null) {
+            return false;
+        }
+        if (!notificationManager.areNotificationsEnabled()) {
+            return false;
+        }
         return areBubblesAllowed(notificationManager);
     }
 
@@ -195,7 +205,9 @@ public final class TermuxBubbleManager {
     @RequiresApi(Build.VERSION_CODES.Q)
     private static boolean areBubblesAllowed(@NonNull NotificationManager notificationManager) {
         final Method method = BUBBLE_PREFERENCE_METHOD;
-        if (method == null) return false;
+        if (method == null) {
+            return false;
+        }
         try {
             Object allowed = method.invoke(notificationManager);
             return allowed instanceof Boolean && (Boolean) allowed;
@@ -220,9 +232,13 @@ public final class TermuxBubbleManager {
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     public static void createNotificationChannel(@NonNull Context context) {
-        if (sBubbleChannelCreated) return;
+        if (sBubbleChannelCreated) {
+            return;
+        }
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return;
+        if (notificationManager == null) {
+            return;
+        }
 
         NotificationChannel channel = new NotificationChannel(
             TermuxConstants.TERMUX_BUBBLE_NOTIFICATION_CHANNEL_ID,
@@ -280,7 +296,9 @@ public final class TermuxBubbleManager {
      */
     @SuppressLint("NewApi")
     public static boolean showBubble(@NonNull Context context, @NonNull CharSequence sessionTitle) {
-        if (!isSupported(context)) return false;
+        if (!isSupported(context)) {
+            return false;
+        }
 
         logCaller();
 
@@ -308,7 +326,9 @@ public final class TermuxBubbleManager {
      */
     private static void logCaller() {
         for (StackTraceElement frame : new Throwable().getStackTrace()) {
-            if (TermuxBubbleManager.class.getName().equals(frame.getClassName())) continue;
+            if (TermuxBubbleManager.class.getName().equals(frame.getClassName())) {
+                continue;
+            }
             Logger.logInfo(LOG_TAG, "showBubble requested by " + frame.getClassName()
                 + "." + frame.getMethodName() + ":" + frame.getLineNumber());
             return;
@@ -319,8 +339,12 @@ public final class TermuxBubbleManager {
     private static boolean showBubbleInternal(@NonNull Context context,
                                               @NonNull CharSequence sessionTitle) {
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return false;
-        if (!notificationManager.areNotificationsEnabled()) return false;
+        if (notificationManager == null) {
+            return false;
+        }
+        if (!notificationManager.areNotificationsEnabled()) {
+            return false;
+        }
 
         createNotificationChannel(context);
 
@@ -442,10 +466,14 @@ public final class TermuxBubbleManager {
      *        where the service notification most needs rebuilding.
      */
     public static void cancel(@NonNull Context context, boolean stateChangedOutside) {
-        if (!isSupported(context)) return;
+        if (!isSupported(context)) {
+            return;
+        }
         // Only rebuild the service notification when the state actually changes: the automatic
         // path calls this on every resume, and re-posting each time would be pure churn.
-        if (detachBubble(context) || stateChangedOutside) requestServiceNotificationRefresh(context);
+        if (detachBubble(context) || stateChangedOutside) {
+            requestServiceNotificationRefresh(context);
+        }
     }
 
     /**
@@ -455,7 +483,9 @@ public final class TermuxBubbleManager {
      * a notification whose sessions had already been killed.
      */
     public static void cancelForShutdown(@NonNull Context context) {
-        if (!isSupported(context)) return;
+        if (!isSupported(context)) {
+            return;
+        }
         detachBubble(context);
     }
 
@@ -469,7 +499,9 @@ public final class TermuxBubbleManager {
     @SuppressLint("NewApi")
     private static boolean detachBubble(@NonNull Context context) {
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return false;
+        if (notificationManager == null) {
+            return false;
+        }
 
         // Read before the cancel.
         final boolean wasPosted = isBubblePosted(context);
@@ -523,7 +555,9 @@ public final class TermuxBubbleManager {
     @RequiresApi(Build.VERSION_CODES.Q)
     private static boolean channelCanBubble(@NonNull Context context) {
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return false;
+        if (notificationManager == null) {
+            return false;
+        }
         NotificationChannel channel = notificationManager.getNotificationChannel(
             TermuxConstants.TERMUX_BUBBLE_NOTIFICATION_CHANNEL_ID);
         // canBubble() is `mAllowBubbles == ALLOW_BUBBLE_ON`, so the platform default (-1) reads as
@@ -543,7 +577,9 @@ public final class TermuxBubbleManager {
      */
     private static int desiredHeightDp(@NonNull Context context) {
         int screenHeightDp = context.getResources().getConfiguration().screenHeightDp;
-        if (screenHeightDp <= 0) return 480;
+        if (screenHeightDp <= 0) {
+            return 480;
+        }
         return Math.round(screenHeightDp * heightPercent(context) / 100f);
     }
 

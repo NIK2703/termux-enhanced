@@ -170,7 +170,9 @@ public final class OverviewTabAddButtonFlightController {
      */
     public void armAddButton() {
         final ImageButton addButton = mHost.addButton();
-        if (addButton == null) return;
+        if (addButton == null) {
+            return;
+        }
         mHost.cancelHideAddButton();
         addButton.animate().cancel();
         mHost.syncAddButtonMorphTranslation();
@@ -199,7 +201,9 @@ public final class OverviewTabAddButtonFlightController {
         cancel();
         // A fresh opening decides again whether the strip plus owns the overview plus. Do this
         // before any early return so a failed preparation cannot leave stale ownership behind.
-        if (!returning) mMorphedFromStrip = false;
+        if (!returning) {
+            mMorphedFromStrip = false;
+        }
         if (!mHost.isTabPanelAtBottom() || mHost.addButton() == null
                 || !(mHost.contentArea() instanceof ViewGroup)) {
             return false;
@@ -221,7 +225,9 @@ public final class OverviewTabAddButtonFlightController {
                 || mScratchVisibleRect.isEmpty()) {
             return false;
         }
-        if (!returning && mHost.isAtSessionLimit()) return false;
+        if (!returning && mHost.isAtSessionLimit()) {
+            return false;
+        }
         if (returning && (mHost.addButton().getVisibility() != View.VISIBLE
                 || mHost.addButton().getWidth() <= 0 || mHost.addButton().getHeight() <= 0
                 || !mHost.addButton().isLaidOut())) {
@@ -230,9 +236,13 @@ public final class OverviewTabAddButtonFlightController {
 
         final ImageView sourceButton = tabButton instanceof ImageView
                 ? (ImageView) tabButton : null;
-        if (sourceButton == null) return false;
+        if (sourceButton == null) {
+            return false;
+        }
         final Rect source = returning ? OverviewGhostGeometry.windowRectOf(mHost.addButton()) : OverviewGhostGeometry.windowRectOf(tabButton);
-        if (source.isEmpty()) return false;
+        if (source.isEmpty()) {
+            return false;
+        }
 
         final ViewGroup parent = (ViewGroup) mHost.contentArea();
         final int[] parentLocation = mParentLocation;
@@ -255,7 +265,9 @@ public final class OverviewTabAddButtonFlightController {
         if (useStripMorph) {
             final boolean prepared = prepareMorph(returning, sourceButton,
                     tabButton, source, parent, parentLocation);
-            if (prepared && !returning) mMorphedFromStrip = true;
+            if (prepared && !returning) {
+                mMorphedFromStrip = true;
+            }
             return prepared;
         }
 
@@ -266,7 +278,9 @@ public final class OverviewTabAddButtonFlightController {
         final int ghostWidth = Math.max(1, sourceButton.getWidth());
         final int ghostHeight = Math.max(1, sourceButton.getHeight());
         final ImageView ghost = OverviewGhostStyle.directTabPlusGhost(mHost.context(), sourceButton);
-        if (ghost == null) return false;
+        if (ghost == null) {
+            return false;
+        }
         ghost.setPivotX(0f);
         ghost.setPivotY(0f);
         ghost.setScaleX(source.width() / (float) ghostWidth);
@@ -323,9 +337,13 @@ public final class OverviewTabAddButtonFlightController {
                                                    @NonNull ViewGroup parent,
                                                    @NonNull int[] parentLocation) {
         final ImageButton addButton = mHost.addButton();
-        if (addButton == null) return false;
+        if (addButton == null) {
+            return false;
+        }
         final Drawable plus = OverviewGhostStyle.cloneDrawable(stripButton.getDrawable(), null);
-        if (plus == null) return false;
+        if (plus == null) {
+            return false;
+        }
         // The source ImageView carries its applied filter on the drawable. Clear it so the
         // per-frame tint list is the only thing colouring the morphing glyph.
         plus.setColorFilter(null);
@@ -442,7 +460,9 @@ public final class OverviewTabAddButtonFlightController {
 
     /** Start the opening tab-strip + alongside the pencil-to-plus morph. */
     public void startOpening(boolean morphStarted) {
-        if (mGhost == null || mReturning) return;
+        if (mGhost == null || mReturning) {
+            return;
+        }
         final View inputPanel = mHost.inputPanel();
         final boolean waitForPanelFade = morphStarted && inputPanel != null
                 && inputPanel.getVisibility() == View.VISIBLE;
@@ -451,7 +471,9 @@ public final class OverviewTabAddButtonFlightController {
 
     /** Start the returning tab-strip + alongside the plus-to-pencil flight. */
     public void startClosing() {
-        if (mGhost == null || !mReturning) return;
+        if (mGhost == null || !mReturning) {
+            return;
+        }
         startWhenReady(false, false, 20);
     }
 
@@ -488,7 +510,9 @@ public final class OverviewTabAddButtonFlightController {
 
     private void attemptStart(boolean opening, int attemptsLeft,
                                                 int generation) {
-        if (generation != mGeneration) return;
+        if (generation != mGeneration) {
+            return;
+        }
         mStartPosted = false;
         if (mGhost == null || mAnimator != null
                 || opening == mReturning) {
@@ -537,7 +561,9 @@ public final class OverviewTabAddButtonFlightController {
         }
         // Re-assert the invisible destination on the frame the motion starts. The opening may
         // have waited for the panel fade while another callback reset the button's appearance.
-        if (mMorphsIntoAddButton) armAddButton();
+        if (mMorphsIntoAddButton) {
+            armAddButton();
+        }
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAnimator = animator;
         animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
@@ -547,7 +573,9 @@ public final class OverviewTabAddButtonFlightController {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) return;
+                if (mAnimator != animation) {
+                    return;
+                }
                 // Land on the exact final paint before the real add button takes over. This
                 // matters for the strip-to-overview morph, whose hand-off must be invisible.
                 applyProgress(1f);
@@ -566,7 +594,9 @@ public final class OverviewTabAddButtonFlightController {
     private void applyProgress(float progress) {
         final View ghost = mGhost;
         final ImageButton addButton = mHost.addButton();
-        if (ghost == null || addButton == null) return;
+        if (ghost == null || addButton == null) {
+            return;
+        }
         // A session-list refresh can restore the real strip button while the ghost is still on
         // its way back. Keep the slot empty until the ghost lands, or the plus would be drawn
         // twice for the last frames of the flight.
@@ -628,7 +658,9 @@ public final class OverviewTabAddButtonFlightController {
     private void applyMorphProgress(@NonNull View ghost, @NonNull View target,
                                                 float left, float top, float width, float height,
                                                 float progress) {
-        if (!(ghost instanceof OverviewAddTabGhostView)) return;
+        if (!(ghost instanceof OverviewAddTabGhostView)) {
+            return;
+        }
         final OverviewAddTabGhostView morphGhost = (OverviewAddTabGhostView) ghost;
         final float p = SessionOverviewTransitionMath.clamp01(progress);
         if (mMorphsIntoAddButton) {
@@ -636,7 +668,9 @@ public final class OverviewTabAddButtonFlightController {
             // paint on every frame so a stray reset elsewhere cannot leave a bare circle at the
             // landing spot while the strip plus is still travelling.
             target.setAlpha(0f);
-            if (target instanceof ImageView) ((ImageView) target).setImageAlpha(0);
+            if (target instanceof ImageView) {
+                ((ImageView) target).setImageAlpha(0);
+            }
             if (target.getVisibility() != View.INVISIBLE) {
                 target.setVisibility(View.INVISIBLE);
             }
@@ -738,7 +772,9 @@ public final class OverviewTabAddButtonFlightController {
      * button's exact final paint, so the swap shows no jump.
      */
     private void revealAddButton() {
-        if (mHost.addButton() == null) return;
+        if (mHost.addButton() == null) {
+            return;
+        }
         restoreAddButton(mHost.addButton());
     }
 
@@ -773,7 +809,9 @@ public final class OverviewTabAddButtonFlightController {
     }
 
     private void restoreTabButtonVisibility(@Nullable View tabButton) {
-        if (tabButton == null) return;
+        if (tabButton == null) {
+            return;
+        }
         tabButton.setVisibility(mHost.isAtSessionLimit() ? View.GONE : View.VISIBLE);
     }
 

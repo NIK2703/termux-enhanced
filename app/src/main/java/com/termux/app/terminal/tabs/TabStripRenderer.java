@@ -113,7 +113,9 @@ public final class TabStripRenderer {
         // Resolved once, in the State constructor — never findViewById again.
         final TextView titleView = state.titleView;
         final ImageButton closeButton = state.closeButton;
-        if (titleView == null) return;
+        if (titleView == null) {
+            return;
+        }
 
         final TermuxActivity activity = mHost.activity();
         TerminalSession terminalSession = termuxSession.getTerminalSession();
@@ -133,7 +135,9 @@ public final class TabStripRenderer {
             // through or highlight the in-between tabs. The clicked tab activates immediately.
             tabView.setOnClickListener(v -> {
                 if (terminalSession != null)
+                {
                     activity.getTermuxTerminalSessionClient().setCurrentSession(terminalSession, false, false);
+                }
             });
             // The drag controller owns long-press. Keep rename available to accessibility services.
             tabView.setOnLongClickListener(null);
@@ -143,13 +147,17 @@ public final class TabStripRenderer {
                     activity.getString(R.string.title_rename_session),
                     (view, arguments) -> {
                         if (terminalSession != null)
+                        {
                             activity.getTermuxTerminalSessionClient().renameSession(terminalSession);
+                        }
                         return true;
                     });
             if (closeButton != null) {
                 closeButton.setOnClickListener(v -> {
                     if (terminalSession != null)
+                    {
                         mHost.closeSession(terminalSession);
+                    }
                 });
             }
         }
@@ -178,7 +186,9 @@ public final class TabStripRenderer {
 
             // The state keeps the full title; the title layout builds the visible prefix.
             titleChanged = !TextUtils.equals(state.title, displayTitle);
-            if (titleChanged) state.title = displayTitle;
+            if (titleChanged) {
+                state.title = displayTitle;
+            }
 
             // Text colour, close tint and strike-through derive solely from (running, exit).
             boolean sessionRunning = terminalSession.isRunning();
@@ -278,9 +288,9 @@ public final class TabStripRenderer {
         if ((forceTitleLayout || selectionChanged || closeVisibilityChanged)
                 && state.title != null) {
             final boolean animateTitleShift =
-                    (animateSelection && (selectionChanged || closeVisibilityChanged))
-                            || (continueTitleShift
-                                && !selectionChanged && !closeVisibilityChanged);
+                    animateSelection && (selectionChanged || closeVisibilityChanged)
+                            || continueTitleShift
+                                && !selectionChanged && !closeVisibilityChanged;
             mTitleLayout.applyTitleLayoutWithShift(state, isSelected && state.closeButton != null,
                     animateTitleShift);
         }
@@ -296,23 +306,33 @@ public final class TabStripRenderer {
      */
     public void applySelection(int index, boolean pagerOwnsVisuals, boolean animateSelection) {
         final ViewGroup container = mHost.tabsContainer();
-        if (container == null) return;
+        if (container == null) {
+            return;
+        }
         final int tabCount = container.getChildCount() - 1;
         for (int i = 0; i < tabCount; i++) {
             final View tabView = container.getChildAt(i);
-            if (tabView == null) continue;
+            if (tabView == null) {
+                continue;
+            }
             final State state = State.forView(tabView);
-            if (pagerOwnsVisuals) TabBackgroundRenderer.cancel(state);
+            if (pagerOwnsVisuals) {
+                TabBackgroundRenderer.cancel(state);
+            }
             applyTabVisualState(tabView, state, i == index, animateSelection,
                     false, false, !pagerOwnsVisuals);
         }
-        if (pagerOwnsVisuals) return;
+        if (pagerOwnsVisuals) {
+            return;
+        }
 
         // A cancelled swipe can leave a sub-pixel translation on a tab whose selection did not
         // change. The selection loop above only re-lays out changed tabs, so clear the rest.
         for (int i = 0; i < tabCount; i++) {
             final View tabView = container.getChildAt(i);
-            if (tabView == null) continue;
+            if (tabView == null) {
+                continue;
+            }
             mTitleLayout.clearSwipeShift(State.forView(tabView));
         }
         mHost.applyAddButtonSchemeBackground();
@@ -321,11 +341,15 @@ public final class TabStripRenderer {
     /** Re-apply height, max-lines, side padding and title layout to existing tabs. */
     public void applyHeightMode(int heightPx, boolean singleLine) {
         final ViewGroup container = mHost.tabsContainer();
-        if (container == null) return;
+        if (container == null) {
+            return;
+        }
         final int tabCount = container.getChildCount() - 1;
         for (int i = 0; i < tabCount; i++) {
             final View tabView = container.getChildAt(i);
-            if (tabView == null) continue;
+            if (tabView == null) {
+                continue;
+            }
             applyTabHeight(tabView, heightPx);
             final State state = State.forView(tabView);
             final boolean closeVisible = state.closeButton != null
@@ -354,7 +378,9 @@ public final class TabStripRenderer {
 
     public static void applyTabHeight(@androidx.annotation.NonNull View tabView, int heightPx) {
         ViewGroup.LayoutParams lp = tabView.getLayoutParams();
-        if (lp == null || lp.height == heightPx) return;
+        if (lp == null || lp.height == heightPx) {
+            return;
+        }
         lp.height = heightPx;
         tabView.setLayoutParams(lp);
     }
@@ -371,8 +397,12 @@ public final class TabStripRenderer {
         if (state != null) {
             final ValueAnimator shift = state.titleShiftAnimator;
             state.titleShiftAnimator = null;
-            if (shift != null) shift.cancel();
-            if (state.titleView != null) state.titleView.setTranslationX(0f);
+            if (shift != null) {
+                shift.cancel();
+            }
+            if (state.titleView != null) {
+                state.titleView.setTranslationX(0f);
+            }
             state.swipeTitleShifted = false;
             TabTitleLayoutRenderer.cancelCloseFade(state);
             TabBackgroundRenderer.cancel(state);
@@ -436,7 +466,9 @@ public final class TabStripRenderer {
             root = tabView;
             titleView = tabView.findViewById(R.id.session_tab_title);
             closeButton = tabView.findViewById(R.id.session_tab_close);
-            if (titleView != null) TextFade.applyFadeContract(titleView);
+            if (titleView != null) {
+                TextFade.applyFadeContract(titleView);
+            }
         }
 
         /** Render state for {@code tabView}, created (and view-resolved) on first use. */

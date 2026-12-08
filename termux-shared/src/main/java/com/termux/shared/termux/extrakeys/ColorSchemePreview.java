@@ -87,7 +87,9 @@ public final class ColorSchemePreview {
         final String key = cacheKey(isNight, schemeName);
         synchronized (CACHE) {
             ColorSchemePreview cached = CACHE.get(key);
-            if (cached != null) return cached;
+            if (cached != null) {
+                return cached;
+            }
         }
 
         final ColorSchemePreview preview = build(context, isNight, schemeName);
@@ -144,7 +146,9 @@ public final class ColorSchemePreview {
             return isNight ? new Properties() : ColorSchemeUtils.getBuiltinLightSchemeProperties(context);
         }
         if (ColorSchemeUtils.isMonetScheme(schemeName)) {
-            if (context == null) return null;
+            if (context == null) {
+                return null;
+            }
             return MonetSchemeStore.get(context, isNight,
                     ColorSchemeUtils.monetVariantOf(schemeName));
         }

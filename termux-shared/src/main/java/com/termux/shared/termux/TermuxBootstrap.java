@@ -21,29 +21,29 @@ public class TermuxBootstrap {
 
 
     /** The {@link PackageManager} for the bootstrap in the app APK added in app/build.gradle. */
-    public static PackageManager TERMUX_APP_PACKAGE_MANAGER;
+    public static PackageManager termuxAppPackageManager;
 
     /** The {@link PackageVariant} for the bootstrap in the app APK added in app/build.gradle. */
-    public static PackageVariant TERMUX_APP_PACKAGE_VARIANT;
+    public static PackageVariant termuxAppPackageVariant;
 
     /** Set {@link #TERMUX_APP_PACKAGE_VARIANT} and {@link #TERMUX_APP_PACKAGE_MANAGER} from {@code packageVariantName} passed. */
     public static void setTermuxPackageManagerAndVariant(@Nullable String packageVariantName) {
-        TERMUX_APP_PACKAGE_VARIANT = PackageVariant.variantOf(packageVariantName);
-        if (TERMUX_APP_PACKAGE_VARIANT == null) {
+        termuxAppPackageVariant = PackageVariant.variantOf(packageVariantName);
+        if (termuxAppPackageVariant == null) {
             throw new RuntimeException("Unsupported TERMUX_APP_PACKAGE_VARIANT \"" + packageVariantName + "\"");
         }
 
-        Logger.logVerbose(LOG_TAG, "Set TERMUX_APP_PACKAGE_VARIANT to \"" + TERMUX_APP_PACKAGE_VARIANT + "\"");
+        Logger.logVerbose(LOG_TAG, "Set TERMUX_APP_PACKAGE_VARIANT to \"" + termuxAppPackageVariant + "\"");
 
         // Set packageManagerName to substring before first dash "-" in packageVariantName
         int index = packageVariantName.indexOf('-');
         String packageManagerName = (index == -1) ? null : packageVariantName.substring(0, index);
-        TERMUX_APP_PACKAGE_MANAGER = PackageManager.managerOf(packageManagerName);
-        if (TERMUX_APP_PACKAGE_MANAGER == null) {
+        termuxAppPackageManager = PackageManager.managerOf(packageManagerName);
+        if (termuxAppPackageManager == null) {
             throw new RuntimeException("Unsupported TERMUX_APP_PACKAGE_MANAGER \"" + packageManagerName + "\" with variant \"" + packageVariantName + "\"");
         }
 
-        Logger.logVerbose(LOG_TAG, "Set TERMUX_APP_PACKAGE_MANAGER to \"" + TERMUX_APP_PACKAGE_MANAGER + "\"");
+        Logger.logVerbose(LOG_TAG, "Set TERMUX_APP_PACKAGE_MANAGER to \"" + termuxAppPackageManager + "\"");
     }
 
     /**
@@ -106,12 +106,12 @@ public class TermuxBootstrap {
 
     /** Is {@link PackageManager#APT} set as {@link #TERMUX_APP_PACKAGE_MANAGER}. */
     public static boolean isAppPackageManagerAPT() {
-        return PackageManager.APT.equals(TERMUX_APP_PACKAGE_MANAGER);
+        return PackageManager.APT.equals(termuxAppPackageManager);
     }
 
     /** Is {@link PackageVariant#APT_ANDROID_5} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
     public static boolean isAppPackageVariantAPTAndroid5() {
-        return PackageVariant.APT_ANDROID_5.equals(TERMUX_APP_PACKAGE_VARIANT);
+        return PackageVariant.APT_ANDROID_5.equals(termuxAppPackageVariant);
     }
 
     public enum PackageManager {
@@ -136,7 +136,9 @@ public class TermuxBootstrap {
         /** Get {@link PackageManager} for {@code name} if found, otherwise {@code null}. */
         @Nullable
         public static PackageManager managerOf(String name) {
-            if (name == null || name.isEmpty()) return null;
+            if (name == null || name.isEmpty()) {
+                return null;
+            }
             for (PackageManager v : PackageManager.values()) {
                 if (v.name.equals(name)) {
                     return v;
@@ -171,7 +173,9 @@ public class TermuxBootstrap {
         /** Get {@link PackageVariant} for {@code name} if found, otherwise {@code null}. */
         @Nullable
         public static PackageVariant variantOf(String name) {
-            if (name == null || name.isEmpty()) return null;
+            if (name == null || name.isEmpty()) {
+                return null;
+            }
             for (PackageVariant v : PackageVariant.values()) {
                 if (v.name.equals(name)) {
                     return v;
@@ -182,4 +186,5 @@ public class TermuxBootstrap {
 
     }
 
+    private TermuxBootstrap() {}
 }

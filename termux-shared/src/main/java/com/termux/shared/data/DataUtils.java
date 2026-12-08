@@ -18,14 +18,20 @@ public class DataUtils {
     private static final char[] HEX_ARRAY = "0123456789ABCDEF".toCharArray();
 
     public static String getTruncatedCommandOutput(String text, int maxLength, boolean fromEnd, boolean onNewline, boolean addPrefix) {
-        if (text == null) return null;
+        if (text == null) {
+            return null;
+        }
 
         String prefix = "(truncated) ";
 
         if (addPrefix)
+        {
             maxLength = maxLength - prefix.length();
+        }
 
-        if (maxLength < 0 || text.length() < maxLength) return text;
+        if (maxLength < 0 || text.length() < maxLength) {
+            return text;
+        }
 
         if (fromEnd) {
             text = text.substring(0, maxLength);
@@ -42,7 +48,9 @@ public class DataUtils {
         }
 
         if (addPrefix)
+        {
             text = prefix + text;
+        }
 
         return text;
     }
@@ -51,7 +59,9 @@ public class DataUtils {
      * Replace a sub string in each item of a {@link String[]}.
      */
     public static void replaceSubStringsInStringArrayItems(String[] array, String find, String replace) {
-        if(array == null || array.length == 0) return;
+        if(array == null || array.length == 0) {
+            return;
+        }
 
         for (int i = 0; i < array.length; i++) {
             array[i] = array[i].replace(find, replace);
@@ -65,7 +75,9 @@ public class DataUtils {
      * @return the parsed value, or {@code def} on null/parse failure.
      */
     public static float getFloatFromString(String value, float def) {
-        if (value == null) return def;
+        if (value == null) {
+            return def;
+        }
 
         try {
             return Float.parseFloat(value);
@@ -82,7 +94,9 @@ public class DataUtils {
      * @return the parsed value, or {@code def} on null/parse failure.
      */
     public static int getIntFromString(String value, int def) {
-        if (value == null) return def;
+        if (value == null) {
+            return def;
+        }
 
         try {
             return Integer.parseInt(value);
@@ -126,9 +140,13 @@ public class DataUtils {
      */
     public static String getSpaceIndentedString(String string, int count) {
         if (string == null || string.isEmpty())
+        {
             return string;
+        }
         else
+        {
             return getIndentedString(string, "    ", count);
+        }
     }
 
     /**
@@ -140,9 +158,13 @@ public class DataUtils {
      */
     public static String getIndentedString(String string, @NonNull String indent, int count) {
         if (string == null || string.isEmpty())
+        {
             return string;
+        }
         else
+        {
             return string.replaceAll("(?m)^", Strings.repeat(indent, Math.max(count, 1)));
+        }
     }
 
     /**
@@ -159,7 +181,9 @@ public class DataUtils {
 
     /** Get size of a serializable object. */
     public static long getSerializedSize(Serializable object) {
-        if (object == null) return 0;
+        if (object == null) {
+            return 0;
+        }
         try {
             ByteArrayOutputStream byteOutputStream = new ByteArrayOutputStream();
             ObjectOutputStream objectOutputStream = new ObjectOutputStream(byteOutputStream);
@@ -172,4 +196,5 @@ public class DataUtils {
         }
     }
 
+    private DataUtils() {}
 }

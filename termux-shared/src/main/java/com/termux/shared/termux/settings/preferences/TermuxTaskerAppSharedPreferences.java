@@ -34,9 +34,13 @@ public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences {
     public static TermuxTaskerAppSharedPreferences build(@NonNull final Context context) {
         Context termuxTaskerPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME);
         if (termuxTaskerPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxTaskerAppSharedPreferences(termuxTaskerPackageContext);
+        }
     }
 
     /**
@@ -51,16 +55,24 @@ public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences {
     public static  TermuxTaskerAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
         Context termuxTaskerPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME, exitAppOnError);
         if (termuxTaskerPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxTaskerAppSharedPreferences(termuxTaskerPackageContext);
+        }
     }
 
     public int getLogLevel(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getInt(mMultiProcessSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
         else
+        {
             return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
     }
 
     public void setLogLevel(Context context, int logLevel, boolean commitToFile) {

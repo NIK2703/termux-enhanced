@@ -14,7 +14,8 @@ public final class TerminalBuffer {
     /** The length of {@link #mLines}. */
     int mTotalRows;
     /** The number of rows and columns visible on the screen. */
-    int mScreenRows, mColumns;
+    int mScreenRows;
+    int mColumns;
     /** The number of rows kept in history. */
     private int mActiveTranscriptRows = 0;
     /** The index in the circular buffer where the visible screen starts. */
@@ -62,13 +63,17 @@ public final class TerminalBuffer {
 
     /** Mark a single external row as needing a repaint. */
     public void markRowDirty(int externalRow) {
-        if (mAllDirty) return;
+        if (mAllDirty) {
+            return;
+        }
         // Defensive: callers may hold a row index from before the last resize — the view's
         // "previous cursor row" is the realistic one (mLastCursorRow can still be 47 when a
         // rotation cut the screen to 24 rows). externalToInternalRow() *throws* out of range,
         // and a stale index denotes a row that no longer exists, i.e. nothing to repaint — so
         // ignore it instead of turning a rotation into a crash.
-        if (externalRow < -mActiveTranscriptRows || externalRow > mScreenRows) return;
+        if (externalRow < -mActiveTranscriptRows || externalRow > mScreenRows) {
+            return;
+        }
         markInternalRowDirty(externalToInternalRow(externalRow));
     }
 
@@ -78,8 +83,12 @@ public final class TerminalBuffer {
      * moved, and movement is handled by the view's content anchor, not by the dirty set.
      */
     public void markInternalRowDirty(int internalRow) {
-        if (mAllDirty || mDirtyRows == null) return;
-        if (internalRow < 0 || internalRow >= mTotalRows) return;
+        if (mAllDirty || mDirtyRows == null) {
+            return;
+        }
+        if (internalRow < 0 || internalRow >= mTotalRows) {
+            return;
+        }
         setDirtyBit(internalRow, true);
     }
 
@@ -100,10 +109,16 @@ public final class TerminalBuffer {
 
     /** E2: has the content of this external row changed since it was last drawn? */
     public boolean isRowDirty(int externalRow) {
-        if (mAllDirty) return true;
-        if (!mAnyRowDirty) return false;
+        if (mAllDirty) {
+            return true;
+        }
+        if (!mAnyRowDirty) {
+            return false;
+        }
         final int internalRow = externalToInternalRow(externalRow);
-        if (internalRow < 0 || internalRow >= mTotalRows) return false;
+        if (internalRow < 0 || internalRow >= mTotalRows) {
+            return false;
+        }
         return isDirtyBitSet(internalRow);
     }
 
@@ -116,18 +131,26 @@ public final class TerminalBuffer {
      * the view used to do) is what makes that work.</p>
      */
     public void clearRowDirty(int externalRow) {
-        if (mAllDirty || mDirtyRows == null) return;
+        if (mAllDirty || mDirtyRows == null) {
+            return;
+        }
         final int internalRow = externalToInternalRow(externalRow);
-        if (internalRow < 0 || internalRow >= mTotalRows) return;
+        if (internalRow < 0 || internalRow >= mTotalRows) {
+            return;
+        }
         setDirtyBit(internalRow, false);
     }
 
     /** Force a complete repaint of this buffer on the next frame. */
     public void markAllDirty() {
-        if (mAllDirty) return;
+        if (mAllDirty) {
+            return;
+        }
         mAllDirty = true;
         mAnyRowDirty = false;
-        if (mDirtyRows != null) java.util.Arrays.fill(mDirtyRows, 0L);
+        if (mDirtyRows != null) {
+            java.util.Arrays.fill(mDirtyRows, 0L);
+        }
     }
 
     public boolean isAllDirty() {
@@ -144,7 +167,9 @@ public final class TerminalBuffer {
     public void clearDirtyState() {
         mAllDirty = false;
         mAnyRowDirty = false;
-        if (mDirtyRows != null) java.util.Arrays.fill(mDirtyRows, 0L);
+        if (mDirtyRows != null) {
+            java.util.Arrays.fill(mDirtyRows, 0L);
+        }
     }
 
     /**
@@ -189,15 +214,21 @@ public final class TerminalBuffer {
         final StringBuilder builder = new StringBuilder();
         final int columns = mColumns;
 
-        if (selY1 < -getActiveTranscriptRows()) selY1 = -getActiveTranscriptRows();
-        if (selY2 >= mScreenRows) selY2 = mScreenRows - 1;
+        if (selY1 < -getActiveTranscriptRows()) {
+            selY1 = -getActiveTranscriptRows();
+        }
+        if (selY2 >= mScreenRows) {
+            selY2 = mScreenRows - 1;
+        }
 
         for (int row = selY1; row <= selY2; row++) {
             int x1 = (row == selY1) ? selX1 : 0;
             int x2;
             if (row == selY2) {
                 x2 = selX2 + 1;
-                if (x2 > columns) x2 = columns;
+                if (x2 > columns) {
+                    x2 = columns;
+                }
             } else {
                 x2 = columns;
             }
@@ -218,17 +249,23 @@ public final class TerminalBuffer {
             } else {
                 for (i = x1Index; i < x2Index; ++i) {
                     char c = line[i];
-                    if (c != ' ') lastPrintingCharIndex = i;
+                    if (c != ' ') {
+                        lastPrintingCharIndex = i;
+                    }
                 }
             }
 
             int len = lastPrintingCharIndex - x1Index + 1;
             if (lastPrintingCharIndex != -1 && len > 0)
+            {
                 builder.append(line, x1Index, len);
+            }
 
             boolean lineFillsWidth = lastPrintingCharIndex == x2Index - 1;
             if ((!joinBackLines || !rowLineWrap) && (!joinFullLines || !lineFillsWidth)
-                && row < selY2 && row < mScreenRows - 1) builder.append('\n');
+                && row < selY2 && row < mScreenRows - 1) {
+                builder.append('\n');
+            }
         }
         return builder.toString();
     }
@@ -303,7 +340,9 @@ public final class TerminalBuffer {
      */
     public int externalToInternalRow(int externalRow) {
         if (externalRow < -mActiveTranscriptRows || externalRow > mScreenRows)
+        {
             throw new IllegalArgumentException("extRow=" + externalRow + ", mScreenRows=" + mScreenRows + ", mActiveTranscriptRows=" + mActiveTranscriptRows);
+        }
         final int internalRow = mScreenFirstRow + externalRow;
         return (internalRow < 0) ? (mTotalRows + internalRow) : (internalRow % mTotalRows);
     }
@@ -329,7 +368,9 @@ public final class TerminalBuffer {
     public void clearLineWrap(int row) {
         // A3: a never-written (null) row has no wrap to clear.
         final TerminalRow line = mLines[externalToInternalRow(row)];
-        if (line != null) line.mLineWrap = false;
+        if (line != null) {
+            line.mLineWrap = false;
+        }
     }
 
     /**
@@ -353,10 +394,14 @@ public final class TerminalBuffer {
             if (shiftDownOfTopRow > 0 && shiftDownOfTopRow < mScreenRows) {
                 // Shrinking. Check if we can skip blank rows at bottom below cursor.
                 for (int i = mScreenRows - 1; i > 0; i--) {
-                    if (cursor[1] >= i) break;
+                    if (cursor[1] >= i) {
+                        break;
+                    }
                     int r = externalToInternalRow(i);
                     if (mLines[r] == null || mLines[r].isBlank()) {
-                        if (--shiftDownOfTopRow == 0) break;
+                        if (--shiftDownOfTopRow == 0) {
+                            break;
+                        }
                     }
                 }
             } else if (shiftDownOfTopRow < 0) {
@@ -365,7 +410,9 @@ public final class TerminalBuffer {
                 if (shiftDownOfTopRow != actualShift) {
                     // The new lines revealed by the resizing are not all from the transcript. Blank the below ones.
                     for (int i = 0; i < actualShift - shiftDownOfTopRow; i++)
+                    {
                         allocateFullLineIfNecessary((mScreenFirstRow + mScreenRows + i) % mTotalRows).clear(currentStyle);
+                    }
                     shiftDownOfTopRow = actualShift;
                 }
             }
@@ -391,7 +438,8 @@ public final class TerminalBuffer {
             final int oldTotalRows = mTotalRows;
             mTotalRows = newTotalRows;
             mScreenRows = newRows;
-            mActiveTranscriptRows = mScreenFirstRow = 0;
+            mActiveTranscriptRows = 0;
+            mScreenFirstRow = 0;
             mColumns = newColumns;
 
             int newCursorRow = -1;
@@ -415,7 +463,7 @@ public final class TerminalBuffer {
                 TerminalRow oldLine = oldLines[internalOldRow];
                 boolean cursorAtThisRow = externalOldRow == oldCursorRow;
                 // The cursor may only be on a non-null line, which we should not skip:
-                if (oldLine == null || (!(!newCursorPlaced && cursorAtThisRow)) && oldLine.isBlank()) {
+                if (oldLine == null || !(!newCursorPlaced && cursorAtThisRow) && oldLine.isBlank()) {
                     skippedBlankLines++;
                     continue;
                 } else if (skippedBlankLines > 0) {
@@ -436,12 +484,18 @@ public final class TerminalBuffer {
                 if (cursorAtThisRow || oldLine.mLineWrap) {
                     // Take the whole line, either because of cursor on it, or if line wrapping.
                     lastNonSpaceIndex = oldLine.getSpaceUsed();
-                    if (cursorAtThisRow) justToCursor = true;
+                    if (cursorAtThisRow) {
+                        justToCursor = true;
+                    }
                 } else {
                     for (int i = 0; i < oldLine.getSpaceUsed(); i++)
                         // Compare text only: indexing mStyle[] with char indices is a bug.
+                    {
                         if (oldLine.mText[i] != ' ')
+                        {
                             lastNonSpaceIndex = i + 1;
+                        }
+                    }
                 }
 
                 // B2/F6/G6: a plain row (one char per column) is copied with two arraycopies per
@@ -463,7 +517,7 @@ public final class TerminalBuffer {
                         if (currentOutputExternalColumn == mColumns) {
                             setLineWrap(currentOutputExternalRow);
                             if (currentOutputExternalRow == mScreenRows - 1) {
-                                if (newCursorPlaced) newCursorRow--;
+                                newCursorRow -= newCursorPlaced ? 1 : 0;
                                 scrollDownOneLine(0, mScreenRows, currentStyle);
                             } else {
                                 currentOutputExternalRow++;
@@ -476,7 +530,9 @@ public final class TerminalBuffer {
                         // false = the destination turned out not to be plain after all; fall back to
                         // the per-char loop for the rest of the row (oldCharIndex/currentOldCol/
                         // currentOutputExternalColumn are all consistent, so it simply resumes).
-                        if (!newLine.copyPlainInterval(oldLine, oldCharIndex, currentOutputExternalColumn, chunk)) break;
+                        if (!newLine.copyPlainInterval(oldLine, oldCharIndex, currentOutputExternalColumn, chunk)) {
+                            break;
+                        }
                         oldCharIndex += chunk;
                         currentOldCol += chunk;
                         currentOutputExternalColumn += chunk;
@@ -494,13 +550,17 @@ public final class TerminalBuffer {
                     final int oldClusterColumn = currentOldCol;
 
                     // Use the last style if this is a zero-width character:
-                    if (displayWidth > 0) styleAtCol = oldLine.getStyle(currentOldCol);
+                    if (displayWidth > 0) {
+                        styleAtCol = oldLine.getStyle(currentOldCol);
+                    }
 
                     // Line wrap as necessary:
                     if (currentOutputExternalColumn + displayWidth > mColumns) {
                         setLineWrap(currentOutputExternalRow);
                         if (currentOutputExternalRow == mScreenRows - 1) {
-                            if (newCursorPlaced) newCursorRow--;
+                            if (newCursorPlaced) {
+                                newCursorRow--;
+                            }
                             scrollDownOneLine(0, mScreenRows, currentStyle);
                         } else {
                             currentOutputExternalRow++;
@@ -508,7 +568,7 @@ public final class TerminalBuffer {
                         currentOutputExternalColumn = 0;
                     }
 
-                    int offsetDueToCombiningChar = ((displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0);
+                    int offsetDueToCombiningChar = (displayWidth <= 0 && currentOutputExternalColumn > 0) ? 1 : 0;
                     int outputColumn = currentOutputExternalColumn - offsetDueToCombiningChar;
                     final int firstCodePoint = Character.codePointAt(oldLine.mText, i, clusterEnd);
                     if (displayWidth == 1 && WcWidth.width(firstCodePoint) == 2) {
@@ -537,14 +597,18 @@ public final class TerminalBuffer {
                         }
                         currentOldCol += displayWidth;
                         currentOutputExternalColumn += displayWidth;
-                        if (justToCursor && newCursorPlaced) break;
+                        if (justToCursor && newCursorPlaced) {
+                            break;
+                        }
                     }
                     i = clusterEnd;
                 }
                 // Old row has been copied. Check if we need to insert newline if old line was not wrapping:
                 if (externalOldRow != (oldScreenRows - 1) && !oldLine.mLineWrap) {
                     if (currentOutputExternalRow == mScreenRows - 1) {
-                        if (newCursorPlaced) newCursorRow--;
+                        if (newCursorPlaced) {
+                            newCursorRow--;
+                        }
                         scrollDownOneLine(0, mScreenRows, currentStyle);
                     } else {
                         currentOutputExternalRow++;
@@ -558,7 +622,10 @@ public final class TerminalBuffer {
         }
 
         // Handle cursor scrolling off screen:
-        if (cursor[0] < 0 || cursor[1] < 0) cursor[0] = cursor[1] = 0;
+        if (cursor[0] < 0 || cursor[1] < 0) {
+            cursor[0] = 0;
+            cursor[1] = 0;
+        }
         markAllDirty();
     }
 
@@ -570,7 +637,9 @@ public final class TerminalBuffer {
      * @param len         The number of lines to be copied.
      */
     private void blockCopyLinesDown(int srcInternal, int len) {
-        if (len == 0) return;
+        if (len == 0) {
+            return;
+        }
         int totalRows = mTotalRows;
 
         int start = len - 1;
@@ -578,9 +647,11 @@ public final class TerminalBuffer {
         TerminalRow lineToBeOverWritten = mLines[(srcInternal + start + 1) % totalRows];
         // Do the copy from bottom to top.
         for (int i = start; i >= 0; --i)
+        {
             mLines[(srcInternal + i + 1) % totalRows] = mLines[(srcInternal + i) % totalRows];
+        }
         // Put back overwritten line, now above the block:
-        mLines[(srcInternal) % totalRows] = lineToBeOverWritten;
+        mLines[srcInternal % totalRows] = lineToBeOverWritten;
     }
 
     /**
@@ -592,7 +663,9 @@ public final class TerminalBuffer {
      */
     public void scrollDownOneLine(int topMargin, int bottomMargin, long style) {
         if (topMargin > bottomMargin - 1 || topMargin < 0 || bottomMargin > mScreenRows)
+        {
             throw new IllegalArgumentException("topMargin=" + topMargin + ", bottomMargin=" + bottomMargin + ", mScreenRows=" + mScreenRows);
+        }
 
         // E1: a full-screen scroll changes only the *mapping* external row -> internal row — every
         // row in the window keeps its TerminalRow (only mScreenFirstRow advances). Marking
@@ -600,7 +673,9 @@ public final class TerminalBuffer {
         // scrolled into history where the view compensates so not a single pixel moves. A partial
         // scroll (scroll region, htop/vi) is different: blockCopyLinesDown() physically moves
         // references between ring slots, so those slots really change — full repaint there.
-        if (!(topMargin == 0 && bottomMargin == mScreenRows)) markAllDirty();
+        if (!(topMargin == 0 && bottomMargin == mScreenRows)) {
+            markAllDirty();
+        }
 
         // Copy the fixed topMargin lines one line down so that they remain on screen in same position:
         blockCopyLinesDown(mScreenFirstRow, topMargin);
@@ -611,7 +686,9 @@ public final class TerminalBuffer {
         // Update the screen location in the ring buffer:
         mScreenFirstRow = (mScreenFirstRow + 1) % mTotalRows;
         // Note that the history has grown if not already full:
-        if (mActiveTranscriptRows < mTotalRows - mScreenRows) mActiveTranscriptRows++;
+        if (mActiveTranscriptRows < mTotalRows - mScreenRows) {
+            mActiveTranscriptRows++;
+        }
 
         // Blank the newly revealed line above the bottom margin:
         int blankRow = externalToInternalRow(bottomMargin - 1);
@@ -641,9 +718,13 @@ public final class TerminalBuffer {
      * @param dy destination Y coordinate
      */
     public void blockCopy(int sx, int sy, int w, int h, int dx, int dy) {
-        if (w == 0) return;
+        if (w == 0) {
+            return;
+        }
         if (sx < 0 || sx + w > mColumns || sy < 0 || sy + h > mScreenRows || dx < 0 || dx + w > mColumns || dy < 0 || dy + h > mScreenRows)
+        {
             throw new IllegalArgumentException();
+        }
         for (int y = 0; y < h; y++) {
             markRowDirty(sy + y);
             markRowDirty(dy + y);
@@ -677,13 +758,20 @@ public final class TerminalBuffer {
             return;
         }
         for (int y = 0; y < h; y++)
+        {
             for (int x = 0; x < w; x++)
+            {
                 setChar(sx + x, sy + y, val, style);
+            }
+        }
     }
 
     public TerminalRow allocateFullLineIfNecessary(int row) {
         TerminalRow line = mLines[row];
-        if (line == null) line = mLines[row] = new TerminalRow(mColumns, mDefaultStyle);
+        if (line == null) {
+            line = new TerminalRow(mColumns, mDefaultStyle);
+            mLines[row] = line;
+        }
         return line;
     }
 
@@ -707,7 +795,9 @@ public final class TerminalBuffer {
     /** Install a complete one-cell cluster without exposing an intermediate wide base. */
     void setOneCellCluster(int column, int row, char[] chars, int start, int end, long style) {
         if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
+        {
             throw new IllegalArgumentException("TerminalBuffer.setOneCellCluster(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
+        }
         row = externalToInternalRow(row);
         markInternalRowDirty(row);
         allocateFullLineIfNecessary(row).setOneCellCluster(column, chars, start, end, style);
@@ -720,7 +810,9 @@ public final class TerminalBuffer {
      * and that the run does not cross a control sequence or the right margin.</p>
      */
     void setAsciiRun(int column, int row, byte[] bytes, int offset, int length, long style) {
-        if (length <= 0) return;
+        if (length <= 0) {
+            return;
+        }
         if (row < 0 || row >= mScreenRows || column < 0 || column + length > mColumns
                 || offset < 0 || offset + length > bytes.length) {
             throw new IllegalArgumentException("TerminalBuffer.setAsciiRun(): row=" + row
@@ -739,7 +831,9 @@ public final class TerminalBuffer {
     /** Set a cell, optionally forcing the code point into the existing cluster. */
     void setChar(int column, int row, int codePoint, long style, boolean forceCombining) {
         if (row  < 0 || row >= mScreenRows || column < 0 || column >= mColumns)
+        {
             throw new IllegalArgumentException("TerminalBuffer.setChar(): row=" + row + ", column=" + column + ", mScreenRows=" + mScreenRows + ", mColumns=" + mColumns);
+        }
         // G7: this is the hottest write path in the emulator — it runs once per output code point,
         // i.e. tens of thousands of times per `cat` of a large file. It used to resolve the external
         // row twice: once inside markRowDirty() (which re-derived the ring slot from the external

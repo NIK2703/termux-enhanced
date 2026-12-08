@@ -35,9 +35,13 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences {
     public static TermuxWidgetAppSharedPreferences build(@NonNull final Context context) {
         Context termuxWidgetPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME);
         if (termuxWidgetPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxWidgetAppSharedPreferences(termuxWidgetPackageContext);
+        }
     }
 
     /**
@@ -51,14 +55,20 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences {
     public static TermuxWidgetAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
         Context termuxWidgetPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME, exitAppOnError);
         if (termuxWidgetPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxWidgetAppSharedPreferences(termuxWidgetPackageContext);
+        }
     }
 
     public static String getGeneratedToken(@NonNull Context context) {
         TermuxWidgetAppSharedPreferences preferences = TermuxWidgetAppSharedPreferences.build(context, true);
-        if (preferences == null) return null;
+        if (preferences == null) {
+            return null;
+        }
         return preferences.getGeneratedToken();
     }
 
@@ -73,9 +83,13 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences {
 
     public int getLogLevel(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getInt(mMultiProcessSharedPreferences, TERMUX_WIDGET_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
         else
+        {
             return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_WIDGET_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
     }
 
     public void setLogLevel(Context context, int logLevel, boolean commitToFile) {

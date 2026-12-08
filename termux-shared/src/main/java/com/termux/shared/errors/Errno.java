@@ -13,7 +13,7 @@ import java.util.List;
 
 public class Errno {
 
-    private static final HashMap<String, Errno> map = new HashMap<>();
+    private static final HashMap<String, Errno> ERRNO_MAP = new HashMap<>();
 
     public static final String TYPE = "Error";
 
@@ -31,7 +31,7 @@ public class Errno {
         this.type = type;
         this.code = code;
         this.message = message;
-        map.put(type + ":" + code, this);
+        ERRNO_MAP.put(type + ":" + code, this);
     }
 
     @NonNull
@@ -64,17 +64,25 @@ public class Errno {
 
     public Error getError(Throwable throwable, Object... args) {
         if (throwable == null)
+        {
             return getError(args);
+        }
         else
+        {
             return getError(Collections.singletonList(throwable), args);
+        }
     }
 
     public Error getError(List<Throwable> throwablesList, Object... args) {
         try {
             if (throwablesList == null)
+            {
                 return new Error(getType(), getCode(), String.format(getMessage(), args));
+            }
             else
+            {
                 return new Error(getType(), getCode(), String.format(getMessage(), args), throwablesList);
+            }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Exception raised while calling String.format() for error message of errno " + this + " with args" + Arrays.toString(args) + "\n" + e.getMessage());
             // Return unformatted message as a backup
@@ -83,7 +91,9 @@ public class Errno {
     }
 
     public boolean equalsErrorTypeAndCode(Error error) {
-        if (error == null) return false;
+        if (error == null) {
+            return false;
+        }
         return type.equals(error.getType()) && code == error.getCode();
     }
 

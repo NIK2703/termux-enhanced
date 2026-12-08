@@ -55,4 +55,5 @@ public class SELinuxUtils {
         return invokeSELinuxMethod("getFileContext", new Class<?>[]{String.class}, path);
     }
 
+    private SELinuxUtils() {}
 }

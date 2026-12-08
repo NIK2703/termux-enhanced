@@ -79,7 +79,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     }
 
     private static String readZeroText(Context context, AttributeSet attrs) {
-        if (attrs == null) return "";
+        if (attrs == null) {
+            return "";
+        }
         TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueZeroText});
         try {
             String text = a.getString(0);
@@ -90,7 +92,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     }
 
     private static String readUnit(Context context, AttributeSet attrs) {
-        if (attrs == null) return "";
+        if (attrs == null) {
+            return "";
+        }
         TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueUnit});
         try {
             String unit = a.getString(0);
@@ -101,7 +105,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     }
 
     private static int readDivisor(Context context, AttributeSet attrs) {
-        if (attrs == null) return 1;
+        if (attrs == null) {
+            return 1;
+        }
         TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueDivisor});
         try {
             return Math.max(1, a.getInt(0, 1));
@@ -117,7 +123,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
      * bind rebuilds the label from the raw value, so changing the offset also triggers a rebind.
      */
     public void setValueOffset(int offset) {
-        if (mValueOffset == offset) return;
+        if (mValueOffset == offset) {
+            return;
+        }
         mValueOffset = offset;
         notifyChanged();
     }
@@ -154,7 +162,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
 
         super.onBindViewHolder(holder);
 
-        if (valueView == null) return;
+        if (valueView == null) {
+            return;
+        }
 
         valueView.addTextChangedListener(this);
         valueView.setTag(R.id.seekbar_value_watcher_tag, this);
@@ -176,10 +186,14 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     }
 
     private void rewrite(CharSequence text) {
-        if (mRewriting || mValueView == null) return;
+        if (mRewriting || mValueView == null) {
+            return;
+        }
 
         String withUnit = withUnit(text.toString());
-        if (withUnit.contentEquals(text)) return;
+        if (withUnit.contentEquals(text)) {
+            return;
+        }
 
         mRewriting = true;
         try {
@@ -195,14 +209,20 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
      * has just reset to a bare number).
      */
     private String withUnit(String text) {
-        if (mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0) return text;
+        if (mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0) {
+            return text;
+        }
 
         // An offset is not idempotent: applying it to an already rewritten "15 dp" would show
         // 22 dp. Only shift a bare number; text that already carries the unit is left alone.
-        if (mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches()) return text;
+        if (mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches()) {
+            return text;
+        }
 
         Matcher matcher = NUMBER.matcher(text);
-        if (!matcher.find()) return text;
+        if (!matcher.find()) {
+            return text;
+        }
 
         String number = matcher.group();
         if (!mZeroText.isEmpty()
@@ -220,7 +240,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
             number = new BigDecimal(number).divide(BigDecimal.valueOf(mDivisor), MathContext.DECIMAL64)
                 .stripTrailingZeros().toPlainString();
         }
-        if (mUnit.isEmpty()) return number;
+        if (mUnit.isEmpty()) {
+            return number;
+        }
 
         // A word-like unit reads as a separate token ("12 dp"); a symbol unit hugs the number ("5%").
         String separator = Character.isLetter(mUnit.charAt(0)) ? " " : "";

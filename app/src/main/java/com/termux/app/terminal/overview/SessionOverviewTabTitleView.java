@@ -56,7 +56,9 @@ public class SessionOverviewTabTitleView extends TextView {
         final boolean wasPreRendered = mPreRendered;
         mPreRendered = false;
         final String fullTitle = title == null ? "" : title;
-        if (TextUtils.equals(mFullTitle, fullTitle) && !wasPreRendered) return;
+        if (TextUtils.equals(mFullTitle, fullTitle) && !wasPreRendered) {
+            return;
+        }
         mFullTitle = fullTitle;
         renderTitle();
     }
@@ -76,7 +78,9 @@ public class SessionOverviewTabTitleView extends TextView {
 
     /** Recomputes the faded prefix after the text size or padding changed. */
     public void refreshTitle() {
-        if (mPreRendered) return;
+        if (mPreRendered) {
+            return;
+        }
         renderTitle();
     }
 
@@ -87,17 +91,23 @@ public class SessionOverviewTabTitleView extends TextView {
         // A line-count change alters the wrapping and the fade point. The overview applies
         // maxLines before its first layout, so this is also what keeps the single/double-line
         // preference from leaving a one-line render in a two-line pill.
-        if (mReady && changed && !mPreRendered) renderTitle();
+        if (mReady && changed && !mPreRendered) {
+            renderTitle();
+        }
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w != oldw && !mPreRendered) renderTitle();
+        if (w != oldw && !mPreRendered) {
+            renderTitle();
+        }
     }
 
     private void renderTitle() {
-        if (mPreRendered) return;
+        if (mPreRendered) {
+            return;
+        }
         // A theme, inflation attribute, or line-count change may have installed an ellipsis
         // since the last render; clear it before the TextView measures the faded prefix.
         TextFade.applyFadeContract(this);

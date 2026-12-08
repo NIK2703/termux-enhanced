@@ -92,15 +92,21 @@ public class TermuxAppShellEnvironment {
         // If current package context is of termux app and its environment is already set, then no need to set again since it won't change
         // Other apps should always set environment again since termux app may be installed/updated/deleted in background
         if (termuxAppEnvironment != null && isTermuxApp)
+        {
             return;
+        }
 
         termuxAppEnvironment = null;
 
         String packageName = TermuxConstants.TERMUX_PACKAGE_NAME;
         PackageInfo packageInfo = PackageUtils.getPackageInfoForPackage(currentPackageContext, packageName);
-        if (packageInfo == null) return;
+        if (packageInfo == null) {
+            return;
+        }
         ApplicationInfo applicationInfo = PackageUtils.getApplicationInfoForPackage(currentPackageContext, packageName);
-        if (applicationInfo == null || !applicationInfo.enabled) return;
+        if (applicationInfo == null || !applicationInfo.enabled) {
+            return;
+        }
 
         HashMap<String, String> environment = new HashMap<>();
 
@@ -122,10 +128,14 @@ public class TermuxAppShellEnvironment {
         if (termuxPackageContext != null) {
             // An app that does not have the same sharedUserId as termux app will not be able to get
             // get termux context's classloader to get BuildConfig.TERMUX_PACKAGE_VARIANT via reflection.
-            if (TermuxBootstrap.TERMUX_APP_PACKAGE_MANAGER != null)
-                environment.put(ENV_TERMUX_APP__PACKAGE_MANAGER, TermuxBootstrap.TERMUX_APP_PACKAGE_MANAGER.getName());
-            if (TermuxBootstrap.TERMUX_APP_PACKAGE_VARIANT != null)
-                environment.put(ENV_TERMUX_APP__PACKAGE_VARIANT, TermuxBootstrap.TERMUX_APP_PACKAGE_VARIANT.getName());
+            if (TermuxBootstrap.termuxAppPackageManager != null)
+            {
+                environment.put(ENV_TERMUX_APP__PACKAGE_MANAGER, TermuxBootstrap.termuxAppPackageManager.getName());
+            }
+            if (TermuxBootstrap.termuxAppPackageVariant != null)
+            {
+                environment.put(ENV_TERMUX_APP__PACKAGE_VARIANT, TermuxBootstrap.termuxAppPackageVariant.getName());
+            }
 
             // Will not be set for plugins
             ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED,
@@ -142,7 +152,9 @@ public class TermuxAppShellEnvironment {
                 (DataUtils.isNullOrEmpty(seInfoUser) ? "" : seInfoUser));
 
             if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+            {
                 ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__USER_ID, String.valueOf(PackageUtils.getUserIdForPackage(currentPackageContext)));
+            }
             ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PROFILE_OWNER, PackageUtils.getProfileOwnerPackageNameForUser(currentPackageContext));
         }
 
@@ -162,10 +174,13 @@ public class TermuxAppShellEnvironment {
 
     /** Update {@link #ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED} value in {@code environment}. */
     public synchronized static void updateTermuxAppAMSocketServerEnabled(@NonNull Context currentPackageContext) {
-        if (termuxAppEnvironment == null) return;
+        if (termuxAppEnvironment == null) {
+            return;
+        }
         termuxAppEnvironment.remove(ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED);
         ShellEnvironmentUtils.putToEnvIfSet(termuxAppEnvironment, ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED,
             TermuxAmSocketServer.getTermuxAppAMSocketServerEnabled(currentPackageContext));
     }
 
+    private TermuxAppShellEnvironment() {}
 }

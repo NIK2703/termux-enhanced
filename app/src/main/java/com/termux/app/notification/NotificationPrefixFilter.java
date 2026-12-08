@@ -54,7 +54,9 @@ public final class NotificationPrefixFilter {
 
     /** Whether the field selected by the mode starts with the prefix. */
     public boolean matches(@Nullable CharSequence title, @Nullable CharSequence body) {
-        if (mPrefix.isEmpty()) return false;
+        if (mPrefix.isEmpty()) {
+            return false;
+        }
         CharSequence field = mMode == Mode.TITLE ? title : body;
         return field != null && field.toString().startsWith(mPrefix);
     }
@@ -63,7 +65,9 @@ public final class NotificationPrefixFilter {
     public static boolean matchesAny(@Nullable String serialized,
                                      @Nullable CharSequence title, @Nullable CharSequence body) {
         for (NotificationPrefixFilter filter : parse(serialized)) {
-            if (filter.matches(title, body)) return true;
+            if (filter.matches(title, body)) {
+                return true;
+            }
         }
         return false;
     }
@@ -75,18 +79,24 @@ public final class NotificationPrefixFilter {
     @NonNull
     public static List<NotificationPrefixFilter> parse(@Nullable String serialized) {
         if (serialized == null || serialized.isEmpty() || "[]".equals(serialized))
+        {
             return Collections.emptyList();
+        }
 
         List<NotificationPrefixFilter> filters = new ArrayList<>();
         try {
             JSONArray array = new JSONArray(serialized);
             for (int i = 0; i < array.length(); i++) {
                 JSONObject object = array.optJSONObject(i);
-                if (object == null) continue;
+                if (object == null) {
+                    continue;
+                }
 
                 Mode mode = modeFromKey(object.optString(JSON_MODE));
                 String prefix = object.optString(JSON_PREFIX);
-                if (mode == null || prefix.trim().isEmpty()) continue;
+                if (mode == null || prefix.trim().isEmpty()) {
+                    continue;
+                }
                 filters.add(new NotificationPrefixFilter(mode, prefix));
             }
         } catch (JSONException e) {
@@ -112,15 +122,23 @@ public final class NotificationPrefixFilter {
 
     @Nullable
     private static Mode modeFromKey(@Nullable String key) {
-        if (MODE_TITLE_KEY.equals(key)) return Mode.TITLE;
-        if (MODE_BODY_KEY.equals(key)) return Mode.BODY;
+        if (MODE_TITLE_KEY.equals(key)) {
+            return Mode.TITLE;
+        }
+        if (MODE_BODY_KEY.equals(key)) {
+            return Mode.BODY;
+        }
         return null;
     }
 
     @Override
     public boolean equals(Object other) {
-        if (this == other) return true;
-        if (!(other instanceof NotificationPrefixFilter)) return false;
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof NotificationPrefixFilter)) {
+            return false;
+        }
         NotificationPrefixFilter filter = (NotificationPrefixFilter) other;
         return mMode == filter.mMode && mPrefix.equals(filter.mPrefix);
     }

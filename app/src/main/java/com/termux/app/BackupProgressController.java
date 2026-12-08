@@ -60,7 +60,9 @@ public final class BackupProgressController {
                       boolean launchTermuxOnSuccess, boolean isRestore, android.net.Uri uri,
                       boolean excludeTmp) {
         FragmentActivity activity = mActivityRef.get();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
         mBackupIsRestore = isRestore;
         mBackupLaunchTermuxOnSuccess = launchTermuxOnSuccess;
         mBackupEstimated = totalBytes;
@@ -109,7 +111,9 @@ public final class BackupProgressController {
 
     private void showDialog(int titleRes) {
         FragmentActivity activity = mActivityRef.get();
-        if (activity == null || activity.isFinishing()) return;
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
 
         final ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle(activity.getString(titleRes));
@@ -141,7 +145,6 @@ public final class BackupProgressController {
     private final Runnable mBackupPollRunnable = new Runnable() {
         @Override
         public void run() {
-            FragmentActivity activity = mActivityRef.get();
             TermuxBackupService svc = TermuxBackupService.getInstance();
             if (svc == null || svc.isFinished()) {
                 finish();
@@ -184,14 +187,18 @@ public final class BackupProgressController {
                     }
                 }
             }
-            if (mBackupPoll != null) mBackupPoll.postDelayed(this, 300);
+            if (mBackupPoll != null) {
+                mBackupPoll.postDelayed(this, 300);
+            }
         }
     };
 
     /** Move the running operation into background (notification) mode and close the dialog. */
     private void goBackground() {
         TermuxBackupService svc = TermuxBackupService.getInstance();
-        if (svc != null) svc.enterBackground();
+        if (svc != null) {
+            svc.enterBackground();
+        }
         dismiss();
         // Transparent BackupDialogActivity host: finish it so only the notification remains
         // (the fragment host stays on screen).
@@ -226,7 +233,9 @@ public final class BackupProgressController {
      *  activity/fragment is paused or destroyed. */
     public void detach() {
         TermuxBackupService svc = TermuxBackupService.getInstance();
-        if (svc != null) svc.enterBackground();
+        if (svc != null) {
+            svc.enterBackground();
+        }
         dismiss();
     }
 
@@ -252,7 +261,9 @@ public final class BackupProgressController {
             // Activity going away: if the service is still alive, hand it the result so it surfaces
             // via the (foreground) notification instead of being lost silently.
             TermuxBackupService svc = TermuxBackupService.getInstance();
-            if (svc != null) svc.enterBackground();
+            if (svc != null) {
+                svc.enterBackground();
+            }
             notifyClosed();
             return;
         }
@@ -270,6 +281,8 @@ public final class BackupProgressController {
     }
 
     private void notifyClosed() {
-        if (mFinishHostOnClose && mOnClosed != null) mOnClosed.onClosed();
+        if (mFinishHostOnClose && mOnClosed != null) {
+            mOnClosed.onClosed();
+        }
     }
 }

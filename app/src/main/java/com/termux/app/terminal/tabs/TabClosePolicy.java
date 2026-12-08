@@ -36,8 +36,12 @@ public final class TabClosePolicy {
      * @param ltr            true when the child order is left-to-right
      */
     public static CloseMode resolveCloseMode(int startWidth, boolean centeredFitted, boolean ltr) {
-        if (startWidth <= 0) return CloseMode.IMMEDIATE;
-        if (centeredFitted && ltr) return CloseMode.FITTED_CENTERED;
+        if (startWidth <= 0) {
+            return CloseMode.IMMEDIATE;
+        }
+        if (centeredFitted && ltr) {
+            return CloseMode.FITTED_CENTERED;
+        }
         return CloseMode.WIDTH_COLLAPSE;
     }
 
@@ -50,8 +54,12 @@ public final class TabClosePolicy {
      */
     public static ChangingAction changingAction(boolean frozen, boolean widthOwner,
                                          boolean fittedOwner) {
-        if (frozen || widthOwner) return ChangingAction.DISABLE_REPLACE;
-        if (fittedOwner) return ChangingAction.DISABLE_TYPE_ONLY;
+        if (frozen || widthOwner) {
+            return ChangingAction.DISABLE_REPLACE;
+        }
+        if (fittedOwner) {
+            return ChangingAction.DISABLE_TYPE_ONLY;
+        }
         return ChangingAction.ENABLE;
     }
 

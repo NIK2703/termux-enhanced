@@ -17,7 +17,7 @@ import com.termux.view.TerminalView;
 import java.util.List;
 import androidx.annotation.Nullable;
 
-import static com.termux.shared.termux.extrakeys.ExtraKeysConstants.PRIMARY_KEY_CODES_FOR_STRINGS;
+import static com.termux.shared.termux.extrakeys.ExtraKeysConstants.primaryKeyCodesForStrings;
 
 public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
 
@@ -66,7 +66,10 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             List<String> tokens = buttonInfo.getParsedTokens();
             mMacroRunner.start(tokens);
         } else if (buttonInfo.isMacro()) {
-            boolean ctrlDown = false, altDown = false, shiftDown = false, fnDown = false;
+            boolean ctrlDown = false;
+            boolean altDown = false;
+            boolean shiftDown = false;
+            boolean fnDown = false;
             // Use the tokens parsed by ExtraKeyButton: a literal token may itself contain spaces
             // (a quoted custom binding such as "ls -la"), so the joined key must not be re-split.
             for (String key : buttonInfo.getParsedTokens()) {
@@ -92,7 +95,9 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             // as literal text — they are handled by ExtraKeysView's sticky/hold toggle.
             if (SpecialButton.CTRL.getKey().equals(k) || SpecialButton.ALT.getKey().equals(k)
                     || SpecialButton.SHIFT.getKey().equals(k) || SpecialButton.FN.getKey().equals(k))
+            {
                 return;
+            }
             onTerminalExtraKeyButtonClick(view, k, false, false, false, false);
         }
     }
@@ -121,15 +126,25 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
         // instead of a bare `if (mTerminalView == null) return;` so a press is never silently
         // dropped when the cached pointer has not been refreshed yet.
         TerminalView terminalView = getTerminalViewForInput();
-        if (terminalView == null) return;
+        if (terminalView == null) {
+            return;
+        }
         // C10: single map lookup with a null check instead of containsKey() + get().
-        Integer keyCode = PRIMARY_KEY_CODES_FOR_STRINGS.get(key);
+        Integer keyCode = primaryKeyCodesForStrings.get(key);
         if (keyCode != null) {
             int metaState = 0;
-            if (ctrlDown) metaState |= KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
-            if (altDown) metaState |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
-            if (shiftDown) metaState |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
-            if (fnDown) metaState |= KeyEvent.META_FUNCTION_ON;
+            if (ctrlDown) {
+                metaState |= KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+            }
+            if (altDown) {
+                metaState |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+            }
+            if (shiftDown) {
+                metaState |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+            }
+            if (fnDown) {
+                metaState |= KeyEvent.META_FUNCTION_ON;
+            }
 
             KeyEvent keyEvent = new KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, metaState);
             terminalView.onKeyDown(keyCode, keyEvent);
@@ -142,7 +157,9 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             } else {
                 TerminalSession session = terminalView.getCurrentSession();
                 if (session != null && key.length() > 0)
+                {
                     session.write(key);
+                }
             }
         }
     }

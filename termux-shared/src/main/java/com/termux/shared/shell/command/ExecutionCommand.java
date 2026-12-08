@@ -215,7 +215,9 @@ public class ExecutionCommand {
         // {@link #previousState} with the {@link #currentState} value if its at {@link ExecutionState#FAILED} to
         // preserve the last valid state
         if (currentState != ExecutionState.FAILED)
+        {
             previousState = currentState;
+        }
 
         currentState = newState;
         return  true;
@@ -264,7 +266,9 @@ public class ExecutionCommand {
 
     public synchronized boolean isStateFailed() {
         if (currentState != ExecutionState.FAILED)
+        {
             return false;
+        }
 
         if (!resultData.isStateFailed()) {
             Logger.logWarn(LOG_TAG, "The "  + getCommandIdAndLabelLogString() + " has an invalid errCode value set in errors list while having ExecutionState.FAILED state.\n" + resultData.errorsList);
@@ -278,7 +282,9 @@ public class ExecutionCommand {
     @Override
     public String toString() {
         if (!hasExecuted())
+        {
             return getExecutionInputLogString(this, true, true);
+        }
         else {
             return getExecutionOutputLogString(this, true, true, true);
         }
@@ -293,17 +299,23 @@ public class ExecutionCommand {
      * @return Returns the log friendly {@link String}.
      */
     public static String getExecutionInputLogString(final ExecutionCommand executionCommand, boolean ignoreNull, boolean logStdin) {
-        if (executionCommand == null) return CommonValues.NULL_STRING;
+        if (executionCommand == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder logString = new StringBuilder();
 
         logString.append(executionCommand.getCommandIdAndLabelLogString()).append(":");
 
         if (executionCommand.mPid != -1)
+        {
             logString.append("\n").append(executionCommand.getPidLogString());
+        }
 
         if (executionCommand.previousState != ExecutionState.PRE_EXECUTION)
+        {
             logString.append("\n").append(executionCommand.getPreviousStateLogString());
+        }
         logString.append("\n").append(executionCommand.getCurrentStateLogString());
 
         logString.append("\n").append(executionCommand.getExecutableLogString());
@@ -314,7 +326,9 @@ public class ExecutionCommand {
 
         if (Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
             if (logStdin && (!ignoreNull || !DataUtils.isNullOrEmpty(executionCommand.stdin)))
+            {
                 logString.append("\n").append(executionCommand.getStdinLogString());
+            }
 
             appendLogEntry(logString, ignoreNull, executionCommand.backgroundCustomLogLevel != null,
                 executionCommand.getBackgroundCustomLogLevelLogString());
@@ -334,11 +348,15 @@ public class ExecutionCommand {
         logString.append("\n").append(executionCommand.getSetRunnerShellEnvironmentLogString());
 
         if (!ignoreNull || executionCommand.commandIntent != null)
+        {
             logString.append("\n").append(executionCommand.getCommandIntentLogString());
+        }
 
         logString.append("\n").append(executionCommand.getIsPluginExecutionCommandLogString());
         if (executionCommand.isPluginExecutionCommand)
+        {
             logString.append("\n").append(ResultConfig.getResultConfigLogString(executionCommand.resultConfig, ignoreNull));
+        }
 
         return logString.toString();
     }
@@ -353,7 +371,9 @@ public class ExecutionCommand {
      * @return Returns the log friendly {@link String}.
      */
     public static String getExecutionOutputLogString(final ExecutionCommand executionCommand, boolean ignoreNull, boolean logResultData, boolean logStdoutAndStderr) {
-        if (executionCommand == null) return CommonValues.NULL_STRING;
+        if (executionCommand == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder logString = new StringBuilder();
 
@@ -363,7 +383,9 @@ public class ExecutionCommand {
         logString.append("\n").append(executionCommand.getCurrentStateLogString());
 
         if (logResultData)
+        {
             logString.append("\n").append(ResultData.getResultDataLogString(executionCommand.resultData, logStdoutAndStderr));
+        }
 
         return logString.toString();
     }
@@ -375,16 +397,22 @@ public class ExecutionCommand {
      * @return Returns the markdown {@link String}.
      */
     public static String getExecutionCommandMarkdownString(final ExecutionCommand executionCommand) {
-        if (executionCommand == null) return CommonValues.NULL_STRING;
+        if (executionCommand == null) {
+            return CommonValues.NULL_STRING;
+        }
 
-        if (executionCommand.commandLabel == null) executionCommand.commandLabel = "Execution Command";
+        if (executionCommand.commandLabel == null) {
+            executionCommand.commandLabel = "Execution Command";
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
         markdownString.append(MarkdownUtils.HEADING_PREFIX).append(executionCommand.commandLabel).append("\n");
 
         if (executionCommand.mPid != -1)
+        {
             markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Pid", executionCommand.mPid, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
 
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Previous State", executionCommand.previousState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Current State", executionCommand.currentState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
@@ -397,9 +425,13 @@ public class ExecutionCommand {
 
         if (Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
             if (!DataUtils.isNullOrEmpty(executionCommand.stdin))
+            {
                 markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry("Stdin", executionCommand.stdin, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            }
             if (executionCommand.backgroundCustomLogLevel != null)
+            {
                 markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Background Custom Log Level", executionCommand.backgroundCustomLogLevel, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            }
         }
 
         markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Session Action", executionCommand.sessionAction, CommonValues.EMPTY_VALUE_PLACEHOLDER));
@@ -416,9 +448,13 @@ public class ExecutionCommand {
 
         if (executionCommand.commandDescription != null || executionCommand.commandHelp != null) {
             if (executionCommand.commandDescription != null)
+            {
                 markdownString.append("\n\n### Command Description\n\n").append(executionCommand.commandDescription).append("\n");
+            }
             if (executionCommand.commandHelp != null)
+            {
                 markdownString.append("\n\n### Command Help\n\n").append(executionCommand.commandHelp).append("\n");
+            }
             markdownString.append("\n##\n");
         }
 
@@ -432,9 +468,13 @@ public class ExecutionCommand {
 
     public String getIdLogString() {
         if (id != null)
+        {
             return "(" + id + ") ";
+        }
         else
+        {
             return "";
+        }
     }
 
     public String getPidLogString() {
@@ -451,9 +491,13 @@ public class ExecutionCommand {
 
     public String getCommandLabelLogString() {
         if (commandLabel != null && !commandLabel.isEmpty())
+        {
             return commandLabel;
+        }
         else
+        {
             return "Execution Command";
+        }
     }
 
     public String getCommandIdAndLabelLogString() {
@@ -462,10 +506,6 @@ public class ExecutionCommand {
 
     public String getExecutableLogString() {
         return "Executable: `" + executable + "`";
-    }
-
-    public String getArgumentsLogString() {
-        return getArgumentsLogString("Arguments", arguments);
     }
 
     public String getWorkingDirectoryLogString() {
@@ -482,9 +522,13 @@ public class ExecutionCommand {
 
     public String getStdinLogString() {
         if (DataUtils.isNullOrEmpty(stdin))
+        {
             return "Stdin: -";
+        }
         else
+        {
             return Logger.getMultiLineLogStringEntry("Stdin", stdin, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
     }
 
     public String getBackgroundCustomLogLevelLogString() {
@@ -521,13 +565,21 @@ public class ExecutionCommand {
 
     public String getCommandIntentLogString() {
         if (commandIntent == null)
+        {
             return "Command Intent: -";
+        }
         else
+        {
             return Logger.getMultiLineLogStringEntry("Command Intent", IntentUtils.getIntentString(commandIntent), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
     }
 
     public String getIsPluginExecutionCommandLogString() {
         return "isPluginExecutionCommand: `" + isPluginExecutionCommand + "`";
+    }
+
+    public String getArgumentsLogString() {
+        return getArgumentsLogString("Arguments", arguments);
     }
 
     /**
@@ -598,7 +650,9 @@ public class ExecutionCommand {
 
     private static void appendLogEntry(StringBuilder logString, boolean ignoreNull, boolean valueNotNull, String logEntry) {
         if (!ignoreNull || valueNotNull)
+        {
             logString.append("\n").append(logEntry);
+        }
     }
 
 }

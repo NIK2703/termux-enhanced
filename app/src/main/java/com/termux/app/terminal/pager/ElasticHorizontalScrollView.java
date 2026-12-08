@@ -15,8 +15,6 @@ import androidx.annotation.Nullable;
 import com.termux.app.TermuxAppConstants;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
-import com.termux.app.terminal.pager.PagerOverscrollController;
-import com.termux.app.terminal.tabs.TermuxSessionTabsController;
 
 /**
  * The session tab strip, with the same elastic ("rubber band") over-drag the terminal pager has.
@@ -263,7 +261,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * {@link #overScrollBy}.
      */
     public void setCenterContentWhenFits(boolean center) {
-        if (mCenterContentWhenFits == center) return;
+        if (mCenterContentWhenFits == center) {
+            return;
+        }
         mCenterContentWhenFits = center;
         if (!center) {
             // Leaving overlay mode must not wait for the next layout to drop the offset.
@@ -385,7 +385,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // accompany; the real landing frame would then see no mode change to bridge.
         final boolean layoutLive = geometryValid
                 && measuredContentWidth == laidOutContentWidth;
-        if (!layoutLive) return;
+        if (!layoutLive) {
+            return;
+        }
 
         // A CHANGING transition can resize the viewport while the container's layout is
         // suppressed. The ScrollView's own {@code changed} flag belongs to that suppressed pass,
@@ -424,12 +426,16 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // this: a second scroll write after this pass would invalidate the captured handoff.
         if (mEndPinned) {
             final int maxScroll = Math.max(0, laidOutContentWidth - viewportWidth);
-            if (getScrollX() != maxScroll) scrollTo(maxScroll, 0);
+            if (getScrollX() != maxScroll) {
+                scrollTo(maxScroll, 0);
+            }
         }
 
         // A centered strip has no scroll range. A stale scroll position (from a wider set of tabs
         // before they were closed) would shift the centered row to the left, so pin it back.
-        if (mCenterTranslationPx != 0f && getScrollX() != 0) scrollTo(0, getScrollY());
+        if (mCenterTranslationPx != 0f && getScrollX() != 0) {
+            scrollTo(0, getScrollY());
+        }
 
         if (viewportChanged || snap) {
             // A viewport change is a new frame, not a width animation. A symmetric close's
@@ -446,7 +452,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             // in one frame. At the trailing end that clamp is exactly what keeps the (+) button
             // in place; anywhere else it is a visible jump. Only the latter is bridged.
             final boolean scrollClamped = !mEndPinned && getScrollX() < oldScrollX;
-            if (modeChanged || (scrollClamped && !oldAtEnd)) {
+            if (modeChanged || scrollClamped && !oldAtEnd) {
                 final int anchor = modeChanged
                         ? handoffAnchor(wasFits, oldAtEnd)
                         : HANDOFF_ANCHOR_START;
@@ -477,12 +483,18 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * the trailing-end case, only a strip that is not centered falls back to its leading edge.</p>
      */
     private int handoffAnchor(boolean wasFits, boolean oldAtEnd) {
-        if (mEndPinned) return HANDOFF_ANCHOR_END;
+        if (mEndPinned) {
+            return HANDOFF_ANCHOR_END;
+        }
         if (wasFits) {
             return mCenterContentWhenFits ? HANDOFF_ANCHOR_CENTER : HANDOFF_ANCHOR_START;
         }
-        if (oldAtEnd) return HANDOFF_ANCHOR_END;
-        if (mCenterContentWhenFits) return HANDOFF_ANCHOR_CENTER;
+        if (oldAtEnd) {
+            return HANDOFF_ANCHOR_END;
+        }
+        if (mCenterContentWhenFits) {
+            return HANDOFF_ANCHOR_CENTER;
+        }
         return HANDOFF_ANCHOR_START;
     }
 
@@ -535,8 +547,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             // sign test on `wanted` would read a fling into the left end as a right-end pull.
             final int direction = deltaX < 0 ? DIRECTION_LEFT : DIRECTION_RIGHT;
             if (isTouchEvent) {
-                if (unconsumedPx > 0) onDragDelta(direction, consumedPx, unconsumedPx);
-                else mOverscroll.bleed(consumedPx);
+                if (unconsumedPx > 0) {
+                    onDragDelta(direction, consumedPx, unconsumedPx);
+                }
+                else {
+                    mOverscroll.bleed(consumedPx);
+                }
             } else {
                 onFlingFrame(direction, Math.abs(deltaX), consumedPx, clamped, scrollRangeX);
             }
@@ -587,8 +603,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * it the other way round would leave the pull holding travel the scroll had already spent.
      */
     private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) mOverscroll.bleed(consumedPx);
-        if (unconsumedPx > 0) mOverscroll.pull(direction == DIRECTION_LEFT, unconsumedPx);
+        if (consumedPx > 0) {
+            mOverscroll.bleed(consumedPx);
+        }
+        if (unconsumedPx > 0) {
+            mOverscroll.pull(direction == DIRECTION_LEFT, unconsumedPx);
+        }
     }
 
     /**
@@ -640,11 +660,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             ensureSettled();
         }
 
-        if (mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed) return;
+        if (mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed) {
+            return;
+        }
         // "At an end": the position is pinned to one of the two ends — landed exactly on one or
         // was clamped back onto one (class doc §3). Range 0 never arrives here: overScrollBy()
         // gates the elastic layer on scrollRangeX > 0.
-        if (clampedPosition != 0 && clampedPosition != scrollRangeX) return;
+        if (clampedPosition != 0 && clampedPosition != scrollRangeX) {
+            return;
+        }
 
         final float velocity = mFlingArrivalPxPerSec > 0f
                 ? mFlingArrivalPxPerSec
@@ -735,10 +759,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // A strip that fits is centered by translation and has no scroll range. Any queued
         // programmatic scroll (the tabs controller centres the active tab after a page switch)
         // must not shift that centered row to the left.
-        if (mCenterContentWhenFits && mCenterTranslationPx != 0f) x = 0;
+        if (mCenterContentWhenFits && mCenterTranslationPx != 0f) {
+            x = 0;
+        }
         final int before = getScrollX();
         super.scrollTo(x, y);
-        if (getScrollX() != before && mTranslationPx != 0f) mOverscroll.release();
+        if (getScrollX() != before && mTranslationPx != 0f) {
+            mOverscroll.release();
+        }
     }
 
     // ── lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -771,7 +799,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // An unchanged displacement must not dirty the RenderNode. Every settle/reset ends here,
         // and most of them are writing a 0 that is already there.
-        if (px == mTranslationPx) return;
+        if (px == mTranslationPx) {
+            return;
+        }
         mTranslationPx = px;
         applyContentTranslation();
     }
@@ -784,9 +814,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      */
     private void applyContentTranslation() {
         View content = getChildAt(0);
-        if (content == null) return;
+        if (content == null) {
+            return;
+        }
         final float target = mCenterTranslationPx + mHandoffTranslationPx + mTranslationPx;
-        if (content.getTranslationX() == target) return;
+        if (content.getTranslationX() == target) {
+            return;
+        }
         content.setTranslationX(target);
     }
 
@@ -800,11 +834,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * offset twice when another discontinuity arrives while the first is settling.</p>
      */
     private void bridgeVisualGap(float handoffPx) {
-        if (!FiniteMath.isFinite(handoffPx)) return;
+        if (!FiniteMath.isFinite(handoffPx)) {
+            return;
+        }
         // A sub-pixel handoff with no offset already in flight is not visible. If one is in
         // flight, replace it even when the new absolute value is small: the captured old anchor
         // already contains that offset, so leaving it in place would double the displacement.
-        if (Math.abs(handoffPx) < 0.5f && Math.abs(mHandoffTranslationPx) < 0.5f) return;
+        if (Math.abs(handoffPx) < 0.5f && Math.abs(mHandoffTranslationPx) < 0.5f) {
+            return;
+        }
         cancelHandoffAnimation();
         mHandoffTranslationPx = handoffPx;
         applyContentTranslation();
@@ -822,7 +860,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mHandoffAnimator != animation) return;
+                if (mHandoffAnimator != animation) {
+                    return;
+                }
                 mHandoffAnimator = null;
                 mHandoffTranslationPx = 0f;
                 applyContentTranslation();
@@ -836,7 +876,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private void cancelHandoffAnimation() {
         ValueAnimator animator = mHandoffAnimator;
         mHandoffAnimator = null;
-        if (animator == null) return;
+        if (animator == null) {
+            return;
+        }
         animator.removeAllUpdateListeners();
         animator.removeAllListeners();
         animator.cancel();
@@ -845,7 +887,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /** Drop the visual handoff immediately. Used for viewport changes and detach. */
     private void clearHandoff() {
         cancelHandoffAnimation();
-        if (mHandoffTranslationPx == 0f) return;
+        if (mHandoffTranslationPx == 0f) {
+            return;
+        }
         mHandoffTranslationPx = 0f;
         applyContentTranslation();
     }
@@ -888,7 +932,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mCenterAnimator != animation) return;
+                if (mCenterAnimator != animation) {
+                    return;
+                }
                 mCenterAnimator = null;
                 mCenterTranslationPx = target;
                 applyContentTranslation();
@@ -910,7 +956,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private void cancelCenterAnimation() {
         ValueAnimator animator = mCenterAnimator;
         mCenterAnimator = null;
-        if (animator == null) return;
+        if (animator == null) {
+            return;
+        }
         animator.removeAllUpdateListeners();
         animator.removeAllListeners();
         animator.cancel();
@@ -955,7 +1003,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private void settleNow() {
         final boolean flingStillRunning = mFlingFrameSeen;
         mFlingFrameSeen = false;
-        if (mOverscroll.isAnimating()) return;
+        if (mOverscroll.isAnimating()) {
+            return;
+        }
         if (flingStillRunning) {
             // A fling frame arrived since the last check, so the scroll is still in flight and
             // may still be holding the displacement. Look again next frame instead of deciding now.
@@ -996,5 +1046,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         public void setTranslation(float px, float extentPx) {
             ElasticHorizontalScrollView.this.setTranslation(px, extentPx);
         }
+        private Surface() {}
     }
 }

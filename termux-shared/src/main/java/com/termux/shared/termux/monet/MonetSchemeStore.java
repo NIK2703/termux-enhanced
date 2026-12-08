@@ -53,6 +53,7 @@ public final class MonetSchemeStore {
         Properties light;
         Properties dark;
         long token;
+        private Entry() {}
     }
 
     private static final Map<SchemeVariant, Entry> ENTRIES = new HashMap<>();
@@ -100,7 +101,9 @@ public final class MonetSchemeStore {
     public static Properties get(@NonNull Context context, boolean isNight,
                                  @NonNull SchemeVariant variant) {
         Entry entry = ensure(context, variant);
-        if (entry == null) return null;
+        if (entry == null) {
+            return null;
+        }
         synchronized (LOCK) {
             return isNight ? entry.dark : entry.light;
         }
@@ -113,9 +116,13 @@ public final class MonetSchemeStore {
      */
     @AnyThread
     public static void warmUp(@NonNull Context context, @NonNull SchemeVariant... variants) {
-        if (!isSupported()) return;
+        if (!isSupported()) {
+            return;
+        }
         for (SchemeVariant variant : variants) {
-            if (variant != null) ensure(context, variant);
+            if (variant != null) {
+                ensure(context, variant);
+            }
         }
     }
 
@@ -132,7 +139,9 @@ public final class MonetSchemeStore {
      */
     @AnyThread
     public static boolean refresh(@NonNull Context context) {
-        if (!isSupported()) return false;
+        if (!isSupported()) {
+            return false;
+        }
         final Context appContext = context.getApplicationContext();
         synchronized (LOCK) {
             final int oldWallpaperId = sWallpaperId;
@@ -146,12 +155,16 @@ public final class MonetSchemeStore {
             final boolean wallpaperChanged = sWallpaperId != oldWallpaperId
                     || (sWallpaperColors == null ? oldColors != null : !sWallpaperColors.equals(oldColors));
             // Nothing to refresh if neither the wallpaper nor any previously built scheme exists.
-            if (!wallpaperChanged && built.isEmpty()) return false;
+            if (!wallpaperChanged && built.isEmpty()) {
+                return false;
+            }
 
             final Map<SchemeVariant, Long> oldTokens = new HashMap<>();
             for (SchemeVariant variant : built) {
                 Entry e = ENTRIES.get(variant);
-                if (e != null) oldTokens.put(variant, e.token);
+                if (e != null) {
+                    oldTokens.put(variant, e.token);
+                }
             }
             ENTRIES.clear();
 
@@ -159,7 +172,9 @@ public final class MonetSchemeStore {
             for (SchemeVariant variant : built) {
                 Entry e = ensure(appContext, variant);
                 Long before = oldTokens.get(variant);
-                if (e != null && (before == null || before != e.token)) changed = true;
+                if (e != null && (before == null || before != e.token)) {
+                    changed = true;
+                }
             }
             return changed;
         }
@@ -167,7 +182,9 @@ public final class MonetSchemeStore {
 
     /** {@link #refresh(Context)} on a background thread, with the listeners fired on the main one. */
     public static void refreshAsync(@NonNull Context context) {
-        if (!isSupported()) return;
+        if (!isSupported()) {
+            return;
+        }
         executor().execute(() -> {
             final boolean changed;
             try {
@@ -176,7 +193,9 @@ public final class MonetSchemeStore {
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to refresh Monet scheme", e);
                 return;
             }
-            if (changed) notifyListeners();
+            if (changed) {
+                notifyListeners();
+            }
         });
     }
 
@@ -206,19 +225,25 @@ public final class MonetSchemeStore {
 
     @Nullable
     private static Entry ensure(@NonNull Context context, @NonNull SchemeVariant variant) {
-        if (!isSupported()) return null;
+        if (!isSupported()) {
+            return null;
+        }
         final Context appContext = context.getApplicationContext();
         synchronized (LOCK) {
-            if (!sWallpaperRead) readWallpaperLocked(appContext);
+            if (!sWallpaperRead) {
+                readWallpaperLocked(appContext);
+            }
 
             MonetOptions options = MonetOptions.load().withVariant(variant);
             Entry entry = ENTRIES.get(variant);
-            if (entry != null && entry.optionsRevision == options.revision()) return entry;
+            if (entry != null && entry.optionsRevision == options.revision()) {
+                return entry;
+            }
 
             MonetSource source;
             try {
                 source = SystemPaletteSource.read(appContext, options);
-            } catch (Throwable t) {
+            } catch (Exception | Error t) {
                 // OEM firmware may not implement dynamic color at all - degrade, never crash.
                 Logger.logError(LOG_TAG, "Failed to read the Monet palette: " + t.getMessage());
                 return null;
@@ -229,7 +254,7 @@ public final class MonetSchemeStore {
             try {
                 light = TerminalPaletteBuilder.build(source, false, options);
                 dark = TerminalPaletteBuilder.build(source, true, options);
-            } catch (Throwable t) {
+            } catch (Exception | Error t) {
                 Logger.logError(LOG_TAG, "Failed to build the Monet palette: " + t.getMessage());
                 return null;
             }
@@ -300,7 +325,9 @@ public final class MonetSchemeStore {
         /** Register {@code WallpaperManager.OnColorsChangedListener}; no-op below API 31. */
         @MainThread
         public static void register(@NonNull Context context) {
-            if (!isSupported()) return;
+            if (!isSupported()) {
+                return;
+            }
             try {
                 WallpaperListenerHolder.register(context.getApplicationContext());
             } catch (Exception e) {
@@ -310,7 +337,9 @@ public final class MonetSchemeStore {
 
         @MainThread
         public static void unregister(@NonNull Context context) {
-            if (!isSupported()) return;
+            if (!isSupported()) {
+                return;
+            }
             try {
                 WallpaperListenerHolder.unregister(context.getApplicationContext());
             } catch (Exception e) {
@@ -327,7 +356,9 @@ public final class MonetSchemeStore {
 
         @MainThread
         static synchronized void register(@NonNull Context context) {
-            if (sListener != null) return;
+            if (sListener != null) {
+                return;
+            }
             sManager = android.app.WallpaperManager.getInstance(context);
             sListener = new WallpaperListener(context.getApplicationContext());
             sManager.addOnColorsChangedListener(sListener, MAIN_HANDLER);
@@ -335,15 +366,20 @@ public final class MonetSchemeStore {
 
         @MainThread
         static synchronized void unregister(@NonNull Context context) {
-            if (sListener == null) return;
+            if (sListener == null) {
+                return;
+            }
             try {
-                if (sManager == null) sManager = android.app.WallpaperManager.getInstance(context);
+                if (sManager == null) {
+                    sManager = android.app.WallpaperManager.getInstance(context);
+                }
                 sManager.removeOnColorsChangedListener(sListener);
             } finally {
                 sManager = null;
                 sListener = null;
             }
         }
+        private WallpaperListenerHolder() {}
     }
 
     @MainThread
@@ -358,7 +394,9 @@ public final class MonetSchemeStore {
 
         @Override
         public void onColorsChanged(android.app.WallpaperColors colors, int which) {
-            if ((which & android.app.WallpaperManager.FLAG_SYSTEM) == 0) return;
+            if ((which & android.app.WallpaperManager.FLAG_SYSTEM) == 0) {
+                return;
+            }
             refreshAsync(mContext);
         }
     }

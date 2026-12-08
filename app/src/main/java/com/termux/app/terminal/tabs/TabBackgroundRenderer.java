@@ -70,9 +70,13 @@ public final class TabBackgroundRenderer {
 
     /** Background colour currently painted on a tab view, including the selection tint. */
     public int colorFor(@Nullable View tabView) {
-        if (tabView == null) return Color.TRANSPARENT;
+        if (tabView == null) {
+            return Color.TRANSPARENT;
+        }
         final TabStripRenderer.State state = TabStripRenderer.State.fromView(tabView);
-        if (state != null && state.bgValid) return state.bgColor;
+        if (state != null && state.bgValid) {
+            return state.bgColor;
+        }
         return tabView.isSelected() ? mHost.schemeBgActive() : mHost.schemeBg();
     }
 
@@ -87,10 +91,14 @@ public final class TabBackgroundRenderer {
     }
 
     public static void cancel(@Nullable TabStripRenderer.State state) {
-        if (state == null) return;
+        if (state == null) {
+            return;
+        }
         final ValueAnimator animator = state.bgAnimator;
         state.bgAnimator = null;
-        if (animator != null) animator.cancel();
+        if (animator != null) {
+            animator.cancel();
+        }
     }
 
     /**
@@ -115,7 +123,9 @@ public final class TabBackgroundRenderer {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (state.bgAnimator != animation) return;
+                if (state.bgAnimator != animation) {
+                    return;
+                }
                 state.bgAnimator = null;
                 applyRatio(view, target);
             }
@@ -133,13 +143,17 @@ public final class TabBackgroundRenderer {
      */
     public void set(View view, int color, float activeRatio) {
         TabStripRenderer.State state = TabStripRenderer.State.fromView(view);
-        if (state != null) state.bgActiveRatio = activeRatio;
+        if (state != null) {
+            state.bgActiveRatio = activeRatio;
+        }
         GradientDrawable d = (state != null) ? state.bgDrawable : null;
         if (d == null) {
             d = new GradientDrawable();
             d.setShape(GradientDrawable.RECTANGLE);
             d.setCornerRadius(mHost.effectiveCornerRadiusPx());
-            if (state != null) state.bgDrawable = d;
+            if (state != null) {
+                state.bgDrawable = d;
+            }
         }
 
         final boolean overlay = mHost.isOverlayAppearance();
@@ -166,12 +180,16 @@ public final class TabBackgroundRenderer {
             return;
         }
         // Mutate the SAME drawable instead of allocating a fresh one per call.
-        if (state == null || !state.bgValid || state.bgColor != fill) d.setColor(fill);
+        if (state == null || !state.bgValid || state.bgColor != fill) {
+            d.setColor(fill);
+        }
         if (state == null || !state.bgValid || state.bgStrokeWidth != strokeWidth
                 || state.bgStrokeColor != strokeColor) {
             d.setStroke(strokeWidth, strokeColor);
         }
-        if (view.getBackground() != d) view.setBackground(d);
+        if (view.getBackground() != d) {
+            view.setBackground(d);
+        }
         if (state != null) {
             if (state.surfaceOverlay != overlay
                     || state.surfaceElevation != elevation

@@ -116,13 +116,17 @@ public class SettingsActivity extends AppCompatActivity {
         // The system rotation lock may have been toggled while this screen was in the background,
         // and it outranks the app mode. Observe first, then re-resolve: a change racing this start
         // is either observed or read by the explicit apply, never missed.
-        if (mRotationLockObserver != null) mRotationLockObserver.start();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.start();
+        }
         TermuxActivityUtils.applyScreenOrientation(this);
     }
 
     @Override
     protected void onStop() {
-        if (mRotationLockObserver != null) mRotationLockObserver.stop();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.stop();
+        }
         super.onStop();
     }
 
@@ -157,9 +161,13 @@ public class SettingsActivity extends AppCompatActivity {
         DisplayCutoutUtils.allowWindowIntoCutout(getWindow());
 
         if (fullScreen)
+        {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
         else
+        {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
 
         int visibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         // In light theme the header is light, so force dark status-bar text/icons (API 23+); in
@@ -167,11 +175,15 @@ public class SettingsActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     != Configuration.UI_MODE_NIGHT_YES)
+        {
             visibility |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        }
         getWindow().getDecorView().setSystemUiVisibility(visibility);
 
         if (mCutoutInsetsListener != null)
+        {
             mCutoutInsetsListener.setExtend(prefs != null && prefs.isExtendIntoCutout());
+        }
     }
 
     @Override
@@ -182,7 +194,9 @@ public class SettingsActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        if (mRotationLockObserver != null) mRotationLockObserver.stop();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.stop();
+        }
         // Clear the light status-bar flag so it doesn't leak to other activities.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
             getWindow().getDecorView().setSystemUiVisibility(0);
@@ -200,7 +214,9 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             Context context = getContext();
-            if (context == null) return;
+            if (context == null) {
+                return;
+            }
 
             setPreferencesFromResource(R.xml.root_preferences, rootKey);
 
@@ -280,6 +296,8 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             }
         }
+        public RootPreferencesFragment() {}
     }
 
+    public SettingsActivity() {}
 }

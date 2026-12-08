@@ -110,7 +110,7 @@ final class AutoCompletePopupManager {
     // ── Public surface used by AutoCompleteController ──
 
     boolean isShowing() {
-        return (mHistoryPopup != null && mHistoryPopup.isShowing());
+        return mHistoryPopup != null && mHistoryPopup.isShowing();
     }
 
     void show(@NonNull EditText inputField, @NonNull String input) {
@@ -157,7 +157,9 @@ final class AutoCompletePopupManager {
                 .setDuration(TermuxAppConstants.Autocomplete.POPUP_SLIDE_DURATION_MS)
                 .setInterpolator(new DecelerateInterpolator())
                 .withEndAction(() -> {
-                    if (!mSwipeDismissAnimating) return;
+                    if (!mSwipeDismissAnimating) {
+                        return;
+                    }
                     mSwipeDismissAnimating = false;
                     mSwipeDismissDecor = null;
                     dismissAutoCompleteSuggestions();
@@ -167,9 +169,13 @@ final class AutoCompletePopupManager {
 
     /** Cancel an in-flight swipe dismissal and drop the popup immediately. */
     private void cancelSwipeDismissAnimation() {
-        if (!mSwipeDismissAnimating) return;
+        if (!mSwipeDismissAnimating) {
+            return;
+        }
         mSwipeDismissAnimating = false;
-        if (mSwipeDismissDecor != null) mSwipeDismissDecor.animate().cancel();
+        if (mSwipeDismissDecor != null) {
+            mSwipeDismissDecor.animate().cancel();
+        }
         mSwipeDismissDecor = null;
         // The caller is about to show the new row set. Clearing the controller's
         // candidates here would leave showAutoCompletePopup() with an empty list.
@@ -192,15 +198,6 @@ final class AutoCompletePopupManager {
                 mPopupWidthMarginPx, mPopupWidthFraction);
     }
 
-    /** The window width the popup is confined to, falling back to the display before layout. */
-    private int windowWidth(@Nullable View anchor) {
-        if (anchor != null) {
-            final View root = anchor.getRootView();
-            if (root != null && root.getWidth() > 0) return root.getWidth();
-        }
-        return mContext.getResources().getDisplayMetrics().widthPixels;
-    }
-
     static int computePopupWidth(int fieldWidth, int windowWidth, int minWidthPx,
                                  int widthMarginPx, float widthFraction) {
         final int availableWidth = Math.max(0, windowWidth);
@@ -208,6 +205,17 @@ final class AutoCompletePopupManager {
         int maxWidth = (int) (availableWidth * widthFraction);
         maxWidth = Math.min(maxWidth, availableWidth - 2 * widthMarginPx);
         return Math.max(0, Math.min(base, maxWidth));
+    }
+
+    /** The window width the popup is confined to, falling back to the display before layout. */
+    private int windowWidth(@Nullable View anchor) {
+        if (anchor != null) {
+            final View root = anchor.getRootView();
+            if (root != null && root.getWidth() > 0) {
+                return root.getWidth();
+            }
+        }
+        return mContext.getResources().getDisplayMetrics().widthPixels;
     }
 
     private int calcPopupX(@NonNull EditText inputField, int popupWidth) {
@@ -230,7 +238,9 @@ final class AutoCompletePopupManager {
         if (popupX + popupWidth > availableWidth - mPopupEdgeMarginPx) {
             popupX = availableWidth - popupWidth - mPopupEdgeMarginPx;
         }
-        if (popupX < mPopupEdgeMarginPx) popupX = mPopupEdgeMarginPx;
+        if (popupX < mPopupEdgeMarginPx) {
+            popupX = mPopupEdgeMarginPx;
+        }
         return popupX;
     }
 
@@ -268,7 +278,7 @@ final class AutoCompletePopupManager {
         if (!hasHistory) {
             // Nothing to show: drop any live window and bail out.
             if (mHistoryPopup != null) {
-                try { mHistoryPopup.dismiss(); } catch (Exception ignored) {}
+                try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
                 mHistoryPopup = null;
                 mHistoryContent = null;
             }
@@ -280,7 +290,8 @@ final class AutoCompletePopupManager {
             rebuildHistoryViews(mHistoryContent, input);
             mHistoryContent.setScrollY(savedScroll);
         } else {
-            if (mHistoryPopup != null) { try { mHistoryPopup.dismiss(); } catch (Exception ignored) {} mHistoryPopup = null; }
+            if (mHistoryPopup != null) { try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
+                mHistoryPopup = null; }
             mHistoryContent = new LinearLayout(mContext);
             mHistoryContent.setOrientation(LinearLayout.VERTICAL);
             mHistoryContent.setBackgroundColor(Color.TRANSPARENT);
@@ -299,7 +310,9 @@ final class AutoCompletePopupManager {
                         // Geometry unchanged (size of the input field is the same) → no
                         // reposition. This drops the redundant reposition on per-character
                         // input where the text changes but the field's box does not.
-                        if (l == ol && t == ot && r == or && b == ob) return;
+                        if (l == ol && t == ot && r == or && b == ob) {
+                            return;
+                        }
                         repositionAutoCompletePopup();
                     };
             mLayoutListenerTarget = inputField;
@@ -312,7 +325,9 @@ final class AutoCompletePopupManager {
         int h = 0;
         if (popup.getContentView() instanceof ScrollView) {
             View child = ((ScrollView) popup.getContentView()).getChildAt(0);
-            if (child != null) h = child.getMeasuredHeight();
+            if (child != null) {
+                h = child.getMeasuredHeight();
+            }
         }
         int[] loc = mTmpLoc;
         inputField.getLocationInWindow(loc);
@@ -321,6 +336,7 @@ final class AutoCompletePopupManager {
         try {
             popup.showAtLocation(inputField, Gravity.NO_GRAVITY, x, y);
         } catch (Exception ignored) {
+            // Ignored.
         }
     }
 
@@ -393,12 +409,16 @@ final class AutoCompletePopupManager {
     // ── Reposition / geometry ──
 
     void repositionAutoCompletePopup() {
-        if (!isShowing()) return;
+        if (!isShowing()) {
+            return;
+        }
         // Keep the popup alive while a swipe-to-select gesture holds a deliberate
         // text selection (it repeatedly moves the caret inside the text). Without
         // this guard a layout event mid-swipe would dismiss the popup behind the
         // gesture, which both fixes miss.
-        if (mData.isSwipeActive()) return;
+        if (mData.isSwipeActive()) {
+            return;
+        }
         EditText inputField = mData.getInputField();
         // Do not dismiss while an IME composition is active: the caret can briefly
         // sit inside the composing span even though the user is still typing.
@@ -409,7 +429,9 @@ final class AutoCompletePopupManager {
                 return;
             }
         }
-        if (inputField == null) return;
+        if (inputField == null) {
+            return;
+        }
         applyPopupGeometry(inputField);
     }
 
@@ -485,7 +507,9 @@ final class AutoCompletePopupManager {
         // Versions are updated inside rebuildHistoryViews()/show.
         // Resize instantly only when the row set changed. A prefix-only keystroke keeps
         // the current geometry, so the window neither moves nor animates while typing.
-        if (historyChanged) applyPopupGeometry(inputField);
+        if (historyChanged) {
+            applyPopupGeometry(inputField);
+        }
     }
 
     // ── Per-window rebuild + bold spans ──
@@ -524,7 +548,9 @@ final class AutoCompletePopupManager {
                 // (the bold prefix and truncation track the typed input).
                 mData.rebindSuggestionTextView(tv, suggestion, input, candidate);
             } else {
-                if (viewIdx < existing) content.removeViewAt(viewIdx);
+                if (viewIdx < existing) {
+                    content.removeViewAt(viewIdx);
+                }
                 TextView nv = mData.buildSuggestionTextView(suggestion, input, candidate);
                 // The holder supplies the swipe-left delete underlay; it adds no
                 // per-keystroke cost because it is reused with its row.
@@ -551,7 +577,9 @@ final class AutoCompletePopupManager {
 
     private int displayMax() {
         int maxCount = mData.getDisplayMax();
-        if (maxCount < 0) maxCount = 0;
+        if (maxCount < 0) {
+            maxCount = 0;
+        }
         if (maxCount > TermuxPreferenceConstants.TERMUX_APP.SUGGESTIONS_MAX_COUNT_MAX) {
             maxCount = TermuxPreferenceConstants.TERMUX_APP.SUGGESTIONS_MAX_COUNT_MAX;
         }
@@ -573,7 +601,7 @@ final class AutoCompletePopupManager {
             return;
         }
         if (mHistoryPopup != null) {
-            try { mHistoryPopup.dismiss(); } catch (Exception ignored) {}
+            try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
             mHistoryPopup = null;
         }
         mHistoryContent = null;
@@ -590,7 +618,9 @@ final class AutoCompletePopupManager {
         }
         // The controller owns the suggestion data; it clears its own lists and
         // resets the fetch state in onSuggestionDismissed().
-        if (notifyController) mData.onSuggestionDismissed();
+        if (notifyController) {
+            mData.onSuggestionDismissed();
+        }
     }
 
     // ── Swipe-down-to-hide gesture ──
@@ -654,17 +684,27 @@ final class AutoCompletePopupManager {
          * ScrollView; at the top, a non-vertical drag still stays with the row.
          */
         private boolean isUndecidedDownwardWobble(@NonNull MotionEvent ev) {
-            if (ev.getActionMasked() != MotionEvent.ACTION_MOVE || !mTracking) return false;
+            if (ev.getActionMasked() != MotionEvent.ACTION_MOVE || !mTracking) {
+                return false;
+            }
             final float dy = ev.getY() - mDownY;
-            if (dy <= 0) return false;
+            if (dy <= 0) {
+                return false;
+            }
             return dy <= mThresholdPx || getScrollY() <= 0;
         }
 
         @Override
         public boolean onInterceptTouchEvent(@NonNull MotionEvent ev) {
-            if (trackSwipe(ev)) return true;
-            if (mConsumingGesture) return true;
-            if (isUndecidedDownwardWobble(ev)) return false;
+            if (trackSwipe(ev)) {
+                return true;
+            }
+            if (mConsumingGesture) {
+                return true;
+            }
+            if (isUndecidedDownwardWobble(ev)) {
+                return false;
+            }
             return super.onInterceptTouchEvent(ev);
         }
 
@@ -679,7 +719,9 @@ final class AutoCompletePopupManager {
             }
             // A drag that starts on the ScrollView itself never reaches interception
             // for MOVE, so detect it here too.
-            if (trackSwipe(ev)) return true;
+            if (trackSwipe(ev)) {
+                return true;
+            }
             return super.onTouchEvent(ev);
         }
     }

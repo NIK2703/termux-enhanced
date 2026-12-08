@@ -185,7 +185,9 @@ public final class OverviewAddTabFlightController {
 
     /** Clear only the card that a terminal add flight was holding, if it is still the same one. */
     public void releaseCard(@Nullable SessionOverviewCardView.Card expected) {
-        if (mCard == expected) mCard = null;
+        if (mCard == expected) {
+            mCard = null;
+        }
         mArmed = false;
         mButtonRevealed = false;
     }
@@ -197,21 +199,29 @@ public final class OverviewAddTabFlightController {
     public boolean prepare() {
         final ImageButton button = mHost.addButton();
         final FrameLayout ghostLayer = mHost.ghostLayer();
-        if (!mHost.isShowing() || button == null || ghostLayer == null) return false;
+        if (!mHost.isShowing() || button == null || ghostLayer == null) {
+            return false;
+        }
         if (button.getVisibility() != View.VISIBLE || !button.isShown()
                 || !button.isEnabled() || !button.isLaidOut()
                 || button.getWidth() <= 0 || button.getHeight() <= 0) {
             return false;
         }
-        if (mHost.isReturnMorphActive() || mHost.isAtSessionLimit()) return false;
-        if (isActive()) cancel(false, false);
+        if (mHost.isReturnMorphActive() || mHost.isAtSessionLimit()) {
+            return false;
+        }
+        if (isActive()) {
+            cancel(false, false);
+        }
 
         button.animate().cancel();
         button.setPressed(false);
         button.setSelected(false);
 
         OverviewGhostGeometry.windowRectOf(button, mLocation, mSource);
-        if (mSource.isEmpty()) return false;
+        if (mSource.isEmpty()) {
+            return false;
+        }
         mSourceRadius = SessionOverviewTransitionMath.sourceRadius(
                 mSource.width(), mSource.height());
         // Copy the live button paint, not a theme approximation. The fill and stroke carry the
@@ -235,7 +245,9 @@ public final class OverviewAddTabFlightController {
         final float iconSize = Math.max(1f,
                 Math.min(mSource.width(), mSource.height()) - padding);
         final Drawable plus = OverviewGhostStyle.cloneDrawable(button.getDrawable(), button.getImageTintList());
-        if (plus != null) plus.setColorFilter(button.getColorFilter());
+        if (plus != null) {
+            plus.setColorFilter(button.getColorFilter());
+        }
         ghost.setPlusIcon(plus, iconSize);
         ghostLayer.addView(ghost, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -263,7 +275,9 @@ public final class OverviewAddTabFlightController {
      * the ghost and restore the button; if a card was registered, let the flight start.
      */
     public void finishRequest() {
-        if (!isActive()) return;
+        if (!isActive()) {
+            return;
+        }
         if (mCard != null || mAnimator != null) {
             postTimeout();
             return;
@@ -328,7 +342,9 @@ public final class OverviewAddTabFlightController {
         mHost.applyOverviewBackgroundAfterReveal();
 
         final ImageButton addButton = mHost.addButton();
-        if (!restoreButton || !mHost.isShowing() || addButton == null) return;
+        if (!restoreButton || !mHost.isShowing() || addButton == null) {
+            return;
+        }
         if (mHost.isAtSessionLimit()) {
             mHost.hideAddButton();
             return;
@@ -367,17 +383,23 @@ public final class OverviewAddTabFlightController {
 
     private void removeTimeout() {
         final View overlay = mHost.overlay();
-        if (overlay != null) overlay.removeCallbacks(mTimeout);
+        if (overlay != null) {
+            overlay.removeCallbacks(mTimeout);
+        }
     }
 
     private void cancelAfterTimeout() {
-        if (!isActive()) return;
+        if (!isActive()) {
+            return;
+        }
         cancel(true, true);
     }
 
     private void startNow(@NonNull SessionOverviewCardView.Card card) {
         final OverviewAddTabGhostView ghost = mGhost;
-        if (ghost == null || mAnimator != null || mCard != card) return;
+        if (ghost == null || mAnimator != null || mCard != card) {
+            return;
+        }
 
         removeTimeout();
         // The ghost owns the outline. Build an ordinary card copy without its border and draw
@@ -394,7 +416,9 @@ public final class OverviewAddTabFlightController {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) return;
+                if (mAnimator != animation) {
+                    return;
+                }
                 finish();
             }
         });
@@ -413,7 +437,9 @@ public final class OverviewAddTabFlightController {
             mHost.renderPreviewNow(card);
         }
         final FrameLayout ghostLayer = mHost.ghostLayer();
-        if (ghostLayer == null) return null;
+        if (ghostLayer == null) {
+            return null;
+        }
         final SessionOverviewCardView root =
                 (SessionOverviewCardView) mHost.inflater().inflate(
                         R.layout.item_session_overview_card, ghostLayer, false);
@@ -461,7 +487,9 @@ public final class OverviewAddTabFlightController {
         final int height = card.views.root.getHeight() > 0
                 ? card.views.root.getHeight()
                 : mHost.cardHeight() + mHost.cardStrokeWidth() * 2;
-        if (width <= 0 || height <= 0) return null;
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
         root.setLayoutParams(new FrameLayout.LayoutParams(width, height));
         root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
@@ -473,7 +501,9 @@ public final class OverviewAddTabFlightController {
         final OverviewAddTabGhostView ghost = mGhost;
         final SessionOverviewCardView.Card card = mCard;
         final FrameLayout ghostLayer = mHost.ghostLayer();
-        if (ghost == null || card == null || ghostLayer == null) return;
+        if (ghost == null || card == null || ghostLayer == null) {
+            return;
+        }
 
         final float p = SessionOverviewTransitionMath.clamp01(progress);
         ghostLayer.getLocationInWindow(mOrigin);
@@ -486,7 +516,9 @@ public final class OverviewAddTabFlightController {
                 mSource.right - originX,
                 mSource.bottom - originY);
 
-        if (!readTarget(card, originX, originY)) return;
+        if (!readTarget(card, originX, originY)) {
+            return;
+        }
 
         mCurrent.set(
                 SessionOverviewTransitionMath.lerp(mSourceLocal.left, mTarget.left, p),
@@ -524,10 +556,14 @@ public final class OverviewAddTabFlightController {
      * running.
      */
     private void revealAddButton() {
-        if (mButtonRevealed) return;
+        if (mButtonRevealed) {
+            return;
+        }
         mButtonRevealed = true;
         final ImageButton addButton = mHost.addButton();
-        if (!mHost.isShowing() || addButton == null) return;
+        if (!mHost.isShowing() || addButton == null) {
+            return;
+        }
         if (mHost.isAtSessionLimit()) {
             mHost.hideAddButton();
             return;
@@ -589,7 +625,9 @@ public final class OverviewAddTabFlightController {
     private void removeGhost() {
         final OverviewAddTabGhostView ghost = mGhost;
         mGhost = null;
-        if (ghost == null) return;
+        if (ghost == null) {
+            return;
+        }
         ghost.clearCardContent();
         if (ghost.getParent() instanceof ViewGroup) {
             ((ViewGroup) ghost.getParent()).removeView(ghost);
@@ -632,15 +670,21 @@ public final class OverviewAddTabFlightController {
         /** Opacity of the "+" icon during the flight. */
         public static float plusAlpha(float progress) {
             final float p = SessionOverviewTransitionMath.clamp01(progress);
-            if (p >= PLUS_FADE_END) return 0f;
+            if (p >= PLUS_FADE_END) {
+                return 0f;
+            }
             return 1f - p / PLUS_FADE_END;
         }
 
         /** Opacity of the card snapshot (preview + tab + border) during the flight. */
         public static float contentAlpha(float progress) {
             final float p = SessionOverviewTransitionMath.clamp01(progress);
-            if (p <= CONTENT_FADE_START) return 0f;
-            if (p >= CONTENT_FADE_END) return 1f;
+            if (p <= CONTENT_FADE_START) {
+                return 0f;
+            }
+            if (p >= CONTENT_FADE_END) {
+                return 1f;
+            }
             return (p - CONTENT_FADE_START) / (CONTENT_FADE_END - CONTENT_FADE_START);
         }
 
@@ -652,7 +696,9 @@ public final class OverviewAddTabFlightController {
         /** The button shadow is fully visible at the start and gone by the halfway point. */
         public static float shadowAlpha(float progress) {
             final float p = shapeProgress(progress);
-            if (p >= SHADOW_FADE_END) return 0f;
+            if (p >= SHADOW_FADE_END) {
+                return 0f;
+            }
             return 1f - p / SHADOW_FADE_END;
         }
 

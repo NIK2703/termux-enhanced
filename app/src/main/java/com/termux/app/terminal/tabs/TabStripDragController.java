@@ -125,7 +125,9 @@ public final class TabStripDragController {
 
     /** Abort any gesture in flight without renaming or reordering. Used on pause / settings change. */
     public void cancel() {
-        if (mState == TermuxAppConstants.Overview.STATE_IDLE) return;
+        if (mState == TermuxAppConstants.Overview.STATE_IDLE) {
+            return;
+        }
         stopAutoScroll();
         final View tab = mTab;
         if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
@@ -141,7 +143,9 @@ public final class TabStripDragController {
 
     /** Abort before a structural update; the following pager sync re-arms pager input. */
     public void cancelForModelChange() {
-        if (mState == TermuxAppConstants.Overview.STATE_IDLE) return;
+        if (mState == TermuxAppConstants.Overview.STATE_IDLE) {
+            return;
+        }
         stopAutoScroll();
         final View tab = mTab;
         if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
@@ -171,8 +175,12 @@ public final class TabStripDragController {
     }
 
     private boolean onDown(View tab, MotionEvent event) {
-        if (mState != TermuxAppConstants.Overview.STATE_IDLE) return false;
-        if (!mHost.canStartDrag(tab)) return false;
+        if (mState != TermuxAppConstants.Overview.STATE_IDLE) {
+            return false;
+        }
+        if (!mHost.canStartDrag(tab)) {
+            return false;
+        }
 
         mTab = tab;
         mState = TermuxAppConstants.Overview.STATE_PRESSED;
@@ -184,7 +192,9 @@ public final class TabStripDragController {
     }
 
     private boolean onMove(View tab, MotionEvent event) {
-        if (mTab != tab) return false;
+        if (mTab != tab) {
+            return false;
+        }
 
         final float dx = event.getRawX() - mDownRawX;
         final float dy = event.getRawY() - mDownRawY;
@@ -260,7 +270,9 @@ public final class TabStripDragController {
             if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
                 clearNeighbourTranslations(true);
             }
-            if (mTab != null) animateDown(mTab);
+            if (mTab != null) {
+                animateDown(mTab);
+            }
             finishPagerReservation();
         }
         resetGesture();
@@ -310,7 +322,9 @@ public final class TabStripDragController {
     @SuppressWarnings("SuspiciousNameCombination")
     private void beginDrag(float rawX) {
         final View tab = mTab;
-        if (tab == null || mHost.getTabCount() < 2) return;
+        if (tab == null || mHost.getTabCount() < 2) {
+            return;
+        }
         mState = TermuxAppConstants.TabStrip.STATE_DRAGGING;
         mPagerInputReserved = true;
         mHost.onDragStarted();
@@ -320,7 +334,9 @@ public final class TabStripDragController {
 
     private void dragTo(float rawX) {
         final View tab = mTab;
-        if (tab == null) return;
+        if (tab == null) {
+            return;
+        }
 
         mDragTranslationX += rawX - mLastRawX;
         mLastRawX = rawX;
@@ -334,12 +350,18 @@ public final class TabStripDragController {
     private void updateTarget() {
         final View tab = mTab;
         final int count = mHost.getTabCount();
-        if (tab == null || count < 2 || mFromIndex < 0 || mFromIndex >= count) return;
-        if (mLefts.length != count) allocateArrays(count);
+        if (tab == null || count < 2 || mFromIndex < 0 || mFromIndex >= count) {
+            return;
+        }
+        if (mLefts.length != count) {
+            allocateArrays(count);
+        }
 
         for (int i = 0; i < count; i++) {
             final View view = mHost.getTabAt(i);
-            if (view == null) return;
+            if (view == null) {
+                return;
+            }
             mLefts[i] = view.getLeft();
             mWidths[i] = view.getWidth();
             mMarginStarts[i] = marginStart(view);
@@ -366,9 +388,13 @@ public final class TabStripDragController {
     private void applyNeighbourShifts(boolean animate) {
         final int count = mHost.getTabCount();
         for (int i = 0; i < count; i++) {
-            if (i == mFromIndex) continue;
+            if (i == mFromIndex) {
+                continue;
+            }
             final View view = mHost.getTabAt(i);
-            if (view == null) continue;
+            if (view == null) {
+                continue;
+            }
             final float shift = DragMath.neighborShift(i, mFromIndex, mTargetIndex, mDragWidth);
             if (animate) {
                 view.animate()
@@ -387,9 +413,13 @@ public final class TabStripDragController {
     private void clearNeighbourTranslations(boolean animate) {
         final int count = mHost.getTabCount();
         for (int i = 0; i < count; i++) {
-            if (i == mFromIndex) continue;
+            if (i == mFromIndex) {
+                continue;
+            }
             final View view = mHost.getTabAt(i);
-            if (view == null) continue;
+            if (view == null) {
+                continue;
+            }
             if (animate) {
                 view.animate()
                         .translationX(0f)
@@ -404,7 +434,9 @@ public final class TabStripDragController {
     }
 
     private void updateAutoScroll(float rawX) {
-        if (mState != TermuxAppConstants.TabStrip.STATE_DRAGGING) return;
+        if (mState != TermuxAppConstants.TabStrip.STATE_DRAGGING) {
+            return;
+        }
 
         mScroll.getLocationOnScreen(mScrollLocation);
         final int pointerX = Math.round(rawX - mScrollLocation[0]);
@@ -488,9 +520,13 @@ public final class TabStripDragController {
         // After the child swap, each neighbour's base position moves by exactly its gap shift.
         // Snapping the shift now and clearing it after the swap keeps the strip visually still.
         for (int i = 0; i < count; i++) {
-            if (i == from) continue;
+            if (i == from) {
+                continue;
+            }
             final View view = mHost.getTabAt(i);
-            if (view == null) continue;
+            if (view == null) {
+                continue;
+            }
             view.animate().cancel();
             view.setTranslationX(DragMath.neighborShift(i, from, target, mDragWidth));
         }
@@ -506,9 +542,13 @@ public final class TabStripDragController {
         }
 
         for (int i = 0; i < count; i++) {
-            if (i == target) continue;
+            if (i == target) {
+                continue;
+            }
             final View view = mHost.getTabAt(i);
-            if (view != null) view.setTranslationX(0f);
+            if (view != null) {
+                view.setTranslationX(0f);
+            }
         }
 
         // Restore the transition after the reorder layout, not during it. A child swap does not
@@ -556,7 +596,9 @@ public final class TabStripDragController {
     }
 
     private void animateDown(@Nullable View tab) {
-        if (tab == null) return;
+        if (tab == null) {
+            return;
+        }
         tab.animate()
                 .translationX(0f)
                 .translationY(0f)
@@ -569,7 +611,9 @@ public final class TabStripDragController {
     }
 
     private void finishPagerReservation() {
-        if (!mPagerInputReserved) return;
+        if (!mPagerInputReserved) {
+            return;
+        }
         mPagerInputReserved = false;
         mHost.onDragEnded();
     }
@@ -577,7 +621,9 @@ public final class TabStripDragController {
     private void resetGesture() {
         stopAutoScroll();
         removeGrabCallback(mTab);
-        if (mTab != null) disallowIntercept(mTab, false);
+        if (mTab != null) {
+            disallowIntercept(mTab, false);
+        }
         mTab = null;
         mFromIndex = -1;
         mTargetIndex = -1;
@@ -589,11 +635,15 @@ public final class TabStripDragController {
     }
 
     private void removeGrabCallback(@Nullable View tab) {
-        if (tab != null) tab.removeCallbacks(mGrabRunnable);
+        if (tab != null) {
+            tab.removeCallbacks(mGrabRunnable);
+        }
     }
 
     private void allocateArrays(int count) {
-        if (mLefts.length == count) return;
+        if (mLefts.length == count) {
+            return;
+        }
         mLefts = new int[count];
         mWidths = new int[count];
         mMarginStarts = new int[count];
@@ -602,7 +652,9 @@ public final class TabStripDragController {
 
     private int indexOfTab(View tab) {
         for (int i = 0, count = mHost.getTabCount(); i < count; i++) {
-            if (mHost.getTabAt(i) == tab) return i;
+            if (mHost.getTabAt(i) == tab) {
+                return i;
+            }
         }
         return -1;
     }
@@ -610,7 +662,9 @@ public final class TabStripDragController {
     /** Only a parent can stop the ScrollView from intercepting; the tab view has no such API. */
     private static void disallowIntercept(View view, boolean disallow) {
         ViewParent parent = view.getParent();
-        if (parent != null) parent.requestDisallowInterceptTouchEvent(disallow);
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(disallow);
+        }
     }
 
     private static int marginStart(View view) {
@@ -663,7 +717,9 @@ public final class TabStripDragController {
             if (count < 2 || fromIndex < 0 || fromIndex >= count) {
                 return Math.max(0, Math.min(fromIndex, Math.max(0, count - 1)));
             }
-            if (currentTarget < 0 || currentTarget >= count) currentTarget = fromIndex;
+            if (currentTarget < 0 || currentTarget >= count) {
+                currentTarget = fromIndex;
+            }
 
             // The strip without the dragged tab. Tabs to its right shift left by its occupied width.
             final int otherCount = count - 1;
@@ -671,7 +727,9 @@ public final class TabStripDragController {
             final float[] otherLeft = new float[otherCount];
             int o = 0;
             for (int i = 0; i < count; i++) {
-                if (i == fromIndex) continue;
+                if (i == fromIndex) {
+                    continue;
+                }
                 otherIndex[o] = i;
                 otherLeft[o] = lefts[i] - (i > fromIndex ? draggedWidth : 0f);
                 o++;
@@ -683,7 +741,9 @@ public final class TabStripDragController {
                     draggedMarginStart, draggedMarginEnd) - draggedCenter;
             bestDistance = Math.abs(bestDistance);
             for (int slot = 0; slot < count; slot++) {
-                if (slot == currentTarget) continue;
+                if (slot == currentTarget) {
+                    continue;
+                }
                 final float center = slotCenter(slot, otherIndex, otherLeft, widths,
                         marginStarts, marginEnds, draggedWidth,
                         draggedMarginStart, draggedMarginEnd);
@@ -722,7 +782,9 @@ public final class TabStripDragController {
          * tab it passes one dragged-width left; moving it left shifts them right.
          */
         public static float neighborShift(int index, int fromIndex, int toIndex, float draggedWidth) {
-            if (index == fromIndex || fromIndex == toIndex) return 0f;
+            if (index == fromIndex || fromIndex == toIndex) {
+                return 0f;
+            }
             if (fromIndex < toIndex && index > fromIndex && index <= toIndex) {
                 return -draggedWidth;
             }
@@ -744,15 +806,23 @@ public final class TabStripDragController {
          */
         public static int autoScrollStep(int pointerX, int viewportWidth, int edgeZonePx,
                                          int maxStepPx, boolean rtl) {
-            if (viewportWidth <= 0 || edgeZonePx <= 0 || maxStepPx <= 0) return 0;
+            if (viewportWidth <= 0 || edgeZonePx <= 0 || maxStepPx <= 0) {
+                return 0;
+            }
             final int zone = Math.min(edgeZonePx, viewportWidth / 4);
-            if (zone <= 0) return 0;
+            if (zone <= 0) {
+                return 0;
+            }
 
             final float strength = EdgeAutoScroll.signedStrength(pointerX, 0, viewportWidth, zone);
-            if (strength == 0f) return 0;
+            if (strength == 0f) {
+                return 0;
+            }
 
             int step = Math.max(1, Math.round(maxStepPx * Math.abs(strength)));
-            if (strength < 0f) step = -step;
+            if (strength < 0f) {
+                step = -step;
+            }
             return rtl ? -step : step;
         }
     }

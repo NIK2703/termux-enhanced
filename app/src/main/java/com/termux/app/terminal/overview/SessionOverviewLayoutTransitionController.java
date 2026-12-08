@@ -10,7 +10,6 @@ import androidx.annotation.Nullable;
 
 
 import com.termux.app.TermuxAppConstants;
-import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,7 +60,9 @@ public final class SessionOverviewLayoutTransitionController {
         mScrollView = scrollView;
         mLayoutListener = (view, left, top, right, bottom,
                            oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (!mSeeded || mBeginRunnable == null) return;
+            if (!mSeeded || mBeginRunnable == null) {
+                return;
+            }
             view.removeOnLayoutChangeListener(mLayoutListener);
             mGrid.post(mBeginRunnable);
         };
@@ -89,7 +90,9 @@ public final class SessionOverviewLayoutTransitionController {
         final int count = Math.min(cards.size(),
                 Math.min(Math.min(fromXs.length, fromYs.length),
                         Math.min(targetXs.length, targetYs.length)));
-        if (count == 0) return;
+        if (count == 0) {
+            return;
+        }
 
         mCards.clear();
         mFromX = new float[count];
@@ -127,7 +130,9 @@ public final class SessionOverviewLayoutTransitionController {
 
         final int generation = ++mGeneration;
         mBeginRunnable = () -> {
-            if (generation == mGeneration) begin();
+            if (generation == mGeneration) {
+                begin();
+            }
         };
         if (mGrid.isLayoutRequested()) {
             // A removal seeds before the traversal. Waiting for the actual layout keeps the old
@@ -142,8 +147,12 @@ public final class SessionOverviewLayoutTransitionController {
 
     /** Fold a real clamp that happened during layout into this transition instead of starting a new settle. */
     public void onContentClamped(int before, int after) {
-        if (!mSeeded) return;
-        if (after == before) return;
+        if (!mSeeded) {
+            return;
+        }
+        if (after == before) {
+            return;
+        }
         mClamped = true;
         if (mScrollView != null) {
             // The layout frame is about to draw. Apply the folded offset now so the clamp cannot
@@ -155,7 +164,9 @@ public final class SessionOverviewLayoutTransitionController {
     }
 
     private void begin() {
-        if (!mSeeded) return;
+        if (!mSeeded) {
+            return;
+        }
         if (mCards.isEmpty()) {
             finishNow();
             return;
@@ -201,7 +212,9 @@ public final class SessionOverviewLayoutTransitionController {
                     mSeedVisualOffset, mOldScrollY, mScrollView.getScrollY());
         }
 
-        if (mScrollView != null) mScrollView.setProgrammaticScrollOffsetPx(offset);
+        if (mScrollView != null) {
+            mScrollView.setProgrammaticScrollOffsetPx(offset);
+        }
 
         final float[] motion = new float[count];
         boolean hasCardMotion = false;
@@ -210,7 +223,9 @@ public final class SessionOverviewLayoutTransitionController {
             view.setTranslationX(mStartX[i]);
             view.setTranslationY(mStartY[i]);
             motion[i] = mStartX[i] != 0f || mStartY[i] != 0f ? 1f : 0f;
-            if (motion[i] != 0f) hasCardMotion = true;
+            if (motion[i] != 0f) {
+                hasCardMotion = true;
+            }
         }
         final boolean hasScroll = offset != 0 || mClamped;
         if (!hasCardMotion && !hasScroll) {
@@ -223,7 +238,9 @@ public final class SessionOverviewLayoutTransitionController {
         animator.setInterpolator(hasScroll
                 ? SessionOverviewMotion.SCROLL : SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
-            if (mAnimator != animation) return;
+            if (mAnimator != animation) {
+                return;
+            }
             final float progress = (float) animation.getAnimatedValue();
             for (int i = 0; i < mCards.size(); i++) {
                 final View view = mCards.get(i);
@@ -240,7 +257,9 @@ public final class SessionOverviewLayoutTransitionController {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) return;
+                if (mAnimator != animation) {
+                    return;
+                }
                 clear();
             }
         });
@@ -250,14 +269,18 @@ public final class SessionOverviewLayoutTransitionController {
 
     /** Apply the final state now: no translation and no visual scroll offset. */
     public void finishNow() {
-        if (!isActive()) return;
+        if (!isActive()) {
+            return;
+        }
         final List<View> views = new ArrayList<>(mCards);
         cancel();
         for (View view : views) {
             view.setTranslationX(0f);
             view.setTranslationY(0f);
         }
-        if (mScrollView != null) mScrollView.setProgrammaticScrollOffsetPx(0f);
+        if (mScrollView != null) {
+            mScrollView.setProgrammaticScrollOffsetPx(0f);
+        }
     }
 
     /** Drop state without animating; used when another plan is about to seed from live bounds. */
@@ -292,7 +315,9 @@ public final class SessionOverviewLayoutTransitionController {
             view.setTranslationX(0f);
             view.setTranslationY(0f);
         }
-        if (mScrollView != null) mScrollView.setProgrammaticScrollOffsetPx(0f);
+        if (mScrollView != null) {
+            mScrollView.setProgrammaticScrollOffsetPx(0f);
+        }
         cancel();
     }
 
@@ -328,10 +353,16 @@ public final class SessionOverviewLayoutTransitionController {
 
         /** True when any positional channel still has motion at progress 0. */
         public static boolean hasMotion(float[] translations, float scrollOffset) {
-            if (scrollOffset != 0f) return true;
-            if (translations == null) return false;
+            if (scrollOffset != 0f) {
+                return true;
+            }
+            if (translations == null) {
+                return false;
+            }
             for (float value : translations) {
-                if (value != 0f) return true;
+                if (value != 0f) {
+                    return true;
+                }
             }
             return false;
         }

@@ -9,8 +9,6 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import com.termux.app.terminal.shared.TextFade;
-import com.termux.app.terminal.shared.TabTitleRenderer;
 
 /**
  * TextView that replaces the platform ellipsis with the shared alpha fade.
@@ -45,7 +43,9 @@ public class FadeTextView extends TextView {
 
     /** Choose where the text is cut. END is the default. */
     public void setTruncation(@NonNull Truncation truncation) {
-        if (mTruncation == truncation) return;
+        if (mTruncation == truncation) {
+            return;
+        }
         mTruncation = truncation;
         render();
     }
@@ -64,17 +64,23 @@ public class FadeTextView extends TextView {
     public void setMaxLines(int maxLines) {
         final boolean changed = getMaxLines() != maxLines;
         super.setMaxLines(maxLines);
-        if (mReady && changed) render();
+        if (mReady && changed) {
+            render();
+        }
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (mReady && w != oldw) render();
+        if (mReady && w != oldw) {
+            render();
+        }
     }
 
     private void render() {
-        if (!mReady || mRendering) return;
+        if (!mReady || mRendering) {
+            return;
+        }
         final int width = getWidth() - getPaddingStart() - getPaddingEnd();
         final int maxLines = getMaxLines();
         if (width <= 0 || maxLines <= 0 || mFullText.isEmpty()) {
@@ -101,13 +107,17 @@ public class FadeTextView extends TextView {
                                              @NonNull TabTitleRenderer.TitleRender end) {
         final TextPaint paint = getPaint();
         int prefixEnd = paint.breakText(text, 0, text.length(), true, width, null);
-        if (prefixEnd <= 0 || prefixEnd >= text.length()) return end.text;
+        if (prefixEnd <= 0 || prefixEnd >= text.length()) {
+            return end.text;
+        }
         // Never split a surrogate pair.
         if (Character.isHighSurrogate(text.charAt(prefixEnd - 1))
                 && Character.isLowSurrogate(text.charAt(prefixEnd))) {
             prefixEnd--;
         }
-        if (prefixEnd <= 0) return end.text;
+        if (prefixEnd <= 0) {
+            return end.text;
+        }
 
         int suffixStart = suffixStart(paint, text, width);
         // Never split a surrogate pair.
@@ -116,7 +126,9 @@ public class FadeTextView extends TextView {
                 && Character.isLowSurrogate(text.charAt(suffixStart))) {
             suffixStart++;
         }
-        if (suffixStart >= text.length()) return end.text;
+        if (suffixStart >= text.length()) {
+            return end.text;
+        }
 
         if (prefixEnd >= suffixStart) {
             // The two edges overlap: all text fits when split at the first line's edge.

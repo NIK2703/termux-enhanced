@@ -86,23 +86,31 @@ final class SuggestionDismissals {
     }
 
     boolean isDismissed(long id, int bit) {
-        if (id <= 0 || bit < 0) return false;
+        if (id <= 0 || bit < 0) {
+            return false;
+        }
         ensureLoaded();
         BitSet bits = mBits.get(id);
-        if (bits == null) return false;
-        return bits.get(0) || (bit > 0 && bits.get(bit));
+        if (bits == null) {
+            return false;
+        }
+        return bits.get(0) || bit > 0 && bits.get(bit);
     }
 
     /** Mark one window without persisting; the caller batches and calls {@link #persist()}. */
     boolean mark(long id, int bit) {
-        if (id <= 0 || bit < 0 || bit > MAX_BIT) return false;
+        if (id <= 0 || bit < 0 || bit > MAX_BIT) {
+            return false;
+        }
         ensureLoaded();
         BitSet bits = mBits.get(id);
         if (bits == null) {
             bits = new BitSet();
             mBits.put(id, bits);
         }
-        if (bits.get(bit)) return false;
+        if (bits.get(bit)) {
+            return false;
+        }
         bits.set(bit);
         mDirty = true;
         return true;
@@ -110,7 +118,9 @@ final class SuggestionDismissals {
 
     /** Mark one window and persist immediately (used by small callers and tests). */
     boolean dismiss(long id, int bit) {
-        if (!mark(id, bit)) return false;
+        if (!mark(id, bit)) {
+            return false;
+        }
         persist();
         return true;
     }
@@ -142,15 +152,21 @@ final class SuggestionDismissals {
      * visible under the surviving record.
      */
     void remap(@NonNull Map<Long, Long> idRemap) {
-        if (idRemap.isEmpty()) return;
+        if (idRemap.isEmpty()) {
+            return;
+        }
         ensureLoaded();
         boolean changed = false;
         for (Map.Entry<Long, Long> entry : idRemap.entrySet()) {
             long oldId = entry.getKey();
             long newId = entry.getValue();
-            if (oldId == newId) continue;
+            if (oldId == newId) {
+                continue;
+            }
             BitSet oldBits = mBits.remove(oldId);
-            if (oldBits == null || oldBits.isEmpty()) continue;
+            if (oldBits == null || oldBits.isEmpty()) {
+                continue;
+            }
             BitSet newBits = mBits.get(newId);
             if (newBits == null) {
                 newBits = new BitSet();
@@ -176,7 +192,9 @@ final class SuggestionDismissals {
     boolean isEmpty() {
         ensureLoaded();
         for (BitSet bits : mBits.values()) {
-            if (!bits.isEmpty()) return false;
+            if (!bits.isEmpty()) {
+                return false;
+            }
         }
         return true;
     }
@@ -192,7 +210,9 @@ final class SuggestionDismissals {
             JSONObject dismissed = new JSONObject();
             for (Map.Entry<Long, BitSet> entry : mBits.entrySet()) {
                 BitSet bits = entry.getValue();
-                if (bits.isEmpty()) continue;
+                if (bits.isEmpty()) {
+                    continue;
+                }
                 JSONArray array = new JSONArray();
                 for (int bit = bits.nextSetBit(0); bit >= 0; bit = bits.nextSetBit(bit + 1)) {
                     array.put(bit);
@@ -210,7 +230,11 @@ final class SuggestionDismissals {
                 root.put(KEY_DISMISSED, dismissed);
                 editor.putString(PREF_KEY, root.toString());
             }
-            if (syncCommit) editor.commit(); else editor.apply();
+            if (syncCommit) {
+                editor.commit();
+            } else {
+                editor.apply();
+            }
         } catch (JSONException ignored) {
             // Values are numbers and strings only; a failure here is not recoverable
             // and must not take the suggestion path down.
@@ -220,14 +244,20 @@ final class SuggestionDismissals {
     /** Commit pending flags before the process can be stopped. */
     void flush() {
         ensureLoaded();
-        if (mDirty) persist(true);
+        if (mDirty) {
+            persist(true);
+        }
     }
 
     private void ensureLoaded() {
-        if (mLoaded) return;
+        if (mLoaded) {
+            return;
+        }
         mLoaded = true;
         String json = mPrefs.getString(PREF_KEY, null);
-        if (json == null) return;
+        if (json == null) {
+            return;
+        }
         try {
             JSONObject root = new JSONObject(json);
             if (root.optInt(KEY_VERSION, 0) != FORMAT_VERSION
@@ -242,9 +272,13 @@ final class SuggestionDismissals {
             }
             mEpoch = (String) rawEpoch;
             JSONObject dismissed = root.optJSONObject(KEY_DISMISSED);
-            if (dismissed == null) return;
+            if (dismissed == null) {
+                return;
+            }
             ArrayList<String> keys = new ArrayList<>();
-            for (Iterator<String> it = dismissed.keys(); it.hasNext(); ) keys.add(it.next());
+            for (Iterator<String> it = dismissed.keys(); it.hasNext(); ) {
+                keys.add(it.next());
+            }
             for (String key : keys) {
                 long id;
                 try {
@@ -252,15 +286,23 @@ final class SuggestionDismissals {
                 } catch (NumberFormatException e) {
                     continue;
                 }
-                if (id <= 0) continue;
+                if (id <= 0) {
+                    continue;
+                }
                 JSONArray array = dismissed.optJSONArray(key);
-                if (array == null) continue;
+                if (array == null) {
+                    continue;
+                }
                 BitSet bits = new BitSet();
                 for (int i = 0; i < array.length(); i++) {
                     int bit = array.optInt(i, -1);
-                    if (bit >= 0 && bit <= MAX_BIT) bits.set(bit);
+                    if (bit >= 0 && bit <= MAX_BIT) {
+                        bits.set(bit);
+                    }
                 }
-                if (!bits.isEmpty()) mBits.put(id, bits);
+                if (!bits.isEmpty()) {
+                    mBits.put(id, bits);
+                }
             }
         } catch (JSONException ignored) {
             // A corrupt flags document hides nothing rather than blocking autocomplete.

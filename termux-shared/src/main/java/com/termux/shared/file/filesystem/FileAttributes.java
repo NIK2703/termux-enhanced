@@ -46,22 +46,22 @@ import java.util.HashSet;
 public class FileAttributes {
     private String filePath;
 
-    private int st_mode;
-    private long st_ino;
-    private long st_dev;
-    private long st_rdev;
-    private long st_nlink;
-    private int st_uid;
-    private int st_gid;
-    private long st_size;
-    private long st_blksize;
-    private long st_blocks;
-    private long st_atime_sec;
-    private long st_atime_nsec;
-    private long st_mtime_sec;
-    private long st_mtime_nsec;
-    private long st_ctime_sec;
-    private long st_ctime_nsec;
+    private int stMode;
+    private long stIno;
+    private long stDev;
+    private long stRdev;
+    private long stNlink;
+    private int stUid;
+    private int stGid;
+    private long stSize;
+    private long stBlksize;
+    private long stBlocks;
+    private long stAtimeSec;
+    private long stAtimeNsec;
+    private long stMtimeSec;
+    private long stMtimeNsec;
+    private long stCtimeSec;
+    private long stCtimeNsec;
 
     // created lazily
     private volatile String owner;
@@ -75,9 +75,13 @@ public class FileAttributes {
         FileAttributes fileAttributes;
 
         if (filePath == null || filePath.isEmpty())
+        {
             fileAttributes = new FileAttributes((String) null);
+        }
         else
+        {
             fileAttributes = new FileAttributes(new File(filePath).getAbsolutePath());
+        }
 
         if (followLinks) {
             NativeDispatcher.stat(filePath, fileAttributes);
@@ -90,25 +94,29 @@ public class FileAttributes {
 
     public String file() {
         if (filePath != null)
+        {
             return filePath;
+        }
         else
+        {
             return null;
+        }
     }
 
     public long blksize() {
-        return st_blksize;
+        return stBlksize;
     }
 
     public long blocks() {
-        return st_blocks;
+        return stBlocks;
     }
 
     public long rdev() {
-        return st_rdev;
+        return stRdev;
     }
 
     public long nlink() {
-        return st_nlink;
+        return stNlink;
     }
 
     private static FileTime toFileTime(long sec, long nsec) {
@@ -124,15 +132,15 @@ public class FileAttributes {
     }
 
     public FileTime lastAccessTime() {
-        return toFileTime(st_atime_sec, st_atime_nsec);
+        return toFileTime(stAtimeSec, stAtimeNsec);
     }
 
     public FileTime lastModifiedTime() {
-        return toFileTime(st_mtime_sec, st_mtime_nsec);
+        return toFileTime(stMtimeSec, stMtimeNsec);
     }
 
     public FileTime lastChangeTime() {
-        return toFileTime(st_ctime_sec, st_ctime_nsec);
+        return toFileTime(stCtimeSec, stCtimeNsec);
     }
 
     private static String getEntryString(String label, Object value) {
@@ -140,7 +148,7 @@ public class FileAttributes {
     }
 
     private boolean isFileType(int type) {
-        return ((st_mode & UnixConstants.S_IFMT) == type);
+        return (stMode & UnixConstants.S_IFMT) == type;
     }
 
     public boolean isRegularFile() {
@@ -172,14 +180,14 @@ public class FileAttributes {
     }
 
     public long size() {
-        return st_size;
+        return stSize;
     }
 
     public String owner() {
         if (owner == null) {
             synchronized (this) {
                 if (owner == null) {
-                    owner = Integer.toString(st_uid);
+                    owner = Integer.toString(stUid);
                 }
             }
         }
@@ -190,7 +198,7 @@ public class FileAttributes {
         if (group == null) {
             synchronized (this) {
                 if (group == null) {
-                    group = Integer.toString(st_gid);
+                    group = Integer.toString(stGid);
                 }
             }
         }
@@ -198,59 +206,77 @@ public class FileAttributes {
     }
 
     public Set<FilePermission> permissions() {
-        int bits = (st_mode & UnixConstants.S_IAMB);
+        int bits = stMode & UnixConstants.S_IAMB;
         HashSet<FilePermission> perms = new HashSet<>();
 
         if ((bits & UnixConstants.S_IRUSR) > 0)
+        {
             perms.add(FilePermission.OWNER_READ);
+        }
         if ((bits & UnixConstants.S_IWUSR) > 0)
+        {
             perms.add(FilePermission.OWNER_WRITE);
+        }
         if ((bits & UnixConstants.S_IXUSR) > 0)
+        {
             perms.add(FilePermission.OWNER_EXECUTE);
+        }
 
         if ((bits & UnixConstants.S_IRGRP) > 0)
+        {
             perms.add(FilePermission.GROUP_READ);
+        }
         if ((bits & UnixConstants.S_IWGRP) > 0)
+        {
             perms.add(FilePermission.GROUP_WRITE);
+        }
         if ((bits & UnixConstants.S_IXGRP) > 0)
+        {
             perms.add(FilePermission.GROUP_EXECUTE);
+        }
 
         if ((bits & UnixConstants.S_IROTH) > 0)
+        {
             perms.add(FilePermission.OTHERS_READ);
+        }
         if ((bits & UnixConstants.S_IWOTH) > 0)
+        {
             perms.add(FilePermission.OTHERS_WRITE);
+        }
         if ((bits & UnixConstants.S_IXOTH) > 0)
+        {
             perms.add(FilePermission.OTHERS_EXECUTE);
+        }
 
         return perms;
     }
 
     public void loadFromStructStat(StructStat structStat) {
-        this.st_mode = structStat.st_mode;
-        this.st_ino = structStat.st_ino;
-        this.st_dev = structStat.st_dev;
-        this.st_rdev = structStat.st_rdev;
-        this.st_nlink = structStat.st_nlink;
-        this.st_uid = structStat.st_uid;
-        this.st_gid = structStat.st_gid;
-        this.st_size = structStat.st_size;
-        this.st_blksize = structStat.st_blksize;
-        this.st_blocks = structStat.st_blocks;
+        this.stMode = structStat.st_mode;
+        this.stIno = structStat.st_ino;
+        this.stDev = structStat.st_dev;
+        this.stRdev = structStat.st_rdev;
+        this.stNlink = structStat.st_nlink;
+        this.stUid = structStat.st_uid;
+        this.stGid = structStat.st_gid;
+        this.stSize = structStat.st_size;
+        this.stBlksize = structStat.st_blksize;
+        this.stBlocks = structStat.st_blocks;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            this.st_atime_sec = structStat.st_atim.tv_sec;
-            this.st_atime_nsec = structStat.st_atim.tv_nsec;
-            this.st_mtime_sec = structStat.st_mtim.tv_sec;
-            this.st_mtime_nsec = structStat.st_mtim.tv_nsec;
-            this.st_ctime_sec = structStat.st_ctim.tv_sec;
-            this.st_ctime_nsec = structStat.st_ctim.tv_nsec;
+            this.stAtimeSec = structStat.st_atim.tv_sec;
+            this.stAtimeNsec = structStat.st_atim.tv_nsec;
+            this.stMtimeSec = structStat.st_mtim.tv_sec;
+            this.stMtimeNsec = structStat.st_mtim.tv_nsec;
+            this.stCtimeSec = structStat.st_ctim.tv_sec;
+            this.stCtimeNsec = structStat.st_ctim.tv_nsec;
         } else {
-            this.st_atime_sec = structStat.st_atime;
-            this.st_atime_nsec = 0;
-            this.st_mtime_sec = structStat.st_mtime;
-            this.st_mtime_nsec = 0;
-            this.st_ctime_sec = structStat.st_ctime;
-            this.st_ctime_nsec = 0;
+            this.stAtimeSec = structStat.st_atime;
+            this.stAtimeNsec = 0;
+            this.stMtimeSec = structStat.st_mtime;
+            this.stMtimeNsec = 0;
+            this.stCtimeSec = structStat.st_ctime;
+            this.stCtimeNsec = 0;
         }
     }
 
@@ -275,11 +301,11 @@ public class FileAttributes {
     }
 
     public String getDeviceString() {
-        return getEntryString("Device", Long.toHexString(st_dev));
+        return getEntryString("Device", Long.toHexString(stDev));
     }
 
     public String getInodeString() {
-        return getEntryString("Inode", st_ino);
+        return getEntryString("Inode", stIno);
     }
 
     public String getLinksString() {
@@ -321,7 +347,9 @@ public class FileAttributes {
     }
 
     public static String getFileAttributesLogString(final FileAttributes fileAttributes) {
-        if (fileAttributes == null) return CommonValues.NULL_STRING;
+        if (fileAttributes == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder logString = new StringBuilder();
 
@@ -338,7 +366,9 @@ public class FileAttributes {
         logString.append("\n").append(fileAttributes.getLinksString());
 
         if (fileAttributes.isBlock() || fileAttributes.isCharacter())
+        {
             logString.append("\n").append(fileAttributes.getDeviceTypeString());
+        }
 
         logString.append("\n").append(fileAttributes.getOwnerString());
         logString.append("\n").append(fileAttributes.getGroupString());

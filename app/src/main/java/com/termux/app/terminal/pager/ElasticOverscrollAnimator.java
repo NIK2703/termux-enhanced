@@ -8,7 +8,6 @@ import androidx.annotation.Nullable;
 
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
-import com.termux.app.terminal.pager.PagerOverscrollController;
 
 /**
  * The fly-out and spring-back animators shared by every elastic over-drag surface.
@@ -93,7 +92,9 @@ public final class ElasticOverscrollAnimator {
         animator.setInterpolator(ElasticOverdrag.LINEAR);
         animator.addUpdateListener(animation -> {
             float progress = (Float) animation.getAnimatedValue();
-            if (!FiniteMath.isFinite(progress)) return;
+            if (!FiniteMath.isFinite(progress)) {
+                return;
+            }
             mHost.setRaw(firstEdge, mHost.clampRaw(baseRaw + impact.travelAt(progress)));
             mHost.applyDisplacement();
         });
@@ -145,7 +146,9 @@ public final class ElasticOverscrollAnimator {
     private void cancelImpact() {
         ValueAnimator impact = mImpact;
         mImpact = null;
-        if (impact == null) return;
+        if (impact == null) {
+            return;
+        }
         // Unhook before cancelling: cancel() fires onAnimationEnd too, which would release into
         // the spring and fight whatever is taking over.
         impact.removeAllUpdateListeners();
@@ -156,7 +159,9 @@ public final class ElasticOverscrollAnimator {
     private void cancelSpring() {
         ValueAnimator spring = mSpring;
         mSpring = null;
-        if (spring == null) return;
+        if (spring == null) {
+            return;
+        }
         // Unhook before cancelling: cancel() fires onAnimationEnd too, which would snap the
         // content to the boundary mid-gesture.
         spring.removeAllUpdateListeners();
@@ -166,8 +171,12 @@ public final class ElasticOverscrollAnimator {
         // them so a pull that interrupts the bounce continues from the position on screen.
         final float translation = mHost.translationPx();
         if (!mHost.hasRaw() && translation != 0f) {
-            if (translation > 0f) mHost.setRaw(true, mHost.inverseDamp(translation));
-            else mHost.setRaw(false, mHost.inverseDamp(-translation));
+            if (translation > 0f) {
+                mHost.setRaw(true, mHost.inverseDamp(translation));
+            }
+            else {
+                mHost.setRaw(false, mHost.inverseDamp(-translation));
+            }
         }
     }
 }

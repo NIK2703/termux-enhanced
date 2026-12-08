@@ -39,7 +39,9 @@ public class NotificationUtils {
      */
     @Nullable
     public static NotificationManager getNotificationManager(final Context context) {
-        if (context == null) return null;
+        if (context == null) {
+            return null;
+        }
         return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
     }
 
@@ -55,7 +57,9 @@ public class NotificationUtils {
         final Context context, final String channelId, final int priority, final CharSequence title,
         final CharSequence notificationText, final CharSequence notificationBigText,
         final PendingIntent contentIntent, final PendingIntent deleteIntent, final int notificationMode) {
-        if (context == null) return null;
+        if (context == null) {
+            return null;
+        }
         Notification.Builder builder = new Notification.Builder(context);
         builder.setContentTitle(title);
         builder.setContentText(notificationText);
@@ -68,7 +72,9 @@ public class NotificationUtils {
         builder.setPriority(priority);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+        {
             builder.setChannelId(channelId);
+        }
 
         builder = setNotificationDefaults(builder, notificationMode);
 
@@ -80,13 +86,17 @@ public class NotificationUtils {
      * unique per package; importance controls how interruptive its notifications are.
      */
     public static void setupNotificationChannel(final Context context, final String channelId, final CharSequence channelName, final int importance) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
 
         NotificationChannel channel = new NotificationChannel(channelId, channelName, importance);
 
         NotificationManager notificationManager = getNotificationManager(context);
         if (notificationManager != null)
+        {
             notificationManager.createNotificationChannel(channel);
+        }
     }
 
     public static Notification.Builder setNotificationDefaults(Notification.Builder builder, final int notificationMode) {
@@ -127,4 +137,5 @@ public class NotificationUtils {
         return builder;
     }
 
+    private NotificationUtils() {}
 }

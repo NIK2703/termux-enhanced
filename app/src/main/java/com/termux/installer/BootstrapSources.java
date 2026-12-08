@@ -25,7 +25,9 @@ public final class BootstrapSources {
             int offset = 0;
             while (offset < bytes.length) {
                 int read = in.read(bytes, offset, bytes.length - offset);
-                if (read == -1) break;
+                if (read == -1) {
+                    break;
+                }
                 offset += read;
             }
             json = new String(bytes, StandardCharsets.UTF_8);

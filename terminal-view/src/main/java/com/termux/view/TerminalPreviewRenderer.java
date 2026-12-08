@@ -136,17 +136,25 @@ public final class TerminalPreviewRenderer {
         }
 
         private static int gridPixels(int cells, float cellSize) {
-            if (cells <= 0 || !(cellSize > 0f) || !FiniteMath.isFinite(cellSize)) return 0;
+            if (cells <= 0 || !(cellSize > 0f) || !FiniteMath.isFinite(cellSize)) {
+                return 0;
+            }
             final double value = (double) cells * cellSize;
-            if (!(value > 0d) || Double.isInfinite(value)) return 0;
+            if (!(value > 0d) || Double.isInfinite(value)) {
+                return 0;
+            }
             final double ceiled = Math.ceil(value);
             return ceiled >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) ceiled;
         }
 
         @Override
         public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof GridRaster)) return false;
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof GridRaster)) {
+                return false;
+            }
             GridRaster other = (GridRaster) o;
             return typeface == other.typeface
                     && Float.compare(textSizePx, other.textSizePx) == 0
@@ -208,9 +216,13 @@ public final class TerminalPreviewRenderer {
     @Nullable
     public static ViewportGrid viewportGrid(int viewWidth, int viewHeight,
                                             int textSizePx, @NonNull Typeface typeface) {
-        if (viewWidth <= 0 || viewHeight <= 0) return null;
+        if (viewWidth <= 0 || viewHeight <= 0) {
+            return null;
+        }
         final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
-        if (metrics == null) return null;
+        if (metrics == null) {
+            return null;
+        }
         return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
                 metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
     }
@@ -225,9 +237,13 @@ public final class TerminalPreviewRenderer {
     public static ViewportGrid viewportGridDp(int viewWidth, int viewHeight,
                                               int textSizeDp, float density,
                                               @NonNull Typeface typeface) {
-        if (viewWidth <= 0 || viewHeight <= 0) return null;
+        if (viewWidth <= 0 || viewHeight <= 0) {
+            return null;
+        }
         final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
-        if (metrics == null) return null;
+        if (metrics == null) {
+            return null;
+        }
         return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
                 metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
     }
@@ -235,9 +251,13 @@ public final class TerminalPreviewRenderer {
     @Nullable
     public static ViewportGrid emulatorGrid(@NonNull TerminalRenderSource source,
                                             int textSizePx, @NonNull Typeface typeface) {
-        if (source.getColumns() <= 0 || source.getRows() <= 0) return null;
+        if (source.getColumns() <= 0 || source.getRows() <= 0) {
+            return null;
+        }
         final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
-        if (metrics == null) return null;
+        if (metrics == null) {
+            return null;
+        }
         return fromGrid(source.getColumns(), source.getRows(),
                 metrics.fontWidthPx, metrics.lineSpacingPx);
     }
@@ -247,9 +267,13 @@ public final class TerminalPreviewRenderer {
     public static ViewportGrid emulatorGridDp(@NonNull TerminalRenderSource source,
                                               int textSizeDp, float density,
                                               @NonNull Typeface typeface) {
-        if (source.getColumns() <= 0 || source.getRows() <= 0) return null;
+        if (source.getColumns() <= 0 || source.getRows() <= 0) {
+            return null;
+        }
         final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
-        if (metrics == null) return null;
+        if (metrics == null) {
+            return null;
+        }
         return fromGrid(source.getColumns(), source.getRows(),
                 metrics.fontWidthPx, metrics.lineSpacingPx);
     }
@@ -272,10 +296,14 @@ public final class TerminalPreviewRenderer {
     private static ViewportGrid fromGrid(int columns, int rows,
                                          float fontWidth, int fontLineSpacing) {
         if (columns <= 0 || rows <= 0 || !(fontWidth > 0f)
-                || !FiniteMath.isFinite(fontWidth) || fontLineSpacing <= 0) return null;
+                || !FiniteMath.isFinite(fontWidth) || fontLineSpacing <= 0) {
+            return null;
+        }
         final float gridWidth = columns * fontWidth;
         final float gridHeight = rows * fontLineSpacing;
-        if (gridWidth <= 0f || gridHeight <= 0f) return null;
+        if (gridWidth <= 0f || gridHeight <= 0f) {
+            return null;
+        }
         return new ViewportGrid(columns, rows, (int) fontWidth, fontLineSpacing,
                 (double) gridWidth / gridHeight);
     }
@@ -309,7 +337,9 @@ public final class TerminalPreviewRenderer {
             return null;
         }
         final RasterMetrics preferred = source.measure(preferredTextSizePx);
-        if (!isUsable(preferred)) return null;
+        if (!isUsable(preferred)) {
+            return null;
+        }
         // Height of one cell per unit of advance. This is the live renderer's integer row pitch
         // over its float advance; every card cell must keep exactly this ratio.
         final double rowPitchRatio = (double) referenceLineSpacing / referenceAdvance;
@@ -318,16 +348,24 @@ public final class TerminalPreviewRenderer {
                 (double) maxWidth / ((double) referenceColumns * preferred.advance),
                 (double) maxHeight
                         / ((double) referenceRows * preferred.advance * rowPitchRatio));
-        if (!(scale > 0d) || !FiniteMath.isFinite(scale)) return null;
+        if (!(scale > 0d) || !FiniteMath.isFinite(scale)) {
+            return null;
+        }
         scale = Math.min(scale, MAX_SIZE_FACTOR);
 
         for (int attempt = 0; attempt < 4; attempt++) {
             final float textSize = (float) (preferredTextSizePx * scale);
-            if (!(textSize >= MIN_TEXT_SIZE_PX) || !FiniteMath.isFinite(textSize)) return null;
+            if (!(textSize >= MIN_TEXT_SIZE_PX) || !FiniteMath.isFinite(textSize)) {
+                return null;
+            }
             final RasterMetrics metrics = source.measure(textSize);
-            if (!isUsable(metrics)) return null;
+            if (!isUsable(metrics)) {
+                return null;
+            }
             final float lineHeight = (float) (metrics.advance * rowPitchRatio);
-            if (!(lineHeight > 0f) || !FiniteMath.isFinite(lineHeight)) return null;
+            if (!(lineHeight > 0f) || !FiniteMath.isFinite(lineHeight)) {
+                return null;
+            }
             final GridRaster raster = new GridRaster(typeface, textSize,
                     metrics.advance, lineHeight, metrics.ascent);
             if (raster.widthFor(referenceColumns) <= maxWidth
@@ -341,22 +379,36 @@ public final class TerminalPreviewRenderer {
                     (double) maxWidth / ((double) referenceColumns * metrics.advance),
                     (double) maxHeight
                             / ((double) referenceRows * metrics.advance * rowPitchRatio));
-            if (!(correction > 0d) || correction >= 1d) return null;
+            if (!(correction > 0d) || correction >= 1d) {
+                return null;
+            }
             scale *= correction * 0.999d;
         }
         return null;
     }
 
-    private static boolean isUsable(@Nullable RasterMetrics metrics) {
-        return metrics != null
-                && metrics.advance > 0f && FiniteMath.isFinite(metrics.advance)
-                && metrics.lineHeight > 0f && FiniteMath.isFinite(metrics.lineHeight)
-                && FiniteMath.isFinite(metrics.ascent);
+    /**
+     * Build the natural-metric raster for a reference grid and the largest card slot.
+     *
+     * <p>Called on layout changes only. The result is cached by its inputs; the fit is a direct
+     * estimate with a constant number of corrections, never a search over a text-size range.</p>
+     */
+    @Nullable
+    public static GridRaster fitGridRaster(int columns, int rows,
+                                           int maxCardWidth, int maxCardHeight,
+                                           int preferredTextSizePx,
+                                           @NonNull Typeface typeface) {
+        return fitGridRasterLocked(columns, rows, maxCardWidth, maxCardHeight,
+                preferredTextSizePx, typeface);
     }
 
     private static final class RasterKey {
         final Typeface typeface;
-        final int preferredTextSize, columns, rows, maxWidth, maxHeight;
+        final int preferredTextSize;
+        final int columns;
+        final int rows;
+        final int maxWidth;
+        final int maxHeight;
 
         RasterKey(Typeface typeface, int preferredTextSize, int columns, int rows,
                   int maxWidth, int maxHeight) {
@@ -370,8 +422,12 @@ public final class TerminalPreviewRenderer {
 
         @Override
         public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof RasterKey)) return false;
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof RasterKey)) {
+                return false;
+            }
             RasterKey k = (RasterKey) o;
             return typeface == k.typeface && preferredTextSize == k.preferredTextSize
                     && columns == k.columns && rows == k.rows
@@ -389,7 +445,7 @@ public final class TerminalPreviewRenderer {
         }
     }
 
-    private static final Map<RasterKey, GridRaster> sRasterCache =
+    private static final Map<RasterKey, GridRaster> RASTER_CACHE =
             new LinkedHashMap<RasterKey, GridRaster>(RASTER_CACHE_SIZE, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<RasterKey, GridRaster> e) {
@@ -409,8 +465,12 @@ public final class TerminalPreviewRenderer {
 
         @Override
         public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof RendererKey)) return false;
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof RendererKey)) {
+                return false;
+            }
             RendererKey k = (RendererKey) o;
             return textSizePx == k.textSizePx && typeface == k.typeface;
         }
@@ -425,7 +485,7 @@ public final class TerminalPreviewRenderer {
      * One renderer cache per thread. {@link TerminalRenderer} is stateful, so the UI renderer and
      * the background overview rasterizer must never share an instance.
      */
-    private static final ThreadLocal<Map<RendererKey, TerminalRenderer>> sRendererCache =
+    private static final ThreadLocal<Map<RendererKey, TerminalRenderer>> RENDERER_CACHE =
             new ThreadLocal<Map<RendererKey, TerminalRenderer>>() {
                 @Override
                 protected Map<RendererKey, TerminalRenderer> initialValue() {
@@ -439,38 +499,6 @@ public final class TerminalPreviewRenderer {
                     };
                 }
             };
-
-    /**
-     * Get a full-size renderer for this font on the calling thread. {@link TerminalRenderer#render}
-     * resets its transient paint state on entry, so instances are safe to reuse across consecutive
-     * preview passes on that thread. The implicit constructor keeps subpixel text off, which is
-     * what avoids hairline gaps in the downscaled preview.
-     */
-    @NonNull
-    private static TerminalRenderer rendererFor(int textSizePx, @NonNull Typeface typeface) {
-        final RendererKey key = new RendererKey(textSizePx, typeface);
-        final Map<RendererKey, TerminalRenderer> cache = sRendererCache.get();
-        final TerminalRenderer cached = cache.get(key);
-        if (cached != null) return cached;
-        final TerminalRenderer renderer = new TerminalRenderer(textSizePx, typeface);
-        cache.put(key, renderer);
-        return renderer;
-    }
-
-    /**
-     * Build the natural-metric raster for a reference grid and the largest card slot.
-     *
-     * <p>Called on layout changes only. The result is cached by its inputs; the fit is a direct
-     * estimate with a constant number of corrections, never a search over a text-size range.</p>
-     */
-    @Nullable
-    public static GridRaster fitGridRaster(int columns, int rows,
-                                           int maxCardWidth, int maxCardHeight,
-                                           int preferredTextSizePx,
-                                           @NonNull Typeface typeface) {
-        return fitGridRasterLocked(columns, rows, maxCardWidth, maxCardHeight,
-                preferredTextSizePx, typeface);
-    }
 
     /**
      * Density-independent variant of
@@ -489,6 +517,32 @@ public final class TerminalPreviewRenderer {
                 TerminalRenderer.pxFromDp(preferredTextSizeDp, density), typeface);
     }
 
+    /**
+     * Get a full-size renderer for this font on the calling thread. {@link TerminalRenderer#render}
+     * resets its transient paint state on entry, so instances are safe to reuse across consecutive
+     * preview passes on that thread. The implicit constructor keeps subpixel text off, which is
+     * what avoids hairline gaps in the downscaled preview.
+     */
+    @NonNull
+    private static TerminalRenderer rendererFor(int textSizePx, @NonNull Typeface typeface) {
+        final RendererKey key = new RendererKey(textSizePx, typeface);
+        final Map<RendererKey, TerminalRenderer> cache = RENDERER_CACHE.get();
+        final TerminalRenderer cached = cache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        final TerminalRenderer renderer = new TerminalRenderer(textSizePx, typeface);
+        cache.put(key, renderer);
+        return renderer;
+    }
+
+    private static boolean isUsable(@Nullable RasterMetrics metrics) {
+        return metrics != null
+                && metrics.advance > 0f && FiniteMath.isFinite(metrics.advance)
+                && metrics.lineHeight > 0f && FiniteMath.isFinite(metrics.lineHeight)
+                && FiniteMath.isFinite(metrics.ascent);
+    }
+
     @Nullable
     private static GridRaster fitGridRasterLocked(int columns, int rows,
                                                   int maxCardWidth, int maxCardHeight,
@@ -500,20 +554,24 @@ public final class TerminalPreviewRenderer {
         }
         final RasterKey key = new RasterKey(typeface, preferredTextSizePx,
                 columns, rows, maxCardWidth, maxCardHeight);
-        synchronized (sRasterCache) {
-            final GridRaster cached = sRasterCache.get(key);
-            if (cached != null) return cached;
+        synchronized (RASTER_CACHE) {
+            final GridRaster cached = RASTER_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
         }
         // Same metrics as the live TerminalView: the card's cell aspect must be the terminal's
         // ceil-sized row pitch over its float advance, not the raw font spacing.
         final TerminalMetrics reference = TerminalMetrics.fromPx(preferredTextSizePx, typeface);
-        if (reference == null) return null;
+        if (reference == null) {
+            return null;
+        }
         final GridRaster raster = fitGridRaster(columns, rows, preferredTextSizePx,
                 typeface, maxCardWidth, maxCardHeight, new PaintMetricsSource(typeface),
                 reference.fontWidthPx, reference.lineSpacingPx);
         if (raster != null) {
-            synchronized (sRasterCache) {
-                sRasterCache.put(key, raster);
+            synchronized (RASTER_CACHE) {
+                RASTER_CACHE.put(key, raster);
             }
         }
         return raster;
@@ -542,18 +600,32 @@ public final class TerminalPreviewRenderer {
         int textSizePx = preferredTextSizePx;
         for (int attempt = 0; attempt < 6; attempt++) {
             final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
-            if (metrics == null) return preferredTextSizePx;
+            if (metrics == null) {
+                return preferredTextSizePx;
+            }
             final double gridWidth = (double) columns * metrics.fontWidthPx;
             final double gridHeight = (double) rows * metrics.lineSpacingPx;
-            if (!(gridWidth > 0d) || !(gridHeight > 0d)) return preferredTextSizePx;
-            if (gridWidth <= targetWidth && gridHeight <= targetHeight) return textSizePx;
+            if (!(gridWidth > 0d) || !(gridHeight > 0d)) {
+                return preferredTextSizePx;
+            }
+            if (gridWidth <= targetWidth && gridHeight <= targetHeight) {
+                return textSizePx;
+            }
 
             final double fit = Math.min(targetWidth / gridWidth, targetHeight / gridHeight);
-            if (!(fit > 0d) || !FiniteMath.isFinite(fit)) return preferredTextSizePx;
+            if (!(fit > 0d) || !FiniteMath.isFinite(fit)) {
+                return preferredTextSizePx;
+            }
             int next = (int) Math.floor(textSizePx * fit);
-            if (next >= textSizePx) next = textSizePx - 1;
-            if (next < minimum) next = minimum;
-            if (next >= textSizePx) return textSizePx;
+            if (next >= textSizePx) {
+                next = textSizePx - 1;
+            }
+            if (next < minimum) {
+                next = minimum;
+            }
+            if (next >= textSizePx) {
+                return textSizePx;
+            }
             textSizePx = next;
         }
         return textSizePx;
@@ -631,8 +703,12 @@ public final class TerminalPreviewRenderer {
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent, boolean flight,
                                      boolean stretchToFill) {
-        if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) return;
-        if (source.getColumns() <= 0 || source.getRows() <= 0) return;
+        if (target.isRecycled() || target.getWidth() <= 0 || target.getHeight() <= 0) {
+            return;
+        }
+        if (source.getColumns() <= 0 || source.getRows() <= 0) {
+            return;
+        }
         // A resting stretched preview fits the natural font into the card cells instead of
         // scaling the finished glyphs. Flights keep the requested size because their target is
         // the whole terminal view, not the small card rectangle.
@@ -644,7 +720,9 @@ public final class TerminalPreviewRenderer {
         renderer.setBackgroundTransparencyPercent(backgroundTransparencyPercent);
         final float gridWidth = source.getColumns() * renderer.mFontWidth;
         final float gridHeight = source.getRows() * renderer.mFontLineSpacing;
-        if (gridWidth <= 0f || gridHeight <= 0f) return;
+        if (gridWidth <= 0f || gridHeight <= 0f) {
+            return;
+        }
         final float scaleX;
         final float scaleY;
         if (stretchToFill) {
@@ -653,7 +731,9 @@ public final class TerminalPreviewRenderer {
             final TerminalGridGeometry.FillGeometry fill = TerminalGridGeometry.fill(
                 target.getWidth(), target.getHeight(), source.getColumns(), source.getRows(),
                 renderer.mFontWidth, renderer.mFontLineSpacing);
-            if (fill == null) return;
+            if (fill == null) {
+                return;
+            }
             scaleX = fill.scaleX;
             scaleY = fill.scaleY;
         } else if (flight) {
@@ -668,7 +748,9 @@ public final class TerminalPreviewRenderer {
             scaleY = scaleX;
         }
         if (!(scaleX > 0f) || !FiniteMath.isFinite(scaleX)
-                || !(scaleY > 0f) || !FiniteMath.isFinite(scaleY)) return;
+                || !(scaleY > 0f) || !FiniteMath.isFinite(scaleY)) {
+            return;
+        }
 
         final int clampedTopRow = Math.min(0, Math.max(topRow,
                 -source.getActiveTranscriptRows()));

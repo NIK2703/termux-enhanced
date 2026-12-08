@@ -101,7 +101,9 @@ final class AutoCompleteSwipeHandler {
 
     /** Force-clear all per-gesture state (used when focus is lost / popup dismissed externally). */
     void resetIfEngaged() {
-        if (mSwipeEngaged) resetSwipeState();
+        if (mSwipeEngaged) {
+            resetSwipeState();
+        }
     }
 
     @Nullable
@@ -133,7 +135,9 @@ final class AutoCompleteSwipeHandler {
                     boolean rightOnly, @Nullable Runnable onWordsRestored,
                     int baseMode) {
         final EditText inputField = field();
-        if (inputField == null) return false;
+        if (inputField == null) {
+            return false;
+        }
 
         final int action = event.getActionMasked();
         try {
@@ -141,7 +145,9 @@ final class AutoCompleteSwipeHandler {
             case MotionEvent.ACTION_DOWN: {
                 // Guard against a stale engaged state if a previous gesture's
                 // UP/CANCEL was never delivered (e.g. app backgrounded mid-swipe).
-                if (mSwipeEngaged) resetSwipeState();
+                if (mSwipeEngaged) {
+                    resetSwipeState();
+                }
                 mSwipePointerDown = true;
                 mSwipeStartX = event.getRawX();
                 mSwipeStartY = event.getRawY();
@@ -159,13 +165,17 @@ final class AutoCompleteSwipeHandler {
                 mSwipeSuggestion = suggestion;
                 mSwipeRightOnly = rightOnly;
                 mSwipeWordCommitCallback = onWordsRestored;
-                if (mSwipeSuggestion == null) return false;
+                if (mSwipeSuggestion == null) {
+                    return false;
+                }
 
                 // The words to insert are the suggestion's remainder past the
                 // already-typed base, so we never re-append what's already there.
                 String full = inputField.getText() != null ? inputField.getText().toString() : "";
                 int caret = inputField.getSelectionStart();
-                if (caret < 0 || caret > full.length()) caret = full.length();
+                if (caret < 0 || caret > full.length()) {
+                    caret = full.length();
+                }
                 final int baseStart;
                 if (baseMode == BASE_FULL) {
                     baseStart = 0;
@@ -203,11 +213,17 @@ final class AutoCompleteSwipeHandler {
                 float dx = event.getRawX() - mSwipeStartX;
                 float dy = event.getRawY() - mSwipeStartY;
                 if (!mSwipeEngaged) {
-                    if (Math.abs(dx) <= mSwipeTouchSlop) return false;
+                    if (Math.abs(dx) <= mSwipeTouchSlop) {
+                        return false;
+                    }
                     // Ignore vertical-dominant drags so the popup can still scroll
                     // (and diagonal scroll gestures aren't hijacked as word swipes).
-                    if (Math.abs(dy) > Math.abs(dx)) return false;
-                    if (mSwipeRightOnly && dx <= 0) return false;
+                    if (Math.abs(dy) > Math.abs(dx)) {
+                        return false;
+                    }
+                    if (mSwipeRightOnly && dx <= 0) {
+                        return false;
+                    }
                     // Engage swipe mode and stop the popup ScrollView from stealing
                     // the gesture. Keep the row in the pressed state so it shows the
                     // exact same highlight as a tap for the whole duration of the swipe.
@@ -225,15 +241,23 @@ final class AutoCompleteSwipeHandler {
                         mSwipeDisallowParent.requestDisallowInterceptTouchEvent(true);
                     }
                     // The selection highlight only renders while the field is focused.
-                    if (!inputField.isFocused()) inputField.requestFocus();
+                    if (!inputField.isFocused()) {
+                        inputField.requestFocus();
+                    }
                 }
                 int target = (int) (dx / mSwipeUnitWidthPx);
-                if (target < 0) target = 0;
-                if (target > mSwipeWords.length) target = mSwipeWords.length;
+                if (target < 0) {
+                    target = 0;
+                }
+                if (target > mSwipeWords.length) {
+                    target = mSwipeWords.length;
+                }
                 // Remember that the swipe was meaningful even if the user later
                 // drags back to zero: only a gesture that never reached a word is
                 // allowed to fall back to a tap on release.
-                if (target > 0) mSwipeWordTriggered = true;
+                if (target > 0) {
+                    mSwipeWordTriggered = true;
+                }
                 if (target != mSwipeWordsAdded) {
                     applyWordSelection(target);
                     mSwipeWordsAdded = target;
@@ -253,7 +277,9 @@ final class AutoCompleteSwipeHandler {
                     // Finger lifted intentionally: collapse the selection to its
                     // end = commit the appended words.
                     int end = inputField.getSelectionEnd();
-                    if (end < 0) end = inputField.length();
+                    if (end < 0) {
+                        end = inputField.length();
+                    }
                     inputField.setSelection(end, end);
                     // Do NOT run the heavy refresh synchronously from onTouch: rebuilding
                     // the popup (showAtLocation/rebuild/views) re-entrantly from the
@@ -342,23 +368,31 @@ final class AutoCompleteSwipeHandler {
      */
     @NonNull
     static String[] splitShellWords(@NonNull String s) {
-        if (s.isEmpty()) return new String[0];
+        if (s.isEmpty()) {
+            return new String[0];
+        }
         java.util.ArrayList<String> out = new java.util.ArrayList<>();
         int i = 0;
         int n = s.length();
         // Fold any leading separators into the prefix of the first token so that
         // the boundary between the base text and the first word is preserved.
         int leadStart = i;
-        while (i < n && isWordSeparator(s.charAt(i))) i++;
+        while (i < n && isWordSeparator(s.charAt(i))) {
+            i++;
+        }
         String lead = s.substring(leadStart, i);
         while (i < n) {
             int wordStart = i;
-            while (i < n && !isWordSeparator(s.charAt(i))) i++;
+            while (i < n && !isWordSeparator(s.charAt(i))) {
+                i++;
+            }
             // Include the run of trailing separators that actually followed this
             // word in the original suggestion (e.g. '/' for paths, one or more
             // spaces for arguments). Nothing is added if the word ended the
             // string, so a separator that wasn't in the original is never fabricated.
-            while (i < n && isWordSeparator(s.charAt(i))) i++;
+            while (i < n && isWordSeparator(s.charAt(i))) {
+                i++;
+            }
             String token = s.substring(wordStart, i);
             if (!lead.isEmpty()) {
                 token = lead + token;
@@ -367,7 +401,9 @@ final class AutoCompleteSwipeHandler {
             out.add(token);
         }
         // A remainder consisting only of separators (rare) still yields the lead.
-        if (!lead.isEmpty()) out.add(lead);
+        if (!lead.isEmpty()) {
+            out.add(lead);
+        }
         return out.toArray(new String[0]);
     }
 
@@ -384,11 +420,15 @@ final class AutoCompleteSwipeHandler {
      */
     private void applyWordSelection(int n) {
         final EditText inputField = field();
-        if (inputField == null || mSwipeWords == null || mSwipeBaseText == null) return;
+        if (inputField == null || mSwipeWords == null || mSwipeBaseText == null) {
+            return;
+        }
         StringBuilder sb = new StringBuilder(mSwipePrefix != null ? mSwipePrefix : "");
         sb.append(mSwipeBaseText);
         for (int i = 0; i < n; i++) {
-            if (i == 0 && mSwipeNeedsLeadingSpace) sb.append(' ');
+            if (i == 0 && mSwipeNeedsLeadingSpace) {
+                sb.append(' ');
+            }
             sb.append(mSwipeWords[i]);
         }
         String newText = sb.toString();

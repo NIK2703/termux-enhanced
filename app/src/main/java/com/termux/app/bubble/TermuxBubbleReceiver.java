@@ -26,10 +26,14 @@ public class TermuxBubbleReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null) return;
+        if (intent == null) {
+            return;
+        }
 
         final String action = intent.getAction();
-        if (action == null) return;
+        if (action == null) {
+            return;
+        }
 
         if (TermuxBubbleManager.ACTION_BUBBLE_DISMISSED.equals(action)) {
             // The state changed outside this app, and the notification record may already be gone by
@@ -39,8 +43,11 @@ public class TermuxBubbleReceiver extends BroadcastReceiver {
             TermuxBubbleManager.cancel(context, true);
         } else if (TermuxBubbleManager.ACTION_OPEN_BUBBLE.equals(action)) {
             CharSequence title = intent.getCharSequenceExtra(TermuxBubbleManager.EXTRA_BUBBLE_TITLE);
-            if (title == null || title.length() == 0) title = TermuxConstants.TERMUX_APP_NAME;
+            if (title == null || title.length() == 0) {
+                title = TermuxConstants.TERMUX_APP_NAME;
+            }
             TermuxBubbleManager.showBubble(context, title);
         }
     }
+    public TermuxBubbleReceiver() {}
 }

@@ -88,7 +88,9 @@ public class FeatureFlagUtils {
         try {
             @SuppressLint("PrivateApi") Class<?> clazz = Class.forName(FEATURE_FLAGS_CLASS);
             Method getAllFeatureFlagsMethod = ReflectionUtils.getDeclaredMethod(clazz, "getAllFeatureFlags");
-            if (getAllFeatureFlagsMethod == null) return null;
+            if (getAllFeatureFlagsMethod == null) {
+                return null;
+            }
             return (Map<String, String>) ReflectionUtils.invokeMethod(getAllFeatureFlagsMethod, null).value;
         } catch (Exception e) {
             // ClassCastException may be thrown
@@ -105,7 +107,9 @@ public class FeatureFlagUtils {
     @Nullable
     public static Boolean featureFlagExists(@NonNull String feature) {
         Map<String, String> featureFlags = getAllFeatureFlags();
-        if (featureFlags == null) return null;
+        if (featureFlags == null) {
+            return null;
+        }
         return featureFlags.containsKey(feature);
     }
 
@@ -157,4 +161,5 @@ public class FeatureFlagUtils {
         }
     }
 
+    private FeatureFlagUtils() {}
 }

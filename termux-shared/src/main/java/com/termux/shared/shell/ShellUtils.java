@@ -26,7 +26,7 @@ public class ShellUtils {
             } finally {
                 f.setAccessible(false);
             }
-        } catch (Throwable e) {
+        } catch (Exception e) {
             return -1;
         }
     }
@@ -36,7 +36,9 @@ public class ShellUtils {
     public static String[] setupShellCommandArguments(@NonNull String executable, @Nullable String[] arguments) {
         List<String> result = new ArrayList<>();
         result.add(executable);
-        if (arguments != null) Collections.addAll(result, arguments);
+        if (arguments != null) {
+            Collections.addAll(result, arguments);
+        }
         return result.toArray(new String[0]);
     }
 
@@ -48,27 +50,42 @@ public class ShellUtils {
 
     /** Get transcript for {@link TerminalSession}. */
     public static String getTerminalSessionTranscriptText(TerminalSession terminalSession, boolean linesJoined, boolean trim) {
-        if (terminalSession == null) return null;
+        if (terminalSession == null) {
+            return null;
+        }
 
         TerminalEmulator terminalEmulator = terminalSession.getEmulator();
-        if (terminalEmulator == null) return null;
+        if (terminalEmulator == null) {
+            return null;
+        }
 
         TerminalBuffer terminalBuffer = terminalEmulator.getScreen();
-        if (terminalBuffer == null) return null;
+        if (terminalBuffer == null) {
+            return null;
+        }
 
         String transcriptText;
 
         if (linesJoined)
+        {
             transcriptText = terminalBuffer.getTranscriptTextWithFullLinesJoined();
+        }
         else
+        {
             transcriptText = terminalBuffer.getTranscriptTextWithoutJoinedLines();
+        }
 
-        if (transcriptText == null) return null;
+        if (transcriptText == null) {
+            return null;
+        }
 
         if (trim)
+        {
             transcriptText = transcriptText.trim();
+        }
 
         return transcriptText;
     }
 
+    private ShellUtils() {}
 }

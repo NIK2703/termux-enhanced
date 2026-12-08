@@ -172,8 +172,8 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         final LinkedList<File> pending = new LinkedList<>();
         pending.add(parent);
 
-        final int MAX_SEARCH_RESULTS = 50;
-        while (!pending.isEmpty() && result.getCount() < MAX_SEARCH_RESULTS) {
+        final int maxSearchResults = 50;
+        while (!pending.isEmpty() && result.getCount() < maxSearchResults) {
             final File file = pending.removeFirst();
             // Avoid directories outside the $HOME directory linked with symlinks (to avoid e.g. search
             // through the whole SD card).
@@ -186,7 +186,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             if (isInsideHome) {
                 if (file.isDirectory()) {
                     final File[] children = file.listFiles();
-                    if (children != null) Collections.addAll(pending, children);
+                    if (children != null) {
+                        Collections.addAll(pending, children);
+                    }
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
                         includeFile(result, null, file);
@@ -218,7 +220,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      */
     private static File getFileForDocId(String docId) throws FileNotFoundException {
         final File f = new File(docId);
-        if (!f.exists()) throw new FileNotFoundException(f.getAbsolutePath() + " not found");
+        if (!f.exists()) {
+            throw new FileNotFoundException(f.getAbsolutePath() + " not found");
+        }
         return f;
     }
 
@@ -231,7 +235,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             if (lastDot >= 0) {
                 final String extension = name.substring(lastDot + 1).toLowerCase();
                 final String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
-                if (mime != null) return mime;
+                if (mime != null) {
+                    return mime;
+                }
             }
             return "application/octet-stream";
         }
@@ -270,7 +276,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         StructStat st = null;
         try {
             st = Os.stat(file.getAbsolutePath());
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) { /* Ignored. */ }
         if (st != null) {
             isDir = OsConstants.S_ISDIR(st.st_mode);
             size = st.st_size;
@@ -283,7 +289,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
         int flags = 0;
         if (isDir) {
-            if (file.canWrite()) flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
+            if (file.canWrite()) {
+                flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
+            }
         } else if (file.canWrite()) {
             flags |= Document.FLAG_SUPPORTS_WRITE;
         }
@@ -291,11 +299,15 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             File parent = file.getParentFile();
             parentWritable = parent != null && parent.canWrite();
         }
-        if (parentWritable) flags |= Document.FLAG_SUPPORTS_DELETE;
+        if (parentWritable) {
+            flags |= Document.FLAG_SUPPORTS_DELETE;
+        }
 
         final String displayName = file.getName();
         final String mimeType = isDir ? Document.MIME_TYPE_DIR : getMimeType(file);
-        if (mimeType.startsWith("image/")) flags |= Document.FLAG_SUPPORTS_THUMBNAIL;
+        if (mimeType.startsWith("image/")) {
+            flags |= Document.FLAG_SUPPORTS_THUMBNAIL;
+        }
 
         final MatrixCursor.RowBuilder row = result.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, docId);
@@ -307,4 +319,5 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         row.add(Document.COLUMN_ICON, R.mipmap.ic_launcher);
     }
 
+    public TermuxDocumentsProvider() {}
 }

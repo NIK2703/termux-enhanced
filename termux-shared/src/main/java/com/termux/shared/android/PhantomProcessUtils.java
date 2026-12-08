@@ -114,4 +114,5 @@ public class PhantomProcessUtils {
             SettingsProviderUtils.SettingType.INT, SETTINGS_GLOBAL_DEVICE_CONFIG_SYNC_DISABLED, null);
     }
 
+    private PhantomProcessUtils() {}
 }

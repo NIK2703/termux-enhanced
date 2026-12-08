@@ -76,6 +76,7 @@ public class BootstrapDownloadService extends Service {
             copy.failed = failed;
             return copy;
         }
+        public State() {}
     }
 
     public interface Listener {
@@ -107,6 +108,7 @@ public class BootstrapDownloadService extends Service {
 
     public class LocalBinder extends Binder {
         public BootstrapDownloadService getService() { return BootstrapDownloadService.this; }
+        public LocalBinder() {}
     }
 
     private final IBinder mBinder = new LocalBinder();
@@ -159,7 +161,9 @@ public class BootstrapDownloadService extends Service {
     private File bootstrapCacheDir() throws IOException {
         File cacheDir = new File(getCacheDir(), "bootstrap");
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs())
+        {
             throw new IOException(getString(com.termux.R.string.error_bootstrap_download_cache_dir));
+        }
         return cacheDir;
     }
 
@@ -191,20 +195,27 @@ public class BootstrapDownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        if (intent == null) { stopSelf();
+            return START_NOT_STICKY; }
         mForegroundMode = !intent.getBooleanExtra(EXTRA_NO_FOREGROUND, false);
         Logger.i(LOG_TAG, "onStartCommand action=" + intent.getAction()
             + " foreground=" + mForegroundMode);
-        if (mForegroundMode) startForegroundWithPermissionCheck();
+        if (mForegroundMode) {
+            startForegroundWithPermissionCheck();
+        }
         String action = intent.getAction();
         if (ACTION_DOWNLOAD.equals(action)) {
             BootstrapSource source = (BootstrapSource) intent.getSerializableExtra(EXTRA_SOURCE);
             Logger.i(LOG_TAG, "ACTION_DOWNLOAD source=" + (source != null ? source.name : CommonValues.NULL_STRING));
-            if (source != null) startDownloadTask(source);
+            if (source != null) {
+                startDownloadTask(source);
+            }
         } else if (ACTION_INSTALL_LOCAL.equals(action)) {
             Uri uri = intent.getParcelableExtra(EXTRA_URI);
             Logger.i(LOG_TAG, "ACTION_INSTALL_LOCAL uri=" + uri);
-            if (uri != null) startLocalInstallTask(uri);
+            if (uri != null) {
+                startLocalInstallTask(uri);
+            }
         }
         return START_NOT_STICKY;
     }
@@ -241,7 +252,9 @@ public class BootstrapDownloadService extends Service {
         synchronized (mStateLock) {
             mListener = listener;
         }
-        if (listener != null) listener.onStateChanged(getState());
+        if (listener != null) {
+            listener.onStateChanged(getState());
+        }
     }
 
     public State getState() {
@@ -347,7 +360,9 @@ public class BootstrapDownloadService extends Service {
 
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      OutputStream out = new FileOutputStream(tempFile)) {
-                    if (in == null) throw new IOException(getString(com.termux.R.string.error_bootstrap_download_read_uri));
+                    if (in == null) {
+                        throw new IOException(getString(com.termux.R.string.error_bootstrap_download_read_uri));
+                    }
                     byte[] buf = new byte[65536];
                     long total = 0;
                     int n;
@@ -400,7 +415,9 @@ public class BootstrapDownloadService extends Service {
     }
 
     private void showFailedNotification(String msg) {
-        if (!mForegroundMode) return;
+        if (!mForegroundMode) {
+            return;
+        }
         Intent intent = new Intent(this, com.termux.installer.BootstrapSelectorActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         PendingIntent pi = PendingIntent.getActivity(this, 0, intent,
@@ -413,7 +430,9 @@ public class BootstrapDownloadService extends Service {
             .setContentIntent(pi)
             .build();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) nm.notify(NOTIFICATION_ID, n);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, n);
+        }
     }
 
     private File downloadAndVerify(BootstrapSource source) throws Exception {
@@ -421,7 +440,9 @@ public class BootstrapDownloadService extends Service {
         Logger.i(LOG_TAG, "downloadAndVerify: url=" + resolvedUrl);
 
         if (!resolvedUrl.startsWith("https://"))
+        {
             throw new IOException(getString(com.termux.R.string.error_bootstrap_download_https));
+        }
 
         File cacheDir = bootstrapCacheDir();
 
@@ -442,7 +463,9 @@ public class BootstrapDownloadService extends Service {
 
         File tempFile = new File(cacheDir, hashPart + ".part");
         Logger.i(LOG_TAG, "downloading to tempFile=" + tempFile);
-        if (tempFile.exists()) tempFile.delete();
+        if (tempFile.exists()) {
+            tempFile.delete();
+        }
 
         URL url = new URL(resolvedUrl);
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
@@ -500,7 +523,9 @@ public class BootstrapDownloadService extends Service {
             }
 
             if (!tempFile.renameTo(finalFile))
+            {
                 throw new IOException(getString(com.termux.R.string.error_bootstrap_download_rename));
+            }
 
             return finalFile;
         } finally {
@@ -533,10 +558,14 @@ public class BootstrapDownloadService extends Service {
         if (mForegroundMode && status != Status.SUCCESS && status != Status.FAILED) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null)
+            {
                 nm.notify(NOTIFICATION_ID, buildNotification(statusMsg, progressMsg, percent, indeterminate));
+            }
         }
 
-        if (listener != null) listener.onStateChanged(snapshot);
+        if (listener != null) {
+            listener.onStateChanged(snapshot);
+        }
     }
 
     private void createNotificationChannel() {
@@ -552,9 +581,13 @@ public class BootstrapDownloadService extends Service {
     private Notification buildNotification(String title, String text, int percent, boolean indeterminate) {
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+        {
             b = new Notification.Builder(this, CHANNEL_ID);
+        }
         else
+        {
             b = new Notification.Builder(this);
+        }
 
         Intent intent = new Intent(this, com.termux.app.TermuxActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -593,12 +626,15 @@ public class BootstrapDownloadService extends Service {
         String[] units = getResources().getStringArray(com.termux.R.array.human_size_units);
         double v = bytes;
         int u = 0;
-        while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+        while (v >= 1024 && u < units.length - 1) { v /= 1024;
+            u++; }
         return String.format(java.util.Locale.US, getString(com.termux.R.string.human_size_format), v, units[u]);
     }
 
     private static final class Logger {
         static void i(String tag, String msg) { android.util.Log.i(tag, msg); }
         static void e(String tag, String msg, Throwable t) { android.util.Log.e(tag, msg, t); }
+        private Logger() {}
     }
+    public BootstrapDownloadService() {}
 }

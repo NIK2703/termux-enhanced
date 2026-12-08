@@ -68,11 +68,13 @@ public final class TermuxSettingsBackupUtils {
                                       ProgressCallback progress,
                                       AtomicBoolean cancelled) {
         try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(out))) {
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR); return; }
+            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
+                return; }
             report(progress, "manifest");
             writeManifest(zos);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR); return; }
+            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
+                return; }
             report(progress, "preferences");
             writePrefsEntry(zos, PREFERENCES_APP, prefsForName(context, PREFERENCES_APP),
                 EXCLUDED_APP_KEYS);
@@ -80,7 +82,8 @@ public final class TermuxSettingsBackupUtils {
             writePrefsEntry(zos, PREFERENCES_BOOTSTRAP, prefsForName(context, PREFERENCES_BOOTSTRAP),
                 null);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR); return; }
+            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
+                return; }
             report(progress, "config files");
             writeFileEntry(zos, "config/colors.properties", TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE_PATH);
             writeFileEntry(zos, "config/colors.light.properties", TermuxConstants.TERMUX_COLOR_LIGHT_PROPERTIES_FILE_PATH);
@@ -88,7 +91,8 @@ public final class TermuxSettingsBackupUtils {
             writeFileEntry(zos, "config/font.ttf", TermuxConstants.TERMUX_FONT_FILE_PATH);
             writeFileEntry(zos, "config/termux.float.properties", TermuxConstants.TERMUX_FLOAT_PROPERTIES_PRIMARY_FILE_PATH);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR); return; }
+            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
+                return; }
             report(progress, "bootstrap marker");
             writeFileEntry(zos, "marker/bootstrap_variant",
                 TermuxConstants.TERMUX_CONFIG_PREFIX_DIR_PATH + "/bootstrap_variant");
@@ -118,7 +122,8 @@ public final class TermuxSettingsBackupUtils {
             ZipEntry entry;
 
             while ((entry = zis.getNextEntry()) != null) {
-                if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR); return; }
+                if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
+                    return; }
                 String rawName = entry.getName();
                 report(progress, rawName);
 
@@ -137,48 +142,64 @@ public final class TermuxSettingsBackupUtils {
                 boolean matched = false;
 
                 // --- Strict matching (current export format) ---
-                if (!matched && normalizedName.equals("manifest.properties")) {
+                if (!matched && "manifest.properties".equals(normalizedName)) {
                     matched = handleManifestEntry(zis);
-                    if (matched) manifestCount++;
+                    if (matched) {
+                        manifestCount++;
+                    }
                 }
 
                 if (!matched && normalizedName.startsWith("preferences/")) {
                     matched = handleStrictPrefsEntry(context, normalizedName, rawName, zis);
-                    if (matched) preferenceEntries++;
+                    if (matched) {
+                        preferenceEntries++;
+                    }
                 }
 
                 if (!matched && normalizedName.startsWith("config/")) {
                     matched = handleStrictConfigEntry(normalizedName, rawName, zis);
-                    if (matched) configEntries++;
+                    if (matched) {
+                        configEntries++;
+                    }
                 }
 
                 if (!matched && normalizedName.startsWith("marker/")) {
                     matched = handleStrictMarkerEntry(context, normalizedName, rawName, zis);
-                    if (matched) markerEntries++;
+                    if (matched) {
+                        markerEntries++;
+                    }
                 }
 
                 // --- Fallback matching (basename-based, works with any directory structure) ---
                 if (!matched) {
                     String basename = getBasename(normalizedName);
 
-                    if (basename.equals("manifest.properties")) {
+                    if ("manifest.properties".equals(basename)) {
                         matched = handleManifestEntry(zis);
-                        if (matched) manifestCount++;
+                        if (matched) {
+                            manifestCount++;
+                        }
                     }
 
                     if (!matched && isConfigBasename(basename)) {
                         matched = handleConfigBasenameEntry(basename, zis);
-                        if (matched) configEntries++;
+                        if (matched) {
+                            configEntries++;
+                        }
                     }
 
                     if (!matched && "bootstrap_variant".equals(basename)) {
                         matched = handleMarkerBasenameEntry(context, zis);
-                        if (matched) markerEntries++;
+                        if (matched) {
+                            markerEntries++;
+                        }
                     }
 
                     if (!matched && basename.endsWith(".xml")) {
                         matched = tryImportSharedPreferencesXml(context, basename, zis);
-                        if (matched) preferenceEntries++;
+                        if (matched) {
+                            preferenceEntries++;
+                        }
                     }
                 }
 
@@ -202,7 +223,9 @@ public final class TermuxSettingsBackupUtils {
                 if (!sampleUnrecognized.isEmpty()) {
                     msg.append(". Sample entries: ");
                     for (int i = 0; i < sampleUnrecognized.size(); i++) {
-                        if (i > 0) msg.append(", ");
+                        if (i > 0) {
+                            msg.append(", ");
+                        }
                         msg.append('"').append(sampleUnrecognized.get(i)).append('"');
                     }
                 }
@@ -318,7 +341,9 @@ public final class TermuxSettingsBackupUtils {
 
     private static boolean handleConfigBasenameEntry(String basename, ZipInputStream zis) throws IOException {
         String destPath = configDestPath(basename);
-        if (destPath == null) return false;
+        if (destPath == null) {
+            return false;
+        }
         writeFileFromStream(destPath, zis);
         return true;
     }
@@ -388,7 +413,9 @@ public final class TermuxSettingsBackupUtils {
                 case XmlPullParser.START_TAG: {
                     String tag = parser.getName();
                     String key = parser.getAttributeValue(null, "name");
-                    if (key == null) break;
+                    if (key == null) {
+                        break;
+                    }
                     switch (tag) {
                         case "string":
                             editor.putString(key, parser.nextText());
@@ -419,13 +446,17 @@ public final class TermuxSettingsBackupUtils {
                             editor.putStringSet(key, set);
                             break;
                         }
+                        default: break;
                     }
                     break;
                 }
                 case XmlPullParser.END_TAG: {
-                    if ("map".equals(parser.getName())) depth--;
+                    if ("map".equals(parser.getName())) {
+                        depth--;
+                    }
                     break;
                 }
+                default: break;
             }
         }
     }
@@ -454,9 +485,13 @@ public final class TermuxSettingsBackupUtils {
             Map<String, ?> all = prefs.getAll();
             for (Map.Entry<String, ?> e : all.entrySet()) {
                 String key = e.getKey();
-                if (excludeKeys != null && contains(excludeKeys, key)) continue;
+                if (excludeKeys != null && contains(excludeKeys, key)) {
+                    continue;
+                }
                 Object val = e.getValue();
-                if (val == null) continue;
+                if (val == null) {
+                    continue;
+                }
                 String suffix = typeSuffix(val);
                 props.setProperty(key + ":" + suffix, valueToString(val));
             }
@@ -472,7 +507,9 @@ public final class TermuxSettingsBackupUtils {
         SharedPreferences.Editor editor = prefs.edit();
         for (String fullKey : props.stringPropertyNames()) {
             int colonIdx = fullKey.lastIndexOf(':');
-            if (colonIdx < 0) continue;
+            if (colonIdx < 0) {
+                continue;
+            }
             String key = fullKey.substring(0, colonIdx);
             String type = fullKey.substring(colonIdx + 1);
             String value = props.getProperty(fullKey);
@@ -521,6 +558,7 @@ public final class TermuxSettingsBackupUtils {
                     set.add(buf.toString());
                     editor.putStringSet(key, set);
                     break;
+                default: break;
             }
         } catch (Exception ex) {
             Logger.logError(LOG_TAG, "Failed to restore key '" + key + "' (type=" + type + "): " + ex.getMessage());
@@ -528,12 +566,24 @@ public final class TermuxSettingsBackupUtils {
     }
 
     private static String typeSuffix(Object val) {
-        if (val instanceof Boolean) return "bool";
-        if (val instanceof Integer) return "int";
-        if (val instanceof Long) return "long";
-        if (val instanceof Float) return "float";
-        if (val instanceof String) return "string";
-        if (val instanceof Set) return "stringset";
+        if (val instanceof Boolean) {
+            return "bool";
+        }
+        if (val instanceof Integer) {
+            return "int";
+        }
+        if (val instanceof Long) {
+            return "long";
+        }
+        if (val instanceof Float) {
+            return "float";
+        }
+        if (val instanceof String) {
+            return "string";
+        }
+        if (val instanceof Set) {
+            return "stringset";
+        }
         return "string";
     }
 
@@ -543,7 +593,9 @@ public final class TermuxSettingsBackupUtils {
             Set<String> set = (Set<String>) val;
             StringBuilder sb = new StringBuilder();
             for (String s : set) {
-                if (sb.length() > 0) sb.append(',');
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
                 sb.append(s.replace("\\", "\\\\").replace(",", "\\,"));
             }
             return sb.toString();
@@ -553,7 +605,9 @@ public final class TermuxSettingsBackupUtils {
 
     private static void writeFileEntry(ZipOutputStream zos, String entryName, String filePath) throws IOException {
         File f = new File(filePath);
-        if (!f.isFile()) return;
+        if (!f.isFile()) {
+            return;
+        }
         zos.putNextEntry(new ZipEntry(entryName));
         try (FileInputStream fis = new FileInputStream(f)) {
             copyStream(fis, zos);
@@ -579,18 +633,32 @@ public final class TermuxSettingsBackupUtils {
      * @return the normalized name, or {@code null} if the name is unsafe.
      */
     private static String normalizeZipEntryName(String name) {
-        if (name == null) return null;
+        if (name == null) {
+            return null;
+        }
         name = name.replace('\\', '/');
-        while (name.startsWith("/")) name = name.substring(1);
-        while (name.startsWith("./")) name = name.substring(2);
-        if (name.equals("..") || name.startsWith("../")
-            || name.contains("/../") || name.endsWith("/..")) return null;
+        while (name.startsWith("/")) {
+            name = name.substring(1);
+        }
+        while (name.startsWith("./")) {
+            name = name.substring(2);
+        }
+        if ("..".equals(name) || name.startsWith("../")
+            || name.contains("/../") || name.endsWith("/..")) {
+            return null;
+        }
         String[] parts = name.split("/");
         StringBuilder sb = new StringBuilder();
         for (String part : parts) {
-            if (part.isEmpty() || part.equals(".")) continue;
-            if (part.equals("..")) return null;
-            if (sb.length() > 0) sb.append('/');
+            if (part.isEmpty() || ".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                return null;
+            }
+            if (sb.length() > 0) {
+                sb.append('/');
+            }
             sb.append(part);
         }
         return sb.toString();
@@ -600,7 +668,9 @@ public final class TermuxSettingsBackupUtils {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         int b;
         while ((b = in.read()) != -1 && b != '\n') {
-            if (b != '\r') baos.write(b);
+            if (b != '\r') {
+                baos.write(b);
+            }
         }
         String s = baos.toString("UTF-8").trim();
         return s.isEmpty() ? null : s;
@@ -642,11 +712,17 @@ public final class TermuxSettingsBackupUtils {
     }
 
     private static void report(ProgressCallback cb, String stage) {
-        if (cb != null) cb.onProgress(stage);
+        if (cb != null) {
+            cb.onProgress(stage);
+        }
     }
 
     private static boolean contains(String[] arr, String key) {
-        for (String s : arr) if (s.equals(key)) return true;
+        for (String s : arr) {
+            if (s.equals(key)) {
+            return true;
+        }
+        }
         return false;
     }
 }

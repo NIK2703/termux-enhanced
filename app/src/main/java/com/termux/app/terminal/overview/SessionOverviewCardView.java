@@ -151,7 +151,9 @@ public class SessionOverviewCardView extends FrameLayout {
     /** Continue alpha of the outline, driven by the overview opening/closing flights. */
     public void setBorderAlpha(float alpha) {
         alpha = Math.max(0f, Math.min(1f, alpha));
-        if (mBorderAlpha == alpha) return;
+        if (mBorderAlpha == alpha) {
+            return;
+        }
         mBorderAlpha = alpha;
         updateBorderPaintColor();
         invalidate();
@@ -164,7 +166,9 @@ public class SessionOverviewCardView extends FrameLayout {
 
     /** Hide the outline while a terminal snapshot owns the card's visual during a flight. */
     public void setBorderSuppressed(boolean suppressed) {
-        if (mBorderSuppressed == suppressed) return;
+        if (mBorderSuppressed == suppressed) {
+            return;
+        }
         mBorderSuppressed = suppressed;
         invalidate();
     }
@@ -209,9 +213,13 @@ public class SessionOverviewCardView extends FrameLayout {
      */
     public void setShadowAlphaFraction(float fraction) {
         final float clamped = Math.max(0f, Math.min(1f, fraction));
-        if (mShadowAlphaFraction == clamped) return;
+        if (mShadowAlphaFraction == clamped) {
+            return;
+        }
         mShadowAlphaFraction = clamped;
-        if (mHoverElevationPx <= 0f) return;
+        if (mHoverElevationPx <= 0f) {
+            return;
+        }
         setShadowColor(FloatingShadow.withAlphaFraction(mHoverShadowColor, clamped));
     }
 
@@ -226,7 +234,9 @@ public class SessionOverviewCardView extends FrameLayout {
      */
     public void restoreShadowColor() {
         mShadowAlphaFraction = 1f;
-        if (mHoverElevationPx > 0f) setShadowColor(mHoverShadowColor);
+        if (mHoverElevationPx > 0f) {
+            setShadowColor(mHoverShadowColor);
+        }
     }
 
     public boolean isHoverHighlighted() {
@@ -249,7 +259,9 @@ public class SessionOverviewCardView extends FrameLayout {
      * starts the flight without a visible fade.
      */
     public void setHoverHighlight(boolean highlighted) {
-        if (mHoverHighlighted == highlighted) return;
+        if (mHoverHighlighted == highlighted) {
+            return;
+        }
         mHoverHighlighted = highlighted;
         if (mHoverAnimator != null) {
             mHoverAnimator.cancel();
@@ -261,7 +273,9 @@ public class SessionOverviewCardView extends FrameLayout {
         final float targetAlpha = highlighted
                 ? FloatingShadow.OVERVIEW_CARD_HOVER_ALPHA : 1f;
         final float targetShadow = highlighted ? 1f : 0f;
-        if (highlighted) restoreShadowColor();
+        if (highlighted) {
+            restoreShadowColor();
+        }
         final float fromZ = getTranslationZ();
         final float fromScale = getScaleX();
         final float fromAlpha = getAlpha();
@@ -312,7 +326,9 @@ public class SessionOverviewCardView extends FrameLayout {
         setPressed(false);
         resetVisual(this);
         final android.view.ViewParent parent = getParent();
-        if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(false);
+        }
     }
 
     /**
@@ -337,7 +353,9 @@ public class SessionOverviewCardView extends FrameLayout {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (mSettling) return true;
+        if (mSettling) {
+            return true;
+        }
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
@@ -354,14 +372,20 @@ public class SessionOverviewCardView extends FrameLayout {
                 mDismissThresholdPassed = false;
                 mMovedPastTapSlop = false;
                 obtainVelocityTracker();
-                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) {
+                    mVelocityTracker.addMovement(event);
+                }
                 // Let the normal click handling arm itself. A drag cancels it below.
                 return super.onTouchEvent(event);
             }
             case MotionEvent.ACTION_MOVE: {
-                if (!mTracking) return super.onTouchEvent(event);
+                if (!mTracking) {
+                    return super.onTouchEvent(event);
+                }
                 final int index = event.findPointerIndex(mActivePointerId);
-                if (index < 0) return true;
+                if (index < 0) {
+                    return true;
+                }
                 final float x = event.getX(index) + getTranslationX();
                 final float y = event.getY(index) + getTranslationY();
                 final float dx = x - mDownX;
@@ -379,11 +403,15 @@ public class SessionOverviewCardView extends FrameLayout {
                     if (Math.abs(dx) > mTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
                         startDrag();
                     } else {
-                        if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                        if (mVelocityTracker != null) {
+                            mVelocityTracker.addMovement(event);
+                        }
                         return super.onTouchEvent(event);
                     }
                 }
-                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) {
+                    mVelocityTracker.addMovement(event);
+                }
                 updateDrag(x - mDownX);
                 return true;
             }
@@ -392,7 +420,9 @@ public class SessionOverviewCardView extends FrameLayout {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
-                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) {
+                    mVelocityTracker.addMovement(event);
+                }
                 if (mDragging) {
                     finishDrag();
                 } else {
@@ -406,7 +436,9 @@ public class SessionOverviewCardView extends FrameLayout {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL: {
-                if (mVelocityTracker != null) mVelocityTracker.addMovement(event);
+                if (mVelocityTracker != null) {
+                    mVelocityTracker.addMovement(event);
+                }
                 if (mDragging) {
                     animateBack();
                 } else {
@@ -444,7 +476,9 @@ public class SessionOverviewCardView extends FrameLayout {
                 .setInterpolator(SessionOverviewMotion.DECELERATE)
                 .start();
         final android.view.ViewParent parent = getParent();
-        if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(true);
+        }
     }
 
     private void updateDrag(float dx) {
@@ -549,7 +583,9 @@ public class SessionOverviewCardView extends FrameLayout {
                 mSettling = false;
                 resetVisual(SessionOverviewCardView.this);
                 final android.view.ViewParent parent = getParent();
-                if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+                if (parent != null) {
+                    parent.requestDisallowInterceptTouchEvent(false);
+                }
             }
         });
         mSettleAnimator = animator;
@@ -588,7 +624,9 @@ public class SessionOverviewCardView extends FrameLayout {
 
     private void onSecondaryPointerUp(MotionEvent event) {
         final int pointerIndex = event.getActionIndex();
-        if (event.getPointerId(pointerIndex) != mActivePointerId) return;
+        if (event.getPointerId(pointerIndex) != mActivePointerId) {
+            return;
+        }
         final int newIndex = pointerIndex == 0 ? 1 : 0;
         mActivePointerId = event.getPointerId(newIndex);
         // Both pointers share the same view translation; use parent-space coordinates for the
@@ -659,6 +697,7 @@ public class SessionOverviewCardView extends FrameLayout {
             @Nullable public Bitmap previewBack;
             /** Third buffer, rotated so a detached front is not reused for at least one render. */
             @Nullable public Bitmap previewSpare;
+            public RenderState() {}
         }
 
         /** The four views one card owns. */
@@ -714,9 +753,15 @@ public class SessionOverviewCardView extends FrameLayout {
         public static boolean shouldDismiss(float dx, float velocityX, int width,
                                             int minFlingVelocity) {
             if (!com.termux.view.FiniteMath.isFinite(dx)
-                    || !com.termux.view.FiniteMath.isFinite(velocityX) || width <= 0) return false;
-            if (isPastDismissThreshold(dx, width)) return true;
-            if (dx == 0f) return false;
+                    || !com.termux.view.FiniteMath.isFinite(velocityX) || width <= 0) {
+                return false;
+            }
+            if (isPastDismissThreshold(dx, width)) {
+                return true;
+            }
+            if (dx == 0f) {
+                return false;
+            }
             return Math.abs(velocityX) > minFlingVelocity
                     && Math.signum(velocityX) == Math.signum(dx);
         }
@@ -732,7 +777,9 @@ public class SessionOverviewCardView extends FrameLayout {
 
         /** Opacity of the card while it is dragged horizontally. */
         public static float dragAlpha(float dx, int width) {
-            if (!com.termux.view.FiniteMath.isFinite(dx) || width <= 0) return 1f;
+            if (!com.termux.view.FiniteMath.isFinite(dx) || width <= 0) {
+                return 1f;
+            }
             final float fraction = Math.min(1f, Math.abs(dx) / width);
             return 1f - fraction * MAX_DRAG_ALPHA;
         }

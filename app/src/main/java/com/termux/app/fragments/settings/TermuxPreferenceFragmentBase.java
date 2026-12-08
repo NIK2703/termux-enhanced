@@ -62,7 +62,9 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
 
     protected void configureLoggingPreferences(@NonNull Context context, int logLevel) {
         PreferenceCategory loggingCategory = findPreference("logging");
-        if (loggingCategory == null) return;
+        if (loggingCategory == null) {
+            return;
+        }
 
         ListPreference logLevelListPreference = findPreference("log_level");
         if (logLevelListPreference != null) {

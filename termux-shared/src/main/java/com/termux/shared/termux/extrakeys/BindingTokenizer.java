@@ -55,11 +55,15 @@ public class BindingTokenizer {
     @NonNull
     public static List<String> tokenize(String binding) {
         List<String> result = new ArrayList<>();
-        if (binding == null || binding.isEmpty()) return result;
+        if (binding == null || binding.isEmpty()) {
+            return result;
+        }
 
         String[] parts = binding.split("\\s+");
         for (String part : parts) {
-            if (part.isEmpty()) continue;
+            if (part.isEmpty()) {
+                continue;
+            }
             result.add(normalize(part));
         }
         return result;
@@ -79,14 +83,20 @@ public class BindingTokenizer {
     @NonNull
     public static List<String> tokenizeMacro(@Nullable String macro) {
         List<String> result = new ArrayList<>();
-        if (macro == null || macro.isEmpty()) return result;
+        if (macro == null || macro.isEmpty()) {
+            return result;
+        }
 
         final int len = macro.length();
         int i = 0;
         while (i < len) {
             // Skip the whitespace separating two tokens.
-            while (i < len && isWhitespace(macro.charAt(i))) i++;
-            if (i >= len) break;
+            while (i < len && isWhitespace(macro.charAt(i))) {
+                i++;
+            }
+            if (i >= len) {
+                break;
+            }
 
             if (macro.charAt(i) == QUOTE_CHAR) {
                 int close = findClosingQuote(macro, i + 1);
@@ -104,7 +114,9 @@ public class BindingTokenizer {
             }
 
             int start = i;
-            while (i < len && !isWhitespace(macro.charAt(i))) i++;
+            while (i < len && !isWhitespace(macro.charAt(i))) {
+                i++;
+            }
             result.add(normalize(macro.substring(start, i)));
         }
         return result;
@@ -122,8 +134,12 @@ public class BindingTokenizer {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < tokens.size(); i++) {
             String token = tokens.get(i);
-            if (token == null) continue;
-            if (i > 0) sb.append(' ');
+            if (token == null) {
+                continue;
+            }
+            if (i > 0) {
+                sb.append(' ');
+            }
             if (hasWhitespace(token)) {
                 sb.append(QUOTE_CHAR).append(escape(token)).append(QUOTE_CHAR);
             } else {
@@ -153,7 +169,9 @@ public class BindingTokenizer {
      * @return {@code true} if the token is a valid delay.
      */
     public static boolean isDelay(String token) {
-        if (token == null || !token.startsWith(DELAY_PREFIX)) return false;
+        if (token == null || !token.startsWith(DELAY_PREFIX)) {
+            return false;
+        }
         int ms = parseUnsignedIntSuffix(token, DELAY_PREFIX.length());
         return ms >= MIN_DELAY_MS && ms <= MAX_DELAY_MS;
     }
@@ -166,7 +184,9 @@ public class BindingTokenizer {
      * @return {@code true} if the token has a delay prefix.
      */
     public static boolean hasDelayPrefix(String token) {
-        if (token == null) return false;
+        if (token == null) {
+            return false;
+        }
         return delayPrefixLength(token.toUpperCase(Locale.US)) >= 0;
     }
 
@@ -181,7 +201,9 @@ public class BindingTokenizer {
                 i++;
                 continue;
             }
-            if (c == QUOTE_CHAR) return i;
+            if (c == QUOTE_CHAR) {
+                return i;
+            }
         }
         return -1;
     }
@@ -189,7 +211,9 @@ public class BindingTokenizer {
     /** Reverse of {@link #escape(String)}: turns {@code \"} into {@code "} and {@code \\} into {@code \}. */
     @NonNull
     private static String unescape(@NonNull String s) {
-        if (s.indexOf(ESCAPE_CHAR) < 0) return s;
+        if (s.indexOf(ESCAPE_CHAR) < 0) {
+            return s;
+        }
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -210,7 +234,9 @@ public class BindingTokenizer {
         StringBuilder sb = new StringBuilder(s.length() + 2);
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == ESCAPE_CHAR || c == QUOTE_CHAR) sb.append(ESCAPE_CHAR);
+            if (c == ESCAPE_CHAR || c == QUOTE_CHAR) {
+                sb.append(ESCAPE_CHAR);
+            }
             sb.append(c);
         }
         return sb.toString();
@@ -219,7 +245,9 @@ public class BindingTokenizer {
     /** True if the string contains any whitespace that would act as a token separator. */
     private static boolean hasWhitespace(@NonNull String s) {
         for (int i = 0; i < s.length(); i++) {
-            if (isWhitespace(s.charAt(i))) return true;
+            if (isWhitespace(s.charAt(i))) {
+                return true;
+            }
         }
         return false;
     }
@@ -236,12 +264,18 @@ public class BindingTokenizer {
      * @param token the delay token.
      */
     public static int parseDelayMs(String token) {
-        if (token == null) return 0;
+        if (token == null) {
+            return 0;
+        }
         String upper = token.toUpperCase(Locale.US);
         int prefixLen = delayPrefixLength(upper);
-        if (prefixLen < 0) return 0;
+        if (prefixLen < 0) {
+            return 0;
+        }
         int ms = parseUnsignedIntSuffix(upper, prefixLen);
-        if (ms < 0) return 0;
+        if (ms < 0) {
+            return 0;
+        }
         return clamp(ms);
     }
 
@@ -264,7 +298,9 @@ public class BindingTokenizer {
      */
     public static boolean containsDelay(@NonNull List<String> tokens) {
         for (String token : tokens) {
-            if (isDelay(token)) return true;
+            if (isDelay(token)) {
+                return true;
+            }
         }
         return false;
     }
@@ -276,8 +312,12 @@ public class BindingTokenizer {
      * @return the clamped value.
      */
     public static int clamp(int ms) {
-        if (ms < MIN_DELAY_MS) return MIN_DELAY_MS;
-        if (ms > MAX_DELAY_MS) return MAX_DELAY_MS;
+        if (ms < MIN_DELAY_MS) {
+            return MIN_DELAY_MS;
+        }
+        if (ms > MAX_DELAY_MS) {
+            return MAX_DELAY_MS;
+        }
         return ms;
     }
 
@@ -291,15 +331,23 @@ public class BindingTokenizer {
     private static String normalize(@NonNull String token) {
         String upper = token.toUpperCase(Locale.US);
         int prefixLen = delayPrefixLength(upper);
-        if (prefixLen < 0) return token;
+        if (prefixLen < 0) {
+            return token;
+        }
         int ms = parseUnsignedIntSuffix(upper, prefixLen);
-        if (ms < 0) return token;
+        if (ms < 0) {
+            return token;
+        }
         return delayToken(ms);
     }
 
     private static int delayPrefixLength(@NonNull String upper) {
-        if (upper.startsWith(DELAY_PREFIX)) return DELAY_PREFIX.length();
-        if (upper.startsWith(LEGACY_SLEEP_PREFIX)) return LEGACY_SLEEP_PREFIX.length();
+        if (upper.startsWith(DELAY_PREFIX)) {
+            return DELAY_PREFIX.length();
+        }
+        if (upper.startsWith(LEGACY_SLEEP_PREFIX)) {
+            return LEGACY_SLEEP_PREFIX.length();
+        }
         return -1;
     }
 
@@ -308,14 +356,20 @@ public class BindingTokenizer {
      * given offset. Returns -1 if the suffix is not a valid non-negative integer.
      */
     private static int parseUnsignedIntSuffix(@NonNull String s, int offset) {
-        if (offset >= s.length()) return -1;
+        if (offset >= s.length()) {
+            return -1;
+        }
         int value = 0;
         for (int i = offset; i < s.length(); i++) {
             char c = s.charAt(i);
             int digit = Character.digit(c, PARSE_BASE);
-            if (digit < 0) return -1;
+            if (digit < 0) {
+                return -1;
+            }
             int next = value * PARSE_BASE + digit;
-            if (next < value) return -1;
+            if (next < value) {
+                return -1;
+            }
             value = next;
         }
         return value;

@@ -89,9 +89,13 @@ public class TextIOActivity extends AppCompatActivity {
         mBundle = null;
         Intent intent = getIntent();
         if (intent != null)
+        {
             mBundle = intent.getExtras();
+        }
         else if (savedInstanceState != null)
+        {
             mBundle = savedInstanceState;
+        }
 
         updateUI();
     }
@@ -110,20 +114,26 @@ public class TextIOActivity extends AppCompatActivity {
     @SuppressLint("ClickableViewAccessibility")
     private void updateUI() {
         if (mBundle == null) {
-            finish(); return;
+            finish();
+            return;
         }
 
         mTextIOInfo = (TextIOInfo) mBundle.getSerializable(EXTRA_TEXT_IO_INFO_OBJECT);
         if (mTextIOInfo == null) {
-            finish(); return;
+            finish();
+            return;
         }
 
         final ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             if (mTextIOInfo.getTitle() != null)
+            {
                 actionBar.setTitle(mTextIOInfo.getTitle());
+            }
             else
+            {
                 actionBar.setTitle(getString(com.termux.shared.R.string.title_text_input));
+            }
 
             if (mTextIOInfo.shouldShowBackButtonInActionBar()) {
                 actionBar.setDisplayHomeAsUpEnabled(true);
@@ -185,7 +195,9 @@ public class TextIOActivity extends AppCompatActivity {
                 @Override
                 public void afterTextChanged(Editable editable) {
                     if (editable != null)
+                    {
                         updateTextIOTextCharacterUsage(editable.toString());
+                    }
                 }
             });
         } else {
@@ -196,13 +208,19 @@ public class TextIOActivity extends AppCompatActivity {
 
     private void updateTextIOInfoText() {
         if (mTextIOText != null)
+        {
             mTextIOInfo.setText(mTextIOText.getText().toString());
+        }
     }
 
     private void updateTextIOTextCharacterUsage(String text) {
-        if (text == null) text = "";
+        if (text == null) {
+            text = "";
+        }
         if (mTextIOTextCharacterUsage != null)
+        {
             mTextIOTextCharacterUsage.setText(String.format(Locale.getDefault(), "%1$d/%2$d", text.length(), mTextIOInfo.getTextLengthLimit()));
+        }
     }
 
     @Override
@@ -224,7 +242,9 @@ public class TextIOActivity extends AppCompatActivity {
     public boolean onOptionsItemSelected(final MenuItem item) {
         String text = "";
         if (mTextIOText != null)
+        {
             text = mTextIOText.getText().toString();
+        }
 
         int id = item.getItemId();
         if (id == android.R.id.home) {
@@ -283,4 +303,5 @@ public class TextIOActivity extends AppCompatActivity {
         return intent;
     }
 
+    public TextIOActivity() {}
 }

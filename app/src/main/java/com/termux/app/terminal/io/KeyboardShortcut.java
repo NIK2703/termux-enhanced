@@ -33,9 +33,13 @@ public class KeyboardShortcut {
      *            ({@code F5}, {@code UP}, {@code ESC}, …) for everything else.
      */
     public boolean matches(@Nullable String key, boolean ctrl, boolean alt, boolean shift, boolean fn) {
-        if (key == null) return false;
+        if (key == null) {
+            return false;
+        }
         String target = KeyCombination.keyOf(tokens);
-        if (target == null || !keyMatches(target, key)) return false;
+        if (target == null || !keyMatches(target, key)) {
+            return false;
+        }
         return modifiersMatch(ctrl, alt, shift, fn);
     }
 
@@ -52,12 +56,23 @@ public class KeyboardShortcut {
     }
 
     private boolean modifiersMatch(boolean ctrl, boolean alt, boolean shift, boolean fn) {
-        boolean wantCtrl = false, wantAlt = false, wantShift = false, wantFn = false;
+        boolean wantCtrl = false;
+        boolean wantAlt = false;
+        boolean wantShift = false;
+        boolean wantFn = false;
         for (String token : tokens) {
-            if (KeyCombination.CTRL.equals(token)) wantCtrl = true;
-            else if (KeyCombination.ALT.equals(token)) wantAlt = true;
-            else if (KeyCombination.SHIFT.equals(token)) wantShift = true;
-            else if (KeyCombination.FN.equals(token)) wantFn = true;
+            if (KeyCombination.CTRL.equals(token)) {
+                wantCtrl = true;
+            }
+            else if (KeyCombination.ALT.equals(token)) {
+                wantAlt = true;
+            }
+            else if (KeyCombination.SHIFT.equals(token)) {
+                wantShift = true;
+            }
+            else if (KeyCombination.FN.equals(token)) {
+                wantFn = true;
+            }
         }
         return ctrl == wantCtrl && alt == wantAlt && shift == wantShift && fn == wantFn;
     }

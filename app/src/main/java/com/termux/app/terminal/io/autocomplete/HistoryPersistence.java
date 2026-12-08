@@ -58,8 +58,12 @@ final class HistoryPersistence {
 
     /** Debounced snapshot; the supplier runs when the timer fires on the main thread. */
     void schedule(@NonNull SnapshotSupplier supplier) {
-        if (mClosed) return;
-        if (mPending != null) mHandler.removeCallbacks(mPending);
+        if (mClosed) {
+            return;
+        }
+        if (mPending != null) {
+            mHandler.removeCallbacks(mPending);
+        }
         mPending = () -> {
             mPending = null;
             submit(supplier.get(), false);
@@ -73,15 +77,21 @@ final class HistoryPersistence {
      */
     void saveNow(@NonNull SnapshotSupplier supplier, boolean sync) {
         cancel();
-        if (mClosed) return;
+        if (mClosed) {
+            return;
+        }
         Future<Boolean> future = submit(supplier.get(), sync);
-        if (sync) await(future);
+        if (sync) {
+            await(future);
+        }
     }
 
     /** Write an already-captured document, used by migration and clear barriers. */
     boolean writeNow(@NonNull HistoryDocument document, boolean sync) {
         cancel();
-        if (mClosed) return false;
+        if (mClosed) {
+            return false;
+        }
         Future<Boolean> future = submit(document, sync);
         return sync ? await(future) : true;
     }
@@ -98,7 +108,9 @@ final class HistoryPersistence {
         mClosed = true;
         mExecutor.shutdown();
         try {
-            if (!mExecutor.awaitTermination(1, TimeUnit.SECONDS)) mExecutor.shutdownNow();
+            if (!mExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+                mExecutor.shutdownNow();
+            }
         } catch (InterruptedException e) {
             mExecutor.shutdownNow();
             Thread.currentThread().interrupt();
@@ -109,7 +121,9 @@ final class HistoryPersistence {
     private Future<Boolean> submit(@NonNull HistoryDocument document, boolean sync) {
         final int generation = mGeneration.incrementAndGet();
         return mExecutor.submit(() -> {
-            if (generation < mGeneration.get()) return false;
+            if (generation < mGeneration.get()) {
+                return false;
+            }
             try {
                 return mSink.write(document, sync);
             } catch (RuntimeException e) {

@@ -84,6 +84,7 @@ public final class SessionUiStateStore {
         public int scrollTopRow;
         /** activeTranscriptRows() at save time, for proportional remap on restore. */
         public int scrollTranscriptRows;
+        public SessionUiState() {}
     }
 
     private final HashMap<String, SessionUiState> mStates = new HashMap<>();
@@ -113,7 +114,9 @@ public final class SessionUiStateStore {
             state(handle).textInput = text;
         } else {
             SessionUiState s = mStates.get(handle);
-            if (s != null) s.textInput = null;
+            if (s != null) {
+                s.textInput = null;
+            }
         }
     }
 
@@ -144,7 +147,9 @@ public final class SessionUiStateStore {
     // ── Focus (panel vs terminal) ───────────────────────────────────────
 
     public void setFocusOnInput(@Nullable TerminalSession session, boolean focusOnInput) {
-        if (session != null) state(session.mHandle).focusOnInput = focusOnInput;
+        if (session != null) {
+            state(session.mHandle).focusOnInput = focusOnInput;
+        }
     }
 
     public boolean isFocusOnInput(@NonNull String handle) {
@@ -153,7 +158,9 @@ public final class SessionUiStateStore {
     }
 
     public boolean isFocusOnInput(@Nullable TerminalSession session) {
-        if (session == null) return false;
+        if (session == null) {
+            return false;
+        }
         SessionUiState s = mStates.get(session.mHandle);
         return s != null && s.focusOnInput;
     }
@@ -162,7 +169,9 @@ public final class SessionUiStateStore {
 
     /** Values < 0 (e.g. the -1 sentinel of EditText.getSelectionStart()) are ignored. */
     public void setCaret(@NonNull String handle, int caret) {
-        if (caret < 0) return;
+        if (caret < 0) {
+            return;
+        }
         state(handle).caret = caret;
     }
 
@@ -184,20 +193,26 @@ public final class SessionUiStateStore {
      *                       at restore time (reflow / more output in between).
      */
     public void setScrollState(@Nullable TerminalSession session, int topRow, int transcriptRows) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
         SessionUiState s = state(session.mHandle);
         s.scrollTopRow = Math.min(0, topRow);
         s.scrollTranscriptRows = Math.max(0, transcriptRows);
     }
 
     public int getScrollTopRow(@Nullable TerminalSession session) {
-        if (session == null) return 0;
+        if (session == null) {
+            return 0;
+        }
         SessionUiState s = mStates.get(session.mHandle);
         return (s != null) ? s.scrollTopRow : 0;
     }
 
     public int getScrollTranscriptRows(@Nullable TerminalSession session) {
-        if (session == null) return 0;
+        if (session == null) {
+            return 0;
+        }
         SessionUiState s = mStates.get(session.mHandle);
         return (s != null) ? s.scrollTranscriptRows : 0;
     }
@@ -220,7 +235,9 @@ public final class SessionUiStateStore {
      * in progress) reach this.
      */
     public void setSoftKeyboardIntent(@Nullable TerminalSession session, boolean visible) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
         SessionUiState s = state(session.mHandle);
         s.hasKeyboardIntent = true;
         s.keyboardIntent = visible;
@@ -232,9 +249,13 @@ public final class SessionUiStateStore {
      * tab inherits "what the user was doing".
      */
     public boolean isSoftKeyboardIntent(@Nullable TerminalSession session) {
-        if (session == null) return mSoftKeyboardVisibleIntent;
+        if (session == null) {
+            return mSoftKeyboardVisibleIntent;
+        }
         SessionUiState s = mStates.get(session.mHandle);
-        if (s == null || !s.hasKeyboardIntent) return mSoftKeyboardVisibleIntent;
+        if (s == null || !s.hasKeyboardIntent) {
+            return mSoftKeyboardVisibleIntent;
+        }
         return s.keyboardIntent;
     }
 
@@ -250,7 +271,9 @@ public final class SessionUiStateStore {
      */
     public void clearInput(@NonNull String handle) {
         SessionUiState s = mStates.get(handle);
-        if (s == null) return;
+        if (s == null) {
+            return;
+        }
         s.textInput = null;
         s.caret = -1;
         s.focusOnInput = false;
@@ -261,7 +284,9 @@ public final class SessionUiStateStore {
     }
 
     public void clear(@Nullable TerminalSession session) {
-        if (session != null) clear(session.mHandle);
+        if (session != null) {
+            clear(session.mHandle);
+        }
     }
 
     /**
@@ -277,13 +302,17 @@ public final class SessionUiStateStore {
     // ── L2: Bundle (activity recreation; handles still valid) ───────────
 
     public void restoreFromBundle(@Nullable Bundle savedInstanceState) {
-        if (savedInstanceState == null) return;
+        if (savedInstanceState == null) {
+            return;
+        }
 
         Bundle textBundle = savedInstanceState.getBundle(ARG_TEXT_INPUT_PER_SESSION);
         if (textBundle != null) {
             for (String key : textBundle.keySet()) {
                 String value = textBundle.getString(key);
-                if (value != null) state(key).textInput = value;
+                if (value != null) {
+                    state(key).textInput = value;
+                }
             }
         }
         Bundle visBundle = savedInstanceState.getBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION);
@@ -346,43 +375,71 @@ public final class SessionUiStateStore {
             String key = e.getKey();
             SessionUiState s = e.getValue();
             if (s.textInput != null) {
-                if (textBundle == null) textBundle = new Bundle();
+                if (textBundle == null) {
+                    textBundle = new Bundle();
+                }
                 textBundle.putString(key, s.textInput);
             }
             if (s.hasPanelVisible) {
-                if (visBundle == null) visBundle = new Bundle();
+                if (visBundle == null) {
+                    visBundle = new Bundle();
+                }
                 visBundle.putBoolean(key, s.panelVisible);
             }
             // Only TRUE focus is stored: focusOnInput defaults to false and restore reads
             // getBoolean(key) (false for a missing key), so dropping false entries is
             // behaviourally identical and avoids one entry per session for the common case.
             if (s.focusOnInput) {
-                if (focusBundle == null) focusBundle = new Bundle();
+                if (focusBundle == null) {
+                    focusBundle = new Bundle();
+                }
                 focusBundle.putBoolean(key, true);
             }
             if (s.caret >= 0) {
-                if (caretBundle == null) caretBundle = new Bundle();
+                if (caretBundle == null) {
+                    caretBundle = new Bundle();
+                }
                 caretBundle.putInt(key, s.caret);
             }
             if (s.scrollTopRow != 0 || s.scrollTranscriptRows != 0) {
-                if (scrollRowBundle == null) scrollRowBundle = new Bundle();
-                if (scrollRowsBundle == null) scrollRowsBundle = new Bundle();
+                if (scrollRowBundle == null) {
+                    scrollRowBundle = new Bundle();
+                }
+                if (scrollRowsBundle == null) {
+                    scrollRowsBundle = new Bundle();
+                }
                 scrollRowBundle.putInt(key, s.scrollTopRow);
                 scrollRowsBundle.putInt(key, s.scrollTranscriptRows);
             }
             if (s.hasKeyboardIntent) {
-                if (kbBundle == null) kbBundle = new Bundle();
+                if (kbBundle == null) {
+                    kbBundle = new Bundle();
+                }
                 kbBundle.putBoolean(key, s.keyboardIntent);
             }
         }
 
-        if (textBundle != null) outState.putBundle(ARG_TEXT_INPUT_PER_SESSION, textBundle);
-        if (visBundle != null) outState.putBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION, visBundle);
-        if (focusBundle != null) outState.putBundle(ARG_FOCUS_ON_INPUT_PER_SESSION, focusBundle);
-        if (caretBundle != null) outState.putBundle(ARG_TEXT_INPUT_CARET_PER_SESSION, caretBundle);
-        if (scrollRowBundle != null) outState.putBundle(ARG_SCROLL_TOP_PER_SESSION, scrollRowBundle);
-        if (scrollRowsBundle != null) outState.putBundle(ARG_SCROLL_ROWS_PER_SESSION, scrollRowsBundle);
-        if (kbBundle != null) outState.putBundle(ARG_KB_INTENT_PER_SESSION, kbBundle);
+        if (textBundle != null) {
+            outState.putBundle(ARG_TEXT_INPUT_PER_SESSION, textBundle);
+        }
+        if (visBundle != null) {
+            outState.putBundle(ARG_TEXT_INPUT_VISIBLE_PER_SESSION, visBundle);
+        }
+        if (focusBundle != null) {
+            outState.putBundle(ARG_FOCUS_ON_INPUT_PER_SESSION, focusBundle);
+        }
+        if (caretBundle != null) {
+            outState.putBundle(ARG_TEXT_INPUT_CARET_PER_SESSION, caretBundle);
+        }
+        if (scrollRowBundle != null) {
+            outState.putBundle(ARG_SCROLL_TOP_PER_SESSION, scrollRowBundle);
+        }
+        if (scrollRowsBundle != null) {
+            outState.putBundle(ARG_SCROLL_ROWS_PER_SESSION, scrollRowsBundle);
+        }
+        if (kbBundle != null) {
+            outState.putBundle(ARG_KB_INTENT_PER_SESSION, kbBundle);
+        }
 
         outState.putBoolean(ARG_SOFT_KEYBOARD_VISIBLE, mSoftKeyboardVisibleIntent);
         outState.putInt(ARG_ACTIVE_SESSION_INDEX, mActiveSessionIndex);
@@ -413,7 +470,9 @@ public final class SessionUiStateStore {
                     continue;
                 }
                 JSONObject o = new JSONObject();
-                if (s.textInput != null) o.put("text", s.textInput);
+                if (s.textInput != null) {
+                    o.put("text", s.textInput);
+                }
                 o.put("caret", s.caret);
                 o.put("scrollRow", s.scrollTopRow);
                 o.put("scrollRows", s.scrollTranscriptRows);
@@ -432,17 +491,23 @@ public final class SessionUiStateStore {
      * (the snapshot manager restores sessions in order, so this holds).
      */
     public void importFromJson(@Nullable String json, @NonNull List<TerminalSession> sessionsInOrder) {
-        if (json == null || json.isEmpty()) return;
+        if (json == null || json.isEmpty()) {
+            return;
+        }
         try {
             JSONObject root = new JSONObject(json);
             // Panel/focus/keyboard keys are RAM-only and not read back (old JSON may carry them).
             JSONArray arr = root.optJSONArray("sessions");
-            if (arr == null) return;
+            if (arr == null) {
+                return;
+            }
             int n = Math.min(arr.length(), sessionsInOrder.size());
             for (int i = 0; i < n; i++) {
                 TerminalSession session = sessionsInOrder.get(i);
                 JSONObject o = arr.optJSONObject(i);
-                if (session == null || o == null) continue;
+                if (session == null || o == null) {
+                    continue;
+                }
 
                 SessionUiState s = state(session.mHandle);
                 String text = o.optString("text", null);
@@ -453,6 +518,8 @@ public final class SessionUiStateStore {
                 s.scrollTranscriptRows = o.optInt("scrollRows", 0);
             }
         } catch (Exception ignored) {
+            // Ignored.
         }
     }
+    public SessionUiStateStore() {}
 }

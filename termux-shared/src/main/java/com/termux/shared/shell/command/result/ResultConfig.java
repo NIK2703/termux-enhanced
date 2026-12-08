@@ -72,7 +72,9 @@ public class ResultConfig {
      * @return Returns the log friendly {@link String}.
      */
     public static String getResultConfigLogString(final ResultConfig resultConfig, boolean ignoreNull) {
-        if (resultConfig == null) return CommonValues.NULL_STRING;
+        if (resultConfig == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder logString = new StringBuilder();
 
@@ -81,17 +83,23 @@ public class ResultConfig {
         if (resultConfig.resultPendingIntent != null) {
             logString.append(resultConfig.getResultPendingIntentVariablesLogString(ignoreNull));
             if (resultConfig.resultDirectoryPath != null)
+            {
                 logString.append("\n");
+            }
         }
 
         if (resultConfig.resultDirectoryPath != null && !resultConfig.resultDirectoryPath.isEmpty())
+        {
             logString.append(resultConfig.getResultDirectoryVariablesLogString(ignoreNull));
+        }
 
         return logString.toString();
     }
-    
+
     public String getResultPendingIntentVariablesLogString(boolean ignoreNull) {
-        if (resultPendingIntent == null) return "Result PendingIntent Creator: -";
+        if (resultPendingIntent == null) {
+            return "Result PendingIntent Creator: -";
+        }
 
         StringBuilder resultPendingIntentVariablesString = new StringBuilder();
 
@@ -110,7 +118,9 @@ public class ResultConfig {
     }
 
     public String getResultDirectoryVariablesLogString(boolean ignoreNull) {
-        if (resultDirectoryPath == null) return "Result Directory Path: -";
+        if (resultDirectoryPath == null) {
+            return "Result Directory Path: -";
+        }
 
         StringBuilder resultDirectoryVariablesString = new StringBuilder();
 
@@ -127,7 +137,9 @@ public class ResultConfig {
 
     private static void appendLogEntry(StringBuilder builder, boolean ignoreNull, Object value, String label) {
         if (!ignoreNull || value != null)
+        {
             builder.append("\n").append(Logger.getSingleLineLogStringEntry(label, value, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
     }
 
     /**
@@ -137,14 +149,20 @@ public class ResultConfig {
      * @return Returns the markdown {@link String}.
      */
     public static String getResultConfigMarkdownString(final ResultConfig resultConfig) {
-        if (resultConfig == null) return CommonValues.NULL_STRING;
+        if (resultConfig == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
         if (resultConfig.resultPendingIntent != null)
+        {
             markdownString.append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result PendingIntent Creator", resultConfig.resultPendingIntent.getCreatorPackage(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
         else
+        {
             markdownString.append("**Result PendingIntent Creator:** -  ");
+        }
 
         if (resultConfig.resultDirectoryPath != null) {
             markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result Directory Path", resultConfig.resultDirectoryPath, CommonValues.EMPTY_VALUE_PLACEHOLDER));

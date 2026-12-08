@@ -247,4 +247,5 @@ public class AmSocketServer {
 
     }
 
+    private AmSocketServer() {}
 }

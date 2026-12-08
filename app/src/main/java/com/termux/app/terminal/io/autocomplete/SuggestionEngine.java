@@ -73,6 +73,7 @@ final class SuggestionEngine {
             sentence = 0;
             atEnd = false;
         }
+        ScanPos() {}
     }
 
     private SuggestionEngine() {}
@@ -116,10 +117,14 @@ final class SuggestionEngine {
             final String[] entries = snap.entries;
             for (int e = pos.entry; e < entries.length; e++) {
                 final int windowEnd = snap.firstLineEnd(e);
-                if (snap.isFullDismissed(e)) continue;
+                if (snap.isFullDismissed(e)) {
+                    continue;
+                }
                 if (matchesFull(snap, e, foldedLine, lineLen)) {
                     // Dedup keys are shared by both tiers.
-                    if (!seen.add(new String(snap.fold(e)))) continue;
+                    if (!seen.add(new String(snap.fold(e)))) {
+                        continue;
+                    }
                     out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
                             0, windowEnd));
                     if (out.size() >= maxCount) {
@@ -167,8 +172,12 @@ final class SuggestionEngine {
                 }
             }
             for (int s = startSentence; s < sentenceCount; s++) {
-                if (s == 0 && fullShown) continue;
-                if (snap.isSentenceDismissed(e, s)) continue;
+                if (s == 0 && fullShown) {
+                    continue;
+                }
+                if (snap.isSentenceDismissed(e, s)) {
+                    continue;
+                }
                 final int windowStart = sentences.starts[s];
                 final int windowEnd = sentences.ends[s];
                 final int windowLen = windowEnd - windowStart;
@@ -178,8 +187,12 @@ final class SuggestionEngine {
                     continue;
                 }
                 // An exact match has no remainder, so it is not a suggestion.
-                if (windowLen <= sentenceLen) continue;
-                if (!seen.add(new String(snap.fold(e), windowStart, windowLen))) continue;
+                if (windowLen <= sentenceLen) {
+                    continue;
+                }
+                if (!seen.add(new String(snap.fold(e), windowStart, windowLen))) {
+                    continue;
+                }
                 final String sentence = entries[e].substring(windowStart, windowEnd);
                 out.add(new Candidate(sentence, Kind.SENTENCE, e, snap.entryId(e), s,
                         windowStart, windowEnd));
@@ -214,9 +227,13 @@ final class SuggestionEngine {
         final String[] entries = snap.entries;
         for (int e = pos.entry; e < entries.length; e++) {
             final int windowEnd = snap.firstLineEnd(e);
-            if (snap.isFullDismissed(e)) continue;
+            if (snap.isFullDismissed(e)) {
+                continue;
+            }
             if (matchesFull(snap, e, foldedLine, lineLen)) {
-                if (!seen.add(new String(snap.fold(e)))) continue;
+                if (!seen.add(new String(snap.fold(e)))) {
+                    continue;
+                }
                 out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
                         0, windowEnd));
                 if (out.size() >= maxCount) {
@@ -268,7 +285,9 @@ final class SuggestionEngine {
     /** Fold a typed prefix once so the hot comparisons are plain char reads. */
     static char[] fold(@NonNull CharSequence text, int start, int len) {
         final char[] out = new char[len];
-        for (int i = 0; i < len; i++) out[i] = Character.toLowerCase(text.charAt(start + i));
+        for (int i = 0; i < len; i++) {
+            out[i] = Character.toLowerCase(text.charAt(start + i));
+        }
         return out;
     }
 
@@ -277,7 +296,9 @@ final class SuggestionEngine {
     static String foldedKey(@NonNull CharSequence text) {
         final int len = text.length();
         final char[] folded = new char[len];
-        for (int i = 0; i < len; i++) folded[i] = Character.toLowerCase(text.charAt(i));
+        for (int i = 0; i < len; i++) {
+            folded[i] = Character.toLowerCase(text.charAt(i));
+        }
         return new String(folded);
     }
 
@@ -290,7 +311,9 @@ final class SuggestionEngine {
             return false;
         }
         for (int i = 0; i < len; i++) {
-            if (foldedEntry[entryStart + i] != foldedTyped[typedStart + i]) return false;
+            if (foldedEntry[entryStart + i] != foldedTyped[typedStart + i]) {
+                return false;
+            }
         }
         return true;
     }
@@ -303,7 +326,9 @@ final class SuggestionEngine {
             return false;
         }
         for (int i = 0; i < len; i++) {
-            if (foldedEntry[start + i] != foldedText.charAt(i)) return false;
+            if (foldedEntry[start + i] != foldedText.charAt(i)) {
+                return false;
+            }
         }
         return true;
     }

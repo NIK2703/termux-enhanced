@@ -50,17 +50,25 @@ public final class TabTitleRenderer {
      */
     @androidx.annotation.NonNull
     static String stripTrailingTruncationMarker(@Nullable String text) {
-        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        if (text == null || text.isEmpty()) {
+            return text == null ? "" : text;
+        }
         int end = text.length();
-        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
         final boolean unicodeEllipsis = end > 0 && text.charAt(end - 1) == '\u2026';
         final boolean asciiEllipsis = end >= 3
                 && text.charAt(end - 1) == '.'
                 && text.charAt(end - 2) == '.'
                 && text.charAt(end - 3) == '.';
-        if (!unicodeEllipsis && !asciiEllipsis) return text;
+        if (!unicodeEllipsis && !asciiEllipsis) {
+            return text;
+        }
         end -= unicodeEllipsis ? 1 : 3;
-        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
         return text.substring(0, end);
     }
 
@@ -81,24 +89,6 @@ public final class TabTitleRenderer {
     @androidx.annotation.NonNull
     public static TitleRender renderTitle(TextView tv, String text, int maxWidthPx) {
         return renderTitle(tv, text, maxWidthPx, maxWidthPx);
-    }
-
-    /**
-     * Generic END-mode renderer shared with {@link FadeTextView}. Unlike
-     * {@link #renderTitle}, it does not strip an upstream truncation marker: history messages
-     * and directory paths are plain content.
-     */
-    @androidx.annotation.NonNull
-    public static TitleRender renderFadedText(@androidx.annotation.NonNull TextView tv,
-                                       @androidx.annotation.NonNull String text,
-                                       int maxWidthPx, int maxLines) {
-        if (text.isEmpty() || maxWidthPx <= 0 || maxLines <= 0) {
-            return new TitleRender(text, false);
-        }
-        final int safeWidth = Math.max(1, maxWidthPx);
-        // Generic faded text keeps the platform's word-aware wrapping. Tab titles below use
-        // character wrapping so their visual line breaks do not change with word lengths.
-        return renderLines(tv, text, safeWidth, safeWidth, maxLines, false);
     }
 
     /**
@@ -132,17 +122,39 @@ public final class TabTitleRenderer {
         }
 
         int maxLines = tv.getMaxLines();
-        if (maxLines <= 0) maxLines = Integer.MAX_VALUE;
+        if (maxLines <= 0) {
+            maxLines = Integer.MAX_VALUE;
+        }
         final int safeWidth = Math.max(1, maxWidthPx);
         final int safeFirstWidth = maxLines == 1
                 ? safeWidth
                 : Math.max(1, Math.min(firstLineWidthPx, safeWidth));
         final TitleRender render =
                 renderLines(tv, source, safeWidth, safeFirstWidth, maxLines, maxLines > 1);
-        if (!markedTruncated) return render;
+        if (!markedTruncated) {
+            return render;
+        }
         // The source may still fit both lines now that the marker and its preceding space are
         // gone (the overview card is wide enough); fade the tail in that case too.
         return fadeTail(render.text.toString(), render.truncated);
+    }
+
+    /**
+     * Generic END-mode renderer shared with {@link FadeTextView}. Unlike
+     * {@link #renderTitle}, it does not strip an upstream truncation marker: history messages
+     * and directory paths are plain content.
+     */
+    @androidx.annotation.NonNull
+    public static TitleRender renderFadedText(@androidx.annotation.NonNull TextView tv,
+                                       @androidx.annotation.NonNull String text,
+                                       int maxWidthPx, int maxLines) {
+        if (text.isEmpty() || maxWidthPx <= 0 || maxLines <= 0) {
+            return new TitleRender(text, false);
+        }
+        final int safeWidth = Math.max(1, maxWidthPx);
+        // Generic faded text keeps the platform's word-aware wrapping. Tab titles below use
+        // character wrapping so their visual line breaks do not change with word lengths.
+        return renderLines(tv, text, safeWidth, safeWidth, maxLines, false);
     }
 
     /**
@@ -187,7 +199,9 @@ public final class TabTitleRenderer {
 
             if (paint.measureText(source, lineStart, lineLimit) <= lineWidth) {
                 appendLine(visible, source, lineStart, lineLimit, lineIndex);
-                if (!hardBreak) return new TitleRender(visible.toString(), false);
+                if (!hardBreak) {
+                    return new TitleRender(visible.toString(), false);
+                }
                 if (lineIndex >= maxLines - 1) {
                     return buildFadedTitle(visible.toString(), visible.length());
                 }
@@ -243,7 +257,9 @@ public final class TabTitleRenderer {
     private static int skipLineBreak(String text, int index) {
         if (index < text.length() && text.charAt(index) == '\r') {
             index++;
-            if (index < text.length() && text.charAt(index) == '\n') index++;
+            if (index < text.length() && text.charAt(index) == '\n') {
+                index++;
+            }
         } else if (index < text.length() && text.charAt(index) == '\n') {
             index++;
         }
@@ -253,7 +269,9 @@ public final class TabTitleRenderer {
     /** Append one visible line, trimming trailing whitespace and separating lines with \n. */
     private static void appendLine(StringBuilder visible, String source, int start, int end,
                                    int lineIndex) {
-        if (lineIndex > 0) visible.append('\n');
+        if (lineIndex > 0) {
+            visible.append('\n');
+        }
         int visibleEnd = end;
         while (visibleEnd > start && Character.isWhitespace(source.charAt(visibleEnd - 1))) {
             visibleEnd--;
@@ -271,7 +289,9 @@ public final class TabTitleRenderer {
                                     int lineWidth, int wideWidth, boolean characterWrap) {
         if (characterWrap) {
             final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
-            if (charEnd > start) return charEnd;
+            if (charEnd > start) {
+                return charEnd;
+            }
             return Math.min(end, start + Character.charCount(source.codePointAt(start)));
         }
         if (start == 0 && end == source.length()) {
@@ -289,16 +309,22 @@ public final class TabTitleRenderer {
         }
 
         final int charEnd = breakTextEnd(tv.getPaint(), source, start, end, lineWidth);
-        if (charEnd > start) return charEnd;
+        if (charEnd > start) {
+            return charEnd;
+        }
         return Math.min(end, start + Character.charCount(source.codePointAt(start)));
     }
 
     /** First-line break from a word-aware layout, or {@code end} when the text fits. */
     private static int wordBreakEnd(TextView tv, String source, int start, int end, int width) {
-        if (end <= start) return start;
+        if (end <= start) {
+            return start;
+        }
         final StaticLayout layout = buildStaticLayout(
                 tv, source.substring(start, end), width, 2);
-        if (layout.getLineCount() < 2) return end;
+        if (layout.getLineCount() < 2) {
+            return end;
+        }
         return start + layout.getLineEnd(0);
     }
 
@@ -332,9 +358,13 @@ public final class TabTitleRenderer {
      */
     private static int sharedFirstLineEnd(TextView tv, String source, int narrowWidth,
                                           int wideWidth) {
-        if (source.isEmpty() || narrowWidth <= 0) return -1;
+        if (source.isEmpty() || narrowWidth <= 0) {
+            return -1;
+        }
         int maxLines = tv.getMaxLines();
-        if (maxLines <= 0) maxLines = Integer.MAX_VALUE;
+        if (maxLines <= 0) {
+            maxLines = Integer.MAX_VALUE;
+        }
 
         final int safeWideWidth = Math.max(wideWidth, narrowWidth);
         final StaticLayout wide = buildStaticLayout(tv, source, safeWideWidth, maxLines);
@@ -342,7 +372,9 @@ public final class TabTitleRenderer {
             return wide.getLineEnd(0);
         }
         final StaticLayout narrow = buildStaticLayout(tv, source, narrowWidth, maxLines);
-        if (narrow.getLineCount() >= 2) return narrow.getLineEnd(0);
+        if (narrow.getLineCount() >= 2) {
+            return narrow.getLineEnd(0);
+        }
 
         final int fallback = breakTextEnd(tv.getPaint(), source, 0, source.length(), narrowWidth);
         return fallback > 0 && fallback < source.length() ? fallback : -1;
@@ -356,13 +388,23 @@ public final class TabTitleRenderer {
      * whose breakText returns the whole range instead of wrapping it.
      */
     private static int breakTextEnd(Paint paint, String text, int start, int end, int maxWidthPx) {
-        if (start < 0) start = 0;
-        if (end > text.length()) end = text.length();
-        if (start >= end || maxWidthPx <= 0) return start;
+        if (start < 0) {
+            start = 0;
+        }
+        if (end > text.length()) {
+            end = text.length();
+        }
+        if (start >= end || maxWidthPx <= 0) {
+            return start;
+        }
 
         final int fit = paint.breakText(text, start, end, true, maxWidthPx, null);
-        if (fit > 0 && fit < end - start) return start + fit;
-        if (paint.measureText(text, start, end) <= maxWidthPx) return end;
+        if (fit > 0 && fit < end - start) {
+            return start + fit;
+        }
+        if (paint.measureText(text, start, end) <= maxWidthPx) {
+            return end;
+        }
 
         int low = 0;
         int high = end - start;
@@ -399,7 +441,9 @@ public final class TabTitleRenderer {
         while (visibleEnd > 0 && Character.isWhitespace(text.charAt(visibleEnd - 1))) {
             visibleEnd--;
         }
-        if (visibleEnd <= 0) return new TitleRender("", true);
+        if (visibleEnd <= 0) {
+            return new TitleRender("", true);
+        }
 
         SpannableString visible = new SpannableString(text.substring(0, visibleEnd));
         // Shared with auto-complete rows and history popups: code points fade as one glyph
@@ -419,9 +463,13 @@ public final class TabTitleRenderer {
      * mistaken for hard breaks here.</p>
      */
     public static int naturalTitleWidth(TextView tv, String text, int maxWidthPx) {
-        if (text == null || text.isEmpty() || maxWidthPx <= 0) return 0;
+        if (text == null || text.isEmpty() || maxWidthPx <= 0) {
+            return 0;
+        }
         final String source = stripTrailingTruncationMarker(text);
-        if (source.isEmpty()) return 0;
+        if (source.isEmpty()) {
+            return 0;
+        }
         final Paint paint = tv.getPaint();
         final int maxLines = tv.getMaxLines();
         if (maxLines <= 1) {
@@ -434,12 +482,18 @@ public final class TabTitleRenderer {
         for (int i = 0; i <= source.length(); i++) {
             final boolean end = i == source.length();
             final char c = end ? 0 : source.charAt(i);
-            if (!end && c != '\n' && c != '\r') continue;
+            if (!end && c != '\n' && c != '\r') {
+                continue;
+            }
 
             final int width = ceilTextWidth(paint, source, lineStart,
                     trimmedLineEnd(source, lineStart, i));
-            if (width > maxWidthPx) return maxWidthPx;
-            if (width > max) max = width;
+            if (width > maxWidthPx) {
+                return maxWidthPx;
+            }
+            if (width > max) {
+                max = width;
+            }
             if (!end && c == '\r' && i + 1 < source.length()
                     && source.charAt(i + 1) == '\n') {
                 i++;
@@ -451,20 +505,28 @@ public final class TabTitleRenderer {
 
     /** End of a visible line, excluding the trailing whitespace the renderer trims. */
     private static int trimmedLineEnd(String text, int start, int end) {
-        while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
         return end;
     }
 
     private static int ceilTextWidth(Paint paint, String text, int start, int end) {
-        if (start >= end) return 0;
+        if (start >= end) {
+            return 0;
+        }
         return (int) Math.ceil(paint.measureText(text, start, end));
     }
 
     /** True when the rendered text and its fade spans are already what the view holds. */
     public static boolean sameTitleText(@Nullable CharSequence current,
                                   @Nullable CharSequence next) {
-        if (current == next) return true;
-        if (current == null || next == null || !TextUtils.equals(current, next)) return false;
+        if (current == next) {
+            return true;
+        }
+        if (current == null || next == null || !TextUtils.equals(current, next)) {
+            return false;
+        }
         final Spanned currentSpanned = current instanceof Spanned ? (Spanned) current : null;
         final Spanned nextSpanned = next instanceof Spanned ? (Spanned) next : null;
         if (currentSpanned == null || nextSpanned == null) {

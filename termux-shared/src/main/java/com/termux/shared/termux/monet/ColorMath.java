@@ -131,8 +131,12 @@ public final class ColorMath {
 
     /** Clamp into [{@code min}, {@code max}]. */
     public static double clamp(double value, double min, double max) {
-        if (value < min) return min;
-        if (value > max) return max;
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
         return value;
     }
 
@@ -141,7 +145,9 @@ public final class ColorMath {
     static String stripSurroundingQuotes(@NonNull String value) {
         String v = value.trim();
         if (v.length() >= 2 && v.charAt(0) == '"' && v.charAt(v.length() - 1) == '"')
+        {
             v = v.substring(1, v.length() - 1).trim();
+        }
         return v;
     }
 }

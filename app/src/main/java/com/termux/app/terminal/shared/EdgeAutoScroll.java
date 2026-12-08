@@ -14,7 +14,9 @@ public final class EdgeAutoScroll {
 
     /** Whether {@code pointer} is inside the edge band at either end of {@code [start, end]}. */
     public static boolean inBand(float pointer, int start, int end, int bandPx) {
-        if (bandPx <= 0) return false;
+        if (bandPx <= 0) {
+            return false;
+        }
         return pointer < start + bandPx || pointer > end - bandPx;
     }
 
@@ -23,7 +25,9 @@ public final class EdgeAutoScroll {
      * and {@code 0} outside both bands.
      */
     public static float signedStrength(float pointer, int start, int end, int bandPx) {
-        if (bandPx <= 0) return 0f;
+        if (bandPx <= 0) {
+            return 0f;
+        }
         if (pointer < start + bandPx) {
             return -Math.min(1f, (start + bandPx - pointer) / bandPx);
         }
@@ -41,9 +45,13 @@ public final class EdgeAutoScroll {
      */
     public static int step(float pointer, int start, int end, int bandPx, int maxStepPx,
                            float frameRatio) {
-        if (maxStepPx <= 0) return 0;
+        if (maxStepPx <= 0) {
+            return 0;
+        }
         final float strength = signedStrength(pointer, start, end, bandPx);
-        if (strength == 0f) return 0;
+        if (strength == 0f) {
+            return 0;
+        }
         return Math.round(maxStepPx * strength * frameRatio);
     }
 }

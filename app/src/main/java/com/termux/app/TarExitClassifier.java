@@ -22,13 +22,19 @@ final class TarExitClassifier {
     }
 
     static boolean isGnuBackupWarning(int exitCode, String stderr, boolean stderrTruncated) {
-        if (exitCode == EXIT_WARNINGS) return true;
-        if (exitCode != EXIT_FATAL || stderrTruncated) return false;
+        if (exitCode == EXIT_WARNINGS) {
+            return true;
+        }
+        if (exitCode != EXIT_FATAL || stderrTruncated) {
+            return false;
+        }
         return isBenignGnuBackupStderr(stderr);
     }
 
     static boolean isToyboxBackupWarning(int exitCode, String stderr, boolean stderrTruncated) {
-        if (exitCode != EXIT_WARNINGS || stderrTruncated) return false;
+        if (exitCode != EXIT_WARNINGS || stderrTruncated) {
+            return false;
+        }
         return isBenignToyboxBackupStderr(stderr);
     }
 
@@ -42,8 +48,12 @@ final class TarExitClassifier {
         boolean sawWarning = false;
         for (String rawLine : stderr.split("\n")) {
             String line = rawLine.trim();
-            if (line.isEmpty()) continue;
-            if (GNU_FAILURE_SUMMARY.equals(line)) continue;
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (GNU_FAILURE_SUMMARY.equals(line)) {
+                continue;
+            }
             if (isBenignGnuVanishedFileLine(line)) {
                 sawWarning = true;
                 continue;
@@ -55,18 +65,30 @@ final class TarExitClassifier {
 
     private static boolean isBenignGnuVanishedFileLine(String line) {
         String path = gnuPathBefore(line, ": Cannot stat: No such file or directory");
-        if (path == null) path = gnuPathBefore(line, ": Cannot open: No such file or directory");
-        if (path == null) path = gnuPathBefore(line, ": Cannot read: No such file or directory");
-        if (path == null) path = gnuPathBefore(line, ": file changed as we read it");
-        if (path == null) path = gnuPathBefore(line, ": File removed before we read it");
+        if (path == null) {
+            path = gnuPathBefore(line, ": Cannot open: No such file or directory");
+        }
+        if (path == null) {
+            path = gnuPathBefore(line, ": Cannot read: No such file or directory");
+        }
+        if (path == null) {
+            path = gnuPathBefore(line, ": file changed as we read it");
+        }
+        if (path == null) {
+            path = gnuPathBefore(line, ": File removed before we read it");
+        }
         return path != null && isNotArchiveRoot(path);
     }
 
     private static String gnuPathBefore(String line, String suffix) {
-        if (!line.startsWith(GNU_TAR_PREFIX) || !line.endsWith(suffix)) return null;
+        if (!line.startsWith(GNU_TAR_PREFIX) || !line.endsWith(suffix)) {
+            return null;
+        }
         int pathStart = GNU_TAR_PREFIX.length();
         int pathEnd = line.length() - suffix.length();
-        if (pathEnd <= pathStart) return null;
+        if (pathEnd <= pathStart) {
+            return null;
+        }
         return line.substring(pathStart, pathEnd);
     }
 
@@ -74,8 +96,12 @@ final class TarExitClassifier {
         boolean sawWarning = false;
         for (String rawLine : stderr.split("\n")) {
             String line = rawLine.trim();
-            if (line.isEmpty()) continue;
-            if ("tar: had errors".equals(line)) continue;
+            if (line.isEmpty()) {
+                continue;
+            }
+            if ("tar: had errors".equals(line)) {
+                continue;
+            }
             if (isBenignToyboxMissingFileLine(line)) {
                 sawWarning = true;
                 continue;
@@ -92,7 +118,9 @@ final class TarExitClassifier {
     private static boolean isBenignToyboxMissingFileLine(String line) {
         final String prefix = "tar: ";
         final String suffix = ": No such file or directory";
-        if (!line.startsWith(prefix) || !line.endsWith(suffix)) return false;
+        if (!line.startsWith(prefix) || !line.endsWith(suffix)) {
+            return false;
+        }
         String path = line.substring(prefix.length(), line.length() - suffix.length());
         return isNotArchiveRoot(path);
     }

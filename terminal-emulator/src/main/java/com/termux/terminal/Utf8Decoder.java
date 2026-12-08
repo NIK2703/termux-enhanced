@@ -84,7 +84,9 @@ final class Utf8Decoder {
      */
     boolean flush() {
         final int state = mState;
-        if (state != ACCEPT) reset();
+        if (state != ACCEPT) {
+            reset();
+        }
         return state != mState;
     }
 
@@ -136,4 +138,5 @@ final class Utf8Decoder {
         108, 36, 108, 108, 108, 108, 108, 108, 108, 108, 108, 108,
         12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12,
     };
+    Utf8Decoder() {}
 }

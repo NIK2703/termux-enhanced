@@ -15,7 +15,9 @@ public class ThemeUtils {
      * https://developer.android.com/guide/topics/resources/providing-resources#NightQualifier
      */
     public static boolean isNightModeEnabled(Context context) {
-        if (context == null) return false;
+        if (context == null) {
+            return false;
+        }
         return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
 
     }
@@ -51,4 +53,5 @@ public class ThemeUtils {
         return color;
     }
 
+    private ThemeUtils() {}
 }

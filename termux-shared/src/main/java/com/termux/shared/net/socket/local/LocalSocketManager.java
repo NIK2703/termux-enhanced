@@ -27,9 +27,9 @@ public class LocalSocketManager {
     public static final String LOG_TAG = "LocalSocketManager";
 
     /** The native JNI local socket library. */
-    protected static String LOCAL_SOCKET_LIBRARY = "local-socket";
+    protected static String localSocketLibrary = "local-socket";
 
-    /** Whether {@link #LOCAL_SOCKET_LIBRARY} has been loaded. */
+    /** Whether {@link #localSocketLibrary} has been loaded. */
     protected static boolean localSocketLibraryLoaded;
 
     @NonNull protected final Context mContext;
@@ -56,11 +56,11 @@ public class LocalSocketManager {
 
         if (!localSocketLibraryLoaded) {
             try {
-                Logger.logDebug(LOG_TAG, "Loading \"" + LOCAL_SOCKET_LIBRARY + "\" library");
-                System.loadLibrary(LOCAL_SOCKET_LIBRARY);
+                Logger.logDebug(LOG_TAG, "Loading \"" + localSocketLibrary + "\" library");
+                System.loadLibrary(localSocketLibrary);
                 localSocketLibraryLoaded = true;
-            } catch (Throwable t) {
-                Error error = LocalSocketErrno.ERRNO_START_LOCAL_SOCKET_LIB_LOAD_FAILED_WITH_EXCEPTION.getError(t, LOCAL_SOCKET_LIBRARY,  t.getMessage());
+            } catch (java.lang.Error t) {
+                Error error = LocalSocketErrno.ERRNO_START_LOCAL_SOCKET_LIB_LOAD_FAILED_WITH_EXCEPTION.getError(t, localSocketLibrary,  t.getMessage());
                 Logger.logErrorExtended(LOG_TAG, error.getErrorLogString());
                 return error;
             }
@@ -235,8 +235,10 @@ public class LocalSocketManager {
         Thread.UncaughtExceptionHandler uncaughtExceptionHandler =
             mLocalSocketManagerClient.getLocalSocketManagerClientThreadUEH(this);
         if (uncaughtExceptionHandler == null)
+        {
             uncaughtExceptionHandler = (t, e) ->
                 Logger.logStackTraceWithMessage(LOG_TAG, "Uncaught exception for " + t + " in " + mLocalSocketRunConfig.getTitle() + " server", e);
+        }
         return uncaughtExceptionHandler;
     }
 
@@ -284,13 +286,13 @@ public class LocalSocketManager {
     }
 
     private interface NativeCall {
-        JniResult call() throws Throwable;
+        JniResult call();
     }
 
     private static JniResult callNativeMethod(String nativeMethodName, NativeCall nativeCall) {
         try {
             return nativeCall.call();
-        } catch (Throwable t) {
+        } catch (Exception | java.lang.Error t) {
             String message = "Exception in " + nativeMethodName + "()";
             Logger.logStackTraceWithMessage(LOG_TAG, message, t);
             return new JniResult(message, t);

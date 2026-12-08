@@ -71,7 +71,9 @@ public final class ScrollImpulseTracker {
      * @param delta  the axis value (a delta, not a position).
      */
     public void addSample(long timeMs, float delta) {
-        if (delta == 0f) return;
+        if (delta == 0f) {
+            return;
+        }
         final long t = timeMs * MS_TO_NS;
         if (mCount > 0 && mTimes[mNewest] == t) {
             // Same timestamp (batched events): accumulate so no notch of the wheel is dropped.
@@ -81,12 +83,16 @@ public final class ScrollImpulseTracker {
         mNewest = (mNewest + 1) % HISTORY_SIZE;
         mTimes[mNewest] = t;
         mValues[mNewest] = delta;
-        if (mCount < HISTORY_SIZE) mCount++;
+        if (mCount < HISTORY_SIZE) {
+            mCount++;
+        }
     }
 
     /** Velocity in axis units per second; 0 while fewer than two usable samples exist. */
     public float getVelocity() {
-        if (mCount < 2) return 0f;
+        if (mCount < 2) {
+            return 0f;
+        }
         final float[] values = new float[HISTORY_SIZE];
         final long[] times = new long[HISTORY_SIZE];
 
@@ -96,13 +102,17 @@ public final class ScrollImpulseTracker {
         int index = mNewest;
         for (int k = 0; k < mCount; k++) {
             final long age = newestTime - mTimes[index];
-            if (age > HORIZON_NS) break;
+            if (age > HORIZON_NS) {
+                break;
+            }
             values[m] = mValues[index];
             times[m] = mTimes[index];
             m++;
             index = (index == 0 ? HISTORY_SIZE : index) - 1;
         }
-        if (m < 2) return 0f;
+        if (m < 2) {
+            return 0f;
+        }
         return calculateImpulseVelocity(times, values, m);
     }
 
@@ -117,16 +127,22 @@ public final class ScrollImpulseTracker {
      * is kept, since that is the only axis this class is used for.
      */
     private static float calculateImpulseVelocity(long[] t, float[] x, int count) {
-        if (count < 2) return 0f;
+        if (count < 2) {
+            return 0f;
+        }
         if (count == 2) {
-            if (t[1] == t[0]) return 0f;
+            if (t[1] == t[0]) {
+                return 0f;
+            }
             final float deltaX = -x[0];
             return deltaX / (SECONDS_PER_NANO * (t[1] - t[0]));
         }
         float work = 0f;
         // Oldest pair first (index count-1), walking forward in time as i decreases.
         for (int i = count - 1; i > 0; i--) {
-            if (t[i] == t[i - 1]) continue;
+            if (t[i] == t[i - 1]) {
+                continue;
+            }
             final float vprev = kineticEnergyToVelocity(work);
             // For a differential axis the stored value IS the delta; x[i-1] is the newer sample.
             final float deltaX = -x[i - 1];
@@ -145,4 +161,5 @@ public final class ScrollImpulseTracker {
     private static float kineticEnergyToVelocity(float work) {
         return (work < 0f ? -1f : 1f) * (float) Math.sqrt(Math.abs(work)) * SQRT2;
     }
+    public ScrollImpulseTracker() {}
 }

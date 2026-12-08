@@ -22,13 +22,17 @@ public class FileTypes {
         FileType[] fileTypes = {FileType.REGULAR, FileType.DIRECTORY, FileType.SYMLINK, FileType.CHARACTER, FileType.FIFO, FileType.BLOCK, FileType.UNKNOWN};
         for (FileType fileType : fileTypes) {
             if ((fileTypeFlags & fileType.getValue()) > 0)
+            {
                 fileTypeFlagsStringBuilder.append(fileType.getName()).append(",");
+            }
         }
 
         String fileTypeFlagsString = fileTypeFlagsStringBuilder.toString();
 
         if (fileTypeFlagsString.endsWith(","))
+        {
             fileTypeFlagsString = fileTypeFlagsString.substring(0, fileTypeFlagsString.lastIndexOf(","));
+        }
 
         return fileTypeFlagsString;
     }
@@ -62,7 +66,9 @@ public class FileTypes {
      */
     @NonNull
     public static FileType getFileType(final String filePath, final boolean followLinks) {
-        if (filePath == null || filePath.isEmpty()) return FileType.NO_EXIST;
+        if (filePath == null || filePath.isEmpty()) {
+            return FileType.NO_EXIST;
+        }
 
         try {
             FileAttributes fileAttributes = FileAttributes.get(filePath, followLinks);
@@ -70,28 +76,47 @@ public class FileTypes {
         } catch (Exception e) {
             // If not a ENOENT (No such file or directory) exception
             if (e.getMessage() != null && !e.getMessage().contains("ENOENT"))
+            {
                 Logger.logError("Failed to get file type for file at path \"" + filePath + "\": " + e.getMessage());
+            }
             return FileType.NO_EXIST;
         }
     }
 
     public static FileType getFileType(@NonNull final FileAttributes fileAttributes) {
         if (fileAttributes.isRegularFile())
+        {
             return FileType.REGULAR;
+        }
         else if (fileAttributes.isDirectory())
+        {
             return FileType.DIRECTORY;
+        }
         else if (fileAttributes.isSymbolicLink())
+        {
             return FileType.SYMLINK;
+        }
         else if (fileAttributes.isSocket())
+        {
             return FileType.SOCKET;
+        }
         else if (fileAttributes.isCharacter())
+        {
             return FileType.CHARACTER;
+        }
         else if (fileAttributes.isFifo())
+        {
             return FileType.FIFO;
+        }
         else if (fileAttributes.isBlock())
+        {
             return FileType.BLOCK;
+        }
         else
+        {
             return FileType.UNKNOWN;
+        }
     }
 
+    private FileTypes() {}
 }

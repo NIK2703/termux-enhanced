@@ -112,7 +112,9 @@ public final class TerminalPaletteBuilder {
             // kde cranks saturation to the maximum in the LIGHT scheme only (scale_saturation 1.0
             // == HSV s = 1). Doing it before the contrast step keeps the tone guarantee intact:
             // the 12 % pull below only moves the color further away from the background.
-            if (!isDark) c = ColorMath.maximizeSaturation(c);
+            if (!isDark) {
+                c = ColorMath.maximizeSaturation(c);
+            }
 
             c = enforceContrast(c, bg, minAccent, isDark);
             c = ColorMath.blend(c, contrastRef, ACCENT_NEUTRAL_PULL);
@@ -139,7 +141,9 @@ public final class TerminalPaletteBuilder {
             // The end that faces the background: the closest an accent may get to it while still
             // clearing the contrast floor (this is the *lightest* readable tone on light).
             double near = ColorMath.darkerTone(bgTone, minAccent);
-            if (Double.isNaN(near) || near < 0.0 || near > 100.0) near = 70.0;
+            if (Double.isNaN(near) || near < 0.0 || near > 100.0) {
+                near = 70.0;
+            }
             // The far end: as dark as the foreground goes, so the ramp uses the whole range.
             double far = Math.max(20.0, ColorMath.toneOf(foreground));
             rampLo = Math.min(near, far);
@@ -224,7 +228,9 @@ public final class TerminalPaletteBuilder {
      * HCT, which is perceptually uniform. O(1) and deterministic instead of up to 100 iterations.
      */
     private static int enforceContrast(int color, int bg, double minRatio, boolean wantLighter) {
-        if (ColorMath.contrast(color, bg) >= minRatio) return color;
+        if (ColorMath.contrast(color, bg) >= minRatio) {
+            return color;
+        }
 
         double bgTone = ColorMath.toneOf(bg);
         double needed = wantLighter
@@ -257,7 +263,9 @@ public final class TerminalPaletteBuilder {
      */
     private static void sortByLuminance(@NonNull int[] colors) {
         final double[] tones = new double[colors.length];
-        for (int i = 0; i < colors.length; i++) tones[i] = ColorMath.toneOf(colors[i]);
+        for (int i = 0; i < colors.length; i++) {
+            tones[i] = ColorMath.toneOf(colors[i]);
+        }
         // Insertion sort - n is 7 and the array is nearly sorted already.
         for (int i = 1; i < colors.length; i++) {
             int c = colors[i];

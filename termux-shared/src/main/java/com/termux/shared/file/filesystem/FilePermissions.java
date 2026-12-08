@@ -25,9 +25,17 @@
 
 package com.termux.shared.file.filesystem;
 
-import static com.termux.shared.file.filesystem.FilePermission.*;
+import static com.termux.shared.file.filesystem.FilePermission.GROUP_EXECUTE;
+import static com.termux.shared.file.filesystem.FilePermission.GROUP_READ;
+import static com.termux.shared.file.filesystem.FilePermission.GROUP_WRITE;
+import static com.termux.shared.file.filesystem.FilePermission.OTHERS_EXECUTE;
+import static com.termux.shared.file.filesystem.FilePermission.OTHERS_READ;
+import static com.termux.shared.file.filesystem.FilePermission.OTHERS_WRITE;
+import static com.termux.shared.file.filesystem.FilePermission.OWNER_EXECUTE;
+import static com.termux.shared.file.filesystem.FilePermission.OWNER_READ;
+import static com.termux.shared.file.filesystem.FilePermission.OWNER_WRITE;
 
-import java.util.*;
+import java.util.Set;
 
 /**
  * This class consists exclusively of static methods that operate on sets of

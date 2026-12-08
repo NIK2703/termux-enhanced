@@ -26,12 +26,16 @@ public class ResourceUtils {
     public static Integer getResourceId(@NonNull Context context, String name,
                                         @Nullable String defType, @Nullable String defPackage,
                                         boolean logErrorMessage) {
-        if (DataUtils.isNullOrEmpty(name)) return null;
+        if (DataUtils.isNullOrEmpty(name)) {
+            return null;
+        }
 
         Integer resourceId = null;
         try {
             resourceId = context.getResources().getIdentifier(name, defType, defPackage);
-            if (resourceId == 0) resourceId = null;
+            if (resourceId == 0) {
+                resourceId = null;
+            }
         } catch (Exception e) {
             // Ignore
         }
@@ -50,4 +54,5 @@ public class ResourceUtils {
         return getResourceId(context, name, RES_TYPE_DRAWABLE, defPackage, logErrorMessage);
     }
 
+    private ResourceUtils() {}
 }

@@ -64,7 +64,9 @@ public class LocalServerSocket implements Closeable {
 
         if (!mLocalSocketRunConfig.isAbstractNamespaceSocket()) {
             if (!path.startsWith("/"))
+            {
                 return LocalSocketErrno.ERRNO_SERVER_SOCKET_PATH_NOT_ABSOLUTE.getError(mLocalSocketRunConfig.getTitle(), path);
+            }
 
             // Create the server socket file parent directory and set SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS if missing
             String socketParentPath = new File(path).getParent();
@@ -74,12 +76,16 @@ public class LocalServerSocket implements Closeable {
                 SERVER_SOCKET_PARENT_DIRECTORY_PERMISSIONS, true, true,
                 false, false);
             if (error != null)
+            {
                 return error;
+            }
 
             // Delete the server socket file to stop any existing servers and for bind() to succeed
             error = deleteServerSocketFile();
             if (error != null)
+            {
                 return error;
+            }
         }
 
         JniResult result = LocalSocketManager.createServerSocket(mLocalSocketRunConfig.getLogTitle() + " (server)",
@@ -112,11 +118,13 @@ public class LocalServerSocket implements Closeable {
 
         try {
             mClientSocketListener.interrupt();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { /* Ignored. */ }
 
         Error error = closeServerSocket(false);
         if (error != null)
+        {
             return error;
+        }
 
         return deleteServerSocketFile();
     }
@@ -129,7 +137,9 @@ public class LocalServerSocket implements Closeable {
         } catch (IOException e) {
             Error error = LocalSocketErrno.ERRNO_CLOSE_SERVER_SOCKET_FAILED_WITH_EXCEPTION.getError(e, mLocalSocketRunConfig.getTitle(), e.getMessage());
             if (logErrorMessage)
+            {
                 Logger.logErrorExtended(LOG_TAG, error.getErrorLogString());
+            }
             return error;
         }
 
@@ -158,9 +168,13 @@ public class LocalServerSocket implements Closeable {
      */
     private Error deleteServerSocketFile() {
         if (!mLocalSocketRunConfig.isAbstractNamespaceSocket())
+        {
             return FileUtils.deleteSocketFile(mLocalSocketRunConfig.getTitle() + " server socket file", mLocalSocketRunConfig.getPath(), true);
+        }
         else
+        {
             return null;
+        }
     }
 
     /** Listen and accept new {@link LocalClientSocket}. */
@@ -227,7 +241,9 @@ public class LocalServerSocket implements Closeable {
 
     private boolean handleClientSocketError(LocalClientSocket clientSocket, Error error) {
         if (error == null)
+        {
             return false;
+        }
         mLocalSocketManager.onError(clientSocket, error);
         clientSocket.closeClientSocket(true);
         return true;
@@ -248,33 +264,43 @@ public class LocalServerSocket implements Closeable {
                         clientSocket = accept();
                         // If server socket is closed, then stop listener thread.
                         if (clientSocket == null)
+                        {
                             break;
+                        }
 
                         if (handleClientSocketError(clientSocket, clientSocket.setReadTimeout()))
+                        {
                             continue;
+                        }
 
                         if (handleClientSocketError(clientSocket, clientSocket.setWriteTimeout()))
+                        {
                             continue;
+                        }
 
                         // Start new thread for client logic and pass control to ILocalSocketManager implementation
                         mLocalSocketManager.onClientAccepted(clientSocket);
-                    } catch (Throwable t) {
+                    } catch (Exception | java.lang.Error t) {
                         mLocalSocketManager.onError(clientSocket,
                             LocalSocketErrno.ERRNO_CLIENT_SOCKET_LISTENER_FAILED_WITH_EXCEPTION.getError(t, mLocalSocketRunConfig.getTitle(), t.getMessage()));
                         if (clientSocket != null)
+                        {
                             clientSocket.closeClientSocket(true);
+                        }
                     }
                 }
             } catch (Exception ignored) {
+                // Ignored.
             } finally {
                 try {
                     close();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) { /* Ignored. */ }
             }
 
             Logger.logVerbose(LOG_TAG, "ClientSocketListener end");
         }
 
+        protected ClientSocketListener() {}
     }
 
 }

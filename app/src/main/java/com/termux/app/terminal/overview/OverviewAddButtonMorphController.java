@@ -56,9 +56,13 @@ public final class OverviewAddButtonMorphController {
      * pencil into that fixed corner.
      */
     public void prepareForOverview() {
-        if (mAddButton == null) return;
+        if (mAddButton == null) {
+            return;
+        }
         final ViewGroup.LayoutParams rawParams = mAddButton.getLayoutParams();
-        if (!(rawParams instanceof RelativeLayout.LayoutParams)) return;
+        if (!(rawParams instanceof RelativeLayout.LayoutParams)) {
+            return;
+        }
         final RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) rawParams;
         params.removeRule(RelativeLayout.ABOVE);
         params.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
@@ -191,7 +195,9 @@ public final class OverviewAddButtonMorphController {
      */
     private float getFloatingButtonTargetX(@NonNull ImageButton toggle,
                                            @Nullable TerminalSession targetSession) {
-        if (targetSession == null) return toggle.getX();
+        if (targetSession == null) {
+            return toggle.getX();
+        }
         final int marginEnd =
                 mHost.computeSettledFloatingButtonMarginEndForSession(targetSession);
         return toggle.getLeft() + mHost.getFloatingButtonLayoutMarginEnd(toggle) - marginEnd;
@@ -244,11 +250,19 @@ public final class OverviewAddButtonMorphController {
         // while the overview still hides it as GONE, so accept the already-measured bounds it
         // kept from before the overview opened. A panel floating over the terminal owns that
         // spot; there is no pencil to land on then, even though the old bounds still exist.
-        if (!early && toggle.getVisibility() != View.VISIBLE) return false;
-        if (early && mHost.isTextInputVisible() && mHost.isTextInputPanelOverTerminal()) return false;
-        if (early && toggle.getVisibility() == View.GONE && !toggle.isLaidOut()) return false;
+        if (!early && toggle.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        if (early && mHost.isTextInputVisible() && mHost.isTextInputPanelOverTerminal()) {
+            return false;
+        }
+        if (early && toggle.getVisibility() == View.GONE && !toggle.isLaidOut()) {
+            return false;
+        }
         final Drawable icon = toggle.getDrawable();
-        if (icon == null) return false;
+        if (icon == null) {
+            return false;
+        }
 
         // A closing overview can be switching sessions. Resolve the target now: the live toggle
         // still belongs to the leaving session until the pager lands, so using its current
@@ -319,7 +333,9 @@ public final class OverviewAddButtonMorphController {
     private void startWhenLaidOut(@NonNull ImageButton addButton, int attemptsLeft) {
         // A delayed start from an earlier opening can outlive a quick close/reopen. The animator
         // guard also makes sure two queued starts cannot install two ghosts.
-        if (!mPending || mReturning || mAnimator != null) return;
+        if (!mPending || mReturning || mAnimator != null) {
+            return;
+        }
         if (addButton.getWidth() > 0 && addButton.getHeight() > 0 && addButton.isLaidOut()) {
             startNow(addButton);
         } else if (attemptsLeft > 0) {
@@ -332,7 +348,9 @@ public final class OverviewAddButtonMorphController {
     }
 
     private void startNow(@NonNull ImageButton addButton) {
-        if (!mPending || mReturning || mAnimator != null) return;
+        if (!mPending || mReturning || mAnimator != null) {
+            return;
+        }
         // If a panel-fade delay let the bottom strip settle, start from the pencil's CURRENT
         // position and glyph rather than the pre-delay snapshot.
         final ImageButton toggle = mHost.getFloatingButton();
@@ -439,7 +457,9 @@ public final class OverviewAddButtonMorphController {
         }
         // The opening flight now owns the pencil's pixels; the hidden controls can return to
         // their resting layout position behind the overview.
-        if (!returning) mHost.releaseOverviewOpeningLift();
+        if (!returning) {
+            mHost.releaseOverviewOpeningLift();
+        }
 
         final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
         mAnimator = animator;
@@ -476,7 +496,9 @@ public final class OverviewAddButtonMorphController {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) return;
+                if (mAnimator != animation) {
+                    return;
+                }
                 final float finalEndTranslationX = returning && toggle != null
                         ? getFloatingButtonTargetX(toggle, returnTargetSession)
                                 - addButton.getLeft()
@@ -575,7 +597,9 @@ public final class OverviewAddButtonMorphController {
 
         if (wasReturning) {
             final ImageButton toggle = mHost.getFloatingButton();
-            if (toggle != null) toggle.setAlpha(1f);
+            if (toggle != null) {
+                toggle.setAlpha(1f);
+            }
             if (!mHost.isSessionOverviewShowing() && addButton != null) {
                 addButton.setVisibility(View.GONE);
             }
@@ -585,7 +609,9 @@ public final class OverviewAddButtonMorphController {
 
         // A canceled pending morph may have kept the pencil visible on top of the overview.
         // Re-run the normal visibility rule now that the morph no longer owns it.
-        if (wasMorph && mHost.isSessionOverviewShowing()) mHost.updateToggleTextInputButtonIcon();
+        if (wasMorph && mHost.isSessionOverviewShowing()) {
+            mHost.updateToggleTextInputButtonIcon();
+        }
     }
 
     /**
@@ -593,9 +619,13 @@ public final class OverviewAddButtonMorphController {
      * scrollbar offset. Used after a resume and whenever the add button is shown without a morph.
      */
     public void syncTranslation() {
-        if (mAnimator != null) return;
+        if (mAnimator != null) {
+            return;
+        }
         final ImageButton addButton = mAddButton;
-        if (addButton == null) return;
+        if (addButton == null) {
+            return;
+        }
         addButton.setTranslationX(getAddButtonRestTranslationX());
         addButton.setTranslationY(0f);
         syncIconFromToggle();
@@ -608,7 +638,9 @@ public final class OverviewAddButtonMorphController {
      * corner fixed while the pencil flies into it from wherever the scrollbar put it.
      */
     private int getAddButtonRestTranslationX() {
-        if (mAddButton == null) return 0;
+        if (mAddButton == null) {
+            return 0;
+        }
         final ViewGroup.LayoutParams lp = mAddButton.getLayoutParams();
         final int baseMargin = lp instanceof ViewGroup.MarginLayoutParams
                 ? ((ViewGroup.MarginLayoutParams) lp).getMarginEnd() : 0;
@@ -622,7 +654,9 @@ public final class OverviewAddButtonMorphController {
      */
     private void syncIconFromToggle() {
         final ImageButton toggle = mHost.getFloatingButton();
-        if (toggle == null || mAddButton == null) return;
+        if (toggle == null || mAddButton == null) {
+            return;
+        }
         mAddButton.setImageTintList(toggle.getImageTintList());
         mAddButton.setColorFilter(toggle.getColorFilter());
         mAddButton.setImageAlpha(toggle.getImageAlpha());

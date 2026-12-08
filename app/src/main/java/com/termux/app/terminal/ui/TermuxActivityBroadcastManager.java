@@ -96,7 +96,9 @@ public class TermuxActivityBroadcastManager {
     }
 
     private static void fixTermuxActivityBroadcastReceiverIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null) {
+            return;
+        }
 
         String extraReloadStyle = intent.getStringExtra(TERMUX_ACTIVITY.EXTRA_RELOAD_STYLE);
         if ("storage".equals(extraReloadStyle)) {
@@ -115,10 +117,14 @@ public class TermuxActivityBroadcastManager {
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null) return;
+            if (intent == null) {
+                return;
+            }
 
             Activity activity = mActivityRef.get();
-            if (!(activity instanceof TermuxActivity)) return;
+            if (!(activity instanceof TermuxActivity)) {
+                return;
+            }
             TermuxActivity termuxActivity = (TermuxActivity) activity;
 
             String action = intent.getAction();

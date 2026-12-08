@@ -82,7 +82,9 @@ public class PackageUtils {
             String errorMessage = context.getString(R.string.error_get_package_context_failed_message,
                 packageName);
             if (!DataUtils.isNullOrEmpty(helpUrl))
+            {
                 errorMessage += "\n" + context.getString(R.string.error_get_package_context_failed_help_url_message, helpUrl);
+            }
             Logger.logError(LOG_TAG, errorMessage);
             MessageDialogUtils.exitAppWithErrorMessage(context,
                 context.getString(R.string.error_get_package_context_failed_title),
@@ -195,7 +197,9 @@ public class PackageUtils {
      */
     @Nullable
     public static String getApplicationInfoSeInfoUserForPackage(@NonNull final ApplicationInfo applicationInfo) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return null;
+        }
         return getApplicationInfoFieldValue("seInfoUser", applicationInfo, String.class,
             "Failed to get seInfoUser field value for ApplicationInfo class");
     }
@@ -219,12 +223,16 @@ public class PackageUtils {
     @Nullable
     public static Boolean isApplicationInfoPrivateFlagSetForPackage(@NonNull String flagToCheckName, @NonNull final ApplicationInfo applicationInfo) {
         Integer privateFlags = getApplicationInfoPrivateFlagsForPackage(applicationInfo);
-        if (privateFlags == null) return null;
+        if (privateFlags == null) {
+            return null;
+        }
 
         Integer flagToCheck = getApplicationInfoStaticIntFieldValue(flagToCheckName);
-        if (flagToCheck == null) return null;
+        if (flagToCheck == null) {
+            return null;
+        }
 
-        return ( 0 != ( privateFlags & flagToCheck ) );
+        return  0 != ( privateFlags & flagToCheck ) ;
     }
 
     /** App label ({@code android:name}) for the package of {@code context}. */
@@ -274,7 +282,7 @@ public class PackageUtils {
 
     /** Whether {@code applicationInfo} has {@link ApplicationInfo#FLAG_DEBUGGABLE} set. */
     public static boolean isAppForPackageADebuggableBuild(@NonNull final ApplicationInfo applicationInfo) {
-        return ( 0 != ( applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE ) );
+        return  0 != ( applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE ) ;
     }
 
     /** Whether the app of {@code context} has {@link ApplicationInfo#FLAG_EXTERNAL_STORAGE} set. */
@@ -284,7 +292,7 @@ public class PackageUtils {
 
     /** Whether {@code applicationInfo} has {@link ApplicationInfo#FLAG_EXTERNAL_STORAGE} set. */
     public static boolean isAppInstalledOnExternalStorage(@NonNull final ApplicationInfo applicationInfo) {
-        return ( 0 != ( applicationInfo.flags & ApplicationInfo.FLAG_EXTERNAL_STORAGE ) );
+        return  0 != ( applicationInfo.flags & ApplicationInfo.FLAG_EXTERNAL_STORAGE ) ;
     }
 
     /**
@@ -356,7 +364,9 @@ public class PackageUtils {
              * W/PackageManager: Failed to parse /path/to/com.termux.tasker.apk: Signature mismatch for shared user: SharedUserSetting{xxxxxxx com.termux/10xxx}
              */
             PackageInfo packageInfo = getPackageInfoForPackage(context, packageName, PackageManager.GET_SIGNATURES);
-            if (packageInfo == null) return null;
+            if (packageInfo == null) {
+                return null;
+            }
             return DataUtils.bytesToHex(MessageDigest.getInstance("SHA-256").digest(packageInfo.signatures[0].toByteArray()));
         } catch (final Exception e) {
             return null;
@@ -372,7 +382,9 @@ public class PackageUtils {
     @Nullable
     public static Long getUserIdForPackage(@NonNull Context context) {
         UserManager userManager = (UserManager) context.getSystemService(Context.USER_SERVICE);
-        if (userManager == null) return null;
+        if (userManager == null) {
+            return null;
+        }
         return userManager.getSerialNumberForUser(UserHandle.getUserHandleForUid(getUidForPackage(context)));
     }
 
@@ -395,13 +407,17 @@ public class PackageUtils {
     @Nullable
     public static String getProfileOwnerPackageNameForUser(@NonNull Context context) {
         DevicePolicyManager devicePolicyManager = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
-        if (devicePolicyManager == null) return null;
+        if (devicePolicyManager == null) {
+            return null;
+        }
         List<ComponentName> activeAdmins = devicePolicyManager.getActiveAdmins();
         if (activeAdmins != null){
             for (ComponentName admin:activeAdmins){
                 String packageName = admin.getPackageName();
                 if(devicePolicyManager.isProfileOwnerApp(packageName))
+                {
                     return packageName;
+                }
             }
         }
         return null;
@@ -423,7 +439,9 @@ public class PackageUtils {
                 for (int i = 0; i < processInfos.size(); i++) {
                     processInfo = processInfos.get(i);
                     if (processInfo.processName.equals(packageName))
+                    {
                         return String.valueOf(processInfo.pid);
+                    }
                 }
             }
         }
@@ -453,11 +471,13 @@ public class PackageUtils {
         String errmsg = null;
 
         ApplicationInfo applicationInfo = getApplicationInfoForPackage(context, packageName);
-        boolean isAppEnabled = (applicationInfo != null && applicationInfo.enabled);
+        boolean isAppEnabled = applicationInfo != null && applicationInfo.enabled;
 
         // App not installed or disabled
         if (!isAppEnabled)
+        {
             errmsg = context.getString(R.string.error_app_not_installed_or_disabled_warning, appName, packageName);
+        }
 
         return errmsg;
     }
@@ -486,17 +506,27 @@ public class PackageUtils {
 
                 Boolean currentlyDisabled = PackageUtils.isComponentDisabled(context, packageName, className, false);
                 if (currentlyDisabled == null)
+                {
                     throw new UnsupportedOperationException("Failed to find if component currently disabled");
+                }
 
                 Boolean setState = null;
                 if (newState && currentlyDisabled)
+                {
                     setState = true;
+                }
                 else if (!newState && !currentlyDisabled)
+                {
                     setState = false;
+                }
 
-                if (setState == null) return null;
+                if (setState == null) {
+                    return null;
+                }
 
-                if (toastString != null) Logger.showToast(context, toastString, true);
+                if (toastString != null) {
+                    Logger.showToast(context, toastString, true);
+                }
                 ComponentName componentName = new ComponentName(packageName, className);
                 packageManager.setComponentEnabledSetting(componentName,
                     setState ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
@@ -508,7 +538,9 @@ public class PackageUtils {
                 newState ? R.string.error_enable_component_failed : R.string.error_disable_component_failed,
                 packageName, className) + ": " + e.getMessage();
             if (showErrorMessage)
+            {
                 Logger.showToast(context, errmsg, true);
+            }
             return errmsg;
         }
     }
@@ -533,10 +565,13 @@ public class PackageUtils {
             }
         } catch (final Exception e) {
             if (logErrorMessage)
+            {
                 Logger.logStackTraceWithMessage(LOG_TAG, context.getString(R.string.error_get_component_state_failed, packageName, className), e);
+            }
         }
 
         return null;
     }
 
+    private PackageUtils() {}
 }

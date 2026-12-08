@@ -85,10 +85,14 @@ public final class FontPreviewAdapter extends BaseAdapter {
     @NonNull
     private Typeface typefaceFor(int position) {
         final String name = mFontNames[position];
-        if (FontUtils.FONT_DEFAULT.equals(name)) return Typeface.MONOSPACE;
+        if (FontUtils.FONT_DEFAULT.equals(name)) {
+            return Typeface.MONOSPACE;
+        }
 
         final Typeface cached = mTypefaces.get(name);
-        if (cached != null) return cached;
+        if (cached != null) {
+            return cached;
+        }
 
         Typeface typeface = FontUtils.loadStylingTypeface(mContext, name);
         if (typeface == null) {

@@ -154,4 +154,5 @@ public class TextIOInfo implements Serializable {
         return mEditingTextDisabled;
     }
 
+    public TextIOInfo() {}
 }

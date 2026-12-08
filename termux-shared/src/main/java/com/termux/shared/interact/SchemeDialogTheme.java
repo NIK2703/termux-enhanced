@@ -216,7 +216,9 @@ public final class SchemeDialogTheme {
         } else if (toolbar != null) {
             toolbar.setBackgroundColor(bg);
             android.widget.TextView title = toolbar.findViewById(androidx.appcompat.R.id.title);
-            if (title != null) title.setTextColor(fg);
+            if (title != null) {
+                title.setTextColor(fg);
+            }
         }
 
         boolean isBgLight = com.termux.shared.termux.extrakeys.ColorSchemeUtils.isColorLight(bg);
@@ -235,9 +237,13 @@ public final class SchemeDialogTheme {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                     int visibility = window.getDecorView().getSystemUiVisibility();
                     if (isBgLight)
+                    {
                         visibility |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    }
                     else
+                    {
                         visibility &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    }
                     window.getDecorView().setSystemUiVisibility(visibility);
                 }
             }

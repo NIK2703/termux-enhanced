@@ -15,7 +15,7 @@ import java.util.Arrays;
 
 public class ReflectionUtils {
 
-    private static boolean HIDDEN_API_REFLECTION_RESTRICTIONS_BYPASSED = Build.VERSION.SDK_INT < Build.VERSION_CODES.P;
+    private static boolean hiddenApiReflectionRestrictionsBypassed = Build.VERSION.SDK_INT < Build.VERSION_CODES.P;
 
     private static final String LOG_TAG = "ReflectionUtils";
 
@@ -25,15 +25,15 @@ public class ReflectionUtils {
      * https://developer.android.com/guide/app-compatibility/restrictions-non-sdk-interfaces
      */
     public static void bypassHiddenAPIReflectionRestrictions() {
-        if (!HIDDEN_API_REFLECTION_RESTRICTIONS_BYPASSED && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (!hiddenApiReflectionRestrictionsBypassed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             Logger.logDebug(LOG_TAG, "Bypassing android hidden api reflection restrictions");
             try {
                 HiddenApiBypass.addHiddenApiExemptions("");
-            } catch (Throwable t) {
+            } catch (Exception | Error t) {
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to bypass hidden API reflection restrictions", t);
             }
 
-            HIDDEN_API_REFLECTION_RESTRICTIONS_BYPASSED = true;
+            hiddenApiReflectionRestrictionsBypassed = true;
         }
     }
 
@@ -83,7 +83,9 @@ public class ReflectionUtils {
     public static <T> FieldInvokeResult invokeField(@NonNull Class<? extends T> clazz, @NonNull String fieldName, T object) {
         try {
             Field field = getDeclaredField(clazz, fieldName);
-            if (field == null) return new FieldInvokeResult(false, null);
+            if (field == null) {
+                return new FieldInvokeResult(false, null);
+            }
             return new FieldInvokeResult(true, field.get(object));
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get \"" + fieldName + "\" field value for \"" + clazz.getName() + "\" class", e);
@@ -159,4 +161,5 @@ public class ReflectionUtils {
         }
     }
 
+    private ReflectionUtils() {}
 }

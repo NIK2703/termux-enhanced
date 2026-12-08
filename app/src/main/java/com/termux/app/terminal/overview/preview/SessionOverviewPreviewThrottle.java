@@ -26,8 +26,12 @@ public final class SessionOverviewPreviewThrottle {
      *         returns {@code true} so the first frame is never left blank
      */
     public static boolean isVisible(int cardTop, int cardBottom, int scrollY, int viewportHeight) {
-        if (viewportHeight <= 0) return true;
-        if (cardBottom <= cardTop) return false;
+        if (viewportHeight <= 0) {
+            return true;
+        }
+        if (cardBottom <= cardTop) {
+            return false;
+        }
         return cardBottom > scrollY && cardTop < scrollY + viewportHeight;
     }
 
@@ -61,7 +65,9 @@ public final class SessionOverviewPreviewThrottle {
      * @return {@code 0} when the next pass may start immediately, otherwise the remaining delay.
      */
     public static long remainingDelayMs(long lastRenderStartMs, long nowMs, long intervalMs) {
-        if (intervalMs <= 0L) return 0L;
+        if (intervalMs <= 0L) {
+            return 0L;
+        }
         final long nextRenderMs = lastRenderStartMs + intervalMs;
         return nextRenderMs > nowMs ? nextRenderMs - nowMs : 0L;
     }

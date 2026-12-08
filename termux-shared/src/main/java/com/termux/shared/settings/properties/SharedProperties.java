@@ -74,15 +74,21 @@ public class SharedProperties {
             }
         } catch (Exception e) {
             if (context != null)
+            {
                 Toast.makeText(context, context.getString(com.termux.shared.R.string.error_could_not_open_properties_file, propertiesFile.getAbsolutePath(), e.getMessage()), Toast.LENGTH_LONG).show();
+            }
             Logger.logStackTraceWithMessage(LOG_TAG, "Error loading properties file \"" + propertiesFile.getAbsolutePath() + "\"", e);
             return null;
         }
 
         if (sharedPropertiesParser != null && context != null)
+        {
             return sharedPropertiesParser.preProcessPropertiesOnReadFromDisk(context, properties);
+        }
         else
+        {
             return properties;
+        }
     }
 
     /** Returns the first {@link File} found in
@@ -96,7 +102,9 @@ public class SharedProperties {
      */
     public static File getPropertiesFileFromList(List<String> propertiesFilePaths, @NonNull String logTag) {
         if (propertiesFilePaths == null || propertiesFilePaths.size() == 0)
+        {
             return null;
+        }
 
         for(String propertiesFilePath : propertiesFilePaths) {
             File propertiesFile = new File(propertiesFilePath);
@@ -105,9 +113,13 @@ public class SharedProperties {
             FileType fileType = FileUtils.getFileType(propertiesFilePath, false);
             if (fileType == FileType.REGULAR) {
                 if (propertiesFile.canRead())
+                {
                     return propertiesFile;
+                }
                 else
+                {
                     Logger.logWarn(logTag, "Ignoring properties file at \"" + propertiesFilePath + "\" since it is not readable");
+                }
             } else if (fileType != FileType.NO_EXIST) {
                 Logger.logWarn(logTag, "Ignoring properties file at \"" + propertiesFilePath + "\" of type: \"" + fileType.getName() + "\"");
             }
@@ -152,13 +164,19 @@ public class SharedProperties {
         if (outputValue == null) {
             Object defaultInputValue = map.inverse().get(defaultOutputValue);
             if (defaultInputValue == null)
+            {
                 Logger.logError(LOG_TAG, "The default output value \"" + defaultOutputValue + "\" for the key \"" + key + "\" does not exist as a value in the BiMap passed to getDefaultIfNotInMap(): " + map.values());
+            }
 
             if (logErrorOnInvalidValue && inputValue != null) {
                 if (key != null)
+                {
                     Logger.logError(logTag, "The value \"" + inputValue + "\" for the key \"" + key + "\" is invalid. Using default value \"" + defaultInputValue + "\" instead.");
+                }
                 else
+                {
                     Logger.logError(logTag, "The value \"" + inputValue + "\" is invalid. Using default value \"" + defaultInputValue + "\" instead.");
+                }
             }
 
             return defaultOutputValue;
@@ -174,7 +192,12 @@ public class SharedProperties {
      * @return Returns the lowercased value.
      */
     public static String toLowerCase(String value) {
-        if (value == null) return null; else return value.toLowerCase();
+        if (value == null) {
+            return null;
+        } else {
+            return value.toLowerCase();
+        }
     }
 
+    private SharedProperties() {}
 }

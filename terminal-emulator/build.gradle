@@ -2,7 +2,7 @@ apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
 android {
-    namespace "com.termux.emulator"
+    namespace = "com.termux.emulator"
 
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
@@ -108,5 +108,9 @@ tasks.register('checkstyle', Checkstyle) {
     source android.sourceSets.main.java.srcDirs
     include '**/*.java'
     classpath = files()
+    configDirectory = rootProject.file('config/checkstyle')
     showViolations = true
+    if (rootProject.hasProperty('strictCheckstyle')) {
+        maxWarnings = 0
+    }
 }

@@ -30,7 +30,7 @@ final class AutoCompleteTextRenderer {
 
     /** Small cache of laid-out rows; each entry costs one slot. */
     private static final int LAYOUT_CACHE_MAX = 64;
-    private static final LruCache<String, StaticLayout> sLayoutCache =
+    private static final LruCache<String, StaticLayout> LAYOUT_CACHE =
             new LruCache<String, StaticLayout>(LAYOUT_CACHE_MAX) {
                 @Override protected int sizeOf(String key, StaticLayout value) {
                     return 1;
@@ -65,29 +65,35 @@ final class AutoCompleteTextRenderer {
             return h;
         }
         @Override public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof DisplayKey)) return false;
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof DisplayKey)) {
+                return false;
+            }
             DisplayKey k = (DisplayKey) o;
             return visibleStart == k.visibleStart && availWidth == k.availWidth
                     && maxLines == k.maxLines && suggestion.equals(k.suggestion);
         }
     }
     private static final int DISPLAY_CACHE_MAX = 64;
-    private static final LruCache<DisplayKey, String> sDisplayCache =
+    private static final LruCache<DisplayKey, String> DISPLAY_CACHE =
             new LruCache<DisplayKey, String>(DISPLAY_CACHE_MAX);
 
     /** Cache of newline-normalized suggestions, reused across keystrokes. */
     private static final int NORMALIZED_CACHE_MAX = 64;
-    private static final LruCache<String, String> sNormalizedCache =
+    private static final LruCache<String, String> NORMALIZED_CACHE =
             new LruCache<String, String>(NORMALIZED_CACHE_MAX);
 
     @NonNull
     private static String normalizedSuggestion(@NonNull String suggestion) {
-        String cached = sNormalizedCache.get(suggestion);
-        if (cached != null) return cached;
+        String cached = NORMALIZED_CACHE.get(suggestion);
+        if (cached != null) {
+            return cached;
+        }
         String normalized = suggestion.indexOf('\n') >= 0
                 ? suggestion.replace('\n', ' ') : suggestion;
-        sNormalizedCache.put(suggestion, normalized);
+        NORMALIZED_CACHE.put(suggestion, normalized);
         return normalized;
     }
 
@@ -99,11 +105,15 @@ final class AutoCompleteTextRenderer {
         int i = s.length();
         // Skip trailing separators: "hello " is still word 0, not an empty next word.
         while (i > 0) {
-            if (!isWordSeparator(s.charAt(i - 1))) break;
+            if (!isWordSeparator(s.charAt(i - 1))) {
+                break;
+            }
             i--;
         }
         while (i > 0) {
-            if (isWordSeparator(s.charAt(i - 1))) return i;
+            if (isWordSeparator(s.charAt(i - 1))) {
+                return i;
+            }
             i--;
         }
         return 0;
@@ -219,12 +229,12 @@ final class AutoCompleteTextRenderer {
         if (availWidth > 0) {
             DisplayKey key = new DisplayKey(displaySuggestion, visibleStart, availWidth,
                     MAX_LINES);
-            String cached = sDisplayCache.get(key);
+            String cached = DISPLAY_CACHE.get(key);
             if (cached != null) {
                 displayText = cached;
             } else {
                 displayText = truncateToLines(raw, availWidth, paint, MAX_LINES);
-                sDisplayCache.put(key, displayText);
+                DISPLAY_CACHE.put(key, displayText);
             }
         } else {
             displayText = raw;
@@ -259,11 +269,17 @@ final class AutoCompleteTextRenderer {
 
     /** True when {@code old} already has {@code next}'s characters and alpha spans. */
     static boolean sameRendering(@Nullable CharSequence old, @NonNull SpannableString next) {
-        if (old == null || old.length() != next.length()) return false;
-        for (int i = 0; i < next.length(); i++) {
-            if (old.charAt(i) != next.charAt(i)) return false;
+        if (old == null || old.length() != next.length()) {
+            return false;
         }
-        if (!(old instanceof Spanned)) return false;
+        for (int i = 0; i < next.length(); i++) {
+            if (old.charAt(i) != next.charAt(i)) {
+                return false;
+            }
+        }
+        if (!(old instanceof Spanned)) {
+            return false;
+        }
         return TextFade.sameFades((Spanned) old, next);
     }
 
@@ -275,13 +291,17 @@ final class AutoCompleteTextRenderer {
     @NonNull
     static String truncateToLines(@NonNull String text, int availWidth,
             @NonNull TextPaint paint, int maxLines) {
-        if (text.length() == 0) return text;
+        if (text.length() == 0) {
+            return text;
+        }
         // Cheap necessary-check: summed glyph widths already exceed maxLines*availWidth, so the
         // text cannot fit. ("Definitely fits" cannot be proven this cheaply, so fitsLines runs.)
         if (paint.measureText(text) > (long) maxLines * availWidth) {
             return binarySearchTruncate(text, availWidth, paint, maxLines);
         }
-        if (fitsLines(text, availWidth, paint, maxLines)) return text;
+        if (fitsLines(text, availWidth, paint, maxLines)) {
+            return text;
+        }
         return binarySearchTruncate(text, availWidth, paint, maxLines);
     }
 
@@ -289,10 +309,10 @@ final class AutoCompleteTextRenderer {
     static boolean fitsLines(@NonNull String text, int start, int end,
             int availWidth, @NonNull TextPaint paint, int maxLines) {
         String key = layoutKey(text, start, end, availWidth, maxLines);
-        StaticLayout layout = sLayoutCache.get(key);
+        StaticLayout layout = LAYOUT_CACHE.get(key);
         if (layout == null) {
             layout = buildLayout(text.substring(start, end), availWidth, paint, maxLines);
-            sLayoutCache.put(key, layout);
+            LAYOUT_CACHE.put(key, layout);
         }
         return layout.getLineCount() <= maxLines;
     }
@@ -305,7 +325,8 @@ final class AutoCompleteTextRenderer {
 
     private static String binarySearchTruncate(@NonNull String text, int availWidth,
             @NonNull TextPaint paint, int maxLines) {
-        int lo = 0, hi = text.length();
+        int lo = 0;
+        int hi = text.length();
         while (lo < hi) {
             int mid = (lo + hi + 1) / 2;
             if (fitsLines(text, 0, mid, availWidth, paint, maxLines)) {

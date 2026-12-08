@@ -63,7 +63,9 @@ public final class TabPanelOverlayController {
 
     private final View.OnLayoutChangeListener mTabPanelLayoutListener =
         (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (mVisible) refreshLift(true);
+            if (mVisible) {
+                refreshLift(true);
+            }
         };
 
     private final ViewPager2.OnPageChangeCallback mPageCallback =
@@ -79,7 +81,9 @@ public final class TabPanelOverlayController {
                 // Done as soon as the pager itself says that a drag or settle started, so the
                 // strip is there on the first visible movement rather than after the offset has
                 // already changed. Repeated callbacks only restart the idle timer.
-                if (state != ViewPager2.SCROLL_STATE_IDLE) show();
+                if (state != ViewPager2.SCROLL_STATE_IDLE) {
+                    show();
+                }
             }
 
             @Override
@@ -133,7 +137,9 @@ public final class TabPanelOverlayController {
             });
             mTabPanel.addOnLayoutChangeListener(mTabPanelLayoutListener);
         }
-        if (mPager != null) mPager.registerOnPageChangeCallback(mPageCallback);
+        if (mPager != null) {
+            mPager.registerOnPageChangeCallback(mPageCallback);
+        }
         setEnabled(activity.isTabPanelOverTerminal());
     }
 
@@ -142,7 +148,9 @@ public final class TabPanelOverlayController {
      * enabling starts hidden and waits for the next pager scroll.
      */
     public void setEnabled(boolean enabled) {
-        if (mInitialized && mEnabled == enabled) return;
+        if (mInitialized && mEnabled == enabled) {
+            return;
+        }
         mInitialized = true;
         mEnabled = enabled;
         if (enabled) {
@@ -164,7 +172,9 @@ public final class TabPanelOverlayController {
 
     /** A pager callback; only real page movement counts, not layout-time repeats. */
     private void onPagerScrolled(int position, float offset) {
-        if (!mEnabled || mDestroyed) return;
+        if (!mEnabled || mDestroyed) {
+            return;
+        }
 
         final boolean meaningful = mHasScrollSample
             && Policy.isScrollSample(mLastPosition, mLastOffset, position, offset);
@@ -179,7 +189,9 @@ public final class TabPanelOverlayController {
                 && mPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
             return;
         }
-        if (mActivity.isSessionOverviewShowing()) return;
+        if (mActivity.isSessionOverviewShowing()) {
+            return;
+        }
         show();
     }
 
@@ -188,20 +200,10 @@ public final class TabPanelOverlayController {
         show(true);
     }
 
-    /**
-     * Reveal the strip at full opacity and restart the auto-hide timer, without an alpha fade.
-     *
-     * <p>Used when another surface has already faded the same strip pixels in. The overview's
-     * closing tab-panel ghost is fully opaque on its last frame; starting the ordinary reveal
-     * after that ghost is removed makes the live tabs replay a second fade out of transparency.
-     * The live strip takes over in the same frame instead.</p>
-     */
-    public void showImmediately() {
-        show(false);
-    }
-
     private void show(boolean animateAlpha) {
-        if (!mEnabled || mDestroyed || mActivity.isSessionOverviewShowing()) return;
+        if (!mEnabled || mDestroyed || mActivity.isSessionOverviewShowing()) {
+            return;
+        }
 
         mHandler.removeCallbacks(mAutoHide);
         final boolean wasVisible = mVisible;
@@ -225,7 +227,9 @@ public final class TabPanelOverlayController {
                     .start();
             }
         }
-        if (!wasVisible || !animateAlpha) refreshLift(true);
+        if (!wasVisible || !animateAlpha) {
+            refreshLift(true);
+        }
         // The alpha animator drives the thumb fade while the strip is moving. This call covers
         // both the already-visible case (a page change or a new tab position) and the first
         // frame after the strip becomes opaque.
@@ -233,15 +237,33 @@ public final class TabPanelOverlayController {
         mHandler.postDelayed(mAutoHide, Policy.AUTO_HIDE_DELAY_MS);
     }
 
+    /**
+     * Reveal the strip at full opacity and restart the auto-hide timer, without an alpha fade.
+     *
+     * <p>Used when another surface has already faded the same strip pixels in. The overview's
+     * closing tab-panel ghost is fully opaque on its last frame; starting the ordinary reveal
+     * after that ghost is removed makes the live tabs replay a second fade out of transparency.
+     * The live strip takes over in the same frame instead.</p>
+     */
+    public void showImmediately() {
+        show(false);
+    }
+
     /** Fade the strip out after the idle delay or when the user scrolls the terminal. */
     public void hide() {
-        if (!mEnabled || mDestroyed) return;
+        if (!mEnabled || mDestroyed) {
+            return;
+        }
         // A long press or drag owns the strip until its release. The idle timer may fire in the
         // meantime; dropping it here keeps the panel from fading under the finger.
-        if (mPanelInteracting) return;
+        if (mPanelInteracting) {
+            return;
+        }
         // A fling or wheel can report many scrolls per second. Once the fade-out has started,
         // another hide must not cancel and restart its alpha animation on every frame.
-        if (!mVisible) return;
+        if (!mVisible) {
+            return;
+        }
         mHandler.removeCallbacks(mAutoHide);
         mVisible = false;
         if (mTabPanel != null) {
@@ -263,7 +285,9 @@ public final class TabPanelOverlayController {
 
     /** Hide without animating, e.g. when the overview opens or the activity leaves the front. */
     public void hideImmediately() {
-        if (!mEnabled) return;
+        if (!mEnabled) {
+            return;
+        }
         clearLiftHold();
         hidePanelImmediately();
         animateLift(0, 0);
@@ -275,7 +299,9 @@ public final class TabPanelOverlayController {
      * lift here would make the pencil-to-plus animation start below the over-terminal strip.
      */
     public void holdLiftForOverviewOpening() {
-        if (!mEnabled) return;
+        if (!mEnabled) {
+            return;
+        }
         mLiftHoldMode = LIFT_HOLD_OVERVIEW_OPENING;
         mHeldLiftPx = Math.max(0, mCurrentLift);
         hidePanelImmediately();
@@ -301,16 +327,22 @@ public final class TabPanelOverlayController {
      * gesture, so a tap, drag, long press or tab close does not race the 1.5-second hide.
      */
     private void onPanelInteractionStart() {
-        if (!mEnabled || mDestroyed) return;
+        if (!mEnabled || mDestroyed) {
+            return;
+        }
         mPanelInteracting = true;
         show();
     }
 
     /** The panel gesture ended; start a full idle interval from the release. */
     private void onPanelInteractionEnd() {
-        if (!mPanelInteracting) return;
+        if (!mPanelInteracting) {
+            return;
+        }
         mPanelInteracting = false;
-        if (!mEnabled || mDestroyed || !mVisible) return;
+        if (!mEnabled || mDestroyed || !mVisible) {
+            return;
+        }
         show();
     }
 
@@ -320,22 +352,10 @@ public final class TabPanelOverlayController {
      * timer is still running must be able to pick up a thumb that just moved under it.
      */
     public void onTerminalScreenUpdated() {
-        if (!mEnabled || mDestroyed || !mVisible) return;
+        if (!mEnabled || mDestroyed || !mVisible) {
+            return;
+        }
         updateScrollbarOcclusion();
-    }
-
-    /**
-     * Recompute the lift after a layout or preference change. Called by the activity whenever the
-     * bottom strip or the tab-panel position is re-decided.
-     *
-     * <p>A tab switch reapplies the target session's input-panel state, which runs
-     * {@code applyBottomStripAnchors()} and therefore reaches this method while the reveal's
-     * rise is still running. If the target has not changed, the running animator already owns
-     * the motion: snapping to the same value here would cut the rise short and teleport the
-     * floating controls to their final position.</p>
-     */
-    public void refreshLift() {
-        refreshLift(false);
     }
 
     /**
@@ -349,7 +369,9 @@ public final class TabPanelOverlayController {
      * The normal reveal clears it and leaves the lift where it already is.</p>
      */
     public void prepareLiftForOverviewClose() {
-        if (!mEnabled || mDestroyed) return;
+        if (!mEnabled || mDestroyed) {
+            return;
+        }
         mLiftHoldMode = LIFT_HOLD_OVERVIEW_CLOSING;
         refreshLift(false);
     }
@@ -359,7 +381,9 @@ public final class TabPanelOverlayController {
      * hidden behind the overview now, so they can return to their unlifted layout position.
      */
     public void releaseOverviewOpeningLift() {
-        if (mLiftHoldMode != LIFT_HOLD_OVERVIEW_OPENING) return;
+        if (mLiftHoldMode != LIFT_HOLD_OVERVIEW_OPENING) {
+            return;
+        }
         clearLiftHold();
         animateLift(0, 0);
     }
@@ -369,7 +393,9 @@ public final class TabPanelOverlayController {
         mDestroyed = true;
         mHandler.removeCallbacks(mAutoHide);
         restoreFadedScrollbarThumb();
-        if (mPager != null) mPager.unregisterOnPageChangeCallback(mPageCallback);
+        if (mPager != null) {
+            mPager.unregisterOnPageChangeCallback(mPageCallback);
+        }
         mPanelInteracting = false;
         if (mTabPanel != null) {
             mTabPanel.setInteractionListener(null);
@@ -424,7 +450,9 @@ public final class TabPanelOverlayController {
         if (background != null && !background.getBounds().isEmpty()) {
             mThumbCapsule.set(background.getBounds());
         }
-        if (mThumbCapsule.isEmpty()) return false;
+        if (mThumbCapsule.isEmpty()) {
+            return false;
+        }
 
         thumb.getLocationInWindow(mThumbLocation);
         mThumbCapsule.offset(mThumbLocation[0], mThumbLocation[1]);
@@ -435,9 +463,25 @@ public final class TabPanelOverlayController {
     }
 
     private void restoreFadedScrollbarThumb() {
-        if (mFadedScrollbarThumb == null) return;
+        if (mFadedScrollbarThumb == null) {
+            return;
+        }
         mFadedScrollbarThumb.setAlpha(1f);
         mFadedScrollbarThumb = null;
+    }
+
+    /**
+     * Recompute the lift after a layout or preference change. Called by the activity whenever the
+     * bottom strip or the tab-panel position is re-decided.
+     *
+     * <p>A tab switch reapplies the target session's input-panel state, which runs
+     * {@code applyBottomStripAnchors()} and therefore reaches this method while the reveal's
+     * rise is still running. If the target has not changed, the running animator already owns
+     * the motion: snapping to the same value here would cut the rise short and teleport the
+     * floating controls to their final position.</p>
+     */
+    public void refreshLift() {
+        refreshLift(false);
     }
 
     private void refreshLift(boolean animate) {
@@ -453,7 +497,9 @@ public final class TabPanelOverlayController {
         // A tab switch or a layout pass can re-enter while the reveal's rise is still running.
         // If the target has not changed, the running animator owns the motion; restarting it
         // would cut the rise short and teleport the controls to their final position.
-        if (mLiftAnimator != null && mLiftAnimatorTarget == lift) return;
+        if (mLiftAnimator != null && mLiftAnimatorTarget == lift) {
+            return;
+        }
         final long duration = animate
             ? (mVisible ? Policy.FADE_IN_MS
                 : Policy.FADE_OUT_MS)
@@ -479,7 +525,9 @@ public final class TabPanelOverlayController {
     }
 
     private int tabPanelBottomMarginPx() {
-        if (mTabPanel == null) return 0;
+        if (mTabPanel == null) {
+            return 0;
+        }
         final ViewGroup.LayoutParams lp = mTabPanel.getLayoutParams();
         return lp instanceof RelativeLayout.LayoutParams
             ? ((RelativeLayout.LayoutParams) lp).bottomMargin : 0;
@@ -534,7 +582,9 @@ public final class TabPanelOverlayController {
     }
 
     private void applyLiftToView(@Nullable View view, int lift) {
-        if (view == null) return;
+        if (view == null) {
+            return;
+        }
         // The input panel is only part of the overlay family while it floats over the terminal.
         // When it is the bottom strip, the tabs sit above it and it must stay where it is.
         final int effectiveLift = view == mInputPanel && !mActivity.isTextInputPanelOverTerminal()
@@ -590,7 +640,9 @@ public final class TabPanelOverlayController {
          */
         public static int liftPx(boolean overTerminal, boolean tabsAtBottom, boolean visible,
                                  int tabPanelHeightPx, int tabPanelBottomMarginPx) {
-            if (!overTerminal || !tabsAtBottom || !visible) return 0;
+            if (!overTerminal || !tabsAtBottom || !visible) {
+                return 0;
+            }
             return liftPx(tabPanelHeightPx, tabPanelBottomMarginPx);
         }
     }

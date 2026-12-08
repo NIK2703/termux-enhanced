@@ -75,9 +75,13 @@ public final class TabStripMetrics {
      */
     public static boolean isSingleLineMode(boolean landscape, String mode) {
         if (TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_DOUBLE.equals(mode))
+        {
             return false;
+        }
         if (TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_DOUBLE_LANDSCAPE_SINGLE.equals(mode))
+        {
             return landscape;
+        }
         return true;
     }
 
@@ -89,14 +93,18 @@ public final class TabStripMetrics {
      * keep describing the display after the window has already changed shape.</p>
      */
     public static boolean isWindowLandscape(@Nullable Configuration configuration) {
-        if (configuration == null) return false;
+        if (configuration == null) {
+            return false;
+        }
         return isWindowLandscape(configuration.screenWidthDp, configuration.screenHeightDp,
             configuration.orientation);
     }
 
     public static boolean isWindowLandscape(int screenWidthDp, int screenHeightDp, int orientation) {
         if (screenWidthDp > 0 && screenHeightDp > 0)
+        {
             return screenWidthDp > screenHeightDp;
+        }
         return orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
@@ -124,7 +132,9 @@ public final class TabStripMetrics {
         // arrived before the owner existed (or before its tab container was attached): the
         // owner is built later and can no longer miss that rotation's invalidation.
         final boolean landscape = mHost.windowLandscape(changedConfig);
-        if (mCached && mLandscape == landscape) return;
+        if (mCached && mLandscape == landscape) {
+            return;
+        }
         mCached = true;
         mLandscape = landscape;
         mSingleLine = isSingleLineMode(landscape,

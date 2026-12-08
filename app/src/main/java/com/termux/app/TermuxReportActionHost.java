@@ -62,7 +62,9 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
     @Override
     public List<ReportAction> getReportActions(@NonNull Activity activity, @NonNull ReportInfo reportInfo) {
         // Only the crash report screen gets these buttons; other reports stay as they were.
-        if (!UserAction.CRASH_REPORT.getName().equals(reportInfo.userAction)) return null;
+        if (!UserAction.CRASH_REPORT.getName().equals(reportInfo.userAction)) {
+            return null;
+        }
 
         List<ReportAction> actions = new ArrayList<>(2);
         actions.add(new ReportAction(ACTION_BACKUP_CONTAINER,
@@ -89,7 +91,9 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
     @Override
     public void onReportActionActivityResult(@NonNull Activity activity, @NonNull ReportInfo reportInfo,
                                             int requestCode, int resultCode, @Nullable Intent data) {
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
         final Uri uri = data.getData();
 
         if (requestCode == REQUEST_CODE_BACKUP_CONTAINER) {
@@ -175,4 +179,5 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
             + "_" + new SimpleDateFormat("HH-mm", Locale.US).format(now);
     }
 
+    public TermuxReportActionHost() {}
 }

@@ -26,11 +26,15 @@ public class TermuxAPIShellEnvironment {
 
     @Nullable
     public static HashMap<String, String> getEnvironment(@NonNull Context currentPackageContext) {
-        if (TermuxUtils.isTermuxAPIAppInstalled(currentPackageContext) != null) return null;
+        if (TermuxUtils.isTermuxAPIAppInstalled(currentPackageContext) != null) {
+            return null;
+        }
 
         String packageName = TermuxConstants.TERMUX_API_PACKAGE_NAME;
         PackageInfo packageInfo = PackageUtils.getPackageInfoForPackage(currentPackageContext, packageName);
-        if (packageInfo == null) return null;
+        if (packageInfo == null) {
+            return null;
+        }
 
         HashMap<String, String> environment = new HashMap<>();
 
@@ -39,4 +43,5 @@ public class TermuxAPIShellEnvironment {
         return environment;
     }
 
+    private TermuxAPIShellEnvironment() {}
 }

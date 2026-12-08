@@ -35,6 +35,7 @@ final class RowPictureCache {
         int selectionX1;
         int selectionX2;
         long version;
+        Entry() {}
     }
 
     /** Paints one row into a picture; owned by the renderer, invoked by the cache. */
@@ -77,8 +78,11 @@ final class RowPictureCache {
         }
 
         void recorded(boolean rowDirty) {
-            if (!rowDirty) mCleanRecords++;
+            if (!rowDirty) {
+                mCleanRecords++;
+            }
         }
+        RecordBudget() {}
     }
 
     private final LinkedHashMap<TerminalRow, Entry> mEntries =
@@ -120,7 +124,9 @@ final class RowPictureCache {
     }
 
     void remove(TerminalRow row) {
-        if (mEntries.remove(row) != null) mEvictions++;
+        if (mEntries.remove(row) != null) {
+            mEvictions++;
+        }
     }
 
     void onHit() {
@@ -143,7 +149,9 @@ final class RowPictureCache {
     void removeDirtyOffscreen(TerminalRenderSource source, int topRow, int endRow) {
         final int rows = source.getRows();
         // At the live bottom (the common case) every screen row is in the frame.
-        if (topRow <= 0 && endRow >= rows) return;
+        if (topRow <= 0 && endRow >= rows) {
+            return;
+        }
         for (int row = 0; row < rows; row++) {
             if ((row < topRow || row >= endRow) && source.isRowDirty(row)) {
                 remove(source.getLineOrBlank(row));
@@ -256,7 +264,9 @@ final class RowPictureCache {
         final int width = Math.max(1, (int) Math.ceil(gridRight));
         final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
         mRecords++;
-        if (cached.picture == null) cached.picture = new Picture();
+        if (cached.picture == null) {
+            cached.picture = new Picture();
+        }
         final Canvas pictureCanvas = cached.picture.beginRecording(width, height);
         try {
             // Clip in picture coordinates first: translating before the clip would shift the
@@ -275,4 +285,5 @@ final class RowPictureCache {
             cached.version = lineObject.getContentVersion();
         }
     }
+    RowPictureCache() {}
 }

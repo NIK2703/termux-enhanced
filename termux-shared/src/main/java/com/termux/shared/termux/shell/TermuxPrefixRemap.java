@@ -84,33 +84,28 @@ public final class TermuxPrefixRemap {
     public static void ensureInstalled(@NonNull Context context,
                                        @NonNull String libDirPath) {
         File target = new File(getRemapLibPath(libDirPath));
-        if (target.canRead()) return;
+        if (target.canRead()) {
+            return;
+        }
 
         // Try copying from the APK's native lib dir (NDK build)
         try {
-            String abiDir;
-            String arch = System.getProperty("os.arch", "");
-            if (arch.contains("aarch64") || arch.contains("arm64"))
-                abiDir = "arm64-v8a";
-            else if (arch.contains("arm"))
-                abiDir = "armeabi-v7a";
-            else if (arch.contains("x86_64"))
-                abiDir = "x86_64";
-            else
-                abiDir = "x86";
-
             String apkLibPath = context.getApplicationInfo().nativeLibraryDir
                 + "/" + REMAP_LIB_NAME;
             File apkLib = new File(apkLibPath);
             if (apkLib.canRead()) {
                 File libDir = new File(libDirPath);
-                if (!libDir.isDirectory()) libDir.mkdirs();
+                if (!libDir.isDirectory()) {
+                    libDir.mkdirs();
+                }
                 try (InputStream is = new FileInputStream(apkLib);
                      FileOutputStream os = new FileOutputStream(target)) {
                     byte[] buf = new byte[65536];
                     int n;
                     while ((n = is.read(buf)) >= 0)
+                    {
                         os.write(buf, 0, n);
+                    }
                 }
                 target.setExecutable(true, false);
                 target.setReadable(true, false);
@@ -140,7 +135,9 @@ public final class TermuxPrefixRemap {
             libDirPath + "/ld-linux-armhf.so.3",
         };
         for (String c : candidates) {
-            if (new File(c).canExecute()) return c;
+            if (new File(c).canExecute()) {
+                return c;
+            }
         }
         return null;
     }
@@ -160,50 +157,68 @@ public final class TermuxPrefixRemap {
         }
 
         String loader = findLoader(libDirPath);
-        if (loader == null) return false;
+        if (loader == null) {
+            return false;
+        }
 
         try (FileInputStream in = new FileInputStream(executable)) {
             byte[] hdr = new byte[64];
             int n = in.read(hdr);
-            if (n < 64) return false;
+            if (n < 64) {
+                return false;
+            }
             if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F')
-                return false; // not ELF
+            {
+                return false;
+            } // not ELF
 
-            boolean is64Bit = (hdr[4] == 2); // EI_CLASS = ELFCLASS64
-            int e_phoff, e_phentsize, e_phnum;
+            boolean is64Bit = hdr[4] == 2; // EI_CLASS = ELFCLASS64
+            int ePhoff;
+            int ePhentsize;
+            int ePhnum;
             if (is64Bit) {
-                e_phoff = bytesToInt(hdr, 32, 8); // Elf64_Ehdr.e_phoff
-                e_phentsize = bytesToInt(hdr, 54, 2); // Elf64_Ehdr.e_phentsize
-                e_phnum = bytesToInt(hdr, 56, 2); // Elf64_Ehdr.e_phnum
+                ePhoff = bytesToInt(hdr, 32, 8); // Elf64_Ehdr.e_phoff
+                ePhentsize = bytesToInt(hdr, 54, 2); // Elf64_Ehdr.e_phentsize
+                ePhnum = bytesToInt(hdr, 56, 2); // Elf64_Ehdr.e_phnum
             } else {
-                e_phoff = bytesToInt(hdr, 28, 4); // Elf32_Ehdr.e_phoff
-                e_phentsize = bytesToInt(hdr, 42, 2); // Elf32_Ehdr.e_phentsize
-                e_phnum = bytesToInt(hdr, 44, 2); // Elf32_Ehdr.e_phnum
+                ePhoff = bytesToInt(hdr, 28, 4); // Elf32_Ehdr.e_phoff
+                ePhentsize = bytesToInt(hdr, 42, 2); // Elf32_Ehdr.e_phentsize
+                ePhnum = bytesToInt(hdr, 44, 2); // Elf32_Ehdr.e_phnum
             }
 
-            if (e_phentsize < 32) return false; // sanity
+            if (ePhentsize < 32) {
+                return false;
+            } // sanity
 
-            for (int i = 0; i < e_phnum; i++) {
-                byte[] ph = new byte[e_phentsize];
-                if (!readAt(executable, e_phoff + (long) i * e_phentsize, ph)) return false;
+            for (int i = 0; i < ePhnum; i++) {
+                byte[] ph = new byte[ePhentsize];
+                if (!readAt(executable, ePhoff + (long) i * ePhentsize, ph)) {
+                    return false;
+                }
 
-                int p_type = bytesToInt(ph, 0, 4); // p_type
-                if (p_type == 3) { // PT_INTERP
-                    long p_offset = is64Bit ?
+                int pType = bytesToInt(ph, 0, 4); // p_type
+                if (pType == 3) { // PT_INTERP
+                    long pOffset = is64Bit ?
                         ((long)bytesToInt(ph, 8, 4) | ((long)bytesToInt(ph, 12, 4) << 32)) :
                         ((long)bytesToInt(ph, 4, 4));
-                    long p_filesz = is64Bit ?
+                    long pFilesz = is64Bit ?
                         ((long)bytesToInt(ph, 32, 4) | ((long)bytesToInt(ph, 36, 4) << 32)) :
                         ((long)bytesToInt(ph, 16, 4));
 
-                    if (p_filesz > 4096 || p_filesz <= 0) return false;
+                    if (pFilesz > 4096 || pFilesz <= 0) {
+                        return false;
+                    }
 
-                    byte[] interpBytes = new byte[(int) p_filesz];
-                    if (!readAt(executable, p_offset, interpBytes)) return false;
+                    byte[] interpBytes = new byte[(int) pFilesz];
+                    if (!readAt(executable, pOffset, interpBytes)) {
+                        return false;
+                    }
 
                     // Find null terminator
                     int nullPos = 0;
-                    while (nullPos < interpBytes.length && interpBytes[nullPos] != 0) nullPos++;
+                    while (nullPos < interpBytes.length && interpBytes[nullPos] != 0) {
+                        nullPos++;
+                    }
                     String interp = new String(interpBytes, 0, nullPos, java.nio.charset.StandardCharsets.UTF_8);
 
                     if (interp.startsWith("/") && !new File(interp).exists()) {
@@ -230,15 +245,21 @@ public final class TermuxPrefixRemap {
     @NonNull
     public static String[] wrapExecutableIfNeeded(@NonNull String libDirPath,
                                                    @NonNull String[] argv) {
-        if (argv.length == 0) return argv;
+        if (argv.length == 0) {
+            return argv;
+        }
 
         String executable = argv[0];
 
         if (!elfNeedsLoaderWrap(executable, libDirPath))
+        {
             return argv;
+        }
 
         String loader = findLoader(libDirPath);
-        if (loader == null) return argv;
+        if (loader == null) {
+            return argv;
+        }
 
         Logger.logDebug(LOG_TAG, "Wrapping executable via loader: " + executable
             + " loader=" + loader + " libpath=" + libDirPath);
@@ -251,7 +272,9 @@ public final class TermuxPrefixRemap {
         wrapped.add(argv[0]);
         wrapped.add(executable);
         for (int i = 1; i < argv.length; i++)
+        {
             wrapped.add(argv[i]);
+        }
 
         return wrapped.toArray(new String[0]);
     }

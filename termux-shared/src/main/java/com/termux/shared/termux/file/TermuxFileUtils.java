@@ -71,10 +71,14 @@ public class TermuxFileUtils {
      * @return Returns the {@code canonical path}.
      */
     public static String getCanonicalPath(String path, final String prefixForNonAbsolutePath, final boolean expandPath) {
-        if (path == null) path = "";
+        if (path == null) {
+            path = "";
+        }
 
         if (expandPath)
+        {
             path = getExpandedTermuxPath(path);
+        }
 
         return FileUtils.getCanonicalPath(path, prefixForNonAbsolutePath);
     }
@@ -87,7 +91,9 @@ public class TermuxFileUtils {
      * @return Returns the allowed path if it {@code path} is under it, otherwise {@link TermuxConstants#TERMUX_FILES_DIR_PATH}.
      */
     public static String getMatchedAllowedTermuxWorkingDirectoryParentPathForPath(String path) {
-        if (path == null || path.isEmpty()) return TermuxConstants.TERMUX_FILES_DIR_PATH;
+        if (path == null || path.isEmpty()) {
+            return TermuxConstants.TERMUX_FILES_DIR_PATH;
+        }
 
         if (path.startsWith(TermuxConstants.TERMUX_STORAGE_HOME_DIR_PATH + "/")) {
             return TermuxConstants.TERMUX_STORAGE_HOME_DIR_PATH;
@@ -162,15 +168,21 @@ public class TermuxFileUtils {
         // Use the actual runtime files directory so this works when the app package
         // differs from the compile-time TERMUX_PACKAGE_NAME (e.g. debug builds).
         if (createDirectoryIfMissing)
+        {
             context.getFilesDir();
+        }
 
         String actualFilesDirPath = context.getFilesDir().getAbsolutePath();
         if (!FileUtils.directoryFileExists(actualFilesDirPath, true))
+        {
             return FileUtilsErrno.ERRNO_FILE_NOT_FOUND_AT_PATH.getError("termux files directory", actualFilesDirPath);
+        }
 
         if (setMissingPermissions)
+        {
             FileUtils.setMissingFilePermissions("termux files directory", actualFilesDirPath,
                 FileUtils.APP_WORKING_DIRECTORY_PERMISSIONS);
+        }
 
         return FileUtils.checkMissingFilePermissions("termux files directory", actualFilesDirPath,
             FileUtils.APP_WORKING_DIRECTORY_PERMISSIONS, false);
@@ -227,7 +239,9 @@ public class TermuxFileUtils {
      */
     public static String getTermuxFilesStatMarkdownString(@NonNull final Context context) {
         Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(context);
-        if (termuxPackageContext == null) return null;
+        if (termuxPackageContext == null) {
+            return null;
+        }
 
         // Also ensures that termux files directory is created if it does not already exist
         String filesDir = termuxPackageContext.getFilesDir().getAbsolutePath();
@@ -275,4 +289,5 @@ public class TermuxFileUtils {
         return markdownString.toString();
     }
 
+    private TermuxFileUtils() {}
 }

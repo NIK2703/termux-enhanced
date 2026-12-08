@@ -89,7 +89,9 @@ final class GestureAndScaleRecognizer {
 
             @Override
             public boolean onDoubleTapEvent(MotionEvent e) {
-                if (e.getAction() == MotionEvent.ACTION_UP) mDoubleTapUp = true;
+                if (e.getAction() == MotionEvent.ACTION_UP) {
+                    mDoubleTapUp = true;
+                }
                 return true;
             }
         });
@@ -135,6 +137,7 @@ final class GestureAndScaleRecognizer {
                 mDoubleTapUp = false;
                 mListener.onCancel(event);
                 break;
+            default: break;
         }
     }
 

@@ -471,10 +471,13 @@ public final class TermuxPropertyConstants {
 
     /** The boolean keys (both default-false and default-true behaviour). */
     public static final Set<String> TERMUX_APP_PROPERTIES_BOOLEAN_KEYS = Collections.unmodifiableSet(
-        new HashSet<String>() {{
-            addAll(TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
-            addAll(TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
-        }});
+        buildBooleanKeys());
+
+    private static Set<String> buildBooleanKeys() {
+        Set<String> keys = new HashSet<>(TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
+        keys.addAll(TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
+        return keys;
+    }
 
     /** The int keys. */
     public static final Set<String> TERMUX_APP_PROPERTIES_INT_KEYS = new HashSet<>(Arrays.asList(
@@ -507,4 +510,5 @@ public final class TermuxPropertyConstants {
         return TERMUX_APP_PROPERTIES_FLOAT_KEYS.contains(key);
     }
 
+    private TermuxPropertyConstants() {}
 }

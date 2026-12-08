@@ -11,13 +11,19 @@ public class Logger {
     private static void log(int level, TerminalSessionClient client, String logTag, String message) {
         if (client != null) {
             switch (level) {
-                case 0: client.logError(logTag, message); break;
-                case 1: client.logWarn(logTag, message); break;
+                case 0: client.logError(logTag, message);
+                    break;
+                case 1: client.logWarn(logTag, message);
+                    break;
+                default: break;
             }
         } else {
             switch (level) {
-                case 0: Log.e(logTag, message); break;
-                case 1: Log.w(logTag, message); break;
+                case 0: Log.e(logTag, message);
+                    break;
+                case 1: Log.w(logTag, message);
+                    break;
+                default: break;
             }
         }
     }
@@ -36,17 +42,27 @@ public class Logger {
 
     public static String getMessageAndStackTraceString(String message, Throwable throwable) {
         if (message == null && throwable == null)
+        {
             return null;
+        }
         else if (message != null && throwable != null)
+        {
             return message + ":\n" + getStackTraceString(throwable);
+        }
         else if (throwable == null)
+        {
             return message;
+        }
         else
+        {
             return getStackTraceString(throwable);
+        }
     }
 
     public static String getStackTraceString(Throwable throwable) {
-        if (throwable == null) return null;
+        if (throwable == null) {
+            return null;
+        }
 
         String stackTraceString = null;
 
@@ -64,4 +80,5 @@ public class Logger {
         return stackTraceString;
     }
 
+    private Logger() {}
 }

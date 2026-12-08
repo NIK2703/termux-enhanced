@@ -15,30 +15,33 @@ public class TermuxFloatPreferencesFragment extends TermuxPreferenceFragmentBase
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setupPreferences(TermuxFloatPreferencesDataStore.getInstance(context), R.xml.termux_float_preferences, rootKey);
     }
 
-}
+    public TermuxFloatPreferencesFragment() {}
 
-class TermuxFloatPreferencesDataStore extends PreferenceDataStore {
+    private static class TermuxFloatPreferencesDataStore extends PreferenceDataStore {
 
-    private final Context mContext;
-    private final TermuxFloatAppSharedPreferences mPreferences;
+        private final Context mContext;
+        private final TermuxFloatAppSharedPreferences mPreferences;
 
-    private static TermuxFloatPreferencesDataStore mInstance;
+        private static TermuxFloatPreferencesDataStore mInstance;
 
-    private TermuxFloatPreferencesDataStore(Context context) {
-        mContext = context;
-        mPreferences = TermuxFloatAppSharedPreferences.build(context, true);
-    }
-
-    public static synchronized TermuxFloatPreferencesDataStore getInstance(Context context) {
-        if (mInstance == null) {
-            mInstance = new TermuxFloatPreferencesDataStore(context);
+        private TermuxFloatPreferencesDataStore(Context context) {
+            mContext = context;
+            mPreferences = TermuxFloatAppSharedPreferences.build(context, true);
         }
-        return mInstance;
-    }
 
+        public static synchronized TermuxFloatPreferencesDataStore getInstance(Context context) {
+            if (mInstance == null) {
+                mInstance = new TermuxFloatPreferencesDataStore(context);
+            }
+            return mInstance;
+        }
+
+    }
 }

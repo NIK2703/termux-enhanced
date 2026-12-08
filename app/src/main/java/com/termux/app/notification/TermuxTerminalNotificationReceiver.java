@@ -20,8 +20,12 @@ public class TermuxTerminalNotificationReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null) return;
-        if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_ACTIVATED.equals(intent.getAction())) return;
+        if (intent == null) {
+            return;
+        }
+        if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_ACTIVATED.equals(intent.getAction())) {
+            return;
+        }
 
         String protocolId = intent.getStringExtra(TermuxConstants.EXTRA_TERMINAL_NOTIFICATION_ID);
         String sessionHandle = intent.getStringExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE);
@@ -43,4 +47,5 @@ public class TermuxTerminalNotificationReceiver extends BroadcastReceiver {
         TermuxTerminalNotificationDispatcher.dismiss(context, sessionHandle, protocolId);
     }
 
+    public TermuxTerminalNotificationReceiver() {}
 }

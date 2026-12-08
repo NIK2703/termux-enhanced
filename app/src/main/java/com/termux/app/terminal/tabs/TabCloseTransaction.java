@@ -108,7 +108,9 @@ public final class TabCloseTransaction {
     /** True while at least one close drives a tab width frame by frame. */
     public boolean hasWidthClose() {
         for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            if (mCloseRuns.get(i).mode == CloseMode.WIDTH_COLLAPSE) return true;
+            if (mCloseRuns.get(i).mode == CloseMode.WIDTH_COLLAPSE) {
+                return true;
+            }
         }
         return false;
     }
@@ -116,7 +118,9 @@ public final class TabCloseTransaction {
     /** True while at least one fitted, centred close is in flight. */
     public boolean hasFittedClose() {
         for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            if (mCloseRuns.get(i).mode == CloseMode.FITTED_CENTERED) return true;
+            if (mCloseRuns.get(i).mode == CloseMode.FITTED_CENTERED) {
+                return true;
+            }
         }
         return false;
     }
@@ -127,7 +131,9 @@ public final class TabCloseTransaction {
      * freed space via the container's LayoutTransition.
      */
     public void close(@Nullable TerminalSession session) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         // Find the tab view that maps to this session by identity, not by position.
         View tabView = mHost.findTabForSession(session);
@@ -139,7 +145,9 @@ public final class TabCloseTransaction {
         }
 
         // Guard against double-closing the same tab.
-        if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) return;
+        if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+            return;
+        }
         tabView.setTag(R.id.session_tab_closing_tag, Boolean.TRUE);
 
         animateTabClose(tabView, session);
@@ -162,7 +170,9 @@ public final class TabCloseTransaction {
         // Disable the per-tab click while it animates out.
         tabView.setClickable(false);
         ImageButton closeBtn = tabView.findViewById(R.id.session_tab_close);
-        if (closeBtn != null) closeBtn.setClickable(false);
+        if (closeBtn != null) {
+            closeBtn.setClickable(false);
+        }
 
         // Read the drawn width before changing the transition. The cancellation changes the next
         // layout, not the pixels already on screen; the chosen mode and the first frame use the
@@ -192,6 +202,7 @@ public final class TabCloseTransaction {
             case WIDTH_COLLAPSE:
                 runWidthClose(run);
                 break;
+            default: break;
         }
     }
 
@@ -216,7 +227,9 @@ public final class TabCloseTransaction {
         fade.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (run.finished) return;
+                if (run.finished) {
+                    return;
+                }
                 afterFade.run();
             }
         });
@@ -250,7 +263,9 @@ public final class TabCloseTransaction {
             int count = 0;
             for (int i = 0; i < childCount; i++) {
                 View child = container.getChildAt(i);
-                if (child == run.tabView) continue;
+                if (child == run.tabView) {
+                    continue;
+                }
                 neighbours[count] = child;
                 shifts[count] = child.getLeft() < run.tabView.getLeft() ? shift : -shift;
                 child.setTranslationX(0f);
@@ -314,7 +329,9 @@ public final class TabCloseTransaction {
             collapse.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
             collapse.setInterpolator(ACCELERATE_DECELERATE);
             collapse.addUpdateListener(animation1 -> {
-                if (tabView.getParent() != container) return;
+                if (tabView.getParent() != container) {
+                    return;
+                }
                 lp.width = (int) animation1.getAnimatedValue();
                 tabView.setLayoutParams(lp);
             });
@@ -341,7 +358,9 @@ public final class TabCloseTransaction {
      */
     private void finishClose(final CloseRun run, boolean deferUntilLayout,
                              boolean clearTranslations) {
-        if (run.finished) return;
+        if (run.finished) {
+            return;
+        }
         run.finished = true;
         // Keep the current run registered for this pass: a fitted close still needs type-only
         // off, while a width close still needs the live-layout policy. Other active runs are
@@ -349,11 +368,15 @@ public final class TabCloseTransaction {
         mHost.syncCloseGeometry();
 
         final ViewGroup container = mHost.tabsContainer();
-        if (container != null) container.removeView(run.tabView);
+        if (container != null) {
+            container.removeView(run.tabView);
+        }
         if (clearTranslations && run.neighbours != null) {
             for (int i = 0; i < run.neighbourCount; i++) {
                 View child = run.neighbours[i];
-                if (child.getParent() == container) child.setTranslationX(0f);
+                if (child.getParent() == container) {
+                    child.setTranslationX(0f);
+                }
             }
         }
         mHost.resetClosedTabView(run.tabView);

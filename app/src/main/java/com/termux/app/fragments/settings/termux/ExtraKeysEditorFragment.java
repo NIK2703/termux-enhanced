@@ -90,12 +90,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         List<String> swipeRight = new ArrayList<>();
         /** Custom key label; empty = auto-generated from the main action macro. */
         String display = "";
+        private KeyCell() {}
     }
 
     /** One named profile: a list of prefixes + a JSON layout matrix. */
     private static class SessionProfile {
         final List<String> prefixes = new ArrayList<>();
         String layout = ""; // extra-keys JSON matrix string
+        private SessionProfile() {}
     }
 
     private TermuxAppSharedPreferences mPrefs;
@@ -110,7 +112,11 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     // every slider tick / signal assignment (including the per-call getResources().getStringArray()
     // reads) is wasted work.
     private boolean mColorSchemeReady;
-    private int mCachedSchemeBg, mCachedButtonBg, mCachedButtonActiveBg, mCachedButtonText, mCachedEdgeGray;
+    private int mCachedSchemeBg;
+    private int mCachedButtonBg;
+    private int mCachedButtonActiveBg;
+    private int mCachedButtonText;
+    private int mCachedEdgeGray;
 
     private ExtraKeysView.EditorMode mCurrentMode = ExtraKeysView.EditorMode.ASSIGN;
     @Nullable
@@ -152,10 +158,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (colsPref != null) {
             colsPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 int cols = (Integer) newValue;
-                if (cols < 1) cols = 1;
+                if (cols < 1) {
+                    cols = 1;
+                }
                 mCols = cols;
                 String previewJsonCols = rebuildPreview();
-                if (mPreviewView != null) mPreviewView.requestDynamicFontUpdate();
+                if (mPreviewView != null) {
+                    mPreviewView.requestDynamicFontUpdate();
+                }
                 save(previewJsonCols);
                 return true;
             });
@@ -165,7 +175,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (rowsPref != null) {
             rowsPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 int rows = (Integer) newValue;
-                if (rows < 1) rows = 1;
+                if (rows < 1) {
+                    rows = 1;
+                }
                 mRows = rows;
                 save(rebuildPreview());
                 return true;
@@ -206,7 +218,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             marginPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 float margin = ((Integer) newValue) / 10f;
                 mPrefs.setExtraKeysButtonMargin(margin);
-                if (mPreviewView != null) mPreviewView.setButtonMargins(margin);
+                if (mPreviewView != null) {
+                    mPreviewView.setButtonMargins(margin);
+                }
                 rebuildPreview();
                 TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
                 return true;
@@ -239,7 +253,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                 boolean enabled = (Boolean) newValue;
                 mPrefs.setExtraKeysDynamicFontSize(enabled);
                 rebuildPreview();
-                if (mPreviewView != null) mPreviewView.setDynamicFontSize(enabled);
+                if (mPreviewView != null) {
+                    mPreviewView.setDynamicFontSize(enabled);
+                }
                 TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
                 return true;
             });
@@ -252,7 +268,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             fontSizePref.setOnPreferenceChangeListener((preference, newValue) -> {
                 int size = (Integer) newValue;
                 mPrefs.setExtraKeysFontSize(size);
-                if (mPreviewView != null) mPreviewView.setBaseFontSizeSp(size);
+                if (mPreviewView != null) {
+                    mPreviewView.setBaseFontSizeSp(size);
+                }
                 TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
                 return true;
             });
@@ -262,7 +280,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (edgePref != null) {
             edgePref.setOnPreferenceChangeListener((preference, newValue) -> {
                 boolean enabled = (Boolean) newValue;
-                if (mPreviewView != null) mPreviewView.setRuntimeEdgeIndicatorsEnabled(enabled);
+                if (mPreviewView != null) {
+                    mPreviewView.setRuntimeEdgeIndicatorsEnabled(enabled);
+                }
                 TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
                 return true;
             });
@@ -301,7 +321,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         super.onViewCreated(view, savedInstanceState);
         if (getListView() != null) {
             getListView().post(() -> {
-                if (mPreviewView == null) initPreview();
+                if (mPreviewView == null) {
+                    initPreview();
+                }
             });
         }
 
@@ -315,14 +337,20 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onResume() {
         super.onResume();
-        if (mPreviewView == null) initPreview();
+        if (mPreviewView == null) {
+            initPreview();
+        }
     }
 
     private void initPreview() {
         View root = getView();
-        if (root == null) return;
+        if (root == null) {
+            return;
+        }
         mPreviewView = root.findViewById(R.id.extra_keys_editor_preview);
-        if (mPreviewView == null) return;
+        if (mPreviewView == null) {
+            return;
+        }
         mPreviewView.setEditorGestureListener(mEditorGestureListener);
         mPreviewView.setEditorMoveListener(mEditorMoveListener);
         mPreviewView.setEditorLongPressListener(mEditorLongPressListener);
@@ -332,14 +360,18 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         View moveBtn = root.findViewById(R.id.mode_move_btn);
         if (assignBtn != null && moveBtn != null) {
             assignBtn.setOnClickListener(v -> {
-                if (mCurrentMode == ExtraKeysView.EditorMode.ASSIGN) return;
+                if (mCurrentMode == ExtraKeysView.EditorMode.ASSIGN) {
+                    return;
+                }
                 mCurrentMode = ExtraKeysView.EditorMode.ASSIGN;
                 applyEditorMode();
                 updateModeButtons();
                 updateHintText();
             });
             moveBtn.setOnClickListener(v -> {
-                if (mCurrentMode == ExtraKeysView.EditorMode.MOVE) return;
+                if (mCurrentMode == ExtraKeysView.EditorMode.MOVE) {
+                    return;
+                }
                 mCurrentMode = ExtraKeysView.EditorMode.MOVE;
                 applyEditorMode();
                 updateModeButtons();
@@ -365,14 +397,24 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         mPrefixEdit = root.findViewById(R.id.profile_prefix_edit);
 
         View addBtn = root.findViewById(R.id.profile_add_btn);
-        if (addBtn != null) addBtn.setOnClickListener(v -> showAddProfileDialog());
-        if (mProfileDeleteBtn != null) mProfileDeleteBtn.setOnClickListener(v -> showDeleteProfileDialog());
-        if (mProfileExportBtn != null) mProfileExportBtn.setOnClickListener(v -> startProfileExport());
-        if (mProfileImportBtn != null) mProfileImportBtn.setOnClickListener(v -> startProfileImport());
+        if (addBtn != null) {
+            addBtn.setOnClickListener(v -> showAddProfileDialog());
+        }
+        if (mProfileDeleteBtn != null) {
+            mProfileDeleteBtn.setOnClickListener(v -> showDeleteProfileDialog());
+        }
+        if (mProfileExportBtn != null) {
+            mProfileExportBtn.setOnClickListener(v -> startProfileExport());
+        }
+        if (mProfileImportBtn != null) {
+            mProfileImportBtn.setOnClickListener(v -> startProfileImport());
+        }
 
         if (mPrefixEdit != null) {
             mPrefixEdit.setOnFocusChangeListener((v, hasFocus) -> {
-                if (!hasFocus && mCurrentProfile != null) save();
+                if (!hasFocus && mCurrentProfile != null) {
+                    save();
+                }
             });
         }
 
@@ -380,7 +422,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             mProfileSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
                 public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                    if (mSuppressSpinnerEvents || position < 0 || position >= mProfileNames.size()) return;
+                    if (mSuppressSpinnerEvents || position < 0 || position >= mProfileNames.size()) {
+                        return;
+                    }
                     mCurrentProfile = (position == 0) ? null : mProfileNames.get(position);
                     onProfileSelected();
                 }
@@ -397,7 +441,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
      * Keeps the current selection (mCurrentProfile) if it still exists.
      */
     private void populateProfileSpinner() {
-        if (mProfileSpinner == null) return;
+        if (mProfileSpinner == null) {
+            return;
+        }
         mProfileNames.clear();
         mProfileNames.add(getString(R.string.extra_keys_editor_profile_default));
         mProfileNames.addAll(loadProfiles().keySet());
@@ -417,14 +463,20 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (mCurrentProfile == null) {
             // Default profile → extra-keys
             loadLayoutIntoGrid(mPrefs.getExtraKeys());
-            if (mPrefixRow != null) mPrefixRow.setVisibility(View.GONE);
+            if (mPrefixRow != null) {
+                mPrefixRow.setVisibility(View.GONE);
+            }
             setProfileRowVisibility(View.GONE);
         } else {
             SessionProfile p = loadProfiles().get(mCurrentProfile);
             loadLayoutIntoGrid(p != null ? p.layout : null);
-            if (mPrefixRow != null) mPrefixRow.setVisibility(View.VISIBLE);
+            if (mPrefixRow != null) {
+                mPrefixRow.setVisibility(View.VISIBLE);
+            }
             if (mPrefixEdit != null)
+            {
                 mPrefixEdit.setText(p != null ? TextUtils.join(", ", p.prefixes) : "");
+            }
             setProfileRowVisibility(View.VISIBLE);
         }
         rebuildPreview();
@@ -432,8 +484,12 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
 
     /** Export/delete are only available for non-default profiles; import is always visible. */
     private void setProfileRowVisibility(int visibility) {
-        if (mProfileDeleteBtn != null) mProfileDeleteBtn.setVisibility(visibility);
-        if (mProfileExportBtn != null) mProfileExportBtn.setVisibility(visibility);
+        if (mProfileDeleteBtn != null) {
+            mProfileDeleteBtn.setVisibility(visibility);
+        }
+        if (mProfileExportBtn != null) {
+            mProfileExportBtn.setVisibility(visibility);
+        }
     }
 
     /**
@@ -443,7 +499,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     private Map<String, SessionProfile> loadProfiles() {
         Map<String, SessionProfile> profiles = new LinkedHashMap<>();
         String raw = mPrefs.getExtraKeysSession();
-        if (raw == null || raw.isEmpty()) return profiles;
+        if (raw == null || raw.isEmpty()) {
+            return profiles;
+        }
         try {
             JSONObject json = new JSONObject(raw);
             Iterator<String> keys = json.keys();
@@ -459,7 +517,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                     if (arr != null) {
                         for (int i = 0; i < arr.length(); i++) {
                             String pf = arr.optString(i, "");
-                            if (!pf.isEmpty()) p.prefixes.add(pf);
+                            if (!pf.isEmpty()) {
+                                p.prefixes.add(pf);
+                            }
                         }
                     }
                 } else if (value instanceof String) {
@@ -499,7 +559,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             .setView(input)
             .setPositiveButton(android.R.string.ok, (d, w) -> {
                 String name = input.getText().toString().trim();
-                if (name.isEmpty()) return;
+                if (name.isEmpty()) {
+                    return;
+                }
                 Map<String, SessionProfile> profiles = loadProfiles();
                 if (profiles.containsKey(name)) {
                     Toast.makeText(requireContext(),
@@ -519,7 +581,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                 populateProfileSpinner();
                 int idx = mProfileNames.indexOf(name);
                 mSuppressSpinnerEvents = true;
-                if (mProfileSpinner != null) mProfileSpinner.setSelection(Math.max(idx, 0));
+                if (mProfileSpinner != null) {
+                    mProfileSpinner.setSelection(Math.max(idx, 0));
+                }
                 mSuppressSpinnerEvents = false;
                 onProfileSelected();
             })
@@ -528,7 +592,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     }
 
     private void showDeleteProfileDialog() {
-        if (mCurrentProfile == null) return;
+        if (mCurrentProfile == null) {
+            return;
+        }
         final String toDelete = mCurrentProfile;
         new MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.extra_keys_editor_profile_delete_title)
@@ -548,7 +614,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
         Uri uri = data.getData();
         if (requestCode == REQUEST_CODE_EXPORT_PROFILE) {
             runProfileExport(uri);
@@ -559,7 +627,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
 
     /** Exports the selected non-default profile to a single JSON file. */
     private void startProfileExport() {
-        if (mCurrentProfile == null) return;
+        if (mCurrentProfile == null) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
@@ -574,7 +644,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         new Thread(() -> {
             String errorMsg = null;
             try (OutputStream os = appContext.getContentResolver().openOutputStream(uri)) {
-                if (os == null) throw new IOException("Failed to open output stream");
+                if (os == null) {
+                    throw new IOException("Failed to open output stream");
+                }
                 SessionProfile p = loadProfiles().get(mCurrentProfile);
                 JSONObject root = new JSONObject();
                 root.put("format_version", FORMAT_VERSION);
@@ -589,7 +661,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             final String finalError = errorMsg;
             new Handler(Looper.getMainLooper()).post(() -> {
                 dismissProgressDialog();
-                if (!isAdded()) return;
+                if (!isAdded()) {
+                    return;
+                }
                 if (finalError == null) {
                     Toast.makeText(appContext, R.string.extra_keys_editor_profile_export_success, Toast.LENGTH_SHORT).show();
                 } else {
@@ -617,18 +691,24 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             String errorMsg = null;
             JSONObject importedRoot = null;
             try (InputStream is = appContext.getContentResolver().openInputStream(uri)) {
-                if (is == null) throw new IOException("Failed to open input stream");
+                if (is == null) {
+                    throw new IOException("Failed to open input stream");
+                }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
                 int n;
-                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                while ((n = is.read(buf)) >= 0) {
+                    baos.write(buf, 0, n);
+                }
                 importedRoot = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
                 int version = importedRoot.optInt("format_version", 0);
                 if (version > FORMAT_VERSION) {
                     throw new JSONException("Unsupported format version: " + version);
                 }
                 String layout = importedRoot.optString("layout", "");
-                if (layout.isEmpty()) throw new JSONException("Missing profile layout");
+                if (layout.isEmpty()) {
+                    throw new JSONException("Missing profile layout");
+                }
                 new JSONArray(layout);
             } catch (Exception e) {
                 Log.e(TAG, "Failed to parse imported extra-keys profile file", e);
@@ -638,7 +718,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             final JSONObject finalRoot = importedRoot;
             new Handler(Looper.getMainLooper()).post(() -> {
                 dismissProgressDialog();
-                if (!isAdded()) return;
+                if (!isAdded()) {
+                    return;
+                }
                 if (finalError != null) {
                     Toast.makeText(appContext,
                         getString(R.string.extra_keys_editor_profile_import_failed) + ": " + finalError,
@@ -663,7 +745,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             if (prefixes != null) {
                 for (int i = 0; i < prefixes.length(); i++) {
                     String pf = prefixes.optString(i, "").trim();
-                    if (!pf.isEmpty()) p.prefixes.add(pf);
+                    if (!pf.isEmpty()) {
+                        p.prefixes.add(pf);
+                    }
                 }
             }
 
@@ -675,7 +759,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             populateProfileSpinner();
             int idx = mProfileNames.indexOf(name);
             mSuppressSpinnerEvents = true;
-            if (mProfileSpinner != null) mProfileSpinner.setSelection(Math.max(idx, 0));
+            if (mProfileSpinner != null) {
+                mProfileSpinner.setSelection(Math.max(idx, 0));
+            }
             mSuppressSpinnerEvents = false;
             onProfileSelected();
             TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
@@ -704,6 +790,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                 try {
                     mProgressDialog.dismiss();
                 } catch (Exception ignored) {
+                    // Ignored.
                 }
             }
             mProgressDialog = null;
@@ -718,31 +805,43 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
 
     private List<String> parsePrefixesFromField() {
         List<String> result = new ArrayList<>();
-        if (mPrefixEdit == null) return result;
+        if (mPrefixEdit == null) {
+            return result;
+        }
         for (String part : mPrefixEdit.getText().toString().split(",")) {
             String t = part.trim();
-            if (!t.isEmpty()) result.add(t);
+            if (!t.isEmpty()) {
+                result.add(t);
+            }
         }
         return result;
     }
 
     private void applyEditorMode() {
-        if (mPreviewView != null) mPreviewView.setEditorMode(mCurrentMode);
+        if (mPreviewView != null) {
+            mPreviewView.setEditorMode(mCurrentMode);
+        }
     }
 
     private void updateModeButtons() {
         View root = getView();
-        if (root == null) return;
+        if (root == null) {
+            return;
+        }
         View assignBtn = root.findViewById(R.id.mode_assign_btn);
         View moveBtn = root.findViewById(R.id.mode_move_btn);
-        if (assignBtn == null || moveBtn == null) return;
+        if (assignBtn == null || moveBtn == null) {
+            return;
+        }
         boolean isAssign = mCurrentMode == ExtraKeysView.EditorMode.ASSIGN;
         assignBtn.setAlpha(isAssign ? 1.0f : 0.4f);
         moveBtn.setAlpha(isAssign ? 0.4f : 1.0f);
     }
 
     private void updateHintText() {
-        if (mHintTextView == null) return;
+        if (mHintTextView == null) {
+            return;
+        }
         mHintTextView.setText(mCurrentMode == ExtraKeysView.EditorMode.MOVE
             ? R.string.extra_keys_editor_hint_move
             : R.string.extra_keys_editor_hint);
@@ -760,10 +859,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                                    ExtraKeysView.SwipeDirection direction) {
                 int dir;
                 switch (direction) {
-                    case UP: dir = DIR_UP; break;
-                    case DOWN: dir = DIR_DOWN; break;
-                    case LEFT: dir = DIR_LEFT; break;
-                    case RIGHT: dir = DIR_RIGHT; break;
+                    case UP: dir = DIR_UP;
+                        break;
+                    case DOWN: dir = DIR_DOWN;
+                        break;
+                    case LEFT: dir = DIR_LEFT;
+                        break;
+                    case RIGHT: dir = DIR_RIGHT;
+                        break;
                     default: return;
                 }
                 openSignalPicker(row, col, dir);
@@ -783,7 +886,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             int vc = visibleColStart();
             if (fromRow < 0 || fromCol < 0 || toRow < 0 || toCol < 0
                     || vr + fromRow >= MAX_ROWS || vc + fromCol >= MAX_COLS
-                    || vr + toRow >= MAX_ROWS || vc + toCol >= MAX_COLS) return;
+                    || vr + toRow >= MAX_ROWS || vc + toCol >= MAX_COLS) {
+                return;
+            }
             KeyCell src = mGrid[vr + fromRow][vc + fromCol];
             KeyCell dst = mGrid[vr + toRow][vc + toCol];
 
@@ -812,10 +917,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         };
 
     private String rebuildPreview() {
-        if (mPreviewView == null) return null;
+        if (mPreviewView == null) {
+            return null;
+        }
 
         String style = mPrefs.getExtraKeysStyle();
-        if (style == null) style = "default";
+        if (style == null) {
+            style = "default";
+        }
         mDisplayMap = ExtraKeysInfo.getCharDisplayMapForStyle(style);
 
         String json;
@@ -864,10 +973,11 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         mPreviewView.setEditorEdgeColor(mCachedEdgeGray);
         mPreviewView.setBackgroundColor(mCachedSchemeBg);
 
-        mPreviewView.setRepetitiveKeys(ExtraKeysConstants.PRIMARY_REPETITIVE_KEYS);
+        mPreviewView.setRepetitiveKeys(ExtraKeysConstants.primaryRepetitiveKeys);
 
         float scale = 1.0f;
-        try { scale = mPrefs.getTerminalToolbarHeightScaleFactor(); } catch (Exception e) { Log.e(TAG, "Failed to get toolbar height scale", e); }
+        try { scale = mPrefs.getTerminalToolbarHeightScaleFactor(); } catch (Exception e) {
+            Log.e(TAG, "Failed to get toolbar height scale", e); }
         float rowHeightPx = 37.5f * getResources().getDisplayMetrics().density * scale;
         mPreviewView.reload(info, rowHeightPx);
 
@@ -881,7 +991,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         int btnIndex = 0;
         for (int i = 0; i < childCount; i++) {
             View child = mPreviewView.getChildAt(i);
-            if (!(child instanceof com.google.android.material.button.MaterialButton)) continue;
+            if (!(child instanceof com.google.android.material.button.MaterialButton)) {
+                continue;
+            }
             int row = btnIndex / mCols;
             int col = btnIndex % mCols;
             KeyCell cell = mGrid[visibleRowStart() + row][visibleColStart() + col];
@@ -909,14 +1021,20 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     /** Loads the given JSON layout into mGrid (null/empty → default). */
     private void loadLayoutIntoGrid(@Nullable String layoutJson) {
         String style = mPrefs.getExtraKeysStyle();
-        if (style == null) style = "default";
+        if (style == null) {
+            style = "default";
+        }
         mDisplayMap = ExtraKeysInfo.getCharDisplayMapForStyle(style);
 
         // Always allocate full-size grid so data is never lost on resize
         mGrid = new KeyCell[MAX_ROWS][MAX_COLS];
         for (int r = 0; r < MAX_ROWS; r++)
+        {
             for (int c = 0; c < MAX_COLS; c++)
+            {
                 mGrid[r][c] = new KeyCell();
+            }
+        }
 
         String current = layoutJson;
         if (current == null || current.isEmpty()) {
@@ -928,7 +1046,8 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             info = new ExtraKeysInfo(current, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
             Log.e(TAG, "Failed to parse extra-keys JSON", e);
-            mRows = 2; mCols = 5;
+            mRows = 2;
+            mCols = 5;
             syncRowColSeekbars();
             return;
         }
@@ -938,7 +1057,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         int loadedRows = Math.max(1, Math.min(matrix.length, 4));
         int loadedCols = 1;
         for (ExtraKeyButton[] rowArr : matrix) {
-            if (rowArr != null && rowArr.length > loadedCols) loadedCols = rowArr.length;
+            if (rowArr != null && rowArr.length > loadedCols) {
+                loadedCols = rowArr.length;
+            }
         }
         loadedCols = Math.max(1, Math.min(loadedCols, 10));
 
@@ -966,11 +1087,15 @@ try {
             JSONArray layoutArr = new JSONArray(current);
             for (int r = 0; r < loadedRows && r < layoutArr.length(); r++) {
                 Object line = layoutArr.opt(r);
-                if (!(line instanceof JSONArray)) continue;
+                if (!(line instanceof JSONArray)) {
+                    continue;
+                }
                 JSONArray rowArr = (JSONArray) line;
                 for (int c = 0; c < loadedCols && c < rowArr.length(); c++) {
                     Object cellObj = rowArr.opt(c);
-                    if (!(cellObj instanceof JSONObject)) continue;
+                    if (!(cellObj instanceof JSONObject)) {
+                        continue;
+                    }
                     JSONObject obj = (JSONObject) cellObj;
                     if (obj.has(ExtraKeyButton.KEY_DISPLAY_NAME)) {
                         String d = obj.optString(ExtraKeyButton.KEY_DISPLAY_NAME, "");
@@ -1000,14 +1125,20 @@ try {
      */
     private void setCellBinding(List<String> target, @Nullable ExtraKeyButton btn) {
         target.clear();
-        if (btn == null) return;
+        if (btn == null) {
+            return;
+        }
         String key = btn.getKey();
-        if (key == null || key.isEmpty()) return;
+        if (key == null || key.isEmpty()) {
+            return;
+        }
         if (btn.isMacro()) {
             // Tokens as parsed by ExtraKeyButton: a quoted literal such as "ls -la" is
             // already reassembled into a single token with its spaces intact.
             for (String token : btn.getParsedTokens()) {
-                if (!token.isEmpty()) target.add(token);
+                if (!token.isEmpty()) {
+                    target.add(token);
+                }
             }
         } else {
             target.add(key);
@@ -1016,9 +1147,13 @@ try {
 
     private void syncRowColSeekbars() {
         SeekBarPreference colsPref = findPreference("extra_keys_editor_columns");
-        if (colsPref != null) colsPref.setValue(mCols);
+        if (colsPref != null) {
+            colsPref.setValue(mCols);
+        }
         SeekBarPreference rowsPref = findPreference("extra_keys_editor_rows");
-        if (rowsPref != null) rowsPref.setValue(mRows);
+        if (rowsPref != null) {
+            rowsPref.setValue(mRows);
+        }
     }
 
     private String buildJsonMatrix() throws JSONException {
@@ -1068,7 +1203,9 @@ try {
     }
 
     private void putSignal(JSONObject obj, String key, String value, List<String> signals) throws JSONException {
-        if (value == null || value.isEmpty()) return;
+        if (value == null || value.isEmpty()) {
+            return;
+        }
         if (signals != null && signals.size() > 1) {
             obj.put(ExtraKeyButton.KEY_MACRO, value);
             // Auto-composition with "+" between macro elements. The label stays
@@ -1083,7 +1220,9 @@ try {
     }
 
     private void putSwipe(JSONObject obj, String jsonKey, String value, List<String> signals) throws JSONException {
-        if (value == null || value.isEmpty()) return;
+        if (value == null || value.isEmpty()) {
+            return;
+        }
         if (signals != null && signals.size() > 1) {
             JSONObject swipeObj = new JSONObject();
             swipeObj.put(ExtraKeyButton.KEY_MACRO, value);
@@ -1098,8 +1237,12 @@ try {
      *  multiple tokens are joined into a macro string, quoting any token that itself contains
      *  whitespace so the token list survives the round-trip. */
     private static String joinBinding(List<String> signals) {
-        if (signals == null || signals.isEmpty()) return "";
-        if (signals.size() == 1) return signals.get(0);
+        if (signals == null || signals.isEmpty()) {
+            return "";
+        }
+        if (signals.size() == 1) {
+            return signals.get(0);
+        }
         return BindingTokenizer.joinMacro(signals);
     }
 
@@ -1109,13 +1252,17 @@ try {
      * label field (see {@link #loadLayoutIntoGrid}).
      */
     private String computeDisplay(List<String> tokens) {
-        if (tokens == null || tokens.isEmpty()) return "";
+        if (tokens == null || tokens.isEmpty()) {
+            return "";
+        }
         return tokens.stream()
             .map(key -> {
                 if (BindingTokenizer.isDelay(key)) {
                     return "⏱" + BindingTokenizer.parseDelayMs(key) + "ms";
                 }
-                if (mDisplayMap == null) return key;
+                if (mDisplayMap == null) {
+                    return key;
+                }
                 String d = mDisplayMap.get(key);
                 return d != null ? d : key;
             })
@@ -1185,8 +1332,12 @@ try {
         String targetStr = result.getString(SignalPickerDialogFragment.RESULT_TARGET, null);
         ArrayList<String> signals = result.getStringArrayList(SignalPickerDialogFragment.RESULT_SIGNALS);
 
-        if (row < 0 || col < 0 || row >= mRows || col >= mCols) return;
-        if (targetStr == null || signals == null) return;
+        if (row < 0 || col < 0 || row >= mRows || col >= mCols) {
+            return;
+        }
+        if (targetStr == null || signals == null) {
+            return;
+        }
 
         SignalPickerDialogFragment.BindTarget target;
         try {
@@ -1198,11 +1349,17 @@ try {
         KeyCell cell = mGrid[visibleRowStart() + row][visibleColStart() + col];
         ArrayList<String> newSignals = new ArrayList<>(signals);
         switch (target) {
-            case TAP: cell.tap = newSignals; break;
-            case SWIPE_UP: cell.swipeUp = newSignals; break;
-            case SWIPE_DOWN: cell.swipeDown = newSignals; break;
-            case SWIPE_LEFT: cell.swipeLeft = newSignals; break;
-            case SWIPE_RIGHT: cell.swipeRight = newSignals; break;
+            case TAP: cell.tap = newSignals;
+                break;
+            case SWIPE_UP: cell.swipeUp = newSignals;
+                break;
+            case SWIPE_DOWN: cell.swipeDown = newSignals;
+                break;
+            case SWIPE_LEFT: cell.swipeLeft = newSignals;
+                break;
+            case SWIPE_RIGHT: cell.swipeRight = newSignals;
+                break;
+            default: break;
         }
 
         save(rebuildPreview());
@@ -1237,7 +1394,9 @@ try {
             // Named profile → its slot in extra-keys-session
             Map<String, SessionProfile> profiles = loadProfiles();
             SessionProfile p = profiles.get(mCurrentProfile);
-            if (p == null) p = new SessionProfile();
+            if (p == null) {
+                p = new SessionProfile();
+            }
             p.layout = json;
             p.prefixes.clear();
             p.prefixes.addAll(parsePrefixesFromField());
@@ -1249,4 +1408,5 @@ try {
         TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
     }
 
+    public ExtraKeysEditorFragment() {}
 }

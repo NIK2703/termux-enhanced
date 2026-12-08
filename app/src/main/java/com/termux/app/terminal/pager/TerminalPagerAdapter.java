@@ -24,7 +24,6 @@ import com.termux.view.TerminalView;
 import java.util.List;
 import java.util.function.Consumer;
 import com.termux.app.terminal.session.TermuxTerminalViewClient;
-import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
 /**
  * RecyclerView adapter backing the horizontal session pager (ViewPager2).
@@ -127,9 +126,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * grid, claims stay released even in the front; see {@link #setSizeClaimsSuspended(boolean)}.
      */
     public void setWindowInFront(boolean inFront) {
-        if (mWindowInFront == inFront) return;
+        if (mWindowInFront == inFront) {
+            return;
+        }
         mWindowInFront = inFront;
-        if (inFront) seedVisiblePageIfEmpty();
+        if (inFront) {
+            seedVisiblePageIfEmpty();
+        }
         applySizeAuthorityToBoundPages();
     }
 
@@ -174,13 +177,19 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * reflowed merely because the pager scrolls it away.
      */
     public void setVisibleSessions(@Nullable TerminalSession a, @Nullable TerminalSession b) {
-        if (a == b) b = null;
-        if (a == mVisibleSessionA && b == mVisibleSessionB) return;
+        if (a == b) {
+            b = null;
+        }
+        if (a == mVisibleSessionA && b == mVisibleSessionB) {
+            return;
+        }
         final TerminalSession previousA = mVisibleSessionA;
         final TerminalSession previousB = mVisibleSessionB;
         mVisibleSessionA = a;
         mVisibleSessionB = b;
-        if (!shouldClaimSize()) return;
+        if (!shouldClaimSize()) {
+            return;
+        }
         claimEntering(a, previousA, previousB);
         claimEntering(b, previousA, previousB);
     }
@@ -205,16 +214,26 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     private void claimEntering(@Nullable TerminalSession session,
                                @Nullable TerminalSession previousA,
                                @Nullable TerminalSession previousB) {
-        if (session == null || session == previousA || session == previousB) return;
-        if (mPendingClaimSession != null && session != mPendingClaimSession) return;
+        if (session == null || session == previousA || session == previousB) {
+            return;
+        }
+        if (mPendingClaimSession != null && session != mPendingClaimSession) {
+            return;
+        }
         ensureSizeClaim(session);
     }
 
     private void ensureSizeClaim(@Nullable TerminalSession session) {
-        if (session == null || !shouldClaimSize()) return;
-        if (mPendingClaimSession != null && session != mPendingClaimSession) return;
+        if (session == null || !shouldClaimSize()) {
+            return;
+        }
+        if (mPendingClaimSession != null && session != mPendingClaimSession) {
+            return;
+        }
         final TerminalView view = mSessionViews.get(session);
-        if (view == null) return;
+        if (view == null) {
+            return;
+        }
         // Rising edge publishes the view's live geometry; reassert covers a page that already
         // had authority but was resized underneath it by the overview.
         view.setSizeAuthority(true);
@@ -231,9 +250,15 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     }
 
     private boolean shouldClaimSizeFor(@Nullable TerminalSession session, int position) {
-        if (!shouldClaimSize() || session == null) return false;
-        if (mPendingClaimSession != null) return session == mPendingClaimSession;
-        if (isVisibleSession(session)) return true;
+        if (!shouldClaimSize() || session == null) {
+            return false;
+        }
+        if (mPendingClaimSession != null) {
+            return session == mPendingClaimSession;
+        }
+        if (isVisibleSession(session)) {
+            return true;
+        }
         // Before the first scroll callback the pager has no visible pair yet. The current page
         // is the one the window is presenting, so let it establish the geometry on bind.
         final ViewPager2 pager = mActivity.getTerminalPager();
@@ -241,7 +266,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     }
 
     private void seedVisiblePageIfEmpty() {
-        if (mVisibleSessionA != null || mVisibleSessionB != null) return;
+        if (mVisibleSessionA != null || mVisibleSessionB != null) {
+            return;
+        }
         final ViewPager2 pager = mActivity.getTerminalPager();
         final int position = pager != null ? pager.getCurrentItem() : -1;
         if (position >= 0 && position < mSessions.size()) {
@@ -261,7 +288,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             final TerminalSession session = view.getCurrentSession();
             final boolean authority = claims && session != null
                     && (session == pending
-                        || (pending == null && isVisibleSession(session)));
+                        || pending == null && isVisibleSession(session));
             view.setSizeAuthority(authority);
         }
     }
@@ -378,7 +405,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     @Override
     public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
         super.onDetachedFromRecyclerView(recyclerView);
-        if (mPagerRv == recyclerView) mPagerRv = null;
+        if (mPagerRv == recyclerView) {
+            mPagerRv = null;
+        }
     }
 
     /** @return the right-swipe directory picker owned by this adapter (never null). */
@@ -468,7 +497,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
 
     /** Apply the configured margins to one page's TerminalView (safe when null/not yet bound). */
     private void applyTerminalMargins(@androidx.annotation.Nullable TerminalView terminalView) {
-        if (terminalView == null) return;
+        if (terminalView == null) {
+            return;
+        }
         ViewUtils.setLayoutMarginsInDp(terminalView,
                 mMarginLeftDp, mMarginTopDp, mMarginRightDp, mMarginBottomDp);
     }
@@ -488,7 +519,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     /** Apply the configured background transparency to one page (safe when null). */
     private void applyTerminalTransparency(@androidx.annotation.Nullable TerminalView terminalView) {
         if (terminalView != null)
+        {
             terminalView.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        }
     }
 
     /**
@@ -501,7 +534,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     }
 
     private void applyTerminalStretchGlyphGrid(@androidx.annotation.Nullable TerminalView terminalView) {
-        if (terminalView != null) terminalView.setStretchGlyphGrid(mStretchGlyphGrid);
+        if (terminalView != null) {
+            terminalView.setStretchGlyphGrid(mStretchGlyphGrid);
+        }
     }
 
     /** Push every per-page setting (margins, transparency, grid stretch) to one TerminalView. */
@@ -524,10 +559,14 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      */
     public void forEachPageTerminalView(@NonNull Consumer<TerminalView> action) {
         for (TerminalView view : mSessionViews.values()) {
-            if (view != null) action.accept(view);
+            if (view != null) {
+                action.accept(view);
+            }
         }
         final TerminalPageViewHolder holder = mPlaceholderHolder;
-        if (holder != null && holder.mTerminalView != null) action.accept(holder.mTerminalView);
+        if (holder != null && holder.mTerminalView != null) {
+            action.accept(holder.mTerminalView);
+        }
     }
 
     // NOTE: the placeholder page uses the SAME view type (and layout) as a normal terminal page —
@@ -593,7 +632,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
                 // clearing it from an unrelated bind would orphan a cached placeholder page
                 // (never rebound while off screen), and the commit would then find no container
                 // to fade, leaving the reveal frozen at the finger's last slice.
-                if (mPlaceholderHintContainer == hint) mPlaceholderHintContainer = null;
+                if (mPlaceholderHintContainer == hint) {
+                    mPlaceholderHintContainer = null;
+                }
             }
         }
 
@@ -635,7 +676,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
 
         TermuxSession termuxSession = mSessions.get(position);
         TerminalSession session = termuxSession.getTerminalSession();
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         TerminalView terminalView = holder.mTerminalView;
         // Settle this page's pty claim BEFORE anything below can reach updateSize() — setTextSizeDp()
@@ -693,7 +736,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // Event-driven re-point of the activity's active view: if this page is the active one, the
         // activity picks it up right now instead of waiting for some later (possibly never-coming)
         // event. No timers, no posts.
-        if (mOnPageBoundListener != null) mOnPageBoundListener.onPageBound(session, terminalView);
+        if (mOnPageBoundListener != null) {
+            mOnPageBoundListener.onPageBound(session, terminalView);
+        }
     }
 
     /**
@@ -714,7 +759,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      */
     @Nullable
     public TerminalView getViewForSession(@Nullable TerminalSession session) {
-        if (session == null) return null;
+        if (session == null) {
+            return null;
+        }
         TerminalView view = mSessionViews.get(session);
         // A detached view is no longer on any page (recycled, or shifted out of the window): treat
         // it as absent so callers fall back to the live RecyclerView instead of routing input to a
@@ -729,9 +776,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
 
     /** @return true when the adapter already backs exactly this sequence of sessions. */
     public boolean sameSessions(@NonNull List<TermuxSession> sessions) {
-        if (mSessions.size() != sessions.size()) return false;
+        if (mSessions.size() != sessions.size()) {
+            return false;
+        }
         for (int i = 0; i < sessions.size(); i++) {
-            if (mSessions.get(i) != sessions.get(i)) return false;
+            if (mSessions.get(i) != sessions.get(i)) {
+                return false;
+            }
         }
         return true;
     }
@@ -743,9 +794,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      */
     public void moveSession(int fromIndex, int toIndex,
                             @NonNull List<TermuxSession> serviceSessions) {
-        if (fromIndex == toIndex) return;
+        if (fromIndex == toIndex) {
+            return;
+        }
         final int size = serviceSessions.size();
-        if (fromIndex < 0 || fromIndex >= size || toIndex < 0 || toIndex >= size) return;
+        if (fromIndex < 0 || fromIndex >= size || toIndex < 0 || toIndex >= size) {
+            return;
+        }
 
         if (mPlaceholderActive) {
             mPlaceholderActive = false;
@@ -833,7 +888,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * @return the adapter position, or -1 when no overlay is present.
      */
     public int getPlaceholderOverlayPage() {
-        if (mFadingPage >= 0) return mFadingPage;
+        if (mFadingPage >= 0) {
+            return mFadingPage;
+        }
         return mPlaceholderActive ? mSessions.size() : -1;
     }
 
@@ -842,7 +899,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * ViewPager2 right-swipe scrolls into it live instead of bouncing against a non-existent page.
      */
     public void setPlaceholderActive(boolean active) {
-        if (active == mPlaceholderActive) return;
+        if (active == mPlaceholderActive) {
+            return;
+        }
         mPlaceholderActive = active;
         if (active) {
             notifyItemInserted(mSessions.size());
@@ -938,11 +997,17 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      */
     private void applyPlaceholderHintColors(@NonNull TerminalPageViewHolder holder) {
         final int fg = getCurrentTerminalColor(TextStyle.COLOR_INDEX_FOREGROUND);
-        if (holder.mHintFgValid && fg == holder.mHintFg) return;
+        if (holder.mHintFgValid && fg == holder.mHintFg) {
+            return;
+        }
         holder.mHintFgValid = true;
         holder.mHintFg = fg;
-        if (holder.mHintPlus != null) holder.mHintPlus.setColorFilter(fg);
-        if (holder.mHintText != null) holder.mHintText.setTextColor(fg);
+        if (holder.mHintPlus != null) {
+            holder.mHintPlus.setColorFilter(fg);
+        }
+        if (holder.mHintText != null) {
+            holder.mHintText.setTextColor(fg);
+        }
     }
 
     /**
@@ -959,16 +1024,22 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // While the commit fade is running the overlay belongs to the fade, not to the placeholder
         // slot: the slot has already been re-armed onto a different page by then.
         final View hintContent = mPlaceholderFadingOut ? mFadingHintContent : mPlaceholderHintContent;
-        if (hintContent == null) return;
+        if (hintContent == null) {
+            return;
+        }
         final View parent = (View) hintContent.getParent();
-        if (parent == null) return;
+        if (parent == null) {
+            return;
+        }
         // Width is read live, deliberately not latched: TermuxActivity declares
         // configChanges="orientation|screenSize|…", so a rotation or split-screen resize does NOT
         // recreate the activity — the pager's width changes while this view survives, and a latched
         // width would misposition the overlay for the whole of the next gesture. It is two field
         // reads; not worth caching.
         final int width = parent.getWidth();
-        if (width <= 0) return;
+        if (width <= 0) {
+            return;
+        }
 
         // Offset 0 = hint at the screen's right edge, 1 = centred; lerp between them. Snapped to
         // whole pixels: a fractional translation rasterises soft edges and still re-records the
@@ -983,7 +1054,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // the 8-bit alpha step so a callback that would not move the rendered alpha skips
         // re-recording ancestors' display lists. Not re-asserted while the commit fade runs (the
         // animation drives the same property); the horizontal translation above still applies.
-        if (!mPlaceholderFadingOut) parent.setAlpha(quantizeAlpha(Math.min(1f, pageOffset)));
+        if (!mPlaceholderFadingOut) {
+            parent.setAlpha(quantizeAlpha(Math.min(1f, pageOffset)));
+        }
     }
 
     /** Round an alpha to the 8-bit step the framework's alpha channel can express. */
@@ -1005,7 +1078,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     public void fadeOutPlaceholderOverlay() {
         // Already leaving: let the running animation finish rather than resetting the overlay here,
         // which would snap the list away mid-fade.
-        if (mPlaceholderFadingOut) return;
+        if (mPlaceholderFadingOut) {
+            return;
+        }
 
         final View container = mPlaceholderHintContainer;
         if (container == null || container.getVisibility() != View.VISIBLE) {
@@ -1041,7 +1116,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
                     // with the picker re-bound to it. Only tear the overlay down when the one we
                     // faded is still the current binding; otherwise the reset would wipe the fresh
                     // page's state instead of this one's.
-                    final boolean stillCurrent = (mPlaceholderHintContainer == container);
+                    final boolean stillCurrent = mPlaceholderHintContainer == container;
                     if (stillCurrent) {
                         mPlaceholderHintContainer = null;
                         // The bind path deliberately left these in place for the fade (see
@@ -1068,7 +1143,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * hint is still visible).
      */
     public void hideDirectoryPicker() {
-        if (mPlaceholderFadingOut) return;
+        if (mPlaceholderFadingOut) {
+            return;
+        }
         mDirectoryPicker.hide();
     }
 

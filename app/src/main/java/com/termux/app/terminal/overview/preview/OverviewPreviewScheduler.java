@@ -88,8 +88,12 @@ public final class OverviewPreviewScheduler {
      */
     public void scheduleAll() {
         final SessionOverviewGridView grid = mHost.grid();
-        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) return;
-        for (SessionOverviewCardView.Card card : mHost.cards()) card.render.previewDirty = true;
+        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) {
+            return;
+        }
+        for (SessionOverviewCardView.Card card : mHost.cards()) {
+            card.render.previewDirty = true;
+        }
         requestVisible();
     }
 
@@ -103,10 +107,14 @@ public final class OverviewPreviewScheduler {
         }
         // A layout/scroll can land in the tap-to-flight gap. Do not swap a thumbnail under the
         // closing flight; the next output or the post-flight schedule picks it up.
-        if (mHost.isPreviewBlocked()) return;
+        if (mHost.isPreviewBlocked()) {
+            return;
+        }
         final List<SessionOverviewCardView.Card> cards = mHost.cards();
         final int count = Math.min(cards.size(), grid.getChildCount());
-        if (count == 0) return;
+        if (count == 0) {
+            return;
+        }
         final int scrollY = scrollView.getScrollY();
         final int viewportHeight = scrollView.getHeight();
         grid.getVisibleChildRange(scrollY, viewportHeight, mVisibleChildRange);
@@ -123,20 +131,32 @@ public final class OverviewPreviewScheduler {
      */
     public void request(@NonNull SessionOverviewCardView.Card card) {
         final SessionOverviewGridView grid = mHost.grid();
-        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) return;
+        if (!mHost.isShowing() || mHost.isActivityStopped() || grid == null) {
+            return;
+        }
         // Cheap check first: scrolling visits every visible card on every frame, and almost all
         // of them are clean. The O(n) membership scan below is only worth it for a dirty card.
-        if (!card.render.previewDirty) return;
-        if (!mHost.cards().contains(card) || card.render.closing) return;
+        if (!card.render.previewDirty) {
+            return;
+        }
+        if (!mHost.cards().contains(card) || card.render.closing) {
+            return;
+        }
         // The add morph borrows this card's bitmap for its direct preview copy. A swap would
         // replace the pixels the ghost is still drawing; wait until the flight has landed.
-        if (card == mHost.addTabFlightCard()) return;
-        if (mHost.isPreviewBlocked()) return;
+        if (card == mHost.addTabFlightCard()) {
+            return;
+        }
+        if (mHost.isPreviewBlocked()) {
+            return;
+        }
         if (card.render.previewInFlight) {
             card.render.previewPending = true;
             return;
         }
-        if (!isVisibleNow(card, grid, mHost.scrollView())) return;
+        if (!isVisibleNow(card, grid, mHost.scrollView())) {
+            return;
+        }
 
         final TerminalEmulator emulator = card.model.session.getEmulator();
         if (emulator == null) {
@@ -151,7 +171,9 @@ public final class OverviewPreviewScheduler {
                 card.render.previewLastSubmitMs, now, mHost.previewIntervalMs());
         if (delay > 0L) {
             postRetry(card, delay,
-                    () -> { if (mHost.cards().contains(card)) request(card); });
+                    () -> { if (mHost.cards().contains(card)) {
+                        request(card);
+                    } });
             return;
         }
 
@@ -162,14 +184,18 @@ public final class OverviewPreviewScheduler {
         final boolean stretch = mHost.stretchGlyphGridEnabled();
         final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
         final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
-        if (bitmapWidth <= 0 || bitmapHeight <= 0) return;
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) {
+            return;
+        }
 
         final int backgroundTransparency = mHost.backgroundTransparency();
         // Keep 8-bit channels: RGB_565 turns neutral greys green. See
         // TerminalPreviewRenderer.BITMAP_CONFIG.
         final Bitmap target = obtainBack(card, bitmapWidth, bitmapHeight,
                 TerminalPreviewRenderer.BITMAP_CONFIG);
-        if (target == null) return;
+        if (target == null) {
+            return;
+        }
 
         final int topRow = mHost.scrollTopRow(card.model.session);
         final TerminalRenderSnapshot snapshot;
@@ -302,7 +328,9 @@ public final class OverviewPreviewScheduler {
             // card rectangle, so both axes have to match the current view.
             final int width = previewBitmapWidth(card, raster, emulator, stretch);
             final int height = previewBitmapHeight(card, raster, emulator, stretch);
-            if (width <= 0 || height <= 0) continue;
+            if (width <= 0 || height <= 0) {
+                continue;
+            }
             if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
                 card.render.previewDirty = true;
             }
@@ -313,7 +341,9 @@ public final class OverviewPreviewScheduler {
                             int generation) {
         if (!mHost.cards().contains(card) || card.render.previewGeneration != generation) {
             card.render.previewInFlight = false;
-            if (card.render.previewBack == target) card.render.previewBack = null;
+            if (card.render.previewBack == target) {
+                card.render.previewBack = null;
+            }
             recycle(target);
             return;
         }
@@ -322,7 +352,9 @@ public final class OverviewPreviewScheduler {
         // keep the card untouched until the morph has landed.
         if (card == mHost.addTabFlightCard()) {
             card.render.previewInFlight = false;
-            if (card.render.previewBack == target) card.render.previewBack = null;
+            if (card.render.previewBack == target) {
+                card.render.previewBack = null;
+            }
             recycle(target);
             return;
         }
@@ -346,14 +378,18 @@ public final class OverviewPreviewScheduler {
 
     /** A scroll asks only the visible dirty cards to schedule their own raster. */
     public void onScrolled() {
-        if (!mHost.isShowing() || mHost.isActivityStopped() || mHost.grid() == null) return;
+        if (!mHost.isShowing() || mHost.isActivityStopped() || mHost.grid() == null) {
+            return;
+        }
         requestVisible();
     }
 
     private static boolean isVisibleNow(@NonNull SessionOverviewCardView.Card card,
                                         @Nullable SessionOverviewGridView grid,
                                         @Nullable ScrollView scrollView) {
-        if (grid == null || scrollView == null) return false;
+        if (grid == null || scrollView == null) {
+            return false;
+        }
         return isVisible(card, grid, scrollView.getScrollY(), scrollView.getHeight(),
                 grid.getTop());
     }
@@ -368,8 +404,12 @@ public final class OverviewPreviewScheduler {
     private static boolean isVisible(@NonNull SessionOverviewCardView.Card card,
                                      @Nullable SessionOverviewGridView grid,
                                      int scrollY, int viewportHeight, int gridTop) {
-        if (grid == null) return true;
-        if (card.views.root.getWidth() <= 0 || card.views.root.getHeight() <= 0) return false;
+        if (grid == null) {
+            return true;
+        }
+        if (card.views.root.getWidth() <= 0 || card.views.root.getHeight() <= 0) {
+            return false;
+        }
         return SessionOverviewPreviewThrottle.isVisible(
                 gridTop + card.views.root.getTop(), gridTop + card.views.root.getBottom(),
                 scrollY, viewportHeight);
@@ -382,7 +422,9 @@ public final class OverviewPreviewScheduler {
     private void postRetry(@NonNull SessionOverviewCardView.Card card, long delayMs,
                            @NonNull Runnable retry) {
         final SessionOverviewGridView grid = mHost.grid();
-        if (card.render.previewRetryPosted || grid == null) return;
+        if (card.render.previewRetryPosted || grid == null) {
+            return;
+        }
         card.render.previewRetryPosted = true;
         if (card.render.previewRetryRunnable == null) {
             card.render.previewRetryRunnable = () -> {
@@ -403,7 +445,9 @@ public final class OverviewPreviewScheduler {
     }
 
     public void cancelAllRetries(@NonNull List<SessionOverviewCardView.Card> cards) {
-        for (SessionOverviewCardView.Card card : cards) cancelRetry(card);
+        for (SessionOverviewCardView.Card card : cards) {
+            cancelRetry(card);
+        }
     }
 
     /** Select the offscreen buffer for the next render. It is never the bitmap on screen. */
@@ -416,7 +460,9 @@ public final class OverviewPreviewScheduler {
                 && back.getConfig() == config) {
             return back;
         }
-        if (back != null && !back.isRecycled()) recycle(back);
+        if (back != null && !back.isRecycled()) {
+            recycle(back);
+        }
         try {
             final Bitmap allocated = Bitmap.createBitmap(width, height, config);
             card.render.previewBack = allocated;
@@ -439,8 +485,12 @@ public final class OverviewPreviewScheduler {
         // An in-flight raster owns `back` until its completion runs on the main thread. The
         // generation bump makes that completion discard it and recycle it safely.
         recycle(front);
-        if (spare != front) recycle(spare);
-        if (!card.render.previewInFlight && back != front && back != spare) recycle(back);
+        if (spare != front) {
+            recycle(spare);
+        }
+        if (!card.render.previewInFlight && back != front && back != spare) {
+            recycle(back);
+        }
         card.render.previewInFlight = false;
         card.render.previewPending = false;
     }

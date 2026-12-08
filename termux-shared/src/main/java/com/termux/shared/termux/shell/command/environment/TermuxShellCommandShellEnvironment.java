@@ -25,7 +25,9 @@ public class TermuxShellCommandShellEnvironment extends ShellCommandShellEnviron
         HashMap<String, String> environment = super.getEnvironment(currentPackageContext, executionCommand);
 
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(currentPackageContext);
-        if (preferences == null) return environment;
+        if (preferences == null) {
+            return environment;
+        }
 
         if (ExecutionCommand.Runner.APP_SHELL.equalsRunner(executionCommand.runner)) {
             ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_SHELL_CMD__APP_SHELL_NUMBER_SINCE_BOOT,
@@ -45,4 +47,5 @@ public class TermuxShellCommandShellEnvironment extends ShellCommandShellEnviron
         return environment;
     }
 
+    public TermuxShellCommandShellEnvironment() {}
 }

@@ -212,7 +212,10 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                         @Nullable ExtraKeyButton up, @Nullable ExtraKeyButton down,
                         @Nullable ExtraKeyButton left, @Nullable ExtraKeyButton right) {
             this.flags = flags;
-            this.up = up; this.down = down; this.left = left; this.right = right;
+            this.up = up;
+            this.down = down;
+            this.left = left;
+            this.right = right;
         }
 
         @Nullable
@@ -222,6 +225,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 case DOWN:  return down;
                 case LEFT:  return left;
                 case RIGHT: return right;
+                default: break;
             }
             return null;
         }
@@ -444,7 +448,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
         mDensity = getResources().getDisplayMetrics().density;
 
-        setRepetitiveKeys(ExtraKeysConstants.PRIMARY_REPETITIVE_KEYS);
+        setRepetitiveKeys(ExtraKeysConstants.primaryRepetitiveKeys);
         setSpecialButtons(getDefaultSpecialButtons(this));
 
         setButtonColors(
@@ -504,7 +508,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     private void applyColorsToExistingButtons() {
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) continue;
+            if (!(child instanceof MaterialButton)) {
+                continue;
+            }
             MaterialButton button = (MaterialButton) child;
             applyButtonColors(button, false);
         }
@@ -543,7 +549,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     /** Set {@link #mButtonTextAllCaps}. */
     public void setButtonTextAllCaps(boolean buttonTextAllCaps) {
-        if (mButtonTextAllCaps == buttonTextAllCaps) return;
+        if (mButtonTextAllCaps == buttonTextAllCaps) {
+            return;
+        }
         mButtonTextAllCaps = buttonTextAllCaps;
         mCachedFittedFontSp = -1f;
         for (int i = 0; i < getChildCount(); i++) {
@@ -564,7 +572,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     public void setDynamicFontSize(boolean enabled) {
-        if (mDynamicFontSize == enabled) return;
+        if (mDynamicFontSize == enabled) {
+            return;
+        }
         mDynamicFontSize = enabled;
         if (!enabled) {
             mCachedFittedFontSp = -1f;
@@ -586,7 +596,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     public void setBaseFontSizeSp(int sp) {
-        if (mBaseFontSizeSp == sp) return;
+        if (mBaseFontSizeSp == sp) {
+            return;
+        }
         mBaseFontSizeSp = sp;
         mCachedFittedFontSp = -1f;
         post(this::applyDynamicFontAfterLayout);
@@ -607,10 +619,12 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // Compare with the grid on screen, not the previous request — see mBuiltCompactLandscape.
         final boolean layoutChanged = !mBuiltGrid
             || mBuiltCompactLandscape != active
-            || (active && mBuiltCompactMode != mode);
+            || active && mBuiltCompactMode != mode;
         mCompactLandscape = active;
         mCompactMode = mode;
-        if (!layoutChanged) return false;
+        if (!layoutChanged) {
+            return false;
+        }
         mCachedFittedFontSp = -1f;
         return true;
     }
@@ -650,10 +664,14 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      *                panel), {@code false} drops it so the panel's top border touches the buttons.
      */
     public void setTopMarginEnabled(boolean enabled) {
-        if (mTopMarginEnabled == enabled) return;
+        if (mTopMarginEnabled == enabled) {
+            return;
+        }
         mTopMarginEnabled = enabled;
         int cols = getColumnCount();
-        if (cols <= 0) return;
+        if (cols <= 0) {
+            return;
+        }
         int marginVerticalPx = marginVerticalPx();
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
@@ -700,7 +718,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mMeasPaint.setTextSize(button.getTextSize());
         int lineHeight = mMeasPaint.getFontMetricsInt(null);
         float lineSpacing = button.getLineSpacingMultiplier();
-        if (lineSpacing > 0f) lineHeight = (int) (lineHeight * lineSpacing);
+        if (lineSpacing > 0f) {
+            lineHeight = (int) (lineHeight * lineSpacing);
+        }
         lineHeight += (int) button.getLineSpacingExtra();
         return Math.max(1, availableHeightPx / Math.max(1, lineHeight));
     }
@@ -758,7 +778,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     @SuppressLint("ClickableViewAccessibility")
     public void reload(ExtraKeysInfo extraKeysInfo, float heightPx) {
         if (extraKeysInfo == null)
+        {
             return;
+        }
 
         stopScheduledExecutors();
         mButtonPool.clear();
@@ -771,7 +793,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         }
 
         for(SpecialButtonState state : mSpecialButtons.values())
+        {
             state.buttons = new ArrayList<>();
+        }
 
         removeAllViews();
 
@@ -794,7 +818,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // stored layout is used as-is.
         if (mCompactLandscape) {
             ExtraKeyButton[][] compacted = ExtraKeysCompaction.compact(buttons, mCompactMode);
-            if (compacted != null) buttons = compacted;
+            if (compacted != null) {
+                buttons = compacted;
+            }
         }
         mLastReloadedRowCount = buttons.length;
 
@@ -899,7 +925,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
                         case MotionEvent.ACTION_MOVE:
                             // If a swipe was already detected, no further processing needed
-                            if (mRuntimeSwipeDirection != null) return true;
+                            if (mRuntimeSwipeDirection != null) {
+                                return true;
+                            }
 
                             // Check for 4-direction swipe: compute displacement from touch down
                             float dx = event.getX() - mTouchDownX;
@@ -1009,10 +1037,18 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                                     ExtraKeyButton sl = buttonInfo.getSwipeLeft();
                                     ExtraKeyButton sr = buttonInfo.getSwipeRight();
                                     int sf = 0;
-                                    if (su != null) sf |= 1;
-                                    if (sd != null) sf |= 2;
-                                    if (sl != null) sf |= 4;
-                                    if (sr != null) sf |= 8;
+                                    if (su != null) {
+                                        sf |= 1;
+                                    }
+                                    if (sd != null) {
+                                        sf |= 2;
+                                    }
+                                    if (sl != null) {
+                                        sf |= 4;
+                                    }
+                                    if (sr != null) {
+                                        sf |= 8;
+                                    }
                                     if (sf != 0) {
                                         button.setTag(new RuntimeEdgeInfo(sf, su, sd, sl, sr));
                                     }
@@ -1077,18 +1113,26 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
         if (mExtraKeysViewClient != null)
+        {
             mExtraKeysViewClient.onExtraKeyButtonClick(view, buttonInfo, button);
+        }
     }
 
     public void performExtraKeyButtonHapticFeedback(View view, ExtraKeyButton buttonInfo, MaterialButton button, boolean isGesture) {
         // All haptic settings are read from the cached fields (see refreshHapticState()) so that
         // no Binder IPC to SettingsProvider happens on the per-press hot path.
-        if (mHapticMode == TermuxPropertyConstants.IVALUE_EXTRA_KEYS_HAPTIC_OFF) return;
-        if (!isGesture && mHapticMode == TermuxPropertyConstants.IVALUE_EXTRA_KEYS_HAPTIC_GESTURES) return;
+        if (mHapticMode == TermuxPropertyConstants.IVALUE_EXTRA_KEYS_HAPTIC_OFF) {
+            return;
+        }
+        if (!isGesture && mHapticMode == TermuxPropertyConstants.IVALUE_EXTRA_KEYS_HAPTIC_GESTURES) {
+            return;
+        }
 
         if (mExtraKeysViewClient != null) {
             if (mExtraKeysViewClient.performExtraKeyButtonHapticFeedback(view, buttonInfo, button))
+            {
                 return;
+            }
         }
 
         if (mHapticFeedbackEnabled) {
@@ -1120,7 +1164,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     /** Register a ContentObserver that refreshes the haptic cache when system haptic/zen settings change. */
     private void registerHapticObserver() {
-        if (mHapticObserver != null) return;
+        if (mHapticObserver != null) {
+            return;
+        }
         mHapticObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange) {
@@ -1146,17 +1192,25 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     public void onAnyExtraKeyButtonClick(View view, @NonNull ExtraKeyButton buttonInfo, MaterialButton button) {
         if (isSpecialButton(buttonInfo)) {
-            if (mLongPressCount > 0) return;
+            if (mLongPressCount > 0) {
+                return;
+            }
             // In HOLD mode the special button is driven entirely by touch events, so a click
             // (which would normally toggle) must not interfere with the hold state.
-            if (mSpecialButtonMode == SpecialButtonMode.HOLD) return;
+            if (mSpecialButtonMode == SpecialButtonMode.HOLD) {
+                return;
+            }
             SpecialButtonState state = getSpecialButtonState(buttonInfo);
-            if (state == null) return;
+            if (state == null) {
+                return;
+            }
 
             // Toggle active state and disable lock state if new state is not active
             state.setIsActive(!state.isActive);
             if (!state.isActive)
+            {
                 state.setIsLocked(false);
+            }
         } else {
             onExtraKeyButtonClick(view, buttonInfo, button);
         }
@@ -1175,7 +1229,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             // ACTION_UP triggered will cancel the runnable by calling stopScheduledExecutors before
             // it has a chance to run.
             SpecialButtonState state = getSpecialButtonState(buttonInfo);
-            if (state == null) return;
+            if (state == null) {
+                return;
+            }
             ensureHandler();
             mSpecialButtonsLongHoldRunnable = new SpecialButtonsLongHoldRunnable(state);
             mHandler.postDelayed(mSpecialButtonsLongHoldRunnable, mLongPressTimeout);
@@ -1196,7 +1252,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 mLongPressCount++;
                 onExtraKeyButtonClick(view, buttonInfo, button);
                 if (mHandler != null)
+                {
                     mHandler.postDelayed(this, mLongPressRepeatDelay);
+                }
             }
         };
         mHandler.postDelayed(mRepetitiveRunnable, mLongPressTimeout);
@@ -1222,7 +1280,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      */
     private void endSpecialButtonHold(ExtraKeyButton buttonInfo) {
         SpecialButtonState state = getSpecialButtonState(buttonInfo);
-        if (state == null) return;
+        if (state == null) {
+            return;
+        }
         if (state.isHolding) {
             state.setIsHolding(false);
             state.setIsActive(false);
@@ -1277,7 +1337,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private void ensureHandler() {
         if (mHandler == null)
+        {
             mHandler = new Handler(Looper.getMainLooper());
+        }
     }
 
     private void releaseGesture(@Nullable View fallbackView, @Nullable MaterialButton fallbackButton) {
@@ -1305,20 +1367,30 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     @Nullable
     public Boolean readSpecialButton(SpecialButton specialButton, boolean autoSetInActive) {
         SpecialButtonState state = mSpecialButtons.get(specialButton);
-        if (state == null) return null;
+        if (state == null) {
+            return null;
+        }
 
         if (!state.isCreated || !state.isActive)
+        {
             return false;
+        }
 
         // Disable active state only if not locked and not currently held down
         if (autoSetInActive && !state.isLocked && !state.isHolding)
+        {
             state.setIsActive(false);
+        }
 
         return true;
     }
     private String getDisplayTextForCurrentCapsMode(@Nullable String originalText) {
-        if (originalText == null) return "";
-        if (!mButtonTextAllCaps) return originalText;
+        if (originalText == null) {
+            return "";
+        }
+        if (!mButtonTextAllCaps) {
+            return originalText;
+        }
         return originalText.toUpperCase(Locale.ROOT);
     }
 
@@ -1342,7 +1414,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     public MaterialButton createSpecialButton(String buttonKey, boolean needUpdate) {
         SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonKey));
-        if (state == null) return null;
+        if (state == null) {
+            return null;
+        }
         state.setIsCreated(true);
         MaterialButton button = createDefaultMaterialButton(getContext());
         applyButtonColors(button, state.isActive);
@@ -1355,12 +1429,15 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     @Nullable
     private static ExtraKeyButton getSwipeExtraKeyButton(ExtraKeyButton buttonInfo, SwipeDirection direction) {
-        if (buttonInfo == null || direction == null) return null;
+        if (buttonInfo == null || direction == null) {
+            return null;
+        }
         switch (direction) {
             case UP:    return buttonInfo.getSwipeUp();
             case DOWN:  return buttonInfo.getSwipeDown();
             case LEFT:  return buttonInfo.getSwipeLeft();
             case RIGHT: return buttonInfo.getSwipeRight();
+            default: break;
         }
         return null;
     }
@@ -1422,7 +1499,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             float minSp,
             @NonNull DisplayMetrics metrics
     ) {
-        if (maxWidthPx <= 0 || minSp >= maxSp) return minSp;
+        if (maxWidthPx <= 0 || minSp >= maxSp) {
+            return minSp;
+        }
 
         int lo = (int) minSp;
         int hi = (int) maxSp;
@@ -1494,14 +1573,20 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // Button height for maxLines recalculation
         int cellH = getRowCount() > 0 ? getHeight() / getRowCount() : 0;
         int buttonH = cellH - marginVerticalPx();
-        if (buttonH < 1) buttonH = 1;
+        if (buttonH < 1) {
+            buttonH = 1;
+        }
 
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) continue;
+            if (!(child instanceof MaterialButton)) {
+                continue;
+            }
             MaterialButton button = (MaterialButton) child;
             CharSequence text = button.getText();
-            if (text == null || text.length() == 0) continue;
+            if (text == null || text.length() == 0) {
+                continue;
+            }
 
             String display = text.toString();
             int codePointCount = display.codePointCount(0, display.length());
@@ -1518,7 +1603,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             boolean isMacroButton = false;
             Object tagInfo = button.getTag(TAG_EXTRA_KEY_INFO);
             if (tagInfo instanceof ExtraKeyButton)
+            {
                 isMacroButton = ((ExtraKeyButton) tagInfo).isMacro() || ((ExtraKeyButton) tagInfo).hasDelay();
+            }
             float actualFontSp = isMacroButton ? Math.max(fittedFontSp - 2f, minFontSp) : fittedFontSp;
 
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP, actualFontSp);
@@ -1532,21 +1619,33 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     private void applyMacroTruncationAfterLayout() {
-        if (getWidth() <= 0 || getColumnCount() <= 0) return;
+        if (getWidth() <= 0 || getColumnCount() <= 0) {
+            return;
+        }
         int buttonW = computeButtonWidthPx();
-        if (buttonW <= 0) return;
+        if (buttonW <= 0) {
+            return;
+        }
 
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) continue;
+            if (!(child instanceof MaterialButton)) {
+                continue;
+            }
             MaterialButton button = (MaterialButton) child;
             CharSequence text = button.getText();
-            if (text == null || text.length() == 0) continue;
+            if (text == null || text.length() == 0) {
+                continue;
+            }
             String display = text.toString();
-            if (!display.contains(" ")) continue;
+            if (!display.contains(" ")) {
+                continue;
+            }
 
             int maxLines = button.getMaxLines();
-            if (maxLines <= 0) continue;
+            if (maxLines <= 0) {
+                continue;
+            }
 
             mMeasPaint.setTypeface(button.getPaint().getTypeface());
             mMeasPaint.setTextSize(button.getTextSize());
@@ -1572,7 +1671,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // Nothing to do when the last pass was computed for exactly this grid and size. With the
         // dynamic font off there is no fit to refresh, but the macro-text truncation depends on the
         // cell width too, and applyDynamicFontAfterLayout() is the entry point that runs it.
-        if (isFittedFontCurrent()) return;
+        if (isFittedFontCurrent()) {
+            return;
+        }
 
         post(this::applyDynamicFontAfterLayout);
     }
@@ -1594,9 +1695,13 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             Object tag = child.getTag();
-            if (!(tag instanceof int[])) continue;
+            if (!(tag instanceof int[])) {
+                continue;
+            }
             int[] arr = (int[]) tag;
-            if (arr.length < 3) continue;
+            if (arr.length < 3) {
+                continue;
+            }
             int flags = arr[2];
 
             float l = child.getLeft();
@@ -1652,7 +1757,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      * button in its direction, or the swipe target is a modifier in active/locked state.
      */
     private void drawRuntimeEdgeIndicators(Canvas canvas) {
-        if (!mRuntimeEdgeIndicatorsEnabled) return;
+        if (!mRuntimeEdgeIndicatorsEnabled) {
+            return;
+        }
         float thickness = RUNTIME_EDGE_THICKNESS_DP * mDensity;
         float halfThick = thickness / 2f;
         float cornerPx = edgeCornerRadiusPx();
@@ -1660,14 +1767,18 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         configureEdgePaint(mRuntimeEdgePaint, thickness);
 
         // Whether a swipe is currently happening and which child is the source
-        boolean swipeActive = (mRuntimeSwipeDirection != null && mGestureActiveView != null);
+        boolean swipeActive = mRuntimeSwipeDirection != null && mGestureActiveView != null;
 
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             Object tag = child.getTag();
-            if (!(tag instanceof RuntimeEdgeInfo)) continue;
+            if (!(tag instanceof RuntimeEdgeInfo)) {
+                continue;
+            }
             RuntimeEdgeInfo info = (RuntimeEdgeInfo) tag;
-            if (info.flags == 0) continue;
+            if (info.flags == 0) {
+                continue;
+            }
 
             float l = child.getLeft();
             float t = child.getTop();
@@ -1681,7 +1792,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             float cr = Math.max(0f, ecp - halfThick);
 
             // Only the button currently being swiped lights up for the swipe direction
-            boolean isSwipeSource = swipeActive && (child == mGestureActiveView);
+            boolean isSwipeSource = swipeActive && child == mGestureActiveView;
 
             if (cr <= 0f) {
                 // Corner too small for arcs — use FILL rects inset from edge
@@ -1738,14 +1849,18 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private float edgeCornerRadiusPx() {
         float cornerPx = mButtonCornerRadiusDp * mDensity;
-        if (cornerPx <= 0) cornerPx = 1f;
+        if (cornerPx <= 0) {
+            cornerPx = 1f;
+        }
         return cornerPx;
     }
 
     private float effectiveCornerRadiusPx(float l, float t, float r, float b, float cornerPx) {
         float maxR = Math.min(r - l, b - t) / 2f;
         float ecp = Math.min(cornerPx, maxR);
-        if (ecp <= 0) ecp = 1f;
+        if (ecp <= 0) {
+            ecp = 1f;
+        }
         return ecp;
     }
 
@@ -1802,14 +1917,18 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                           boolean isSwipeSource) {
         // Active swipe on THIS button in THIS direction
         if (isSwipeSource && mRuntimeSwipeDirection == dir)
+        {
             return mButtonActiveBackgroundColor;
+        }
 
         // Modifier target in active/locked state (applies to all buttons)
         ExtraKeyButton target = info.target(dir);
         if (target != null && isSpecialButton(target)) {
             SpecialButtonState state = getSpecialButtonState(target);
             if (state != null && state.isActive)
+            {
                 return mButtonActiveBackgroundColor;
+            }
         }
 
         return mButtonBackgroundColor;
@@ -1819,7 +1938,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     private SwipeDirection detectDirection(float dx, float dy) {
         float absDx = Math.abs(dx);
         float absDy = Math.abs(dy);
-        if (Math.max(absDx, absDy) < mSwipeThreshold) return null;
+        if (Math.max(absDx, absDy) < mSwipeThreshold) {
+            return null;
+        }
         if (absDx > absDy * 1.5f) {
             return dx > 0 ? SwipeDirection.RIGHT : SwipeDirection.LEFT;
         } else if (absDy > absDx * 1.5f) {
@@ -1833,15 +1954,21 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     private View findChildAt(float x, float y) {
         for (int i = getChildCount() - 1; i >= 0; i--) {
             View child = getChildAt(i);
-            if (child.getVisibility() != VISIBLE) continue;
+            if (child.getVisibility() != VISIBLE) {
+                continue;
+            }
             child.getHitRect(mHitRect);
-            if (mHitRect.contains((int) x, (int) y)) return child;
+            if (mHitRect.contains((int) x, (int) y)) {
+                return child;
+            }
         }
         return null;
     }
 
     private boolean isInsideView(@Nullable View view, float x, float y) {
-        if (view == null) return false;
+        if (view == null) {
+            return false;
+        }
         view.getHitRect(mHitRect);
         return mHitRect.contains((int) x, (int) y);
     }
@@ -1860,8 +1987,11 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 case MotionEvent.ACTION_MOVE:
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (mActiveChild != null) return true;
+                    if (mActiveChild != null) {
+                        return true;
+                    }
                     return false;
+                default: break;
             }
             return false;
         }
@@ -1880,9 +2010,13 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     private boolean handleEditorGesture(MotionEvent ev) {
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                if (mActiveChild == null) return false;
+                if (mActiveChild == null) {
+                    return false;
+                }
                 ViewParent parent = getParent();
-                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                if (parent != null) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                }
 
                 mActivePointerId = ev.getPointerId(0);
                 mDownX = ev.getX();
@@ -1896,13 +2030,19 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             }
 
             case MotionEvent.ACTION_MOVE: {
-                if (mActivePointerId == INVALID_POINTER_ID || mGestureConsumed) return true;
+                if (mActivePointerId == INVALID_POINTER_ID || mGestureConsumed) {
+                    return true;
+                }
 
                 // In MOVE mode, skip swipe detection — just track for drag destination
-                if (mEditorMode == EditorMode.MOVE) return true;
+                if (mEditorMode == EditorMode.MOVE) {
+                    return true;
+                }
 
                 int pointerIndex = ev.findPointerIndex(mActivePointerId);
-                if (pointerIndex < 0) return true;
+                if (pointerIndex < 0) {
+                    return true;
+                }
 
                 float x = ev.getX(pointerIndex);
                 float y = ev.getY(pointerIndex);
@@ -1921,7 +2061,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             }
 
             case MotionEvent.ACTION_UP: {
-                if (mActivePointerId == INVALID_POINTER_ID) return true;
+                if (mActivePointerId == INVALID_POINTER_ID) {
+                    return true;
+                }
 
                 // In MOVE mode, resolve drop target and fire move listener
                 if (mEditorMode == EditorMode.MOVE) {
@@ -1975,41 +2117,52 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 }
                 return true;
             }
+            default: break;
         }
         return false;
     }
 
     private void fireTap(@Nullable View button) {
         int[] coord = cellCoordsOf(button);
-        if (coord == null) return;
+        if (coord == null) {
+            return;
+        }
 
         final View fButton = button;
         final int row = coord[0];
         final int col = coord[1];
 
         button.post(() -> {
-            if (!isAttachedToWindow() || mEditorListener == null) return;
+            if (!isAttachedToWindow() || mEditorListener == null) {
+                return;
+            }
             mEditorListener.onKeyTap(fButton, row, col);
         });
     }
 
     private void fireLongPress(@Nullable View button) {
         int[] coord = cellCoordsOf(button);
-        if (coord == null) return;
+        if (coord == null) {
+            return;
+        }
 
         final View fButton = button;
         final int row = coord[0];
         final int col = coord[1];
 
         button.post(() -> {
-            if (!isAttachedToWindow() || mEditorLongPressListener == null) return;
+            if (!isAttachedToWindow() || mEditorLongPressListener == null) {
+                return;
+            }
             mEditorLongPressListener.onKeyLongPress(fButton, row, col);
         });
     }
 
     private void fireSwipe(@Nullable View button, SwipeDirection direction) {
         int[] coord = cellCoordsOf(button);
-        if (coord == null) return;
+        if (coord == null) {
+            return;
+        }
 
         final View fButton = button;
         final int row = coord[0];
@@ -2022,44 +2175,67 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         button.cancelLongPress();
 
         button.post(() -> {
-            if (!isAttachedToWindow() || mEditorListener == null) return;
+            if (!isAttachedToWindow() || mEditorListener == null) {
+                return;
+            }
             mEditorListener.onKeySwipe(fButton, row, col, fDir);
         });
     }
 
     @Nullable
     private int[] cellCoordsOf(@Nullable View button) {
-        if (button == null) return null;
+        if (button == null) {
+            return null;
+        }
         Object tag = button.getTag();
-        if (!(tag instanceof int[])) return null;
+        if (!(tag instanceof int[])) {
+            return null;
+        }
         return (int[]) tag;
     }
 
     /** Resolve drop target on ACTION_UP in MOVE mode and fire EditorMoveListener. */
     private void handleEditorMoveUp(@NonNull MotionEvent ev) {
-        if (mActiveChild == null || mEditorMoveListener == null) return;
+        if (mActiveChild == null || mEditorMoveListener == null) {
+            return;
+        }
 
         Object srcTag = mActiveChild.getTag();
-        if (!(srcTag instanceof int[]) || ((int[]) srcTag).length < 2) return;
+        if (!(srcTag instanceof int[]) || ((int[]) srcTag).length < 2) {
+            return;
+        }
         int fromRow = ((int[]) srcTag)[0];
         int fromCol = ((int[]) srcTag)[1];
 
         int pointerIndex = ev.findPointerIndex(mActivePointerId);
-        if (pointerIndex < 0) return;
+        if (pointerIndex < 0) {
+            return;
+        }
 
         View target = findChildAt(ev.getX(pointerIndex), ev.getY(pointerIndex));
-        if (target == null || target == mActiveChild) return;
+        if (target == null || target == mActiveChild) {
+            return;
+        }
 
         Object dstTag = target.getTag();
-        if (!(dstTag instanceof int[]) || ((int[]) dstTag).length < 2) return;
+        if (!(dstTag instanceof int[]) || ((int[]) dstTag).length < 2) {
+            return;
+        }
         int toRow = ((int[]) dstTag)[0];
         int toCol = ((int[]) dstTag)[1];
 
-        if (fromRow == toRow && fromCol == toCol) return;
+        if (fromRow == toRow && fromCol == toCol) {
+            return;
+        }
 
-        final int fR = fromRow, fC = fromCol, tR = toRow, tC = toCol;
+        final int fR = fromRow;
+        final int fC = fromCol;
+        final int tR = toRow;
+        final int tC = toCol;
         mActiveChild.post(() -> {
-            if (!isAttachedToWindow() || mEditorMoveListener == null) return;
+            if (!isAttachedToWindow() || mEditorMoveListener == null) {
+                return;
+            }
             mEditorMoveListener.onCellMove(fR, fC, tR, tC);
         });
     }
@@ -2091,7 +2267,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         final View fb = button;
         mLpRunnable = () -> {
             mLpRunnable = null;
-            if (mLpFired) return;
+            if (mLpFired) {
+                return;
+            }
             mLpFired = true;
             fireLongPress(fb);
         };
@@ -2119,7 +2297,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // Splitting on whitespace would be wrong because a single bind may itself contain spaces
         // (a quoted literal token such as "ls -la").
         String[] binds = fullText.split("\\+");
-        if (binds.length <= 1) return null;
+        if (binds.length <= 1) {
+            return null;
+        }
 
         // Check if full text already fits
         if (fitsInLines(fullText, paint, widthPx, maxLines)) {
@@ -2142,7 +2322,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      * Check if text fits within the given width in the given number of lines using StaticLayout.
      */
     private static boolean fitsInLines(String text, TextPaint paint, int widthPx, int maxLines) {
-        if (widthPx <= 0 || maxLines <= 0 || text == null || text.isEmpty()) return true;
+        if (widthPx <= 0 || maxLines <= 0 || text == null || text.isEmpty()) {
+            return true;
+        }
         StaticLayout layout;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, widthPx)
@@ -2163,7 +2345,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         StringBuilder sb = new StringBuilder();
         int n = Math.min(count, binds.length);
         for (int i = 0; i < n; i++) {
-            if (i > 0) sb.append('+');
+            if (i > 0) {
+                sb.append('+');
+            }
             sb.append(binds[i]);
         }
         return sb.toString();

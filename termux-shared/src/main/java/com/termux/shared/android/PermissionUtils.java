@@ -41,7 +41,9 @@ public class PermissionUtils {
         // Flag must not be passed for activity contexts (onActivityResult would not fire), but must
         // be passed for non-activity contexts (otherwise FLAG_ACTIVITY_NEW_TASK exception).
         if (!(context instanceof Activity))
+        {
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
     }
 
     private static Error startPermissionIntent(@NonNull Context context, int requestCode, @NonNull Intent intent) {
@@ -51,9 +53,13 @@ public class PermissionUtils {
     private static Error startPermissionIntent(@NonNull Context context, int requestCode, @NonNull Intent intent,
                                                boolean logErrorMessage, boolean showErrorMessage) {
         if (requestCode >= 0)
+        {
             return ActivityUtils.startActivityForResult(context, requestCode, intent, logErrorMessage, showErrorMessage);
+        }
         else
+        {
             return ActivityUtils.startActivity(context, intent, logErrorMessage, showErrorMessage);
+        }
     }
 
     /**
@@ -146,9 +152,13 @@ public class PermissionUtils {
 
                 try {
                     if (context instanceof AppCompatActivity)
+                    {
                         ((AppCompatActivity) context).requestPermissions(permissions, requestCode);
+                    }
                     else if (context instanceof Activity)
+                    {
                         ((Activity) context).requestPermissions(permissions, requestCode);
+                    }
                     else {
                         Error.logErrorAndShowToast(context, LOG_TAG,
                             FunctionErrno.ERRNO_PARAMETER_NOT_INSTANCE_OF.getError("context", "requestPermissions", "Activity or AppCompatActivity"));
@@ -188,7 +198,9 @@ public class PermissionUtils {
 
         // If no permissions are requested, then nothing to check
         if (packageInfo.requestedPermissions == null || packageInfo.requestedPermissions.length == 0)
+        {
             return permissionsNotRequested;
+        }
 
         List<String> requestedPermissionsList = Arrays.asList(packageInfo.requestedPermissions);
         for (String permission : permissions) {
@@ -241,7 +253,9 @@ public class PermissionUtils {
         if (requestLegacyStoragePermission && checkIfHasRequestedLegacyExternalStorage) {
             // Check if requestLegacyExternalStorage is set to true in app manifest
             if (!hasRequestedLegacyExternalStorage(context, showErrorMessage))
+            {
                 return false;
+            }
         }
 
         if (checkStoragePermission(context, requestLegacyStoragePermission)) {
@@ -251,10 +265,14 @@ public class PermissionUtils {
         errmsg = context.getString(R.string.msg_storage_permission_not_granted);
         Logger.logError(LOG_TAG, errmsg);
         if (showErrorMessage)
+        {
             Logger.showToast(context, errmsg, false);
+        }
 
         if (requestCode < 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+        {
             return false;
+        }
 
         if (requestLegacyStoragePermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             requestLegacyStorageExternalPermission(context, requestCode);
@@ -383,7 +401,9 @@ public class PermissionUtils {
                 context.getPackageName(), PackageUtils.getTargetSDKForPackage(context), Build.VERSION.SDK_INT);
             Logger.logError(LOG_TAG, errmsg);
             if (showErrorMessage)
+            {
                 Logger.showToast(context, errmsg, true);
+            }
             return false;
         }
         return true;
@@ -397,9 +417,13 @@ public class PermissionUtils {
      */
     public static boolean checkDisplayOverOtherAppsPermission(@NonNull Context context) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+        {
             return Settings.canDrawOverlays(context);
+        }
         else
+        {
             return true;
+        }
     }
 
     /**
@@ -416,7 +440,9 @@ public class PermissionUtils {
         Logger.logInfo(LOG_TAG, "Requesting display over apps permission");
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+        {
             return null;
+        }
 
         Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
         intent.setData(Uri.parse("package:" + context.getPackageName()));
@@ -436,15 +462,21 @@ public class PermissionUtils {
      */
     public static boolean validateDisplayOverOtherAppsPermissionForPostAndroid10(@NonNull Context context,
                                                                                  boolean logResults) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return true;
+        }
 
         if (!checkDisplayOverOtherAppsPermission(context)) {
             if (logResults)
+            {
                 Logger.logWarn(LOG_TAG, context.getPackageName() + " does not have Display over other apps (SYSTEM_ALERT_WINDOW) permission");
+            }
             return false;
         } else {
             if (logResults)
+            {
                 Logger.logDebug(LOG_TAG, context.getPackageName() + " already has Display over other apps (SYSTEM_ALERT_WINDOW) permission");
+            }
             return true;
         }
     }
@@ -461,7 +493,9 @@ public class PermissionUtils {
             PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
             return powerManager.isIgnoringBatteryOptimizations(context.getPackageName());
         } else
+        {
             return true;
+        }
     }
 
     /** Wrapper for {@link #requestDisableBatteryOptimizations(Context, int)}. */
@@ -485,7 +519,9 @@ public class PermissionUtils {
         Logger.logInfo(LOG_TAG, "Requesting to disable battery optimizations");
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
+        {
             return null;
+        }
 
         Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
         intent.setData(Uri.parse("package:" + context.getPackageName()));
@@ -495,4 +531,5 @@ public class PermissionUtils {
         return startPermissionIntent(context, requestCode, intent);
     }
 
+    private PermissionUtils() {}
 }

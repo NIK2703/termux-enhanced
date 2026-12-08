@@ -87,4 +87,5 @@ public final class TextStyle {
         return (int) (style & 0b11111111111);
     }
 
+    private TextStyle() {}
 }

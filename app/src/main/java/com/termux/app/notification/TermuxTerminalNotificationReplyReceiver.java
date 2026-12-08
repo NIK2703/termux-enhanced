@@ -51,8 +51,12 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null) return;
-        if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_REPLIED.equals(intent.getAction())) return;
+        if (intent == null) {
+            return;
+        }
+        if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_REPLIED.equals(intent.getAction())) {
+            return;
+        }
 
         String sessionHandle = intent.getStringExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE);
         if (sessionHandle == null) {
@@ -112,7 +116,9 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
 
     /** Cancel the notification if its number is known; a missing number leaves nothing to cancel. */
     private static void cancelIfKnown(@NonNull Context context, int postedId) {
-        if (postedId < 0) return;
+        if (postedId < 0) {
+            return;
+        }
         TermuxTerminalNotificationDispatcher.cancel(context, postedId);
     }
 
@@ -134,7 +140,9 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
         if (text == null || text.length() == 0) {
             for (String key : FALLBACK_REPLY_TEXT_KEYS) {
                 text = results.getCharSequence(key);
-                if (text != null && text.length() > 0) return text;
+                if (text != null && text.length() > 0) {
+                    return text;
+                }
             }
         } else {
             return text;
@@ -143,4 +151,5 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
         return null;
     }
 
+    public TermuxTerminalNotificationReplyReceiver() {}
 }

@@ -57,9 +57,13 @@ final class OverviewTabGhostBuilder {
     @Nullable
     SessionOverviewTabStripGhostView createContainer(@NonNull Rect panelWindow,
                                                      @NonNull int[] origin) {
-        if (mGhostLayer == null || mTabPanel == null) return null;
+        if (mGhostLayer == null || mTabPanel == null) {
+            return null;
+        }
         final Rect panelLocal = OverviewGhostGeometry.offsetRect(panelWindow, origin);
-        if (panelLocal.isEmpty()) return null;
+        if (panelLocal.isEmpty()) {
+            return null;
+        }
         final SessionOverviewTabStripGhostView ghost =
                 new SessionOverviewTabStripGhostView(mContext);
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(panelLocal));
@@ -91,7 +95,9 @@ final class OverviewTabGhostBuilder {
                                                  @NonNull Rect panelWindow,
                                                  @NonNull int[] origin) {
         final SessionOverviewTabStripGhostView ghost = createContainer(panelWindow, origin);
-        if (ghost == null) return null;
+        if (ghost == null) {
+            return null;
+        }
         for (SourceTab source : sources) {
             final Rect bounds = new Rect(source.bounds);
             bounds.offset(-panelWindow.left, -panelWindow.top);
@@ -177,10 +183,14 @@ final class OverviewTabGhostBuilder {
             return;
         }
         final Rect bounds = OverviewGhostGeometry.windowRectOf(plus);
-        if (bounds.isEmpty()) return;
+        if (bounds.isEmpty()) {
+            return;
+        }
         bounds.offset(-panelWindow.left, -panelWindow.top);
         final ImageView ghost = OverviewGhostStyle.directTabPlusGhost(mContext, (ImageView) plus);
-        if (ghost == null) return;
+        if (ghost == null) {
+            return;
+        }
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(bounds));
         strip.addView(ghost);
     }
@@ -195,7 +205,9 @@ final class OverviewTabGhostBuilder {
     OpeningTab createOpeningTab(@NonNull SourceTab source,
                                 @NonNull SessionOverviewCardView.Card card,
                                 @NonNull int[] origin) {
-        if (mGhostLayer == null) return null;
+        if (mGhostLayer == null) {
+            return null;
+        }
         final TextView sourceTitle = source.tabView.findViewById(R.id.session_tab_title);
         final SessionOverviewTabGhostView ghost = new SessionOverviewTabGhostView(mContext);
         final SessionOverviewTabTitleView title = ghost.title();
@@ -209,7 +221,9 @@ final class OverviewTabGhostBuilder {
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, source.textSize);
         title.setTextColor(source.textColor);
         title.setPaintFlags(card.views.tab.getPaintFlags());
-        if (source.typeface != null) title.setTypeface(source.typeface);
+        if (source.typeface != null) {
+            title.setTypeface(source.typeface);
+        }
         title.setPaddingRelative(source.padStart, source.padTop,
                 source.padEnd, source.padBottom);
         OverviewGhostStyle.applyTitleInsets(title, source.tabView, sourceTitle,

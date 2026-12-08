@@ -57,7 +57,9 @@ final class Osc99NotificationParser {
      */
     @Nullable
     String handle(@Nullable String metadataAndPayload) {
-        if (metadataAndPayload == null) return null;
+        if (metadataAndPayload == null) {
+            return null;
+        }
 
         int separator = metadataAndPayload.indexOf(';');
         String metadata = separator < 0 ? metadataAndPayload : metadataAndPayload.substring(0, separator);
@@ -76,16 +78,22 @@ final class Osc99NotificationParser {
         boolean focus = true;
 
         for (String pair : metadata.split(":", -1)) {
-            if (pair.length() < 2 || pair.charAt(1) != '=') continue; // no '=': not a key=value pair
+            if (pair.length() < 2 || pair.charAt(1) != '=') {
+                continue;
+            } // no '=': not a key=value pair
             char key = pair.charAt(0);
             String value = pair.substring(2);
             switch (key) {
                 case 'i':
-                    if (!value.isEmpty()) id = value;
+                    if (!value.isEmpty()) {
+                        id = value;
+                    }
                     break;
                 case 'p':
                     payloadType = value;
-                    if ("?".equals(value)) sawQuery = true;
+                    if ("?".equals(value)) {
+                        sawQuery = true;
+                    }
                     break;
                 case 'd':
                     done = !"0".equals(value);
@@ -98,8 +106,12 @@ final class Osc99NotificationParser {
                     break;
                 case 'a':
                     Boolean parsedFocus = parseAction(value, "focus");
-                    if (parsedFocus != null) focus = parsedFocus;
-                    if (Boolean.TRUE.equals(parseAction(value, "report"))) report = true;
+                    if (parsedFocus != null) {
+                        focus = parsedFocus;
+                    }
+                    if (Boolean.TRUE.equals(parseAction(value, "report"))) {
+                        report = true;
+                    }
                     break;
                 case 's':
                     silent = "silent".equals(soundName(value));
@@ -109,11 +121,15 @@ final class Osc99NotificationParser {
             }
         }
 
-        if (sawQuery && payload.isEmpty()) return buildSupportReply(id);
+        if (sawQuery && payload.isEmpty()) {
+            return buildSupportReply(id);
+        }
 
         boolean isTitle = "title".equals(payloadType);
         boolean isBody = "body".equals(payloadType);
-        if (!isTitle && !isBody) return null; // unknown payload type: ignore, per the protocol
+        if (!isTitle && !isBody) {
+            return null;
+        } // unknown payload type: ignore, per the protocol
 
         // An empty payload is not skipped: it still carries d, and bailing out would leave the
         // notification pending when the program meant "that was all of it".
@@ -121,7 +137,9 @@ final class Osc99NotificationParser {
 
         Pending pending = mPending.get(id);
         if (pending == null) {
-            if (mPending.size() >= MAX_PENDING) evictOldest();
+            if (mPending.size() >= MAX_PENDING) {
+                evictOldest();
+            }
             pending = new Pending();
             mPending.put(id, pending);
         }
@@ -137,9 +155,13 @@ final class Osc99NotificationParser {
             mPendingChars = Math.max(0, mPendingChars - pending.length());
             return null;
         }
-        if (mPendingChars > MAX_CHARS_TOTAL) evictOldest();
+        if (mPendingChars > MAX_CHARS_TOTAL) {
+            evictOldest();
+        }
 
-        if (!done) return null;
+        if (!done) {
+            return null;
+        }
         mPending.remove(id);
         mPendingChars = Math.max(0, mPendingChars - pending.length());
         emit(id, pending, occasions, silent, report, focus);
@@ -149,7 +171,9 @@ final class Osc99NotificationParser {
     /** Drop the least recently created notification, so an incomplete one cannot pin memory. */
     private void evictOldest() {
         java.util.Iterator<Map.Entry<String, Pending>> it = mPending.entrySet().iterator();
-        if (!it.hasNext()) return;
+        if (!it.hasNext()) {
+            return;
+        }
         Pending victim = it.next().getValue();
         mPendingChars = Math.max(0, mPendingChars - victim.length());
         it.remove();
@@ -159,7 +183,9 @@ final class Osc99NotificationParser {
         // "A notification with not title and no body is ignored"; so is an all-whitespace one.
         String body = pending.body.toString().trim();
         String title = pending.title.toString().trim();
-        if (body.isEmpty() && title.isEmpty()) return;
+        if (body.isEmpty() && title.isEmpty()) {
+            return;
+        }
         // Only the protocol's own substitution, so a consumer can still tell a missing title from an
         // absent body.
         mListener.onNotification(new TerminalNotification(id, title.isEmpty() ? null : title,
@@ -185,10 +211,14 @@ final class Osc99NotificationParser {
         int mask = 0;
         for (String token : value.split(",", -1)) {
             switch (token) {
-                case "focused": mask |= TerminalNotification.OCCASION_FOCUSED; break;
-                case "unfocused": mask |= TerminalNotification.OCCASION_UNFOCUSED; break;
-                case "invisible": mask |= TerminalNotification.OCCASION_INVISIBLE; break;
-                case "always": mask |= TerminalNotification.OCCASION_ALWAYS; break;
+                case "focused": mask |= TerminalNotification.OCCASION_FOCUSED;
+                    break;
+                case "unfocused": mask |= TerminalNotification.OCCASION_UNFOCUSED;
+                    break;
+                case "invisible": mask |= TerminalNotification.OCCASION_INVISIBLE;
+                    break;
+                case "always": mask |= TerminalNotification.OCCASION_ALWAYS;
+                    break;
                 default: break;
             }
         }
@@ -205,7 +235,9 @@ final class Osc99NotificationParser {
     private static Boolean parseAction(String value, String action) {
         for (String token : value.split(",", -1)) {
             if (token.startsWith("-")) {
-                if (token.substring(1).equals(action)) return Boolean.FALSE;
+                if (token.substring(1).equals(action)) {
+                    return Boolean.FALSE;
+                }
             } else if (token.equals(action)) {
                 return Boolean.TRUE;
             }
@@ -221,7 +253,9 @@ final class Osc99NotificationParser {
      */
     private static String soundName(String value) {
         String decoded = decodeBase64(value).trim().toLowerCase(Locale.ROOT);
-        if (isKnownSound(decoded)) return decoded;
+        if (isKnownSound(decoded)) {
+            return decoded;
+        }
         String raw = value.trim().toLowerCase(Locale.ROOT);
         return isKnownSound(raw) ? raw : "";
     }
@@ -242,7 +276,9 @@ final class Osc99NotificationParser {
         int bits = 0;
         for (int i = 0; i < input.length(); i++) {
             int value = base64Value(input.charAt(i));
-            if (value < 0) continue;
+            if (value < 0) {
+                continue;
+            }
             accumulator = (accumulator << 6) | value;
             bits += 6;
             if (bits >= 8) {
@@ -254,11 +290,21 @@ final class Osc99NotificationParser {
     }
 
     private static int base64Value(char c) {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        if (c == '+') return 62;
-        if (c == '/') return 63;
+        if (c >= 'A' && c <= 'Z') {
+            return c - 'A';
+        }
+        if (c >= 'a' && c <= 'z') {
+            return c - 'a' + 26;
+        }
+        if (c >= '0' && c <= '9') {
+            return c - '0' + 52;
+        }
+        if (c == '+') {
+            return 62;
+        }
+        if (c == '/') {
+            return 63;
+        }
         return -1;
     }
 
@@ -270,5 +316,6 @@ final class Osc99NotificationParser {
         int length() {
             return title.length() + body.length();
         }
+        private Pending() {}
     }
 }

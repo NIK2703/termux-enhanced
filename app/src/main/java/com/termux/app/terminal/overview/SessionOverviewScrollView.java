@@ -229,7 +229,9 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     public void setProgrammaticScrollOffsetPx(float px) {
         final float value = FiniteMath.isFinite(px) ? px : 0f;
-        if (mProgrammaticOffsetPx == value) return;
+        if (mProgrammaticOffsetPx == value) {
+            return;
+        }
         mProgrammaticOffsetPx = value;
         applyContentTranslation();
     }
@@ -289,7 +291,9 @@ public class SessionOverviewScrollView extends ScrollView {
         final int current = getScrollY();
         // The real offset is already at the target while a scroll settle is running. Do not
         // restart its clock when the add path asks for the same position again a frame later.
-        if (mScrollSettle != null && clamped == current) return true;
+        if (mScrollSettle != null && clamped == current) {
+            return true;
+        }
 
         // Keep whatever is currently on screen, including a structural offset, then hand the
         // combined displacement to the scroll settle.
@@ -308,14 +312,18 @@ public class SessionOverviewScrollView extends ScrollView {
         animator.setDuration(TermuxAppConstants.Overview.SCROLL_DURATION_MS);
         animator.setInterpolator(SessionOverviewMotion.SCROLL);
         animator.addUpdateListener(animation -> {
-            if (mScrollSettle != animation) return;
+            if (mScrollSettle != animation) {
+                return;
+            }
             mScrollSettlePx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
         });
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mScrollSettle != animation) return;
+                if (mScrollSettle != animation) {
+                    return;
+                }
                 mScrollSettle = null;
                 mScrollSettlePx = 0f;
                 applyContentTranslation();
@@ -344,7 +352,9 @@ public class SessionOverviewScrollView extends ScrollView {
     @Override
     protected void onScrollChanged(int left, int top, int oldLeft, int oldTop) {
         super.onScrollChanged(left, top, oldLeft, oldTop);
-        if (mOnScrollListener != null) mOnScrollListener.onScrollChanged(top);
+        if (mOnScrollListener != null) {
+            mOnScrollListener.onScrollChanged(top);
+        }
     }
 
     @Override
@@ -371,7 +381,9 @@ public class SessionOverviewScrollView extends ScrollView {
      */
     @Override
     public boolean canScrollVertically(int direction) {
-        if (super.canScrollVertically(direction)) return true;
+        if (super.canScrollVertically(direction)) {
+            return true;
+        }
         return direction != 0 && mTouchGestureActive && !hasScrollableContent();
     }
 
@@ -398,7 +410,9 @@ public class SessionOverviewScrollView extends ScrollView {
                 if (index >= 0) {
                     final float dx = Math.abs(ev.getX(index) - mTouchDownX);
                     final float dy = Math.abs(ev.getY(index) - mTouchDownY);
-                    if (dy <= mTouchSlop || dx > dy) return false;
+                    if (dy <= mTouchSlop || dx > dy) {
+                        return false;
+                    }
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 mTouchDownPointerId = MotionEvent.INVALID_POINTER_ID;
@@ -410,7 +424,9 @@ public class SessionOverviewScrollView extends ScrollView {
     /** True when the grid is taller than the viewport, i.e. the scroll range is non-zero. */
     private boolean hasScrollableContent() {
         final View child = getChildAt(0);
-        if (child == null) return false;
+        if (child == null) {
+            return false;
+        }
         return child.getHeight() > getHeight() - getPaddingTop() - getPaddingBottom();
     }
 
@@ -445,8 +461,12 @@ public class SessionOverviewScrollView extends ScrollView {
                 // on `wanted` would read a fling into the top as a bottom-end pull.
                 final int direction = deltaY < 0 ? DIRECTION_TOP : DIRECTION_BOTTOM;
                 if (isTouchEvent) {
-                    if (unconsumedPx > 0) onDragDelta(direction, consumedPx, unconsumedPx);
-                    else mOverscroll.bleed(consumedPx);
+                    if (unconsumedPx > 0) {
+                        onDragDelta(direction, consumedPx, unconsumedPx);
+                    }
+                    else {
+                        mOverscroll.bleed(consumedPx);
+                    }
                 } else {
                     onFlingFrame(direction, Math.abs(deltaY), consumedPx, clamped, scrollRangeY);
                 }
@@ -469,8 +489,12 @@ public class SessionOverviewScrollView extends ScrollView {
      * rather than from the frame's start.
      */
     private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) mOverscroll.bleed(consumedPx);
-        if (unconsumedPx > 0) mOverscroll.pull(direction == DIRECTION_TOP, unconsumedPx);
+        if (consumedPx > 0) {
+            mOverscroll.bleed(consumedPx);
+        }
+        if (unconsumedPx > 0) {
+            mOverscroll.pull(direction == DIRECTION_TOP, unconsumedPx);
+        }
     }
 
     /**
@@ -503,13 +527,19 @@ public class SessionOverviewScrollView extends ScrollView {
             // It is a fling giving the pull back — nothing else will notice if this one stops
             // before the displacement reaches 0. A normal in-range fling has no displacement, so
             // posting the settle check every frame would only keep a no-op callback alive.
-            if (mTranslationPx != 0f) ensureSettled();
+            if (mTranslationPx != 0f) {
+                ensureSettled();
+            }
         }
 
-        if (mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed) return;
+        if (mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed) {
+            return;
+        }
         // "At an end": the position is pinned to one of the two ends — landed exactly on one or
         // was clamped back onto one. Range 0 never arrives here: overScrollBy() gates on it.
-        if (clampedPosition != 0 && clampedPosition != scrollRangeY) return;
+        if (clampedPosition != 0 && clampedPosition != scrollRangeY) {
+            return;
+        }
 
         final float velocity = mFlingArrivalPxPerSec > 0f
                 ? mFlingArrivalPxPerSec
@@ -589,7 +619,9 @@ public class SessionOverviewScrollView extends ScrollView {
     public void scrollTo(int x, int y) {
         final int before = getScrollY();
         super.scrollTo(x, y);
-        if (getScrollY() != before && mTranslationPx != 0f) mOverscroll.release();
+        if (getScrollY() != before && mTranslationPx != 0f) {
+            mOverscroll.release();
+        }
     }
 
     // ── lifecycle ──────────────────────────────────────────────────────────────────────────
@@ -636,10 +668,14 @@ public class SessionOverviewScrollView extends ScrollView {
         }
         // An unchanged translation must not dirty the RenderNode. Every settle/reset ends here,
         // and most of them are writing a value that is already on screen.
-        if (px == mContentTranslationPx) return;
+        if (px == mContentTranslationPx) {
+            return;
+        }
         mContentTranslationPx = px;
         View content = getChildAt(0);
-        if (content != null) content.setTranslationY(px);
+        if (content != null) {
+            content.setTranslationY(px);
+        }
     }
 
     /**
@@ -660,7 +696,9 @@ public class SessionOverviewScrollView extends ScrollView {
     private void cancelScrollSettleAnimator() {
         final ValueAnimator settle = mScrollSettle;
         mScrollSettle = null;
-        if (settle == null) return;
+        if (settle == null) {
+            return;
+        }
         settle.removeAllUpdateListeners();
         settle.removeAllListeners();
         settle.cancel();
@@ -679,7 +717,9 @@ public class SessionOverviewScrollView extends ScrollView {
      * than zeroing it — a clean 0 would be a visible snap of up to the full cap.
      */
     private void ensureSettled() {
-        if (mSettleCheckPending) return;
+        if (mSettleCheckPending) {
+            return;
+        }
         mSettleCheckPending = true;
         postOnAnimation(mSettleRunnable);
     }
@@ -688,7 +728,9 @@ public class SessionOverviewScrollView extends ScrollView {
         mSettleCheckPending = false;
         final boolean flingStillRunning = mFlingFrameSeen;
         mFlingFrameSeen = false;
-        if (mOverscroll.isAnimating()) return;
+        if (mOverscroll.isAnimating()) {
+            return;
+        }
         if (flingStillRunning) {
             // A fling frame arrived since the last check, so the scroll is still in flight and
             // may still be holding the displacement. Look again next frame instead of deciding.
@@ -730,5 +772,6 @@ public class SessionOverviewScrollView extends ScrollView {
         public void setTranslation(float px, float extentPx) {
             SessionOverviewScrollView.this.setTranslation(px, extentPx);
         }
+        private Surface() {}
     }
 }

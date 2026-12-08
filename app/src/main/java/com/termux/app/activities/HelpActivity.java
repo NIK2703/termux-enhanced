@@ -74,4 +74,5 @@ public final class HelpActivity extends AppCompatActivity {
         }
     }
 
+    public HelpActivity() {}
 }

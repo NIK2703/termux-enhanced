@@ -33,14 +33,18 @@ public class ResultSender {
      */
     public static Error sendCommandResultData(Context context, String logTag, String label, ResultConfig resultConfig, ResultData resultData, boolean logStdoutAndStderr) {
         if (context == null || resultConfig == null || resultData == null)
+        {
             return FunctionErrno.ERRNO_NULL_OR_EMPTY_PARAMETERS.getError("context, resultConfig or resultData", "sendCommandResultData");
+        }
 
         Error error;
 
         if (resultConfig.resultPendingIntent != null) {
             error = sendCommandResultDataWithPendingIntent(context, logTag, label, resultConfig, resultData, logStdoutAndStderr);
             if (error != null || resultConfig.resultDirectoryPath == null)
+            {
                 return error;
+            }
         }
 
         if (resultConfig.resultDirectoryPath != null) {
@@ -60,7 +64,9 @@ public class ResultSender {
      */
     public static Error sendCommandResultDataWithPendingIntent(Context context, String logTag, String label, ResultConfig resultConfig, ResultData resultData, boolean logStdoutAndStderr) {
         if (context == null || resultConfig == null || resultData == null || resultConfig.resultPendingIntent == null || resultConfig.resultBundleKey == null)
+        {
             return FunctionErrno.ERRNO_NULL_OR_EMPTY_PARAMETER.getError("context, resultConfig, resultData, resultConfig.resultPendingIntent or resultConfig.resultBundleKey", "sendCommandResultDataWithPendingIntent");
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
 
@@ -91,7 +97,9 @@ public class ResultSender {
         String resultDataErrmsg = null;
         if (resultData.isStateFailed()) {
             resultDataErrmsg = ResultData.getErrorsListLogString(resultData);
-            if (resultDataErrmsg.isEmpty()) resultDataErrmsg = null;
+            if (resultDataErrmsg.isEmpty()) {
+                resultDataErrmsg = null;
+            }
         }
 
         // Truncate error to max TRANSACTION_SIZE_LIMIT_IN_BYTES / 4
@@ -105,7 +113,9 @@ public class ResultSender {
         resultBundle.putString(resultConfig.resultStderrKey, resultDataStderr);
         resultBundle.putString(resultConfig.resultStderrOriginalLengthKey, stderrOriginalLength);
         if (resultData.exitCode != null)
+        {
             resultBundle.putInt(resultConfig.resultExitCodeKey, resultData.exitCode);
+        }
         resultBundle.putInt(resultConfig.resultErrCodeKey, resultData.getErrCode());
         resultBundle.putString(resultConfig.resultErrmsgKey, resultDataErrmsg);
 
@@ -134,7 +144,9 @@ public class ResultSender {
      */
     public static Error sendCommandResultDataToDirectory(Context context, String logTag, String label, ResultConfig resultConfig, ResultData resultData, boolean logStdoutAndStderr) {
         if (context == null || resultConfig == null || resultData == null || DataUtils.isNullOrEmpty(resultConfig.resultDirectoryPath))
+        {
             return FunctionErrno.ERRNO_NULL_OR_EMPTY_PARAMETER.getError("context, resultConfig, resultData or resultConfig.resultDirectoryPath", "sendCommandResultDataToDirectory");
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
 
@@ -145,7 +157,9 @@ public class ResultSender {
 
         String resultDataExitCode = "";
         if (resultData.exitCode != null)
+        {
             resultDataExitCode = String.valueOf(resultData.exitCode);
+        }
 
         String resultDataErrmsg = null;
         if (resultData.isStateFailed()) {
@@ -178,19 +192,19 @@ public class ResultSender {
                 return error;
             }
 
-            String error_or_output;
+            String errorOrOutput;
 
             if (resultData.isStateFailed()) {
                 try {
                     if (DataUtils.isNullOrEmpty(resultConfig.resultFileErrorFormat)) {
-                        error_or_output = String.format(RESULT_SENDER.FORMAT_FAILED_ERR__ERRMSG__STDOUT__STDERR__EXIT_CODE,
+                        errorOrOutput = String.format(RESULT_SENDER.FORMAT_FAILED_ERR__ERRMSG__STDOUT__STDERR__EXIT_CODE,
                             MarkdownUtils.getMarkdownCodeForString(String.valueOf(resultData.getErrCode()), false),
                             MarkdownUtils.getMarkdownCodeForString(resultDataErrmsg, true),
                             MarkdownUtils.getMarkdownCodeForString(resultDataStdout, true),
                             MarkdownUtils.getMarkdownCodeForString(resultDataStderr, true),
                             MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
                     } else {
-                        error_or_output = String.format(resultConfig.resultFileErrorFormat,
+                        errorOrOutput = String.format(resultConfig.resultFileErrorFormat,
                             resultData.getErrCode(), resultDataErrmsg, resultDataStdout, resultDataStderr, resultDataExitCode);
                     }
                 } catch (Exception e) {
@@ -200,19 +214,25 @@ public class ResultSender {
             } else {
                 try {
                     if (DataUtils.isNullOrEmpty(resultConfig.resultFileOutputFormat)) {
-                        if (resultDataStderr.isEmpty() && resultDataExitCode.equals("0"))
-                            error_or_output = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT, resultDataStdout);
+                        if (resultDataStderr.isEmpty() && "0".equals(resultDataExitCode))
+                        {
+                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT, resultDataStdout);
+                        }
                         else if (resultDataStderr.isEmpty())
-                            error_or_output = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__EXIT_CODE,
+                        {
+                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__EXIT_CODE,
                                 resultDataStdout,
                                 MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
+                        }
                         else
-                            error_or_output = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__STDERR__EXIT_CODE,
+                        {
+                            errorOrOutput = String.format(RESULT_SENDER.FORMAT_SUCCESS_STDOUT__STDERR__EXIT_CODE,
                                 MarkdownUtils.getMarkdownCodeForString(resultDataStdout, true),
                                 MarkdownUtils.getMarkdownCodeForString(resultDataStderr, true),
                                 MarkdownUtils.getMarkdownCodeForString(resultDataExitCode, false));
+                        }
                     } else {
-                        error_or_output = String.format(resultConfig.resultFileOutputFormat,
+                        errorOrOutput = String.format(resultConfig.resultFileOutputFormat,
                             resultDataStdout, resultDataStderr, resultDataExitCode);
                     }
                 } catch (Exception e) {
@@ -222,8 +242,8 @@ public class ResultSender {
             }
 
             // Temp file first: see the errCode note below — a partial read of the final file is worse.
-            String temp_filename = resultConfig.resultFileBasename + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
-            error = writeTempFileAndMove(resultConfig, temp_filename, error_or_output,
+            String tempFilename = resultConfig.resultFileBasename + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
+            error = writeTempFileAndMove(resultConfig, tempFilename, errorOrOutput,
                 resultConfig.resultFileBasename, "error or output temp file");
             if (error != null) {
                 return error;
@@ -233,7 +253,9 @@ public class ResultSender {
 
             // Default to no suffix, useful if user expects result in an empty directory, like created with mktemp
             if (resultConfig.resultFilesSuffix == null)
+            {
                 resultConfig.resultFilesSuffix = "";
+            }
 
             if (resultConfig.resultFilesSuffix.contains("/")) {
                 error = ResultSenderErrno.ERROR_RESULT_FILES_SUFFIX_INVALID.getError(resultConfig.resultFilesSuffix);
@@ -271,10 +293,12 @@ public class ResultSender {
             // caller may otherwise read from an empty file in some cases.
 
             // Write errCode to temp file
-            String temp_filename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
-            if (!resultConfig.resultFilesSuffix.isEmpty()) temp_filename = temp_filename + "-" + resultConfig.resultFilesSuffix;
+            String tempFilename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp();
+            if (!resultConfig.resultFilesSuffix.isEmpty()) {
+                tempFilename = tempFilename + "-" + resultConfig.resultFilesSuffix;
+            }
             filename = RESULT_SENDER.RESULT_FILE_ERR_PREFIX + resultConfig.resultFilesSuffix;
-            error = writeTempFileAndMove(resultConfig, temp_filename, String.valueOf(resultData.getErrCode()),
+            error = writeTempFileAndMove(resultConfig, tempFilename, String.valueOf(resultData.getErrCode()),
                 filename, RESULT_SENDER.RESULT_FILE_ERR_PREFIX + " temp file");
             if (error != null) {
                 return error;
@@ -293,7 +317,9 @@ public class ResultSender {
     }
 
     private static Error writeResultFile(ResultConfig resultConfig, String prefix, String content) {
-        if (content.isEmpty()) return null;
+        if (content.isEmpty()) {
+            return null;
+        }
         String filename = prefix + resultConfig.resultFilesSuffix;
         return FileUtils.writeTextToFile(filename, resultConfig.resultDirectoryPath + "/" + filename,
             null, content, false);
@@ -311,4 +337,5 @@ public class ResultSender {
             resultConfig.resultDirectoryPath + "/" + finalFilename, false);
     }
 
+    private ResultSender() {}
 }

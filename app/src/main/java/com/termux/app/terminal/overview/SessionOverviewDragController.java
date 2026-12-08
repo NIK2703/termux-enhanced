@@ -1,7 +1,6 @@
 package com.termux.app.terminal.overview;
 
 import com.termux.app.TermuxAppConstants;
-import com.termux.app.terminal.overview.SessionOverviewReorderMath;
 
 import android.animation.ValueAnimator;
 import android.os.SystemClock;
@@ -173,20 +172,30 @@ public final class SessionOverviewDragController {
     }
 
     private boolean onDown(@NonNull SessionOverviewCardView card, @NonNull MotionEvent event) {
-        if (mDropAnimator != null) cancelDropFlight(false);
-        if (mState != TermuxAppConstants.Overview.STATE_IDLE || mSettleCards != null) return false;
-        if (!mHost.canStartDrag(card)) return false;
+        if (mDropAnimator != null) {
+            cancelDropFlight(false);
+        }
+        if (mState != TermuxAppConstants.Overview.STATE_IDLE || mSettleCards != null) {
+            return false;
+        }
+        if (!mHost.canStartDrag(card)) {
+            return false;
+        }
 
         mCard = card;
         mState = TermuxAppConstants.Overview.STATE_PRESSED;
-        mDownRawX = mLastRawX = event.getRawX();
-        mDownRawY = mLastRawY = event.getRawY();
+        mDownRawX = event.getRawX();
+        mLastRawX = mDownRawX;
+        mDownRawY = event.getRawY();
+        mLastRawY = mDownRawY;
         card.postDelayed(mLongPressRunnable, mLongPressTimeout);
         return false;
     }
 
     private boolean onMove(@NonNull SessionOverviewCardView card, @NonNull MotionEvent event) {
-        if (mCard != card) return false;
+        if (mCard != card) {
+            return false;
+        }
 
         if (mState == TermuxAppConstants.Overview.STATE_PRESSED) {
             mLastRawX = event.getRawX();
@@ -238,7 +247,9 @@ public final class SessionOverviewDragController {
     /** Long-press timeout: lift the card and start following the finger. */
     private void grab() {
         final SessionOverviewCardView card = mCard;
-        if (mState != TermuxAppConstants.Overview.STATE_PRESSED || card == null) return;
+        if (mState != TermuxAppConstants.Overview.STATE_PRESSED || card == null) {
+            return;
+        }
         if (!card.isAttachedToWindow() || !mHost.canStartDrag(card)) {
             resetGesture();
             return;
@@ -287,16 +298,22 @@ public final class SessionOverviewDragController {
     /** Remember every slot centre in grid coordinates. Only the dragged card will leave its slot. */
     private boolean captureLayout(@NonNull SessionOverviewCardView card) {
         final int count = mGrid.getChildCount();
-        if (count < 2) return false;
+        if (count < 2) {
+            return false;
+        }
         final float[] centerXs = new float[count];
         final float[] centerYs = new float[count];
         for (int i = 0; i < count; i++) {
             final View child = mGrid.getChildAt(i);
-            if (child.getWidth() <= 0 || child.getHeight() <= 0) return false;
+            if (child.getWidth() <= 0 || child.getHeight() <= 0) {
+                return false;
+            }
             centerXs[i] = child.getLeft() + child.getWidth() / 2f;
             centerYs[i] = child.getTop() + child.getHeight() / 2f;
         }
-        if (indexOfChild(card) < 0) return false;
+        if (indexOfChild(card) < 0) {
+            return false;
+        }
         mBaseCenterXs = centerXs;
         mBaseCenterYs = centerYs;
         return true;
@@ -304,7 +321,9 @@ public final class SessionOverviewDragController {
 
     private int indexOfChild(@NonNull View child) {
         for (int i = 0; i < mGrid.getChildCount(); i++) {
-            if (mGrid.getChildAt(i) == child) return i;
+            if (mGrid.getChildAt(i) == child) {
+                return i;
+            }
         }
         return -1;
     }
@@ -315,8 +334,12 @@ public final class SessionOverviewDragController {
      */
     private void updateCardPosition() {
         final SessionOverviewCardView card = mCard;
-        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || card == null || !card.isAttachedToWindow()) return;
-        if (card.getWidth() <= 0 || card.getHeight() <= 0) return;
+        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || card == null || !card.isAttachedToWindow()) {
+            return;
+        }
+        if (card.getWidth() <= 0 || card.getHeight() <= 0) {
+            return;
+        }
 
         mGrid.getLocationOnScreen(mGridLocation);
         final float gridX = mLastRawX - mGridLocation[0];
@@ -333,21 +356,33 @@ public final class SessionOverviewDragController {
      * following maths stay untouched until the release actually commits the reorder.
      */
     private void updatePreviewOrder() {
-        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || mDragChildIndex < 0) return;
+        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || mDragChildIndex < 0) {
+            return;
+        }
         final int count = mGrid.getChildCount();
-        if (count < 2 || mBaseCenterXs.length != count || mBaseCenterYs.length != count) return;
+        if (count < 2 || mBaseCenterXs.length != count || mBaseCenterYs.length != count) {
+            return;
+        }
 
         final int to = resolveDropTarget();
-        if (to < 0 || to == mPreviewTargetIndex) return;
+        if (to < 0 || to == mPreviewTargetIndex) {
+            return;
+        }
         mPreviewTargetIndex = to;
 
         final int[] order = SessionOverviewReorderMath.orderAfterMove(count, mDragChildIndex, to);
-        if (order == null) return;
+        if (order == null) {
+            return;
+        }
         for (int newIndex = 0; newIndex < count; newIndex++) {
             final int oldIndex = order[newIndex];
-            if (oldIndex == mDragChildIndex) continue;
+            if (oldIndex == mDragChildIndex) {
+                continue;
+            }
             final View child = mGrid.getChildAt(oldIndex);
-            if (child == null) continue;
+            if (child == null) {
+                continue;
+            }
             child.animate().cancel();
             child.animate()
                     .translationX(mBaseCenterXs[newIndex] - mBaseCenterXs[oldIndex])
@@ -362,9 +397,13 @@ public final class SessionOverviewDragController {
     private void clearPreviewOrder(boolean animate) {
         final int count = mGrid.getChildCount();
         for (int i = 0; i < count; i++) {
-            if (i == mDragChildIndex) continue;
+            if (i == mDragChildIndex) {
+                continue;
+            }
             final View child = mGrid.getChildAt(i);
-            if (child == null) continue;
+            if (child == null) {
+                continue;
+            }
             child.animate().cancel();
             if (animate && child.isAttachedToWindow()) {
                 child.animate()
@@ -402,7 +441,9 @@ public final class SessionOverviewDragController {
         }
         // Idempotent: the running loop re-evaluates the finger position on every frame, exactly
         // like the post-opening hover auto-scroll.
-        if (mAutoScrollPosted) return;
+        if (mAutoScrollPosted) {
+            return;
+        }
         mAutoScrollPosted = true;
         mAutoScrollLastTimeMs = SystemClock.uptimeMillis();
         mScroll.postOnAnimation(mAutoScrollRunnable);
@@ -411,12 +452,16 @@ public final class SessionOverviewDragController {
     private void stopAutoScroll() {
         mAutoScrollPosted = false;
         mAutoScrollLastTimeMs = 0L;
-        if (mScroll != null) mScroll.removeCallbacks(mAutoScrollRunnable);
+        if (mScroll != null) {
+            mScroll.removeCallbacks(mAutoScrollRunnable);
+        }
     }
 
     private void autoScrollFrame() {
         mAutoScrollPosted = false;
-        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || mScroll == null) return;
+        if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || mScroll == null) {
+            return;
+        }
 
         mScroll.getLocationOnScreen(mScrollLocation);
         final float pointerY = mLastRawY - mScrollLocation[1];
@@ -462,7 +507,9 @@ public final class SessionOverviewDragController {
         // exactly these centres, and no leftover animator may move a re-added child afterwards.
         for (int i = 0; i < mGrid.getChildCount(); i++) {
             final View child = mGrid.getChildAt(i);
-            if (child != null) child.animate().cancel();
+            if (child != null) {
+                child.animate().cancel();
+            }
         }
 
         final int to = resolveDropTarget();
@@ -571,20 +618,28 @@ public final class SessionOverviewDragController {
         }
         final int to = orderFromIndex(order, from);
         resetGesture();
-        if (to >= 0) disallowIntercept(orderedCards.get(to), false);
-        if (to >= 0 && from >= 0) mHost.onReorderCommitted(from, to, orderedCards);
+        if (to >= 0) {
+            disallowIntercept(orderedCards.get(to), false);
+        }
+        if (to >= 0 && from >= 0) {
+            mHost.onReorderCommitted(from, to, orderedCards);
+        }
     }
 
     private static int orderFromIndex(int[] order, int oldIndex) {
         for (int i = 0; i < order.length; i++) {
-            if (order[i] == oldIndex) return i;
+            if (order[i] == oldIndex) {
+                return i;
+            }
         }
         return -1;
     }
 
     /** Abort a drop flight without committing a model move, restoring the resting transforms. */
     private void cancelDropFlight(boolean commit) {
-        if (mDropAnimator == null) return;
+        if (mDropAnimator == null) {
+            return;
+        }
         mDropAnimator.removeAllUpdateListeners();
         mDropAnimator.removeAllListeners();
         mDropAnimator.cancel();
@@ -598,7 +653,9 @@ public final class SessionOverviewDragController {
 
     /** Animate the lifted card back into its own slot without changing any order. */
     private void settleInPlace(@NonNull SessionOverviewCardView card) {
-        if (!card.isAttachedToWindow()) return;
+        if (!card.isAttachedToWindow()) {
+            return;
+        }
         card.animate().cancel();
         final float fromZ = card.getTranslationZ();
         final float fromShadow = card.getShadowAlphaFraction();
@@ -652,7 +709,9 @@ public final class SessionOverviewDragController {
     public void animateLayoutChange(@NonNull List<SessionOverviewCardView> cards,
                              @NonNull float[] fromCenterXs, @NonNull float[] fromCenterYs,
                              @NonNull float[] targetCenterXs, @NonNull float[] targetCenterYs) {
-        if (mState != TermuxAppConstants.Overview.STATE_IDLE || mSettleCards != null) return;
+        if (mState != TermuxAppConstants.Overview.STATE_IDLE || mSettleCards != null) {
+            return;
+        }
         final int count = cards.size();
         if (count == 0 || fromCenterXs.length != count || fromCenterYs.length != count
                 || targetCenterXs.length != count || targetCenterYs.length != count) {
@@ -694,7 +753,9 @@ public final class SessionOverviewDragController {
      */
     private void settleWhenLaidOut() {
         final List<SessionOverviewCardView> cards = mSettleCards;
-        if (cards == null) return;
+        if (cards == null) {
+            return;
+        }
         if (cards.size() != mGrid.getChildCount()) {
             cancelPendingSettle();
             return;
@@ -726,7 +787,9 @@ public final class SessionOverviewDragController {
 
         for (int i = 0; i < cards.size(); i++) {
             final SessionOverviewCardView child = cards.get(i);
-            if (!child.isAttachedToWindow()) continue;
+            if (!child.isAttachedToWindow()) {
+                continue;
+            }
             child.animate().cancel();
             final float baseX = child.getLeft() + child.getWidth() / 2f;
             final float baseY = child.getTop() + child.getHeight() / 2f;
@@ -780,7 +843,9 @@ public final class SessionOverviewDragController {
         final List<SessionOverviewCardView> cards = mSettleCards;
         if (cards != null) {
             for (SessionOverviewCardView card : cards) {
-                if (!card.isAttachedToWindow()) continue;
+                if (!card.isAttachedToWindow()) {
+                    continue;
+                }
                 card.animate().cancel();
                 SessionOverviewCardView.resetVisual(card);
             }
@@ -831,23 +896,33 @@ public final class SessionOverviewDragController {
     public void cancelForModelChange(@Nullable View skipResetView) {
         final SessionOverviewCardView card = mCard;
         cancelDropFlight(false);
-        if (card != null) card.removeCallbacks(mLongPressRunnable);
+        if (card != null) {
+            card.removeCallbacks(mLongPressRunnable);
+        }
         stopAutoScroll();
         cancelPendingSettle();
-        if (card != null) card.removeOnLayoutChangeListener(mCardLayoutListener);
+        if (card != null) {
+            card.removeOnLayoutChangeListener(mCardLayoutListener);
+        }
 
         for (int i = 0; i < mGrid.getChildCount(); i++) {
             final View child = mGrid.getChildAt(i);
             child.animate().cancel();
-            if (child != skipResetView) SessionOverviewCardView.resetVisual(child);
+            if (child != skipResetView) {
+                SessionOverviewCardView.resetVisual(child);
+            }
         }
-        if (card != null) disallowIntercept(card, false);
+        if (card != null) {
+            disallowIntercept(card, false);
+        }
         resetGesture();
     }
 
     private void resetGesture() {
         stopAutoScroll();
-        if (mCard != null) mCard.removeCallbacks(mLongPressRunnable);
+        if (mCard != null) {
+            mCard.removeCallbacks(mLongPressRunnable);
+        }
         mState = TermuxAppConstants.Overview.STATE_IDLE;
         mCard = null;
         mDragChildIndex = -1;
@@ -857,8 +932,12 @@ public final class SessionOverviewDragController {
     }
 
     private static void disallowIntercept(@Nullable View view, boolean disallow) {
-        if (view == null) return;
+        if (view == null) {
+            return;
+        }
         final ViewParent parent = view.getParent();
-        if (parent != null) parent.requestDisallowInterceptTouchEvent(disallow);
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(disallow);
+        }
     }
 }

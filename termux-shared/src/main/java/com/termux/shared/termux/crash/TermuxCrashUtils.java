@@ -78,7 +78,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
      * @param throwable The {@link Throwable} thrown for the crash.
      */
     public static void logCrash(@NonNull final Context context, final Throwable throwable) {
-        if (throwable == null) return;
+        if (throwable == null) {
+            return;
+        }
         CrashHandler.logCrash(context, new TermuxCrashUtils(TYPE.CAUGHT_EXCEPTION), Thread.currentThread(), throwable);
     }
 
@@ -89,16 +91,22 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
 
     @Override
     public void onPostLogCrash(final Context currentPackageContext, Thread thread, Throwable throwable) {
-        if (currentPackageContext == null) return;
+        if (currentPackageContext == null) {
+            return;
+        }
         String currentPackageName = currentPackageContext.getPackageName();
 
         // Do not notify if is a non-termux app
         final Context context = getTermuxPackageContextForCrashOps(currentPackageContext, "onPostLogCrash");
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         // If an uncaught exception, then do not notify since the termux app itself would be crashing
         if (TYPE.UNCAUGHT_EXCEPTION.equals(mType) && TermuxConstants.TERMUX_PACKAGE_NAME.equals(currentPackageName))
+        {
             return;
+        }
 
         String message = TERMUX_APP.TERMUX_ACTIVITY_NAME + " that \"" + currentPackageName + "\" app crashed";
 
@@ -139,13 +147,19 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
      * @param logTagParam The log tag to use for logging.
      */
     public static void notifyAppCrashFromCrashLogFile(final Context currentPackageContext, final String logTagParam) {
-        if (currentPackageContext == null) return;
+        if (currentPackageContext == null) {
+            return;
+        }
 
         final Context context = getTermuxPackageContextForCrashOps(currentPackageContext, "notifyAppCrash");
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         if (!areCrashNotificationsEnabled(context, false, false))
+        {
             return;
+        }
 
         new Thread() {
             @Override
@@ -159,7 +173,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
         String logTag = DataUtils.getDefaultIfNull(logTagParam, LOG_TAG);
 
         if (!FileUtils.regularFileExists(TermuxConstants.TERMUX_CRASH_LOG_FILE_PATH, false))
+        {
             return;
+        }
 
         Error error;
         StringBuilder reportStringBuilder = new StringBuilder();
@@ -178,7 +194,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
         String reportString = reportStringBuilder.toString();
 
         if (reportString.isEmpty())
+        {
             return;
+        }
 
         Logger.logDebug(logTag, "A crash log file found at \"" + TermuxConstants.TERMUX_CRASH_LOG_FILE_PATH +  "\".");
 
@@ -274,32 +292,46 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                                                    boolean addDeviceInfo) {
         // Note: Do not change currentPackageContext or termuxPackageContext passed to functions or things will break
 
-        if (currentPackageContext == null) return;
+        if (currentPackageContext == null) {
+            return;
+        }
         String currentPackageName = currentPackageContext.getPackageName();
 
         final Context termuxPackageContext = getTermuxPackageContextForCrashOps(currentPackageContext, "sendCrashReportNotification");
-        if (termuxPackageContext == null) return;
+        if (termuxPackageContext == null) {
+            return;
+        }
 
         if (!areCrashNotificationsEnabled(termuxPackageContext, true, forceNotification))
+        {
             return;
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
 
         if (showToast)
+        {
             Logger.showToast(currentPackageContext, notificationTextString, true);
+        }
 
         if (title == null || title.toString().isEmpty())
+        {
             title = currentPackageContext.getString(com.termux.shared.R.string.title_crash_report, TermuxConstants.TERMUX_APP_NAME);
+        }
 
         Logger.logDebug(logTag, "Sending \"" + title + "\" notification.");
 
         StringBuilder reportString = new StringBuilder(message);
 
         if (appInfoMode != null)
+        {
             reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode, currentPackageName));
+        }
 
         if (addDeviceInfo)
+        {
             reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
+        }
 
         String userActionName = UserAction.CRASH_REPORT.getName();
 
@@ -312,7 +344,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                 FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
 
         ReportActivity.NewInstanceResult result = ReportActivity.newInstance(termuxPackageContext, reportInfo);
-        if (result.contentIntent == null) return;
+        if (result.contentIntent == null) {
+            return;
+        }
 
         // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
         int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
@@ -321,7 +355,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
 
         PendingIntent deleteIntent = null;
         if (result.deleteIntent != null)
+        {
             deleteIntent = PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+        }
 
         setupCrashReportsNotificationChannel(termuxPackageContext);
 
@@ -330,11 +366,15 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
         Notification.Builder builder = getCrashReportsNotificationBuilder(currentPackageContext, termuxPackageContext,
             title, notificationTextCharSequence, notificationTextCharSequence, contentIntent, deleteIntent,
             NotificationUtils.NOTIFICATION_MODE_VIBRATE);
-        if (builder == null) return;
+        if (builder == null) {
+            return;
+        }
 
         NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
         if (notificationManager != null)
+        {
             notificationManager.notify(nextNotificationId, builder.build());
+        }
     }
 
     /**
@@ -373,7 +413,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
      * @param context The {@link Context} for operations.
      */
     public static void setupCrashReportsNotificationChannel(final Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         NotificationUtils.setupNotificationChannel(context, TermuxConstants.TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_ID,
             TermuxConstants.TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH);
     }
@@ -383,14 +425,18 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                                                               @NonNull String methodName) {
         Context context = TermuxUtils.getTermuxPackageContext(currentPackageContext);
         if (context == null)
+        {
             Logger.logWarn(LOG_TAG, "Ignoring call to " + methodName + "() since failed to get \"" + TermuxConstants.TERMUX_PACKAGE_NAME + "\" package context from \"" + currentPackageContext.getPackageName() + "\" context");
+        }
         return context;
     }
 
     private static boolean areCrashNotificationsEnabled(@NonNull Context packageContext, boolean defaultEnabled,
                                                         boolean forceNotification) {
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(packageContext);
-        if (preferences == null) return false;
+        if (preferences == null) {
+            return false;
+        }
         return preferences.areCrashReportNotificationsEnabled(defaultEnabled) || forceNotification;
     }
 

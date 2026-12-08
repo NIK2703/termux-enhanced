@@ -46,7 +46,9 @@ final class ScrollbarThumbGeometry {
      * band and stays there while the pull is held.</p>
      */
     static float squashFraction(int overdragPx, float capPx) {
-        if (!(capPx > 0f) || overdragPx == 0) return 0f;
+        if (!(capPx > 0f) || overdragPx == 0) {
+            return 0f;
+        }
         final float fraction = Math.abs(overdragPx) / capPx;
         return fraction >= 1f ? 1f : fraction;
     }

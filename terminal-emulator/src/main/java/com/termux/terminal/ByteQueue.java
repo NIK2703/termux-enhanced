@@ -29,7 +29,9 @@ final class ByteQueue {
                 return 0;
             }
         }
-        if (!mOpen) return -1;
+        if (!mOpen) {
+            return -1;
+        }
 
         int totalRead = 0;
         int bufferLength = mBuffer.length;
@@ -41,13 +43,17 @@ final class ByteQueue {
             int bytesToCopy = Math.min(length, oneRun);
             System.arraycopy(mBuffer, mHead, buffer, offset, bytesToCopy);
             mHead += bytesToCopy;
-            if (mHead >= bufferLength) mHead = 0;
+            if (mHead >= bufferLength) {
+                mHead = 0;
+            }
             mStoredBytes -= bytesToCopy;
             length -= bytesToCopy;
             offset += bytesToCopy;
             totalRead += bytesToCopy;
         }
-        if (wasFull) notify();
+        if (wasFull) {
+            notify();
+        }
         return totalRead;
     }
 
@@ -74,7 +80,9 @@ final class ByteQueue {
                         // Ignore.
                     }
                 }
-                if (!mOpen) return false;
+                if (!mOpen) {
+                    return false;
+                }
                 final boolean wasEmpty = mStoredBytes == 0;
                 int bytesToWriteBeforeWaiting = Math.min(lengthToWrite, bufferLength - mStoredBytes);
                 lengthToWrite -= bytesToWriteBeforeWaiting;
@@ -100,7 +108,9 @@ final class ByteQueue {
                     bytesToWriteBeforeWaiting -= bytesToCopy;
                     mStoredBytes += bytesToCopy;
                 }
-                if (wasEmpty) notify();
+                if (wasEmpty) {
+                    notify();
+                }
             }
         }
         return true;

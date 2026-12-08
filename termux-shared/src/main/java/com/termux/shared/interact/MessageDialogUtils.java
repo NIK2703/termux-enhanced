@@ -54,14 +54,20 @@ public class MessageDialogUtils {
         builder.setMessage(messageText);
 
         if (positiveText == null)
+        {
             positiveText = context.getString(android.R.string.ok);
+        }
         builder.setPositiveButton(positiveText, onPositiveButton);
 
         if (negativeText != null)
+        {
             builder.setNegativeButton(negativeText, onNegativeButton);
+        }
 
         if (onDismiss != null)
+        {
             builder.setOnDismissListener(onDismiss);
+        }
 
         builder.show();
     }
@@ -70,4 +76,5 @@ public class MessageDialogUtils {
         showMessage(context, titleText, messageText, dialog -> System.exit(0));
     }
 
+    private MessageDialogUtils() {}
 }

@@ -30,7 +30,9 @@ public class ResultData implements Serializable {
 
     public synchronized boolean setStateFailed(String type, int code, String message, List<Throwable> throwablesList) {
         if (errorsList == null)
+        {
             errorsList =  new ArrayList<>();
+        }
 
         Error error = new Error();
         errorsList.add(error);
@@ -41,8 +43,12 @@ public class ResultData implements Serializable {
     public boolean isStateFailed() {
         if (errorsList != null) {
             for (Error error : errorsList)
+            {
                 if (error.isStateFailed())
+                {
                     return true;
+                }
+            }
         }
 
         return false;
@@ -50,9 +56,13 @@ public class ResultData implements Serializable {
 
     public int getErrCode() {
         if (errorsList != null && errorsList.size() > 0)
+        {
             return errorsList.get(errorsList.size() - 1).getCode();
+        }
         else
+        {
             return Errno.ERRNO_SUCCESS.getCode();
+        }
     }
 
     @NonNull
@@ -69,7 +79,9 @@ public class ResultData implements Serializable {
      * @return Returns the log friendly {@link String}.
      */
     public static String getResultDataLogString(final ResultData resultData, boolean logStdoutAndStderr) {
-        if (resultData == null) return CommonValues.NULL_STRING;
+        if (resultData == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder logString = new StringBuilder();
 
@@ -94,9 +106,13 @@ public class ResultData implements Serializable {
 
     private String getStreamLogString(String label, StringBuilder stream) {
         if (stream.toString().isEmpty())
+        {
             return Logger.getSingleLineLogStringEntry(label, null, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
         else
+        {
             return Logger.getMultiLineLogStringEntry(label, DataUtils.getTruncatedCommandOutput(stream.toString(), Logger.LOGGER_ENTRY_MAX_SAFE_PAYLOAD / 5, false, false, true), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
     }
 
     public String getExitCodeLogString() {
@@ -114,7 +130,9 @@ public class ResultData implements Serializable {
      * @return Returns the markdown {@link String}.
      */
     public static String getResultDataMarkdownString(final ResultData resultData) {
-        if (resultData == null) return CommonValues.NULL_STRING;
+        if (resultData == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -130,9 +148,13 @@ public class ResultData implements Serializable {
 
     private static String getStreamMarkdownString(String label, StringBuilder stream) {
         if (stream.toString().isEmpty())
+        {
             return MarkdownUtils.getSingleLineMarkdownStringEntry(label, null, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
         else
+        {
             return MarkdownUtils.getMultiLineMarkdownStringEntry(label, stream.toString(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        }
     }
 
     public static String getErrorsListMarkdownString(final ResultData resultData) {
@@ -144,7 +166,9 @@ public class ResultData implements Serializable {
     }
 
     private static String getErrorsListString(final ResultData resultData, ErrorStringGetter errorStringGetter) {
-        if (resultData == null) return CommonValues.NULL_STRING;
+        if (resultData == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder string = new StringBuilder();
 
@@ -152,7 +176,9 @@ public class ResultData implements Serializable {
             for (Error error : resultData.errorsList) {
                 if (error.isStateFailed()) {
                     if (!string.toString().isEmpty())
+                    {
                         string.append("\n");
+                    }
                     string.append(errorStringGetter.get(error));
                 }
             }

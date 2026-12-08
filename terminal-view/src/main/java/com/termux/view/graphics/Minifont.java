@@ -37,7 +37,7 @@ public final class Minifont {
     private static final PorterDuffXfermode SRC_ATOP_XFERMODE =
         new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP);
 
-    private static final LruCache<MaskKey, Mask> sMaskCache =
+    private static final LruCache<MaskKey, Mask> MASK_CACHE =
         new LruCache<MaskKey, Mask>(4 * 1024 * 1024) {
             @Override
             protected int sizeOf(MaskKey key, Mask value) {
@@ -50,7 +50,7 @@ public final class Minifont {
      * the session-overview rasterizer renders previews on its own thread. Mask bitmaps are
      * immutable and can be shared.
      */
-    private static final ThreadLocal<DrawState> sDrawState = new ThreadLocal<DrawState>() {
+    private static final ThreadLocal<DrawState> DRAW_STATE = new ThreadLocal<DrawState>() {
         @Override
         protected DrawState initialValue() {
             return new DrawState();
@@ -68,7 +68,7 @@ public final class Minifont {
      * glyph while preserving isolation between the UI and preview threads.
      */
     public static DrawState acquireDrawState() {
-        return sDrawState.get();
+        return DRAW_STATE.get();
     }
 
     public static boolean handles(int codePoint) {
@@ -87,7 +87,9 @@ public final class Minifont {
                             int left, int top, int right, int bottom,
                             int fontWidthPx, int color,
                             boolean blockFill, boolean translucent) {
-        if (right <= left || bottom <= top) return;
+        if (right <= left || bottom <= top) {
+            return;
+        }
 
         final DrawState state = acquireDrawState();
         if (MinifontGeometry.isShade(codePoint)) {
@@ -110,14 +112,18 @@ public final class Minifont {
     public static void drawShadeRun(Canvas canvas, int codePoint,
                                     int left, int top, int right, int bottom,
                                     int color, boolean srcAtop) {
-        if (right <= left || bottom <= top) return;
+        if (right <= left || bottom <= top) {
+            return;
+        }
         acquireDrawState().drawShade(canvas, codePoint, left, top, right, bottom, color, srcAtop);
     }
 
     /** One rectangle for a run made entirely of U+2588, avoiding a mask per cell. */
     public static void drawFullBlock(Canvas canvas, int left, int top, int right, int bottom,
                                      int color, boolean translucent) {
-        if (right <= left || bottom <= top) return;
+        if (right <= left || bottom <= top) {
+            return;
+        }
         acquireDrawState().drawFullBlock(canvas, left, top, right, bottom, color, translucent);
     }
 
@@ -201,7 +207,9 @@ public final class Minifont {
         public void drawShade(Canvas canvas, int codePoint,
                               int left, int top, int right, int bottom,
                               int color, boolean srcAtop) {
-            if (right <= left || bottom <= top) return;
+            if (right <= left || bottom <= top) {
+                return;
+            }
             final int colorAlpha = color >>> 24;
             final int alpha = MinifontGeometry.shadeAlpha(codePoint) * colorAlpha / 255;
             drawShadeRect(this, canvas, left, top, right, bottom, color, alpha, srcAtop);
@@ -210,7 +218,9 @@ public final class Minifont {
         /** Draw a full-block rectangle without a second ThreadLocal lookup. */
         public void drawFullBlock(Canvas canvas, int left, int top, int right, int bottom,
                                   int color, boolean translucent) {
-            if (right <= left || bottom <= top) return;
+            if (right <= left || bottom <= top) {
+                return;
+            }
             drawShadeRect(this, canvas, left, top, right, bottom, color, color >>> 24,
                 translucent);
         }
@@ -218,7 +228,9 @@ public final class Minifont {
         /** Draw one already-bounded local glyph using the tint configured by {@link #begin}. */
         public void drawGlyph(Canvas canvas, int codePoint,
                               int left, int top, int right, int bottom, int fontWidthPx) {
-            if (right <= left || bottom <= top) return;
+            if (right <= left || bottom <= top) {
+                return;
+            }
             if (MinifontGeometry.isBraille(codePoint)) {
                 drawBrailleGlyph(canvas, codePoint, left, top, right, bottom, fontWidthPx);
                 return;
@@ -247,7 +259,9 @@ public final class Minifont {
             final int cellHeight = bottom - top;
             final int boxWidth = MinifontGeometry.brailleBoxWidth(fontWidthPx, cellWidth);
             final int boxHeight = MinifontGeometry.brailleBoxHeight(fontWidthPx, cellHeight);
-            if (boxWidth <= 0 || boxHeight <= 0) return;
+            if (boxWidth <= 0 || boxHeight <= 0) {
+                return;
+            }
             final int boxLeft = left + (cellWidth - boxWidth) / 2;
             final int boxTop = top + (cellHeight - boxHeight) / 2;
             final Mask mask = maskFor(codePoint, boxWidth, boxHeight, fontWidthPx);
@@ -273,7 +287,9 @@ public final class Minifont {
                                       int left, int top, int right, int bottom,
                                       int cellWidth, int fontWidthPx,
                                       int color, boolean srcAtop) {
-            if (right <= left || bottom <= top || cellWidth <= 0) return false;
+            if (right <= left || bottom <= top || cellWidth <= 0) {
+                return false;
+            }
             final Mask mask = maskFor(codePoint, cellWidth, bottom - top, fontWidthPx);
             if (mask == null || mask.xOffset != 0 || mask.bitmap.getWidth() != cellWidth) {
                 return false;
@@ -350,13 +366,19 @@ public final class Minifont {
 
     private static Mask getMask(DrawState state, int codePoint, int width, int height,
                                 int fontWidthPx) {
-        if (width <= 0 || height <= 0) return null;
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
         final MaskKey query = state.maskQuery;
         query.set(codePoint, width, height, fontWidthPx);
-        Mask mask = sMaskCache.get(query);
-        if (mask != null) return mask;
+        Mask mask = MASK_CACHE.get(query);
+        if (mask != null) {
+            return mask;
+        }
 
-        if (!MinifontGeometry.isLocalGraphic(codePoint)) return null;
+        if (!MinifontGeometry.isLocalGraphic(codePoint)) {
+            return null;
+        }
         final int light = MinifontGeometry.lightWidth(fontWidthPx);
         final int heavy = MinifontGeometry.heavyWidth(codePoint, fontWidthPx);
         final int xPad = isDiagonal(codePoint) ? (light + 1) / 2 : 0;
@@ -392,13 +414,13 @@ public final class Minifont {
         }
 
         mask = new Mask(bitmap, -xPad, codePoint, width, height, fontWidthPx);
-        sMaskCache.put(new MaskKey(codePoint, width, height, fontWidthPx), mask);
+        MASK_CACHE.put(new MaskKey(codePoint, width, height, fontWidthPx), mask);
         return mask;
     }
 
     private static boolean isDash(int codePoint) {
-        return (codePoint >= 0x2504 && codePoint <= 0x250B)
-            || (codePoint >= 0x254C && codePoint <= 0x254F);
+        return codePoint >= 0x2504 && codePoint <= 0x250B
+            || codePoint >= 0x254C && codePoint <= 0x254F;
     }
 
     private static boolean isArc(int codePoint) {
@@ -412,21 +434,31 @@ public final class Minifont {
     private static void drawBoxGlyph(Canvas canvas, int codePoint, int x, int y,
                                      int width, int height, int light, int heavy, Paint paint) {
         final int[] rows = BoxDrawingTable.rows(codePoint);
-        if (rows == null) return;
+        if (rows == null) {
+            return;
+        }
 
         final int[] xb = MinifontGeometry.boxBoundaries(width, light, heavy);
         final int[] yb = MinifontGeometry.boxBoundaries(height, light, heavy);
         for (int r = 0; r < 5; r++) {
             final int rowBits = rows[r];
-            if (rowBits == 0) continue;
+            if (rowBits == 0) {
+                continue;
+            }
             final int y0 = y + yb[r];
             final int y1 = y + yb[r + 1];
-            if (y1 <= y0) continue;
+            if (y1 <= y0) {
+                continue;
+            }
             for (int col = 0; col < 5; col++) {
-                if ((rowBits & (1 << (4 - col))) == 0) continue;
+                if ((rowBits & (1 << (4 - col))) == 0) {
+                    continue;
+                }
                 final int x0 = x + xb[col];
                 final int x1 = x + xb[col + 1];
-                if (x1 > x0) canvas.drawRect(x0, y0, x1, y1, paint);
+                if (x1 > x0) {
+                    canvas.drawRect(x0, y0, x1, y1, paint);
+                }
             }
         }
     }
@@ -492,7 +524,9 @@ public final class Minifont {
     private static void drawBraille(Canvas canvas, int codePoint, int x, int y,
                                     int width, int height, int fontWidthPx, Paint paint) {
         final int bits = codePoint - MinifontGeometry.BRAILLE_START;
-        if (bits == 0) return;
+        if (bits == 0) {
+            return;
+        }
         final int dotDiameter = Math.min(
             MinifontGeometry.brailleDotDiameter(fontWidthPx, height),
             Math.max(1, width / 2));
@@ -501,7 +535,9 @@ public final class Minifont {
         final float rightX = x + width * 0.75f;
         paint.setAntiAlias(true);
         for (int bit = 0; bit < 8; bit++) {
-            if ((bits & (1 << bit)) == 0) continue;
+            if ((bits & (1 << bit)) == 0) {
+                continue;
+            }
             final boolean right = bit >= 3 && bit != 6;
             final int row = bit < 3 ? bit : (bit < 6 ? bit - 3 : 3);
             final float centerX = right ? rightX : leftX;
@@ -534,14 +570,18 @@ public final class Minifont {
             final int x1 = x0 + lineWidth;
             for (int start = 0; start < size; start += step) {
                 final int end = Math.min(start + segment * 2, size);
-                if (end > start) canvas.drawRect(x0, y + start, x1, y + end, paint);
+                if (end > start) {
+                    canvas.drawRect(x0, y + start, x1, y + end, paint);
+                }
             }
         } else {
             final int y0 = y + Math.max((height - lineWidth) / 2, 0);
             final int y1 = y0 + lineWidth;
             for (int start = 0; start < size; start += step) {
                 final int end = Math.min(start + segment * 2, size);
-                if (end > start) canvas.drawRect(x + start, y0, x + end, y1, paint);
+                if (end > start) {
+                    canvas.drawRect(x + start, y0, x + end, y1, paint);
+                }
             }
         }
     }
@@ -693,8 +733,12 @@ public final class Minifont {
         int y1 = y + height * yb1 / yDenominator;
         int x2 = x + width * xb2 / xDenominator;
         int y2 = y + height * yb2 / yDenominator;
-        if (x2 <= x1) x2 = x1 + 1;
-        if (y2 <= y1) y2 = y1 + 1;
+        if (x2 <= x1) {
+            x2 = x1 + 1;
+        }
+        if (y2 <= y1) {
+            y2 = y1 + 1;
+        }
         canvas.drawRect(x1, y1, x2, y2, paint);
     }
 
@@ -722,8 +766,12 @@ public final class Minifont {
 
         @Override
         public boolean equals(Object object) {
-            if (this == object) return true;
-            if (!(object instanceof MaskKey)) return false;
+            if (this == object) {
+                return true;
+            }
+            if (!(object instanceof MaskKey)) {
+                return false;
+            }
             final MaskKey other = (MaskKey) object;
             return codePoint == other.codePoint
                 && width == other.width

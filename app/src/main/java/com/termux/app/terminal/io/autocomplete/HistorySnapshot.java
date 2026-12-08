@@ -131,7 +131,9 @@ final class HistorySnapshot {
         BitSet[] dismissed = new BitSet[n];
         for (int i = 0; i < n; i++) {
             String entry = history.get(i);
-            if (entry == null) entry = "";
+            if (entry == null) {
+                entry = "";
+            }
             entries[i] = entry;
             Spans s = cache.get(entry);
             if (s == null) {
@@ -186,7 +188,9 @@ final class HistorySnapshot {
      * cannot leave one of its sentences behind as a separate suggestion.
      */
     boolean isSentenceDismissed(int entry, int sentence) {
-        if (sentence < 0) return false;
+        if (sentence < 0) {
+            return false;
+        }
         BitSet bits = dismissed[entry];
         return bits != null && (bits.get(0) || bits.get(sentence + 1));
     }

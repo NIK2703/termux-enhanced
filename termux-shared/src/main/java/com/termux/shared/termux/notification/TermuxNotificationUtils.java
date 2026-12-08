@@ -26,10 +26,14 @@ public class TermuxNotificationUtils {
      * @return Returns the notification id that should be safe to use.
      */
     public synchronized static int getNextNotificationId(final Context context) {
-        if (context == null) return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_KEY_LAST_NOTIFICATION_ID;
+        if (context == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_KEY_LAST_NOTIFICATION_ID;
+        }
 
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(context);
-        if (preferences == null) return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_KEY_LAST_NOTIFICATION_ID;
+        if (preferences == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_KEY_LAST_NOTIFICATION_ID;
+        }
 
         int lastNotificationId = preferences.getLastNotificationId();
 
@@ -39,7 +43,9 @@ public class TermuxNotificationUtils {
         }
 
         if (nextNotificationId == Integer.MAX_VALUE || nextNotificationId < 0)
+        {
             nextNotificationId = TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_KEY_LAST_NOTIFICATION_ID;
+        }
 
         preferences.setLastNotificationId(nextNotificationId);
         return nextNotificationId;
@@ -75,7 +81,9 @@ public class TermuxNotificationUtils {
             channelId, priority,
             title, notificationText, notificationBigText, contentIntent, deleteIntent, notificationMode);
 
-        if (builder == null)  return null;
+        if (builder == null)  {
+            return null;
+        }
 
         builder.setShowWhen(true);
 
@@ -92,7 +100,9 @@ public class TermuxNotificationUtils {
             Integer iconResId = ResourceUtils.getDrawableResourceId(termuxPackageContext, "ic_error_notification",
                 termuxPackageContext.getPackageName(), true);
             if (iconResId != null)
+            {
                 builder.setSmallIcon(iconResId);
+            }
         }
 
         builder.setColor(0xFF607D8B);
@@ -101,4 +111,5 @@ public class TermuxNotificationUtils {
         return builder;
     }
 
+    private TermuxNotificationUtils() {}
 }

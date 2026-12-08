@@ -88,7 +88,9 @@ public class AndroidShellEnvironment extends UnixShellEnvironment {
         ShellEnvironmentUtils.createHomeDir(environment);
 
         if (executionCommand.setShellCommandShellEnvironment && shellCommandShellEnvironment != null)
+        {
             environment.putAll(shellCommandShellEnvironment.getEnvironment(currentPackageContext, executionCommand));
+        }
 
         return environment;
     }

@@ -31,9 +31,13 @@ public class TermuxAPIAppSharedPreferences extends AppSharedPreferences {
     public static TermuxAPIAppSharedPreferences build(@NonNull final Context context) {
         Context termuxAPIPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_API_PACKAGE_NAME);
         if (termuxAPIPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxAPIAppSharedPreferences(termuxAPIPackageContext);
+        }
     }
 
     /**
@@ -44,16 +48,24 @@ public class TermuxAPIAppSharedPreferences extends AppSharedPreferences {
     public static TermuxAPIAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
         Context termuxAPIPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_API_PACKAGE_NAME, exitAppOnError);
         if (termuxAPIPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxAPIAppSharedPreferences(termuxAPIPackageContext);
+        }
     }
 
     public int getLogLevel(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getInt(mMultiProcessSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
         else
+        {
             return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
+        }
     }
 
     public void setLogLevel(Context context, int logLevel, boolean commitToFile) {

@@ -114,7 +114,9 @@ public final class MonetOptions {
         for (E e : values) {
             boolean name = nameMatchesDashes ? e.name().equalsIgnoreCase(raw.replace('-', '_'))
                 : e.name().equalsIgnoreCase(raw);
-            if (keyFn.apply(e).equalsIgnoreCase(raw) || name) return e;
+            if (keyFn.apply(e).equalsIgnoreCase(raw) || name) {
+                return e;
+            }
         }
         return def;
     }
@@ -152,14 +154,18 @@ public final class MonetOptions {
      */
     @NonNull
     public MonetOptions withVariant(@NonNull SchemeVariant newVariant) {
-        if (newVariant == variant) return this;
+        if (newVariant == variant) {
+            return this;
+        }
         return new MonetOptions(newVariant, background, accentSource, accentContrast,
                 chroma, tone, color0);
     }
 
     /** The accent contrast threshold for the given night mode. */
     public double accentContrastFor(boolean isDark) {
-        if (accentContrast > 0) return accentContrast;
+        if (accentContrast > 0) {
+            return accentContrast;
+        }
         return isDark ? DEFAULT_ACCENT_CONTRAST_DARK : DEFAULT_ACCENT_CONTRAST_LIGHT;
     }
 
@@ -197,7 +203,9 @@ public final class MonetOptions {
             Logger.logDebug(LOG_TAG, "Preferences are not available yet, using the default options.");
         } else {
             for (String key : OPTION_KEYS)
+            {
                 copyProperty(props, prefs, key);
+            }
         }
         return fromProperties(props);
     }
@@ -212,7 +220,9 @@ public final class MonetOptions {
                                      @NonNull TermuxAppSharedPreferences prefs,
                                      @NonNull String key) {
         String value = prefs.getStringByKey(key);
-        if (value != null && !value.trim().isEmpty()) props.setProperty(key, value.trim());
+        if (value != null && !value.trim().isEmpty()) {
+            props.setProperty(key, value.trim());
+        }
     }
 
     /**
@@ -261,13 +271,17 @@ public final class MonetOptions {
 
     @NonNull
     private static String trim(String value) {
-        if (value == null) return "";
+        if (value == null) {
+            return "";
+        }
         return ColorMath.stripSurroundingQuotes(value);
     }
 
     private static double parseDouble(String value, double fallback) {
         String v = trim(value);
-        if (v.isEmpty()) return fallback;
+        if (v.isEmpty()) {
+            return fallback;
+        }
         try {
             return Double.parseDouble(v);
         } catch (NumberFormatException e) {

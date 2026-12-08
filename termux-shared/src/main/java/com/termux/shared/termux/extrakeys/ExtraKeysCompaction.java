@@ -61,7 +61,9 @@ public final class ExtraKeysCompaction {
      * @param sourceRows rows in the stored layout
      */
     public static int targetRows(int sourceRows) {
-        if (sourceRows <= 1) return Math.max(sourceRows, 0);
+        if (sourceRows <= 1) {
+            return Math.max(sourceRows, 0);
+        }
         return sourceRows <= 3 ? 1 : 2;
     }
 
@@ -81,7 +83,9 @@ public final class ExtraKeysCompaction {
      */
     @NonNull
     public static int[] rowGroupBounds(int rows, int groups) {
-        if (groups <= 1 || rows <= 1) return new int[] { 0, Math.max(rows, 0) };
+        if (groups <= 1 || rows <= 1) {
+            return new int[] { 0, Math.max(rows, 0) };
+        }
         int half = (rows + 1) / 2;   // 4 -> 2+2, 5 -> 3+2, 6 -> 3+3
         return new int[] { 0, half, rows };
     }
@@ -100,7 +104,9 @@ public final class ExtraKeysCompaction {
     public static ExtraKeyButton[][] compact(@NonNull ExtraKeyButton[][] matrix, @NonNull Mode mode) {
         int sourceRows = matrix.length;
         int target = targetRows(sourceRows);
-        if (target >= sourceRows) return null;
+        if (target >= sourceRows) {
+            return null;
+        }
 
         int[] bounds = rowGroupBounds(sourceRows, target);
         int maxCols = maximumLength(matrix);
@@ -134,14 +140,18 @@ public final class ExtraKeysCompaction {
             }
         }
 
-        if (folded.isEmpty()) return null;
+        if (folded.isEmpty()) {
+            return null;
+        }
         return folded.toArray(new ExtraKeyButton[0][]);
     }
 
     /** Longest row length of a matrix. */
     public static int maximumLength(@NonNull Object[][] matrix) {
         int max = 0;
-        for (Object[] row : matrix) max = Math.max(max, row.length);
+        for (Object[] row : matrix) {
+            max = Math.max(max, row.length);
+        }
         return max;
     }
 }

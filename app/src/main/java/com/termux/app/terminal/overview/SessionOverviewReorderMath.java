@@ -2,7 +2,6 @@ package com.termux.app.terminal.overview;
 
 import com.termux.app.terminal.shared.EdgeAutoScroll;
 import com.termux.app.terminal.shared.FrameTiming;
-import com.termux.app.terminal.pager.SessionPagerManager;
 
 /**
  * Pure geometry and permutation maths for dragging cards in the overview grid.
@@ -34,13 +33,19 @@ public final class SessionOverviewReorderMath {
     public static int resolveTargetIndex(float x, float y, float[] centreXs, float[] centreYs,
                                          int currentIndex) {
         final int count = Math.min(centreXs.length, centreYs.length);
-        if (count <= 0) return -1;
-        if (currentIndex < 0 || currentIndex >= count) currentIndex = 0;
+        if (count <= 0) {
+            return -1;
+        }
+        if (currentIndex < 0 || currentIndex >= count) {
+            currentIndex = 0;
+        }
 
         int best = currentIndex;
         float bestDistance = distanceSquared(x, y, centreXs[best], centreYs[best]);
         for (int i = 0; i < count; i++) {
-            if (i == best) continue;
+            if (i == best) {
+                continue;
+            }
             final float distance = distanceSquared(x, y, centreXs[i], centreYs[i]);
             if (distance < bestDistance - 0.01f) {
                 bestDistance = distance;
@@ -81,7 +86,9 @@ public final class SessionOverviewReorderMath {
      */
     public static int autoScrollStep(float pointerY, int viewportH, int bandPx, int maxStepPx,
                                      float frameRatio) {
-        if (viewportH <= 0) return 0;
+        if (viewportH <= 0) {
+            return 0;
+        }
         return EdgeAutoScroll.step(pointerY, 0, viewportH, bandPx, maxStepPx, frameRatio);
     }
 
@@ -104,11 +111,17 @@ public final class SessionOverviewReorderMath {
         final int[] order = new int[count];
         int out = 0;
         for (int child = 0; child < count; child++) {
-            if (child == fromIndex) continue;
-            if (out == toIndex) order[out++] = fromIndex;
+            if (child == fromIndex) {
+                continue;
+            }
+            if (out == toIndex) {
+                order[out++] = fromIndex;
+            }
             order[out++] = child;
         }
-        if (out == toIndex) order[out++] = fromIndex;
+        if (out == toIndex) {
+            order[out++] = fromIndex;
+        }
         return order;
     }
 }

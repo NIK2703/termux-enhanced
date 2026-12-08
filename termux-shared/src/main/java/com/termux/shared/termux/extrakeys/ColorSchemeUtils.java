@@ -82,10 +82,14 @@ public final class ColorSchemeUtils {
     @Nullable
     private static TermuxAppSharedPreferences preferences(@Nullable Context context) {
         TermuxAppSharedPreferences prefs = sPreferences;
-        if (prefs != null) return prefs;
+        if (prefs != null) {
+            return prefs;
+        }
 
         prefs = TermuxAppSharedProperties.getPreferences();
-        if (prefs == null && context != null) prefs = TermuxAppSharedPreferences.build(context);
+        if (prefs == null && context != null) {
+            prefs = TermuxAppSharedPreferences.build(context);
+        }
         sPreferences = prefs;
         return prefs;
     }
@@ -97,8 +101,12 @@ public final class ColorSchemeUtils {
      */
     public static int percentToAlpha(int percent) {
         int a = Math.round(percent * 255.0f / 100.0f);
-        if (a < 0) return 0;
-        if (a > 255) return 255;
+        if (a < 0) {
+            return 0;
+        }
+        if (a > 255) {
+            return 255;
+        }
         return a;
     }
 
@@ -189,7 +197,7 @@ public final class ColorSchemeUtils {
      */
     public static boolean hasRealColors(Properties props) {
         for (String key : props.stringPropertyNames()) {
-            if (key.equals("foreground") || key.equals("background") || key.equals("cursor")
+            if ("foreground".equals(key) || "background".equals(key) || "cursor".equals(key)
                     || key.startsWith("color")) {
                 return true;
             }
@@ -206,14 +214,18 @@ public final class ColorSchemeUtils {
      *         caller should fall back to the theme-derived light/dark scheme).
      */
     public static boolean loadTerminalColorScheme(File file) {
-        if (file == null || !file.isFile()) return false;
+        if (file == null || !file.isFile()) {
+            return false;
+        }
         final Properties props = new Properties();
         try (InputStream in = new FileInputStream(file)) {
             props.load(in);
         } catch (Exception e) {
             return false;
         }
-        if (!hasRealColors(props)) return false;
+        if (!hasRealColors(props)) {
+            return false;
+        }
         TerminalColors.COLOR_SCHEME.updateWith(props);
         return true;
     }
@@ -273,7 +285,7 @@ public final class ColorSchemeUtils {
     public static boolean applyColorSchemeForTheme(Context context, boolean isNight,
                                                    Properties lightScheme) {
         File colorsFile = getColorSchemeFileForTheme(isNight);
-        boolean customApplied = (colorsFile != null) && loadTerminalColorScheme(colorsFile);
+        boolean customApplied = colorsFile != null && loadTerminalColorScheme(colorsFile);
         if (!customApplied) {
             // Returns false unless this theme selected Monet, so "Default" stays default.
             customApplied = applyMonetScheme(context, isNight);
@@ -305,7 +317,9 @@ public final class ColorSchemeUtils {
      *         scheme.
      */
     public static boolean applyMonetScheme(Context context, boolean isNight) {
-        if (!isMonetSelected(isNight)) return false;
+        if (!isMonetSelected(isNight)) {
+            return false;
+        }
         return applyMonetScheme(context, isNight,
                 monetVariantOf(getSelectedSchemeName(isNight)));
     }
@@ -323,9 +337,13 @@ public final class ColorSchemeUtils {
      */
     public static boolean applyMonetScheme(Context context, boolean isNight,
                                                  @NonNull SchemeVariant variant) {
-        if (context == null || !MonetSchemeStore.isSupported()) return false;
+        if (context == null || !MonetSchemeStore.isSupported()) {
+            return false;
+        }
         Properties props = MonetSchemeStore.get(context, isNight, variant);
-        if (props == null || props.isEmpty()) return false;
+        if (props == null || props.isEmpty()) {
+            return false;
+        }
         try {
             TerminalColors.COLOR_SCHEME.updateWith(props);
             return true;
@@ -340,7 +358,9 @@ public final class ColorSchemeUtils {
      * when the theme does not use Monet. Folded into {@code buildSchemeKey()}.
      */
     public static long monetToken(boolean isNight) {
-        if (!isMonetSelected(isNight)) return 0L;
+        if (!isMonetSelected(isNight)) {
+            return 0L;
+        }
         return MonetSchemeStore.token(monetVariantOf(getSelectedSchemeName(isNight)));
     }
 
@@ -355,7 +375,9 @@ public final class ColorSchemeUtils {
      * or the device does not support it.
      */
     public static void warmUpMonet(Context context, boolean isNight) {
-        if (context == null || !isMonetSelected(isNight)) return;
+        if (context == null || !isMonetSelected(isNight)) {
+            return;
+        }
         MonetSchemeStore.warmUp(context,
                 monetVariantOf(getSelectedSchemeName(isNight)));
     }
@@ -406,7 +428,9 @@ public final class ColorSchemeUtils {
 
     /** Whether {@code schemeName} is any of the Monet entries (bare or {@code -variant}). */
     public static boolean isMonetScheme(String schemeName) {
-        if (schemeName == null) return false;
+        if (schemeName == null) {
+            return false;
+        }
         return SCHEME_MONET.equals(schemeName) || schemeName.startsWith(MONET_PREFIX);
     }
 
@@ -432,11 +456,15 @@ public final class ColorSchemeUtils {
      */
     @NonNull
     public static SchemeVariant monetVariantOf(String schemeName) {
-        if (schemeName == null) return SchemeVariant.DEFAULT;
+        if (schemeName == null) {
+            return SchemeVariant.DEFAULT;
+        }
         if (schemeName.startsWith(MONET_PREFIX)) {
             return SchemeVariant.parse(schemeName.substring(MONET_PREFIX.length()));
         }
-        if (SCHEME_MONET.equals(schemeName)) return SchemeVariant.SYSTEM;
+        if (SCHEME_MONET.equals(schemeName)) {
+            return SchemeVariant.SYSTEM;
+        }
         return SchemeVariant.DEFAULT;
     }
 
@@ -469,7 +497,9 @@ public final class ColorSchemeUtils {
                 String[] files = stylingContext.getAssets().list(STYLING_COLORS_ASSET_DIR);
                 if (files != null) {
                     for (String f : files) {
-                        if (f.endsWith(".properties")) schemes.add(f);
+                        if (f.endsWith(".properties")) {
+                            schemes.add(f);
+                        }
                     }
                 }
             } catch (IOException e) {
@@ -480,7 +510,9 @@ public final class ColorSchemeUtils {
         // so it is offered even when the plugin is missing (and it is the only entry then).
         // One entry per variant: choosing the variant IS choosing the scheme.
         final boolean monet = MonetSchemeStore.isSupported();
-        if (schemes.isEmpty() && !monet) return null;
+        if (schemes.isEmpty() && !monet) {
+            return null;
+        }
         Collections.sort(schemes, String.CASE_INSENSITIVE_ORDER);
         // Order: "Default" first, then the Monet variants (they need no plugin and are the
         // interesting new option), then the Termux:Style schemes.
@@ -520,7 +552,8 @@ public final class ColorSchemeUtils {
         final String current = getSelectedSchemeName(isNight);
         int checkedItem = -1;
         for (int i = 0; i < schemes.length; i++) {
-            if (schemes[i].equals(current)) { checkedItem = i; break; }
+            if (schemes[i].equals(current)) { checkedItem = i;
+                break; }
         }
 
         // Each row is painted in the colors of the scheme it stands for — background, label and the
@@ -534,7 +567,9 @@ public final class ColorSchemeUtils {
             adapter.setCheckedPosition(which);
             persistSelection(isNight, schemes[which]);
             applyStylingScheme(context, isNight, schemes[which]);
-            if (onApplied != null) onApplied.run();
+            if (onApplied != null) {
+                onApplied.run();
+            }
             dialog.dismiss();
         });
 
@@ -578,15 +613,21 @@ public final class ColorSchemeUtils {
      * own display formatting: strip the extension, replace '-' with spaces and title-case words.
      */
     public static String schemeDisplayName(String fileName) {
-        if (SCHEME_DEFAULT.equals(fileName)) return SCHEME_DEFAULT;
-        if (isMonetScheme(fileName)) return monetDisplayName(monetVariantOf(fileName));
+        if (SCHEME_DEFAULT.equals(fileName)) {
+            return SCHEME_DEFAULT;
+        }
+        if (isMonetScheme(fileName)) {
+            return monetDisplayName(monetVariantOf(fileName));
+        }
         return styleAssetDisplayName(fileName);
     }
 
     static String styleAssetDisplayName(String fileName) {
         String name = fileName.replace('-', ' ');
         int dot = name.lastIndexOf('.');
-        if (dot != -1) name = name.substring(0, dot);
+        if (dot != -1) {
+            name = name.substring(0, dot);
+        }
         return titleCaseWords(name);
     }
 
@@ -624,20 +665,26 @@ public final class ColorSchemeUtils {
                                     : TermuxConstants.TERMUX_COLOR_LIGHT_PROPERTIES_FILE;
 
         if (SCHEME_DEFAULT.equals(fileName)) {
-            if (perThemeFile.isFile()) perThemeFile.delete();
+            if (perThemeFile.isFile()) {
+                perThemeFile.delete();
+            }
             return true;
         }
 
         if (isMonetScheme(fileName)) {
             // Generated at runtime from the system palette — nothing to copy. We only drop a stale
             // per-theme file so the generator, not a leftover Termux:Style scheme, owns the theme.
-            if (perThemeFile.isFile()) perThemeFile.delete();
+            if (perThemeFile.isFile()) {
+                perThemeFile.delete();
+            }
             MonetSchemeStore.invalidate();
             return true;
         }
 
         Context stylingContext = getStylingContext(context);
-        if (stylingContext == null) return false;
+        if (stylingContext == null) {
+            return false;
+        }
 
         try (InputStream in = stylingContext.getAssets().open(STYLING_COLORS_ASSET_DIR + "/" + fileName);
              FileOutputStream out = new FileOutputStream(perThemeFile)) {
@@ -652,7 +699,9 @@ public final class ColorSchemeUtils {
     static void copyStream(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[8192];
         int read;
-        while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+        while ((read = in.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
     }
 
     static Context createDialogContext(Context context) {
@@ -679,7 +728,9 @@ public final class ColorSchemeUtils {
 
     /** Package context of the installed Termux:Style app, or {@code null} if not installed. */
     static Context getStylingContext(Context context) {
-        if (context == null) return null;
+        if (context == null) {
+            return null;
+        }
         return PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_STYLING_PACKAGE_NAME);
     }
 
@@ -696,7 +747,9 @@ public final class ColorSchemeUtils {
     @Nullable
     static Properties loadStylingSchemeProperties(@Nullable Context context, @NonNull String fileName) {
         final Context stylingContext = getStylingContext(context);
-        if (stylingContext == null) return null;
+        if (stylingContext == null) {
+            return null;
+        }
         try (InputStream in = stylingContext.getAssets().open(STYLING_COLORS_ASSET_DIR + "/" + fileName)) {
             final Properties props = new Properties();
             props.load(in);
@@ -720,9 +773,13 @@ public final class ColorSchemeUtils {
     @NonNull
     public static Properties getBuiltinLightSchemeProperties(@Nullable Context context) {
         final Properties props = new Properties();
-        if (context == null) return props;
+        if (context == null) {
+            return props;
+        }
         final Resources resources = context.getResources();
-        if (resources == null) return props;
+        if (resources == null) {
+            return props;
+        }
 
         final String[] keys = resources.getStringArray(com.termux.shared.R.array.light_terminal_color_scheme_keys);
         final String[] values = resources.getStringArray(com.termux.shared.R.array.light_terminal_color_scheme_values);
@@ -744,16 +801,24 @@ public final class ColorSchemeUtils {
     @NonNull
     public static String getSelectedSchemeName(@Nullable Context context, boolean isNight) {
         TermuxAppSharedPreferences prefs = preferences(context);
-        if (prefs == null) return SCHEME_DEFAULT;
+        if (prefs == null) {
+            return SCHEME_DEFAULT;
+        }
 
         String value = prefs.getStringByKey(isNight ? KEY_COLOR_SCHEME_DARK : KEY_COLOR_SCHEME_LIGHT);
-        if (value == null) return SCHEME_DEFAULT;
+        if (value == null) {
+            return SCHEME_DEFAULT;
+        }
         value = value.trim();
-        if (value.isEmpty()) return SCHEME_DEFAULT;
+        if (value.isEmpty()) {
+            return SCHEME_DEFAULT;
+        }
 
         // Very old builds stored the wallpaper-derived scheme as "Material-You-Light" /
         // "Material-You-Dark"; that is today's Monet entry.
-        if (value.startsWith(LEGACY_MATERIAL_YOU_PREFIX)) return SCHEME_MONET;
+        if (value.startsWith(LEGACY_MATERIAL_YOU_PREFIX)) {
+            return SCHEME_MONET;
+        }
 
         return value;
     }

@@ -85,18 +85,24 @@ public class TermuxSessionSnapshotManager {
             return;
         }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         // While the service is shutting down (e.g. the notification Exit action
         // kills sessions one-by-one, each firing termuxSessionListNotifyUpdated
         // which calls this method) skip saving so the last full snapshot (taken
         // while all tabs were alive) is preserved instead of being shrunk to the
         // last surviving tab.
-        if (service.isWantsToStop()) return;
+        if (service.isWantsToStop()) {
+            return;
+        }
         List<TermuxSession> sessions = service.getTermuxSessions();
         // An empty list means the sessions were already killed (e.g. the Exit
         // notification action fires before onStop). Do NOT wipe the snapshot in
         // that case: keep the last non-empty snapshot so it can be restored.
-        if (sessions == null || sessions.isEmpty()) return;
+        if (sessions == null || sessions.isEmpty()) {
+            return;
+        }
 
         TerminalSession current = mActivity.getCurrentSession();
         // No session is bound to this activity instance, so the active tab cannot be derived.
@@ -106,7 +112,9 @@ public class TermuxSessionSnapshotManager {
         // already on disk rather than rewriting it with active = 0, which would make a later
         // cold start reopen the FIRST tab. The same premature onStop also wipes the stored
         // current-session handle — see TermuxTerminalSessionActivityClient#setCurrentStoredSession.
-        if (current == null) return;
+        if (current == null) {
+            return;
+        }
         JSONArray tabs = new JSONArray();
         int activeIndex = 0;
         for (int i = 0; i < sessions.size(); i++) {
@@ -116,7 +124,9 @@ public class TermuxSessionSnapshotManager {
             try {
                 JSONObject tab = new JSONObject();
                 String cwd = terminal != null ? terminal.getCwd() : null;
-                if (TextUtils.isEmpty(cwd) && cmd != null) cwd = cmd.workingDirectory;
+                if (TextUtils.isEmpty(cwd) && cmd != null) {
+                    cwd = cmd.workingDirectory;
+                }
                 tab.put("cwd", cwd == null ? "" : cwd);
                 tab.put("name", cmd != null && cmd.shellName != null ? cmd.shellName : "");
                 tab.put("failsafe", cmd != null && cmd.isFailsafe);
@@ -124,7 +134,9 @@ public class TermuxSessionSnapshotManager {
             } catch (JSONException e) {
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to snapshot session", e);
             }
-            if (current != null && terminal == current) activeIndex = i;
+            if (current != null && terminal == current) {
+                activeIndex = i;
+            }
         }
 
         try {
@@ -134,7 +146,9 @@ public class TermuxSessionSnapshotManager {
             final String json = snapshot.toString();
             // Skip the write when the snapshot is byte-identical to what is already on disk:
             // apply() would still serialise the entire termux_prefs file for nothing.
-            if (json.equals(mLastWrittenSnapshotJson)) return;
+            if (json.equals(mLastWrittenSnapshotJson)) {
+                return;
+            }
             prefs.edit().putString(PREF_SESSION_SNAPSHOT, json).apply();
             mLastWrittenSnapshotJson = json;
         } catch (JSONException e) {
@@ -158,12 +172,18 @@ public class TermuxSessionSnapshotManager {
      * the service has no live sessions (i.e. a genuine cold start).
      */
     public boolean restoreSessionSnapshot() {
-        if (!isRestoreSessionsEnabled()) return false;
+        if (!isRestoreSessionsEnabled()) {
+            return false;
+        }
         String json = getPrefs().getString(PREF_SESSION_SNAPSHOT, null);
-        if (TextUtils.isEmpty(json)) return false;
+        if (TextUtils.isEmpty(json)) {
+            return false;
+        }
 
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return false;
+        if (service == null) {
+            return false;
+        }
 
         // Sessions are about to be rebuilt from the snapshot — the memo now describes a session
         // list that no longer exists, so the next save must really write.
@@ -178,10 +198,14 @@ public class TermuxSessionSnapshotManager {
             JSONObject snapshot = new JSONObject(json);
             active = snapshot.optInt("active", 0);
             JSONArray tabs = snapshot.optJSONArray("tabs");
-            if (tabs == null || tabs.length() == 0) return false;
+            if (tabs == null || tabs.length() == 0) {
+                return false;
+            }
             for (int i = 0; i < tabs.length(); i++) {
                 JSONObject tab = tabs.optJSONObject(i);
-                if (tab == null) continue;
+                if (tab == null) {
+                    continue;
+                }
                 String cwd = tab.optString("cwd", "");
                 String name = tab.optString("name", "");
                 boolean failsafe = tab.optBoolean("failsafe", false);
@@ -190,7 +214,9 @@ public class TermuxSessionSnapshotManager {
                 workingDirectory = TermuxShellEnvironment.sanitizeWorkingDirectory(mActivity, workingDirectory);
                 TermuxSession session = service.createTermuxSession(null, null, null,
                         workingDirectory, failsafe, TextUtils.isEmpty(name) ? null : name);
-                if (session == null) continue;
+                if (session == null) {
+                    continue;
+                }
                 restored++;
             }
         } catch (JSONException e) {
@@ -198,7 +224,9 @@ public class TermuxSessionSnapshotManager {
             return false;
         }
 
-        if (restored == 0) return false;
+        if (restored == 0) {
+            return false;
+        }
 
         List<TermuxSession> sessions = service.getTermuxSessions();
         if (sessions != null && !sessions.isEmpty()) {

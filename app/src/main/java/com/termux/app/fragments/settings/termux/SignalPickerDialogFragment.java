@@ -152,7 +152,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
             List<String> keptEntries = new ArrayList<>();
             List<String> keptValues = new ArrayList<>();
             for (int i = 0; i < allValues.length && i < allEntries.length; i++) {
-                if (SESSION_SHORTCUT_HIDDEN_VALUES.contains(allValues[i])) continue;
+                if (SESSION_SHORTCUT_HIDDEN_VALUES.contains(allValues[i])) {
+                    continue;
+                }
                 keptValues.add(allValues[i]);
                 keptEntries.add(allEntries[i]);
             }
@@ -174,7 +176,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
                                        @NonNull RecyclerView parent,
                                        @NonNull RecyclerView.State state) {
                 final int position = parent.getChildAdapterPosition(child);
-                if (position == RecyclerView.NO_POSITION) return;
+                if (position == RecyclerView.NO_POSITION) {
+                    return;
+                }
                 final int column = position % SIGNAL_GRID_COLUMNS;
                 outRect.left = column == 0 ? 0 : gridGap / 2;
                 outRect.right = column == SIGNAL_GRID_COLUMNS - 1 ? 0 : gridGap / 2;
@@ -187,7 +191,8 @@ public class SignalPickerDialogFragment extends DialogFragment {
         String title;
         if (sessionShortcutMode) {
             title = args.getString(ARG_TITLE, getString(R.string.shortcuts_category_title));
-        } else switch (target) {
+        } else {
+            switch (target) {
             case TAP:
                 title = getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_tap_suffix);
                 break;
@@ -206,6 +211,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
             default:
                 title = getString(R.string.extra_keys_editor_signal_dialog_title);
         }
+        }
 
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_TermuxActivity_Dialog);
         builder.setTitle(title);
@@ -220,7 +226,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
         mDialog.setOnShowListener(dialog -> mDialog.getButton(DialogInterface.BUTTON_POSITIVE)
             .setOnClickListener(v -> {
-                if (sessionShortcutMode && !validateSessionShortcut()) return;
+                if (sessionShortcutMode && !validateSessionShortcut()) {
+                    return;
+                }
                 Bundle result = new Bundle();
                 result.putInt(RESULT_ROW, row);
                 result.putInt(RESULT_COL, col);
@@ -271,7 +279,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
         // The signal labels wrap badly at the Material dialog's default width on phones.
         // Use most of the screen, but keep a sane maximum on tablets and in landscape.
         Dialog dialog = getDialog();
-        if (dialog == null || dialog.getWindow() == null) return;
+        if (dialog == null || dialog.getWindow() == null) {
+            return;
+        }
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         int width = Math.min((int) (screenWidth * 0.90f), TermuxActivityUtils.dpToPx(requireContext(), 600));
         dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -292,7 +302,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
             while (i < mSelected.size() && MODIFIERS.contains(mSelected.get(i))) {
                 i++;
             }
-            boolean hasModifiers = (i > groupStart);
+            boolean hasModifiers = i > groupStart;
             // Check if there's a non-modifier following the modifiers (but NOT a delay token)
             boolean hasTarget = hasModifiers && i < mSelected.size()
                 && !BindingTokenizer.isDelay(mSelected.get(i))
@@ -316,7 +326,6 @@ public class SignalPickerDialogFragment extends DialogFragment {
     private void addGroupedChips(int start, int end) {
         Context context = mChipsContainer.getContext();
         int dp4 = TermuxActivityUtils.dpToPx(context, 4);
-        int dp2 = TermuxActivityUtils.dpToPx(context, 2);
         int dp1 = TermuxActivityUtils.dpToPx(context, 1);
 
         LinearLayout groupLayout = new LinearLayout(context);
@@ -396,7 +405,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
     private void onSignalPicked(@NonNull String value) {
         // In session-shortcut mode the grid is phased: a disabled signal must be ignored.
-        if (mSessionShortcutMode && !isSignalSelectable(value)) return;
+        if (mSessionShortcutMode && !isSignalSelectable(value)) {
+            return;
+        }
 
         if ("__CUSTOM__".equals(value)) {
             openCustomTextDialog();
@@ -423,7 +434,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
      * In extra-key mode every signal stays selectable.
      */
     private boolean isSignalSelectable(String value) {
-        if (!mSessionShortcutMode) return true;
+        if (!mSessionShortcutMode) {
+            return true;
+        }
         if (mSelected.isEmpty()) {
             return MODIFIERS.contains(value);
         } else if (mSelected.size() == 1) {
@@ -433,7 +446,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
     }
 
     private void updateDoneButton() {
-        if (mAdapter != null) mAdapter.notifyDataSetChanged();
+        if (mAdapter != null) {
+            mAdapter.notifyDataSetChanged();
+        }
     }
 
     /**
@@ -442,7 +457,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
      * is cleared, and an empty value has always meant "disabled".
      */
     private boolean validateSessionShortcut() {
-        if (mSelected.isEmpty()) return true;
+        if (mSelected.isEmpty()) {
+            return true;
+        }
 
         if (!KeyCombination.hasLeadingModifier(mSelected)) {
             Toast.makeText(requireContext(), R.string.session_shortcut_needs_modifier, Toast.LENGTH_LONG).show();
@@ -475,7 +492,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
             java.lang.reflect.Method m = chip.getChipDrawable().getClass().getDeclaredMethod("setChipSurfaceColor", ColorStateList.class);
             m.setAccessible(true);
             m.invoke(chip.getChipDrawable(), ColorStateList.valueOf(0));
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { /* Ignored. */ }
 
         chip.setCloseIconVisible(true);
         chip.setCloseIconResource(R.drawable.ic_close);
@@ -615,27 +632,39 @@ public class SignalPickerDialogFragment extends DialogFragment {
     private void showKeyboardForDialog(AlertDialog dialog, EditText editText, Context context) {
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(dialog.getWindow(), editText);
-        if (controller != null) controller.show(WindowInsetsCompat.Type.ime());
+        if (controller != null) {
+            controller.show(WindowInsetsCompat.Type.ime());
+        }
 
         editText.requestFocus();
         InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT);
+        if (imm != null) {
+            imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     private void hideKeyboard(EditText editText) {
         InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             android.os.IBinder token = editText.getWindowToken();
-            if (token != null) imm.hideSoftInputFromWindow(token, 0);
+            if (token != null) {
+                imm.hideSoftInputFromWindow(token, 0);
+            }
         }
     }
 
     /** True if the token is user-entered custom text that can be edited in place
      *  (i.e. not a known grid signal, not a modifier, not a delay token). */
     private boolean isEditableCustomText(String token) {
-        if (token == null || token.isEmpty()) return false;
-        if (mSignalValues.contains(token)) return false;
-        if (BindingTokenizer.isDelay(token) || BindingTokenizer.hasDelayPrefix(token)) return false;
+        if (token == null || token.isEmpty()) {
+            return false;
+        }
+        if (mSignalValues.contains(token)) {
+            return false;
+        }
+        if (BindingTokenizer.isDelay(token) || BindingTokenizer.hasDelayPrefix(token)) {
+            return false;
+        }
         return true;
     }
 
@@ -666,4 +695,5 @@ public class SignalPickerDialogFragment extends DialogFragment {
         updateDoneButton();
         return true;
     }
+    public SignalPickerDialogFragment() {}
 }

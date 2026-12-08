@@ -224,9 +224,13 @@ public final class ElasticOverdrag {
      * @return the displacement in px, same sign as {@code rawPx}.
      */
     public static float damp(float rawPx, float extentPx, float unitPx) {
-        if (!FiniteMath.isFinite(rawPx)) return 0f;
+        if (!FiniteMath.isFinite(rawPx)) {
+            return 0f;
+        }
         float a = Math.abs(rawPx);
-        if (!(a > 0f)) return 0f;              // also rejects ±0 and NaN
+        if (!(a > 0f)) {
+            return 0f;
+        }              // also rejects ±0 and NaN
         // One maxPull(): saturationTravel() would evaluate it a second time.
         final float m = maxPull(extentPx, unitPx);
         final float l = m * SATURATION_RATIO;
@@ -248,9 +252,13 @@ public final class ElasticOverdrag {
      * {@code damp(undamp(y)) == y} exactly, so nothing is lost in the round trip.
      */
     public static float undamp(float dampedPx, float extentPx, float unitPx) {
-        if (!FiniteMath.isFinite(dampedPx)) return 0f;
+        if (!FiniteMath.isFinite(dampedPx)) {
+            return 0f;
+        }
         float a = Math.abs(dampedPx);
-        if (!(a > 0f)) return 0f;
+        if (!(a > 0f)) {
+            return 0f;
+        }
         final float m = maxPull(extentPx, unitPx);
         a = Math.min(a, m);
         // One maxPull(): saturationTravel() would evaluate it a second time.
@@ -270,7 +278,9 @@ public final class ElasticOverdrag {
      * the return free of a dead zone (nothing to pay back past L).
      */
     public static float clampRaw(float rawPx, float extentPx, float unitPx) {
-        if (!FiniteMath.isFinite(rawPx)) return 0f;
+        if (!FiniteMath.isFinite(rawPx)) {
+            return 0f;
+        }
         final float l = maxPull(extentPx, unitPx) * SATURATION_RATIO;
         return Math.max(-l, Math.min(l, rawPx));
     }
@@ -289,7 +299,9 @@ public final class ElasticOverdrag {
      * @return the impulse speed in dp/s, clamped to {@code [0, MAX_ABSORB_VELOCITY_DP]}.
      */
     public static float absorbVelocity(float velocityPxPerSecond, float density) {
-        if (!FiniteMath.isFinite(velocityPxPerSecond) || !FiniteMath.isFinite(density) || !(density > 0f)) return 0f;
+        if (!FiniteMath.isFinite(velocityPxPerSecond) || !FiniteMath.isFinite(density) || !(density > 0f)) {
+            return 0f;
+        }
         float v = Math.abs(velocityPxPerSecond) / density;
         v = Math.min(v, MAX_ABSORB_VELOCITY_DP);
         v = Math.max(0f, v - MIN_ABSORB_VELOCITY_DP);
@@ -332,8 +344,12 @@ public final class ElasticOverdrag {
 
         /** Raw travel at {@code progress ∈ [0,1]}, linearly interpolated between samples. */
         public float travelAt(float progress) {
-            if (!FiniteMath.isFinite(progress) || progress <= 0f) return 0f;
-            if (progress >= 1f) return travelPx[count - 1];
+            if (!FiniteMath.isFinite(progress) || progress <= 0f) {
+                return 0f;
+            }
+            if (progress >= 1f) {
+                return travelPx[count - 1];
+            }
             final float pos = progress * (count - 1);
             final int i = (int) pos;
             final int j = Math.min(count - 1, i + 1);
@@ -362,7 +378,9 @@ public final class ElasticOverdrag {
         // own unit for the integration below. Extent/quantum/output are unit-agnostic.
         final float v = absorbVelocity(velocityPxPerSecond, density) * density;
         final float m = maxPull(extentPx, unitPx);
-        if (!(v > 0f)) return new Impact(new float[] {0f}, 1, 0L);
+        if (!(v > 0f)) {
+            return new Impact(new float[] {0f}, 1, 0L);
+        }
 
         // The boundary resists an impulse exactly as hard as a finger: right at it the pull curve
         // has slope INITIAL_SLOPE, so content enters the band at INITIAL_SLOPE·v and the
@@ -400,7 +418,9 @@ public final class ElasticOverdrag {
             // unconditionally stable for this step size, so the bounce cannot gain energy.
             vy -= a * kappa * (float) Math.sin(kappa * y) * dt;
             y += vy * dt;
-            if (y >= m || vy <= 0f) break;               // band full, or turning point
+            if (y >= m || vy <= 0f) {
+                break;
+            }               // band full, or turning point
             samples[n++] = invScale * (float) Math.asin(Math.min(1f, y / m));
         }
         // Pin the last sample to the closed-form peak: the integrator decides *when*, the algebra

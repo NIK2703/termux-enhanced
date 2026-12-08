@@ -51,9 +51,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             termuxPackageContext = context;
         }
         if (termuxPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxAppSharedPreferences(termuxPackageContext);
+        }
     }
 
     /**
@@ -72,9 +76,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             termuxPackageContext = context;
         }
         if (termuxPackageContext == null)
+        {
             return null;
+        }
         else
+        {
             return new TermuxAppSharedPreferences(termuxPackageContext);
+        }
     }
 
     private int getInt(String key, int def) {
@@ -94,8 +102,12 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     private static float clampFloat(float value, float min, float max) {
-        if (value < min) return min;
-        if (value > max) return max;
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
         return value;
     }
 
@@ -185,7 +197,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     @NonNull
     public String getTextInputActionOnSend() {
         String value = SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_TEXT_INPUT_ACTION_ON_SEND, TERMUX_APP.DEFAULT_VALUE_TEXT_INPUT_ACTION_ON_SEND, false);
-        if (value == null) value = TERMUX_APP.DEFAULT_VALUE_TEXT_INPUT_ACTION_ON_SEND;
+        if (value == null) {
+            value = TERMUX_APP.DEFAULT_VALUE_TEXT_INPUT_ACTION_ON_SEND;
+        }
         switch (value) {
             case TERMUX_APP.TEXT_INPUT_ACTION_ON_SEND_NONE:
             case TERMUX_APP.TEXT_INPUT_ACTION_ON_SEND_HIDE_PANEL:
@@ -259,7 +273,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         // http://www.google.com/design/spec/style/typography.html#typography-line-height
         int defaultFontSize = Math.round(12 * dipInPixels);
         // Make it divisible by 2 since that is the minimal adjustment step:
-        if (defaultFontSize % 2 == 1) defaultFontSize--;
+        if (defaultFontSize % 2 == 1) {
+            defaultFontSize--;
+        }
 
         sizes[0] = defaultFontSize; // default
 
@@ -273,8 +289,12 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         // Guards: on a very high-density display the density-derived default can exceed the absolute
         // max, and on a low-density one it can fall below the absolute min. Either way the slider must
         // be able to represent the current size, so clamp the default into [min, max].
-        if (sizes[0] > sizes[2]) sizes[0] = sizes[2];
-        if (sizes[0] < sizes[1]) sizes[0] = sizes[1];
+        if (sizes[0] > sizes[2]) {
+            sizes[0] = sizes[2];
+        }
+        if (sizes[0] < sizes[1]) {
+            sizes[0] = sizes[1];
+        }
 
         return sizes;
     }
@@ -293,8 +313,12 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * the next construction.
      */
     private void migrateFontSizeToDp() {
-        if (mSharedPreferences == null) return;
-        if (getBooleanByKey(TERMUX_APP.KEY_FONTSIZE_IN_DP, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_IN_DP)) return;
+        if (mSharedPreferences == null) {
+            return;
+        }
+        if (getBooleanByKey(TERMUX_APP.KEY_FONTSIZE_IN_DP, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_IN_DP)) {
+            return;
+        }
 
         SharedPreferences.Editor editor = mSharedPreferences.edit();
         if (isKeyPresentByKey(TERMUX_APP.KEY_FONTSIZE)) {
@@ -341,7 +365,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     public int getEffectiveFontSize(boolean landscape) {
         if (landscape) {
             int landscapeFontSize = getLandscapeFontSize();
-            if (landscapeFontSize > 0) return landscapeFontSize;
+            if (landscapeFontSize > 0) {
+                return landscapeFontSize;
+            }
         }
         return getFontSize();
     }
@@ -543,9 +569,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public boolean arePluginErrorNotificationsEnabled(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_PLUGIN_ERROR_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_PLUGIN_ERROR_NOTIFICATIONS_ENABLED);
+        }
         else
+        {
             return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_PLUGIN_ERROR_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_PLUGIN_ERROR_NOTIFICATIONS_ENABLED);
+        }
     }
 
     public void setPluginErrorNotificationsEnabled(boolean value) {
@@ -562,9 +592,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public boolean areCrashReportNotificationsEnabled(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED);
+        }
        else
+        {
             return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED);
+        }
     }
 
     public void setCrashReportNotificationsEnabled(boolean value) {
@@ -578,9 +612,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      */
     public boolean areNotificationInlineRepliesEnabled(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_INLINE_REPLY_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_INLINE_REPLY_ENABLED);
+        }
         else
+        {
             return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_INLINE_REPLY_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_INLINE_REPLY_ENABLED);
+        }
     }
 
     public void setNotificationInlineRepliesEnabled(boolean value) {
@@ -589,9 +627,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public boolean isNotificationDeduplicationEnabled(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DEDUPLICATION_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DEDUPLICATION_ENABLED);
+        }
         else
+        {
             return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DEDUPLICATION_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DEDUPLICATION_ENABLED);
+        }
     }
 
     public void setNotificationDeduplicationEnabled(boolean value) {
@@ -601,9 +643,13 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     /** The JSON-encoded prefix filters for terminal notifications. */
     public String getNotificationPrefixFilters(boolean readFromFile) {
         if (readFromFile)
+        {
             return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS, false);
+        }
         else
+        {
             return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS, false);
+        }
     }
 
     public void setNotificationPrefixFilters(String value) {
@@ -759,11 +805,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         if (TERMUX_APP.FULLSCREEN_MODE_OFF.equals(mode)
                 || TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE.equals(mode)
                 || TERMUX_APP.FULLSCREEN_MODE_ON.equals(mode))
+        {
             return mode;
+        }
 
         if (isKeyPresentByKey(TERMUX_APP.KEY_USE_FULLSCREEN))
+        {
             return getBooleanByKey(TERMUX_APP.KEY_USE_FULLSCREEN, TERMUX_APP.DEFAULT_VALUE_USE_FULLSCREEN)
                 ? TERMUX_APP.FULLSCREEN_MODE_ON : TERMUX_APP.FULLSCREEN_MODE_OFF;
+        }
 
         return TERMUX_APP.DEFAULT_VALUE_FULLSCREEN_MODE;
     }
@@ -771,11 +821,17 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     public void setFullScreenMode(String value) {
         final String mode;
         if (TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE.equals(value))
+        {
             mode = TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE;
+        }
         else if (TERMUX_APP.FULLSCREEN_MODE_ON.equals(value))
+        {
             mode = TERMUX_APP.FULLSCREEN_MODE_ON;
+        }
         else
+        {
             mode = TERMUX_APP.FULLSCREEN_MODE_OFF;
+        }
         setGenericString(TERMUX_APP.KEY_FULLSCREEN_MODE, mode);
     }
 
@@ -783,7 +839,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     public boolean shouldUseFullScreen(boolean isLandscape) {
         String mode = getFullScreenMode();
         return TERMUX_APP.FULLSCREEN_MODE_ON.equals(mode)
-            || (TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE.equals(mode) && isLandscape);
+            || TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE.equals(mode) && isLandscape;
     }
 
     /** Kept for callers that only care whether fullscreen is unconditionally enabled. */
@@ -875,8 +931,12 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public void setTerminalCursorBlinkRate(int value) {
-        if (value != 0 && value < TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE) value = TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE;
-        if (value > TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE) value = TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE;
+        if (value != 0 && value < TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE) {
+            value = TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE;
+        }
+        if (value > TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE) {
+            value = TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE;
+        }
         setGenericInt(TERMUX_APP.KEY_TERMINAL_CURSOR_BLINK_RATE, value);
     }
 

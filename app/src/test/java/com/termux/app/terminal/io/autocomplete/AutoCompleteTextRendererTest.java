@@ -209,7 +209,7 @@ public class AutoCompleteTextRendererTest {
     }
 
     private static LruCache<?, ?> layoutCache() throws Exception {
-        Field field = AutoCompleteTextRenderer.class.getDeclaredField("sLayoutCache");
+        Field field = AutoCompleteTextRenderer.class.getDeclaredField("LAYOUT_CACHE");
         field.setAccessible(true);
         LruCache<?, ?> cache = (LruCache<?, ?>) field.get(null);
         assertNotNull(cache);

@@ -116,7 +116,9 @@ public final class TerminalFrameSource {
      * here makes the following frame use the new pitch.</p>
      */
     public void setTextSizeDp(int textSizeDp, float density) {
-        if (mReleased || (textSizeDp == mTextSizeDp && Float.compare(density, mDensity) == 0)) return;
+        if (mReleased || textSizeDp == mTextSizeDp && Float.compare(density, mDensity) == 0) {
+            return;
+        }
         mTextSizeDp = textSizeDp;
         mDensity = density;
         markDirty();
@@ -128,7 +130,9 @@ public final class TerminalFrameSource {
      * the stretched terminal view.
      */
     public void setStretchToFill(boolean stretchToFill) {
-        if (mReleased || stretchToFill == mStretchToFill) return;
+        if (mReleased || stretchToFill == mStretchToFill) {
+            return;
+        }
         mStretchToFill = stretchToFill;
         markDirty();
     }
@@ -148,10 +152,14 @@ public final class TerminalFrameSource {
 
     /** Mark the raster stale after terminal output or another emulator change. */
     public void markDirty() {
-        if (mReleased || mDirty) return;
+        if (mReleased || mDirty) {
+            return;
+        }
         mDirty = true;
         final Runnable callback = mInvalidationCallback;
-        if (callback != null) callback.run();
+        if (callback != null) {
+            callback.run();
+        }
     }
 
     /**
@@ -160,9 +168,13 @@ public final class TerminalFrameSource {
      * the owning terminal view through {@link TopRowProvider}.
      */
     public void syncTransientState() {
-        if (mReleased) return;
+        if (mReleased) {
+            return;
+        }
         final TerminalEmulator emulator = mSession.getEmulator();
-        if (emulator == null) return;
+        if (emulator == null) {
+            return;
+        }
 
         final int topRow = mTopRowProvider.getTopRow();
         if (topRow != mLastTopRow
@@ -186,7 +198,9 @@ public final class TerminalFrameSource {
      * alpha; this only affects the drawable copy used by a flight.
      */
     public void draw(@NonNull Canvas canvas, int alpha) {
-        if (alpha <= 0 || mReleased || mFront == null || mFront.isRecycled()) return;
+        if (alpha <= 0 || mReleased || mFront == null || mFront.isRecycled()) {
+            return;
+        }
         renderIfDirty();
         // Match the filtering of the BitmapDrawable used by resting cards, otherwise the
         // downscaled glyphs would visibly change at the opening and closing hand-offs.
@@ -201,7 +215,9 @@ public final class TerminalFrameSource {
      */
     private void renderFirstFrameSynchronously() {
         final TerminalEmulator emulator = mSession.getEmulator();
-        if (emulator == null || mFront == null) return;
+        if (emulator == null || mFront == null) {
+            return;
+        }
         final int topRow = mTopRowProvider.getTopRow();
         try {
             TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
@@ -216,11 +232,17 @@ public final class TerminalFrameSource {
 
     /** Capture one snapshot on main and hand it to the frame raster lane. */
     private void renderIfDirty() {
-        if (!mDirty || mInFlight || mReleased) return;
+        if (!mDirty || mInFlight || mReleased) {
+            return;
+        }
         final TerminalEmulator emulator = mSession.getEmulator();
-        if (emulator == null) return;
+        if (emulator == null) {
+            return;
+        }
         final Bitmap target = obtainBack();
-        if (target == null) return;
+        if (target == null) {
+            return;
+        }
 
         final int topRow = mTopRowProvider.getTopRow();
         final TerminalRenderSnapshot snapshot;
@@ -243,7 +265,9 @@ public final class TerminalFrameSource {
     /** Select an offscreen buffer that is neither the bitmap on screen nor already in flight. */
     @Nullable
     private Bitmap obtainBack() {
-        if (mBack != null && !mBack.isRecycled() && matchesBackSize(mBack)) return mBack;
+        if (mBack != null && !mBack.isRecycled() && matchesBackSize(mBack)) {
+            return mBack;
+        }
         if (mBack != null && !mBack.isRecycled() && mBack != mFront && mBack != mSpare) {
             recycleBitmap(mBack);
         }
@@ -252,7 +276,9 @@ public final class TerminalFrameSource {
             mSpare = null;
             return mBack;
         }
-        if (mSpare != null && !mSpare.isRecycled()) recycleBitmap(mSpare);
+        if (mSpare != null && !mSpare.isRecycled()) {
+            recycleBitmap(mSpare);
+        }
         try {
             mBack = Bitmap.createBitmap(mWidth, mHeight, TerminalPreviewRenderer.BITMAP_CONFIG);
             return mBack;
@@ -270,7 +296,9 @@ public final class TerminalFrameSource {
     /** Called on main when the background raster has finished. Rotate buffers and redraw. */
     private void onFrameRendered(@NonNull Bitmap target, int generation) {
         if (mReleased || generation != mGeneration || mBack != target || mFront == target) {
-            if (target != mFront && target != mSpare) recycleBitmap(target);
+            if (target != mFront && target != mSpare) {
+                recycleBitmap(target);
+            }
             return;
         }
         final Bitmap oldFront = mFront;
@@ -279,7 +307,9 @@ public final class TerminalFrameSource {
         mSpare = oldFront;
         mInFlight = false;
         final Runnable callback = mInvalidationCallback;
-        if (callback != null) callback.run();
+        if (callback != null) {
+            callback.run();
+        }
     }
 
     private void recordTransientState(@NonNull TerminalEmulator emulator, int topRow) {
@@ -292,7 +322,9 @@ public final class TerminalFrameSource {
     }
 
     public void release() {
-        if (mReleased) return;
+        if (mReleased) {
+            return;
+        }
         mReleased = true;
         mInvalidationCallback = null;
         recycleBitmap(mFront);
@@ -310,6 +342,8 @@ public final class TerminalFrameSource {
     }
 
     private static void recycleBitmap(@Nullable Bitmap bitmap) {
-        if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+        if (bitmap != null && !bitmap.isRecycled()) {
+            bitmap.recycle();
+        }
     }
 }

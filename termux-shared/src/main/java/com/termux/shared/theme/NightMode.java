@@ -22,7 +22,7 @@ public enum NightMode {
     SYSTEM("system", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
 
     /** The current app wide night mode used by various libraries. Defaults to {@link #SYSTEM}. */
-    private static NightMode APP_NIGHT_MODE;
+    private static NightMode appNightMode;
 
     private static final String LOG_TAG = "NightMode";
 
@@ -61,29 +61,31 @@ public enum NightMode {
         return nightMode != null ? nightMode : def;
     }
 
-    /** Set {@link #APP_NIGHT_MODE}. */
+    /** Set {@link #appNightMode}. */
     public static void setAppNightMode(@Nullable String name) {
         if (name == null || name.isEmpty()) {
-            APP_NIGHT_MODE = SYSTEM;
+            appNightMode = SYSTEM;
         } else {
             NightMode nightMode = NightMode.modeOf(name);
             if (nightMode == null) {
-                Logger.logError(LOG_TAG, "Invalid APP_NIGHT_MODE \"" + name + "\"");
+                Logger.logError(LOG_TAG, "Invalid appNightMode \"" + name + "\"");
                 return;
             }
-            APP_NIGHT_MODE = nightMode;
+            appNightMode = nightMode;
         }
 
-        Logger.logVerbose(LOG_TAG, "Set APP_NIGHT_MODE to \"" + APP_NIGHT_MODE.getName() + "\"");
+        Logger.logVerbose(LOG_TAG, "Set appNightMode to \"" + appNightMode.getName() + "\"");
     }
 
-    /** Get {@link #APP_NIGHT_MODE}. */
+    /** Get {@link #appNightMode}. */
     @NonNull
     public static NightMode getAppNightMode() {
-        if (APP_NIGHT_MODE == null)
-            APP_NIGHT_MODE =  SYSTEM;
+        if (appNightMode == null)
+        {
+            appNightMode =  SYSTEM;
+        }
 
-        return APP_NIGHT_MODE;
+        return appNightMode;
     }
 
 }

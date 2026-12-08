@@ -119,7 +119,9 @@ public final class DirectoryHistoryPopupController {
 
     /** @return true if there is at least one entry to show (capturing CWD on demand). */
     public boolean shouldShow() {
-        if (!mDirCtrl.getHistoryList().isEmpty()) return true;
+        if (!mDirCtrl.getHistoryList().isEmpty()) {
+            return true;
+        }
         // Capture CWD on demand (e.g. first time). May legitimately be rejected — the default
         // working directory is filtered out — so show() would dismiss after an empty capture
         // and the swipe would be consumed for no visible effect.
@@ -164,7 +166,9 @@ public final class DirectoryHistoryPopupController {
 
         // Capture the current directory first so it appears in the list.
         mCallback.recordCurrentDirectory();
-        if (mDirCtrl.getHistoryList().isEmpty()) return;
+        if (mDirCtrl.getHistoryList().isEmpty()) {
+            return;
+        }
 
         LinearLayout content = new LinearLayout(mContext);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -344,7 +348,9 @@ public final class DirectoryHistoryPopupController {
             final ScrollView scrollRef = scroll;
             scrollRef.post(() -> {
                 View child = scrollRef.getChildAt(0);
-                if (child != null) scrollRef.scrollTo(0, child.getHeight());
+                if (child != null) {
+                    scrollRef.scrollTo(0, child.getHeight());
+                }
             });
         }
     }
@@ -352,7 +358,7 @@ public final class DirectoryHistoryPopupController {
     /** Dismiss the popup and reset all highlight / auto-scroll state. */
     public void dismiss() {
         if (mPopup != null) {
-            try { mPopup.dismiss(); } catch (Exception ignored) {}
+            try { mPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
             mPopup = null;
         }
         mItemViews.clear();
@@ -380,7 +386,9 @@ public final class DirectoryHistoryPopupController {
      * text on the active row, plain text otherwise) and keeps edge auto-scroll alive.
      */
     public void updateHighlight(float rawX, float rawY) {
-        if (mScroll == null || !isShowing()) return;
+        if (mScroll == null || !isShowing()) {
+            return;
+        }
 
         // Remember the finger position so the continuous edge auto-scroll keeps
         // running even when the finger rests (no ACTION_MOVE) on the edge band.
@@ -412,7 +420,9 @@ public final class DirectoryHistoryPopupController {
                 }
             }
         }
-        if (newIndex == mHighlightIndex) return;
+        if (newIndex == mHighlightIndex) {
+            return;
+        }
 
         // P1 repaint: only the two affected rows, not the whole list. Text colour is set at build.
         if (mActiveHighlightView != null) {
@@ -458,7 +468,9 @@ public final class DirectoryHistoryPopupController {
 
     /** Dispatch a directory pick for the given highlight index (no-op if out of range). */
     public void pick(int index) {
-        if (index < 0 || index >= mDirCtrl.getHistoryList().size()) return;
+        if (index < 0 || index >= mDirCtrl.getHistoryList().size()) {
+            return;
+        }
         mCallback.onDirectoryPicked(mDirCtrl.getHistoryList().get(index));
     }
 

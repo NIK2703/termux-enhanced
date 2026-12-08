@@ -77,7 +77,9 @@ public final class TabStripOverviewBridge {
      * immediately before capturing the panel.
      */
     public void beginClosingFreeze() {
-        if (mFrozen) return;
+        if (mFrozen) {
+            return;
+        }
         mFrozen = true;
         // No pending width change may animate under the snapshot or after the overlay leaves.
         // endClosingFreeze() re-enables this after the first layout that consumes the deferred
@@ -93,7 +95,9 @@ public final class TabStripOverviewBridge {
      * change instead of a mid-animation jump.
      */
     public void endClosingFreeze() {
-        if (!mFrozen) return;
+        if (!mFrozen) {
+            return;
+        }
         mFrozen = false;
 
         final List<TermuxSession> sessions = mFrozenSessions;
@@ -106,7 +110,9 @@ public final class TabStripOverviewBridge {
 
         resetFrozenState();
 
-        if (mHost.tabsContainer() == null) return;
+        if (mHost.tabsContainer() == null) {
+            return;
+        }
 
         // beginClosingFreeze() already disabled CHANGING. Re-assert it here because a detached
         // tab animation can still deliver its end callback while the snapshot owns the strip;
@@ -185,7 +191,9 @@ public final class TabStripOverviewBridge {
      * change animate out from under the overlay when it is removed.
      */
     public void restoreSelection(int index) {
-        if (mHost.tabsContainer() == null) return;
+        if (mHost.tabsContainer() == null) {
+            return;
+        }
         applyHiddenSelection(index, null);
     }
 
@@ -248,10 +256,14 @@ public final class TabStripOverviewBridge {
         mHost.runAfterNextLayout(() -> {
             // A closing snapshot owns the strip. A stale layout callback from an earlier
             // selection must not scroll it after the snapshot was taken.
-            if (mFrozen) return;
+            if (mFrozen) {
+                return;
+            }
             mHost.syncCloseGeometry();
             mHost.applyImmediateCentreScroll(index, true);
-            if (done != null) done.run();
+            if (done != null) {
+                done.run();
+            }
         });
     }
 }

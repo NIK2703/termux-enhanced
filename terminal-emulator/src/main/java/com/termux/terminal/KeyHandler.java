@@ -131,7 +131,9 @@ public final class KeyHandler {
 
     static String getCodeFromTermcap(String termcap, boolean cursorKeysApplication, boolean keypadApplication) {
         Integer keyCodeAndMod = TERMCAP_TO_KEYCODE.get(termcap);
-        if (keyCodeAndMod == null) return null;
+        if (keyCodeAndMod == null) {
+            return null;
+        }
         int keyCode = keyCodeAndMod;
         int keyMod = 0;
         if ((keyCode & KEYMOD_SHIFT) != 0) {
@@ -336,6 +338,7 @@ public final class KeyHandler {
                 }
             case KEYCODE_NUMPAD_EQUALS:
                 return keypadApplication ? transformForModifiers("\033O", keyMode, 'X') : "=";
+            default: break;
         }
 
         return null;
@@ -350,7 +353,7 @@ public final class KeyHandler {
             case KEYMOD_ALT:
                 modifier = 3;
                 break;
-            case (KEYMOD_SHIFT | KEYMOD_ALT):
+            case KEYMOD_SHIFT | KEYMOD_ALT:
                 modifier = 4;
                 break;
             case KEYMOD_CTRL:
@@ -370,4 +373,5 @@ public final class KeyHandler {
         }
         return start + (";" + modifier) + lastChar;
     }
+    private KeyHandler() {}
 }

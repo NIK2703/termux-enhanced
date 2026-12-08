@@ -90,7 +90,9 @@ public class ReportInfo implements Serializable {
      * @return the markdown string.
      */
     public static String getReportInfoMarkdownString(final ReportInfo reportInfo) {
-        if (reportInfo == null) return CommonValues.NULL_STRING;
+        if (reportInfo == null) {
+            return CommonValues.NULL_STRING;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 

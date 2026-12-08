@@ -59,7 +59,9 @@ public final class MinifontGeometry {
      * grid. The renderer centres it in the cell.</p>
      */
     public static int brailleBoxWidth(int fontWidthPx, int cellWidth) {
-        if (fontWidthPx <= 0 || cellWidth <= 0) return 0;
+        if (fontWidthPx <= 0 || cellWidth <= 0) {
+            return 0;
+        }
         return Math.min(fontWidthPx, cellWidth);
     }
 
@@ -73,7 +75,9 @@ public final class MinifontGeometry {
      * the larger pre-regression glyph without following the visual stretch.</p>
      */
     public static int brailleBoxHeight(int fontWidthPx, int cellHeight) {
-        if (fontWidthPx <= 0 || cellHeight <= 0) return 0;
+        if (fontWidthPx <= 0 || cellHeight <= 0) {
+            return 0;
+        }
         final int natural = Math.max(1, (fontWidthPx * 31 + 10) / 20);
         return Math.min(natural, cellHeight);
     }
@@ -83,7 +87,9 @@ public final class MinifontGeometry {
      * also caps it by the two-column spacing so narrow cells cannot merge the columns.
      */
     public static int brailleDotDiameter(int fontWidthPx, int boxHeight) {
-        if (fontWidthPx <= 0 || boxHeight <= 0) return 1;
+        if (fontWidthPx <= 0 || boxHeight <= 0) {
+            return 1;
+        }
         final int natural = Math.max(1, (fontWidthPx * 29 + 50) / 100);
         return Math.min(natural, Math.max(1, boxHeight / 4));
     }
@@ -163,28 +169,50 @@ public final class MinifontGeometry {
         final int r = height % 9;
         int y = height / 2 - lineWidth / 2 + (value - 5) * h;
         if (value < 5) {
-            if (r >= 2) y--;
-            if (value <= 3 && r >= 6) y--;
-            if (value <= 2 && r >= 4) y--;
-            if (value == 1 && r >= 8) y--;
+            if (r >= 2) {
+                y--;
+            }
+            if (value <= 3 && r >= 6) {
+                y--;
+            }
+            if (value <= 2 && r >= 4) {
+                y--;
+            }
+            if (value == 1 && r >= 8) {
+                y--;
+            }
         } else if (value > 5) {
-            if (r >= 1) y++;
-            if (value >= 7 && r >= 5) y++;
-            if (value >= 8 && r >= 3) y++;
-            if (value >= 9 && r >= 7) y++;
+            if (r >= 1) {
+                y++;
+            }
+            if (value >= 7 && r >= 5) {
+                y++;
+            }
+            if (value >= 8 && r >= 3) {
+                y++;
+            }
+            if (value >= 9 && r >= 7) {
+                y++;
+            }
         }
         return y;
     }
 
     /** Natural advance used for line thickness, rounded to the integer VTE cell metric. */
     public static int fontWidthForLines(float fontWidth) {
-        if (!(fontWidth > 0f)) return 1;
+        if (!(fontWidth > 0f)) {
+            return 1;
+        }
         return Math.max(Math.round(fontWidth), 1);
     }
 
     private static int clamp(int value, int min, int max) {
-        if (value < min) return min;
-        if (value > max) return max;
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
         return value;
     }
 }

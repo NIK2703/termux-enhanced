@@ -51,15 +51,23 @@ public final class FontUtils {
      */
     public static String[] listStylingFonts(Context context) {
         Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext == null) return null;
+        if (stylingContext == null) {
+            return null;
+        }
         try {
             String[] files = stylingContext.getAssets().list(STYLING_FONTS_ASSET_DIR);
-            if (files == null) return null;
+            if (files == null) {
+                return null;
+            }
             List<String> fonts = new ArrayList<>();
             for (String f : files) {
-                if (f.endsWith(".ttf")) fonts.add(f);
+                if (f.endsWith(".ttf")) {
+                    fonts.add(f);
+                }
             }
-            if (fonts.isEmpty()) return null;
+            if (fonts.isEmpty()) {
+                return null;
+            }
             Collections.sort(fonts, String.CASE_INSENSITIVE_ORDER);
             fonts.add(0, FONT_DEFAULT);
             return fonts.toArray(new String[0]);
@@ -74,7 +82,9 @@ public final class FontUtils {
      * strip the extension, replace hyphens with spaces, and title-case words.
      */
     public static String fontDisplayName(String fileName) {
-        if (FONT_DEFAULT.equals(fileName)) return FONT_DEFAULT;
+        if (FONT_DEFAULT.equals(fileName)) {
+            return FONT_DEFAULT;
+        }
         return ColorSchemeUtils.styleAssetDisplayName(fileName);
     }
 
@@ -104,7 +114,9 @@ public final class FontUtils {
             dialogContext.getString(com.termux.shared.R.string.title_select_font),
             adapter, (dialog, which) -> {
                 applyStylingFont(context, fonts[which]);
-                if (onApplied != null) onApplied.run();
+                if (onApplied != null) {
+                    onApplied.run();
+                }
                 dialog.dismiss();
             });
 
@@ -126,7 +138,9 @@ public final class FontUtils {
     @Nullable
     public static Typeface loadStylingTypeface(@Nullable Context context, @NonNull String fileName) {
         final Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext == null) return null;
+        if (stylingContext == null) {
+            return null;
+        }
         try {
             return Typeface.createFromAsset(stylingContext.getAssets(),
                     STYLING_FONTS_ASSET_DIR + "/" + fileName);
@@ -148,12 +162,16 @@ public final class FontUtils {
         File fontFile = TermuxConstants.TERMUX_FONT_FILE;
 
         if (FONT_DEFAULT.equals(fileName)) {
-            if (fontFile.exists()) fontFile.delete();
+            if (fontFile.exists()) {
+                fontFile.delete();
+            }
             return true;
         }
 
         Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext == null) return false;
+        if (stylingContext == null) {
+            return false;
+        }
 
         // Ensure the ~/.termux directory exists.
         File fontDir = fontFile.getParentFile();

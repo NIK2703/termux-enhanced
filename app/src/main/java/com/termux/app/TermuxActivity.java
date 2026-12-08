@@ -31,7 +31,6 @@ import android.view.ViewParent;
 import android.view.Window;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.PopupWindow;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.util.AttributeSet;
@@ -61,7 +60,6 @@ import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.overview.SessionOverviewController;
 import com.termux.app.terminal.panel.TabPanelOverlayController;
 import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
-import com.termux.app.terminal.overview.OverviewAppearanceAnimation;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -115,7 +113,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
-import com.termux.app.terminal.pager.TerminalPagerAdapter;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
 /**
@@ -174,11 +171,15 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private int mLastTerminalViewHeight;
 
     public void setPendingInitialSession(@Nullable TerminalSession session) {
-        if (mSessionPagerManager != null) mSessionPagerManager.setPendingInitialSession(session);
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setPendingInitialSession(session);
+        }
     }
 
     public void setColdStartSessionPending(boolean pending) {
-        if (mSessionPagerManager != null) mSessionPagerManager.setColdStartSessionPending(pending);
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setColdStartSessionPending(pending);
+        }
     }
 
     public boolean isColdStartSessionPending() {
@@ -219,13 +220,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * otherwise the flight starts below an over-terminal strip that was visible a frame ago.
      */
     public void onSessionOverviewOpening() {
-        if (mTabPanelOverlayController == null) return;
+        if (mTabPanelOverlayController == null) {
+            return;
+        }
         mTabPanelOverlayController.holdLiftForOverviewOpening();
     }
 
     /** The opening flight has captured the pencil, or no flight will run. */
     public void releaseOverviewOpeningLift() {
-        if (mTabPanelOverlayController == null) return;
+        if (mTabPanelOverlayController == null) {
+            return;
+        }
         mTabPanelOverlayController.releaseOverviewOpeningLift();
     }
 
@@ -248,8 +253,12 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      *                               to the background must not flash the strip either way.
      */
     public void onSessionOverviewClosed(boolean tabPanelGhostHandedOff) {
-        if (mIsPaused) return;
-        if (mTabPanelOverlayController == null) return;
+        if (mIsPaused) {
+            return;
+        }
+        if (mTabPanelOverlayController == null) {
+            return;
+        }
         if (tabPanelGhostHandedOff) {
             mTabPanelOverlayController.showImmediately();
         } else {
@@ -264,7 +273,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * resumed behind the keyguard.
      */
     public void onScreenUnlocked() {
-        if (isBubbleWindow() || !mIsVisible || mIsInvalidState || isFinishing()) return;
+        if (isBubbleWindow() || !mIsVisible || mIsInvalidState || isFinishing()) {
+            return;
+        }
         if (mIsPaused) {
             // The unlock broadcast can arrive before the resume transaction. Defer so the
             // auto-hide interval starts when the window is actually in front, not behind the
@@ -284,15 +295,27 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private void revealTabPanelAfterReturn() {
         // The bubble is a second TermuxActivity window; its resume is not the app coming back
         // to the front, and its strip is not the full-screen tab bar.
-        if (isBubbleWindow()) return;
+        if (isBubbleWindow()) {
+            return;
+        }
         final TabPanelOverlayController controller = mTabPanelOverlayController;
-        if (controller == null || mIsInvalidState || isFinishing()) return;
+        if (controller == null || mIsInvalidState || isFinishing()) {
+            return;
+        }
         final View panel = findViewById(R.id.session_tabs_container);
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         panel.postOnAnimation(() -> {
-            if (mTabPanelOverlayController != controller) return;
-            if (!mIsVisible || mIsPaused || mIsInvalidState || isFinishing()) return;
-            if (isSessionOverviewShowing()) return;
+            if (mTabPanelOverlayController != controller) {
+                return;
+            }
+            if (!mIsVisible || mIsPaused || mIsInvalidState || isFinishing()) {
+                return;
+            }
+            if (isSessionOverviewShowing()) {
+                return;
+            }
             // The controller no-ops when the strip is not in over-terminal mode.
             controller.show();
         });
@@ -305,13 +328,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * position and the pencil jumps above the strip only when the live panel takes over.
      */
     public void onSessionOverviewClosing() {
-        if (mTabPanelOverlayController == null) return;
+        if (mTabPanelOverlayController == null) {
+            return;
+        }
         mTabPanelOverlayController.prepareLiftForOverviewClose();
     }
 
     /** Refresh card titles without rebuilding views (OSC titles can update at 10-30 Hz). */
     public void onSessionOverviewTitlesChanged() {
-        if (mSessionOverviewController != null) mSessionOverviewController.refreshTitles();
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.refreshTitles();
+        }
     }
 
     /**
@@ -323,12 +350,16 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * so repeated fling or key-repeat callbacks cannot restart it.
      */
     public void onTerminalInteraction() {
-        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hide();
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.hide();
+        }
     }
 
     /** Refresh the selected-card highlight after the active pager page changed. */
     public void onSessionOverviewSelectionChanged() {
-        if (mSessionOverviewController != null) mSessionOverviewController.refreshSelection();
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.refreshSelection();
+        }
     }
 
     /**
@@ -337,7 +368,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * by {@code setCurrentSession}, otherwise restores the stored/last session.
      */
     public void syncTerminalPagerToService() {
-        if (mSessionPagerManager != null) mSessionPagerManager.syncTerminalPagerToService();
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.syncTerminalPagerToService();
+        }
     }
 
     /**
@@ -422,7 +455,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /** Debounced snapshot-persist runnable; see {@link #saveSessionSnapshot()}. */
     private final Runnable mSaveSnapshotRunnable = () -> {
-        if (!mSnapshotDirty) return;      // nothing moved since the last write
+        if (!mSnapshotDirty) {
+            return;
+        }      // nothing moved since the last write
         mSnapshotDirty = false;
         mSessionSnapshotManager.saveSessionSnapshot();
     };
@@ -435,7 +470,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * (a /proc/&lt;pid&gt;/cwd readlink) off the UI thread during tab switches (P3-2). The result
      * is posted back to the main thread for its consumers.
      */
-    private static final java.util.concurrent.ExecutorService sCwdResolver =
+    private static final java.util.concurrent.ExecutorService CWD_RESOLVER =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "termux-cwd-resolver");
                 t.setDaemon(true);
@@ -873,9 +908,13 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * the tab's state is its own, not something it inherited.
      */
     private void retireKbStateInheritance(@Nullable TerminalSession session) {
-        if (mKbStateInheritedSessionHandle == null) return;
+        if (mKbStateInheritedSessionHandle == null) {
+            return;
+        }
         boolean inherited = session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
-        if (!inherited || !mSessionUiChurn) mKbStateInheritedSessionHandle = null;
+        if (!inherited || !mSessionUiChurn) {
+            mKbStateInheritedSessionHandle = null;
+        }
     }
 
     /**
@@ -971,7 +1010,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
             (prefs, key) -> {
                 if (TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY.equals(key)) {
                     boolean newValue = prefs.getBoolean(TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY, false);
-                    if (newValue == mMessageHistoryCtrl.isPerDirectoryEnabled()) return;
+                    if (newValue == mMessageHistoryCtrl.isPerDirectoryEnabled()) {
+                        return;
+                    }
 
                     // Persist history under the current (old) mode before switching.
                     mMessageHistoryCtrl.save();
@@ -1015,7 +1056,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** End the cold-start "hide keyboard on startup" re-assert window, when the client exists. */
     private void cancelStartupSoftKeyboardReassert() {
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.cancelStartupSoftKeyboardReassert();
+        }
     }
 
     @Override
@@ -1039,11 +1082,15 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         // is the only window there is (which is how the hooks still work when the app was opened
         // straight into a bubble).
         if (sInstance == null || !isBubbleWindow())
+        {
             sInstance = this;
+        }
         mIsOnResumeAfterOnCreate = true;
 
         if (savedInstanceState != null)
+        {
             mIsActivityRecreated = savedInstanceState.getBoolean(ARG_ACTIVITY_RECREATED, false);
+        }
 
         // Restore per-session text input state saved before recreation.
         if (savedInstanceState != null) {
@@ -1077,12 +1124,16 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
                     @Override
                     public void onDirectoryPicked(@NonNull String directory) {
-                        if (mTermuxTerminalSessionActivityClient == null) return;
+                        if (mTermuxTerminalSessionActivityClient == null) {
+                            return;
+                        }
                         final boolean flight = mSessionOverviewController != null
                                 && mSessionOverviewController.prepareAddTabFlight();
                         mTermuxTerminalSessionActivityClient.addNewSessionInDirectory(directory);
                         if (flight && mSessionOverviewController != null)
+                        {
                             mSessionOverviewController.finishAddTabRequest();
+                        }
                     }
 
                     @Override
@@ -1174,12 +1225,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         //   3) Startup/recreate race → whichever fires first sets the state
         View content = findViewById(android.R.id.content);
         content.setOnApplyWindowInsetsListener((v, insets) -> {
-            WindowInsetsCompat _compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
             // Independent signal of the real keyboard height. It is not derived from
             // getWindowVisibleDisplayFrame(), so it stays correct while that reading is
             // garbage (IME height change in multi-window).
-            mLastImeBottomPx = _compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-            onImeInsetsChanged(_compat.isVisible(WindowInsetsCompat.Type.ime())
+            mLastImeBottomPx = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            onImeInsetsChanged(compat.isVisible(WindowInsetsCompat.Type.ime())
                 || mLastImeBottomPx > 0);
             return v.onApplyWindowInsets(insets);
         });
@@ -1254,7 +1305,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * the user changes the wallpaper. Both are no-ops below API 31.
      */
     private void setupMonet() {
-        if (!MonetSchemeStore.isSupported()) return;
+        if (!MonetSchemeStore.isSupported()) {
+            return;
+        }
         try {
             MonetSchemeStore.WallpaperObserver.register(this);
             MonetSchemeStore.addListener(mMonetChangedListener);
@@ -1270,7 +1323,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Pre-build the Monet scheme of one theme, if that theme selected one. */
     private void warmSelectedMonetVariant(boolean isNight) {
-        if (!ColorSchemeUtils.isMonetSelected(isNight)) return;
+        if (!ColorSchemeUtils.isMonetSelected(isNight)) {
+            return;
+        }
         MonetSchemeStore.warmUp(getApplicationContext(),
                 ColorSchemeUtils.monetVariantOf(ColorSchemeUtils.getSelectedSchemeName(isNight)));
     }
@@ -1291,7 +1346,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * next paint to pick up the new colors.
      */
     private void refreshMonetOnResume() {
-        if (!isMonetInUse()) return;
+        if (!isMonetInUse()) {
+            return;
+        }
         MonetSchemeStore.refreshAsync(this);
     }
 
@@ -1299,7 +1356,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private final Runnable mMonetChangedListener = new Runnable() {
         @Override
         public void run() {
-            if (isFinishing() || isDestroyed()) return;
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             if (mTermuxTerminalSessionActivityClient != null) {
                 mTermuxTerminalSessionActivityClient.invalidateAppliedScheme();
                 mTermuxTerminalSessionActivityClient.checkForFontAndColors();
@@ -1359,7 +1418,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // The landscape-aware tab-panel position flips here too, before the strip is measured.
         applyTabPanelPosition(newConfig);
         // A rotation or resize invalidates the old measured lift; start hidden in the new shape.
-        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.hideImmediately();
+        }
         // The landscape-only overlay mode also changes which tab palette applies: the floating
         // fill/stroke/shadow over the terminal, or the ordinary translucent strip.
         if (wasTabPanelOverTerminal != isTabPanelOverTerminal(newConfig)
@@ -1385,7 +1446,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // A font-scale or density change can leave the card size unchanged while the preview
         // font changes; the grid listener only sees geometry, so ask for a fresh snapshot too.
         if (mSessionOverviewController != null)
+        {
             mSessionOverviewController.onConfigurationChanged(newConfig);
+        }
 
         // The dispatched Configuration is authoritative, but some ROMs deliver a rotation with
         // screen dimensions that still describe the previous window. Re-check the measured window
@@ -1396,7 +1459,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // An unfold or split-screen expansion is a foreground transition without onResume().
         // Rotations are filtered out by the area check, so this keeps the strip hidden for a
         // plain orientation change while still showing it after the window really grew.
-        if (windowExpanded) revealTabPanelAfterReturn();
+        if (windowExpanded) {
+            revealTabPanelAfterReturn();
+        }
     }
 
     @Override
@@ -1405,14 +1470,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         Logger.logDebug(LOG_TAG, "onStart");
 
-        if (mIsInvalidState) return;
+        if (mIsInvalidState) {
+            return;
+        }
 
         mIsVisible = true;
 
         // The system rotation lock may have been toggled while this window was in the background.
         // Observe first, then re-resolve before the first visible frame: a change racing this
         // start is then either observed or read by the explicit apply, never missed.
-        if (mRotationLockObserver != null) mRotationLockObserver.start();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.start();
+        }
         applyWindowOrientation();
 
         // The channels the terminal's notifications go on, created here rather than at the first
@@ -1455,7 +1524,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mMainHandler.postDelayed(mClearJustResumedRunnable, 400);
 
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onStart();
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Blur availability can change while we are backgrounded (battery saver toggled), so
@@ -1513,7 +1584,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         Logger.logVerbose(LOG_TAG, "onResume");
 
-        if (mIsInvalidState) return;
+        if (mIsInvalidState) {
+            return;
+        }
 
         final boolean returningFromBackground = mStopped;
         mStopped = false;
@@ -1532,7 +1605,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // fire and the pty would keep the geometry the other window (the bubble) last wrote. Take
         // the front first — that is what lets the bound pages publish again. Since the bubble is
         // this same class, one call covers both directions.
-        if (mSessionPagerManager != null) mSessionPagerManager.setWindowInFront(true);
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setWindowInFront(true);
+        }
         reassertTerminalViewSize();
 
         // The landscape font-size override can have changed while this window was stopped, and
@@ -1573,7 +1648,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mPendingKeyboardRestore = false;
             mRestoringKeyboard = false;
             final TerminalView activeTerminal = getActiveTerminalView();
-            if (activeTerminal != null) activeTerminal.removeCallbacks(mEndKeyboardRestoreRunnable);
+            if (activeTerminal != null) {
+                activeTerminal.removeCallbacks(mEndKeyboardRestoreRunnable);
+            }
         }
 
         // Whether this resume runs the keyboard/focus restore (return from background or a
@@ -1606,10 +1683,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onResume();
+        }
 
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.onResume();
+        }
 
         // A crash of a previous run is notified from TermuxApplication.onCreate() instead of here:
         // this point is only reached after the whole activity (terminal view, sessions, pager, IME
@@ -1675,7 +1756,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // Returning from the background or a screen-off/on cycle should not leave the transient
         // strip hidden until the user happens to scroll the pager.
-        if (returningFromBackground || revealAfterUnlock) revealTabPanelAfterReturn();
+        if (returningFromBackground || revealAfterUnlock) {
+            revealTabPanelAfterReturn();
+        }
     }
 
     @Override
@@ -1689,7 +1772,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // call above is also made from onPause()/session churn, which do not mean "the user is now
         // driving this window" (see endBubbleStartupImeSuppression()).
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.endBubbleStartupImeSuppression();
+        }
     }
 
     @Override
@@ -1708,12 +1793,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mIsPaused = true;
 
         // A tab drag cannot survive losing the window: release the pager and the lifted view.
-        if (mTermuxSessionTabsController != null) mTermuxSessionTabsController.cancelDrag();
+        if (mTermuxSessionTabsController != null) {
+            mTermuxSessionTabsController.cancelDrag();
+        }
 
         // Step out of the front. A pty write is global, so a relayout of a window the user is no
         // longer looking at would resize the terminal they are looking at elsewhere. Released here
         // rather than onStop(), which is the point the window actually leaves the front.
-        if (mSessionPagerManager != null) mSessionPagerManager.setWindowInFront(false);
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setWindowInFront(false);
+        }
 
         // A backgrounded window is by definition not focused; this is also the DECSET 1004
         // focus-lost report that an "only notify me when blurred" policy depends on.
@@ -1733,9 +1822,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mStopped = true;
         // The strip is transient terminal chrome; a backgrounded window must not keep it or a
         // half-finished lift animation around.
-        if (mTabPanelOverlayController != null) mTabPanelOverlayController.hideImmediately();
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.hideImmediately();
+        }
 
-        if (mRotationLockObserver != null) mRotationLockObserver.stop();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.stop();
+        }
 
         // Keep an open overview across a trip to the background: it is part of the activity's
         // visible state, not a transient dialog, so returning must land on the same grid. Only
@@ -1756,11 +1849,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // A closing add-button flight must not keep animating after the window stops drawing.
         // If it was already returning, this restores the real toggle instead of leaving the
         // add button frozen halfway between its two homes.
-        if (mSessionOverviewController != null) mSessionOverviewController.cancelAddButtonMorph();
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.cancelAddButtonMorph();
+        }
 
         Logger.logDebug(LOG_TAG, "onStop");
 
-        if (mIsInvalidState) return;
+        if (mIsInvalidState) {
+            return;
+        }
 
         mIsVisible = false;
 
@@ -1771,7 +1868,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Dismiss any history popup still showing, to avoid a leaked window when
         // the activity goes to the background.
         dismissMessageHistoryPopup();
-        if (mDirectoryHistoryPopupCtrl != null) mDirectoryHistoryPopupCtrl.dismiss();
+        if (mDirectoryHistoryPopupCtrl != null) {
+            mDirectoryHistoryPopupCtrl.dismiss();
+        }
 
         // Remember, for the current session, whether focus was on the input panel
         // or the terminal, and persist the caret position — exactly as a tab
@@ -1786,7 +1885,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         saveTextInputForCurrentSession();
 
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onStop();
+        }
 
         // Flush the debounced message-history persist so history is on disk
         // before the process can be stopped in the background.
@@ -1803,7 +1904,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         persistUiState();
 
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.onStop();
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             unregisterCrossWindowBlurListener();
@@ -1816,12 +1919,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     @Override
     public void onDestroy() {
-        if (mRotationLockObserver != null) mRotationLockObserver.stop();
+        if (mRotationLockObserver != null) {
+            mRotationLockObserver.stop();
+        }
         super.onDestroy();
 
         // A destroyed instance cannot resume its overlay. Release card bitmaps and transition
         // views that were kept alive across a background stop; the next instance starts closed.
-        if (mSessionOverviewController != null) mSessionOverviewController.onActivityDestroyed();
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.onActivityDestroyed();
+        }
 
         Logger.logDebug(LOG_TAG, "onDestroy");
 
@@ -1829,7 +1936,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // instance of this class; clearing unconditionally meant that closing the bubble blanked the
         // handle of the full-screen window that was still alive (see onCreate()).
         if (sInstance == this)
+        {
             sInstance = null;
+        }
 
         MonetSchemeStore.removeListener(mMonetChangedListener);
         MonetSchemeStore.WallpaperObserver.unregister(this);
@@ -1845,9 +1954,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mTabPanelOverlayController = null;
         }
 
-        if (mSessionPagerManager != null) mSessionPagerManager.destroy();
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.destroy();
+        }
 
-        if (mIsInvalidState) return;
+        if (mIsInvalidState) {
+            return;
+        }
 
         termuxPrefs()
                 .unregisterOnSharedPreferenceChangeListener(mHistoryPrefListener);
@@ -1864,7 +1977,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Release the auto-complete controller's background executor + debounce
         // handler so the single-thread shell-fetch worker doesn't leak across
         // activity destruction.
-        if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.destroy();
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.destroy();
+        }
 
         // Detach the IME detector to prevent leaking the activity via
         // ViewTreeObserver.OnGlobalLayoutListener.
@@ -1897,7 +2012,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void captureCurrentSessionUiState() {
         TerminalSession session = getCurrentSession();
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         // The overview owns focus and hides both the input panel and the IME for as long as it is
         // open. Recording that temporary state as the session's focus/keyboard memory would make
@@ -1937,7 +2054,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             for (int i = 0; i < service.getTermuxSessionsSize(); i++) {
                 com.termux.shared.termux.shell.command.runner.terminal.TermuxSession ts =
                         service.getTermuxSession(i);
-                if (ts != null && ts.getTerminalSession() != null) out.add(ts.getTerminalSession());
+                if (ts != null && ts.getTerminalSession() != null) {
+                    out.add(ts.getTerminalSession());
+                }
             }
         }
         return out;
@@ -1946,9 +2065,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** L3 persist: index-keyed JSON, written once per onStop. */
     public void persistUiState() {
         TermuxService service = getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         java.util.ArrayList<TerminalSession> ordered = orderedTerminalSessions();
-        if (ordered.isEmpty()) return;
+        if (ordered.isEmpty()) {
+            return;
+        }
         TerminalSession current = getCurrentSession();
         int activeIndex = (current != null) ? service.getIndexOfSession(current) : -1;
         mTextInputState.setActiveSessionIndex(activeIndex);
@@ -1956,7 +2079,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // SharedPreferences.Editor.apply() serialises the whole termux_prefs file even when the
         // value is byte-identical, and API 28+ flushes every queued write on the main thread at
         // the end of onStop. Skip the write (and the disk flush) when nothing moved.
-        if (json == null || json.equals(mLastPersistedUiStateJson)) return;
+        if (json == null || json.equals(mLastPersistedUiStateJson)) {
+            return;
+        }
         mLastPersistedUiStateJson = json;
         termuxPrefs().edit()
                 .putString(PREF_UI_STATE_JSON, json).apply();
@@ -1969,10 +2094,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * syncTerminalPagerToService().
      */
     public void restorePersistedUiState() {
-        if (getTermuxService() == null) return;
+        if (getTermuxService() == null) {
+            return;
+        }
         String json = termuxPrefs()
                 .getString(PREF_UI_STATE_JSON, null);
-        if (json == null) return;
+        if (json == null) {
+            return;
+        }
         mTextInputState.importFromJson(json, orderedTerminalSessions());
     }
 
@@ -1996,7 +2125,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     private void runKeyboardRestore() {
-        if (isFinishing()) return;
+        if (isFinishing()) {
+            return;
+        }
         // While the overview is open it owns focus and deliberately hides the IME. A restore left
         // over from before the overview opened must not request terminal focus or show a keyboard
         // over the grid; closing the overview performs its own focus/keyboard hand-off.
@@ -2025,7 +2156,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // (1) First force a clean toolbar measure so the EditText is not 0-sized
         // (a zero-sized view is never a "served" IME target — see findings).
-        if (focusOnInput) reassertPanelLayout();
+        if (focusOnInput) {
+            reassertPanelLayout();
+        }
 
         // (2) Wait for the target to have real sizes, THEN focus + keyboard.
         whenViewLaidOut(target, () -> {
@@ -2115,7 +2248,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void reassertPanelLayout() {
         final LinearLayout toolbar = getTerminalToolbarContainer();
-        if (toolbar == null) return;
+        if (toolbar == null) {
+            return;
+        }
 
         // Fast path: this method exists solely to recover from a CACHED ZERO height (the toolbar
         // measured 0 while the IME was being hidden in the background and nobody re-measured it
@@ -2124,10 +2259,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // the case on the vast majority of resumes, and it removes a full
         // measure/layout/invalidate walk over the toolbar subtree (extra keys = dozens of buttons)
         // from the resume path.
-        if (isPanelLayoutSane(toolbar)) return;
+        if (isPanelLayoutSane(toolbar)) {
+            return;
+        }
 
         // Already re-asserted once during this resume — do not walk the tree again.
-        if (mPanelRelayoutDone) return;
+        if (mPanelRelayoutDone) {
+            return;
+        }
         mPanelRelayoutDone = true;
         mPanelRelayoutKickDone = false;
 
@@ -2135,7 +2274,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Nudge the RelativeLayout too so the pager dependency (layout_above) is
         // resolved against the re-measured toolbar.
         ViewParent rp = toolbar.getParent();
-        if (rp instanceof View) ((View) rp).requestLayout();
+        if (rp instanceof View) {
+            ((View) rp).requestLayout();
+        }
 
         // After the next measure/layout pass, verify the result. One-shot pre-draw.
         androidx.core.view.OneShotPreDrawListener.add(toolbar, () -> {
@@ -2153,16 +2294,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * state of the keyboard-only mode.
      */
     private boolean isPanelLayoutSane(@NonNull LinearLayout toolbar) {
-        if (toolbar.getVisibility() != View.VISIBLE) return true;
+        if (toolbar.getVisibility() != View.VISIBLE) {
+            return true;
+        }
 
         final View slot = findViewById(R.id.terminal_toolbar_text_input_container);
         final ExtraKeysView ekv = getExtraKeysView();
         final boolean slotVisible = slot != null && slot.getVisibility() == View.VISIBLE;
         final boolean keysVisible = ekv != null && ekv.getVisibility() == View.VISIBLE;
-        if (!slotVisible && !keysVisible) return true;
+        if (!slotVisible && !keysVisible) {
+            return true;
+        }
 
-        if (toolbar.getHeight() <= 0 || toolbar.getMeasuredHeight() <= 0) return false;
-        if (slotVisible && slot.getHeight() <= 0) return false;
+        if (toolbar.getHeight() <= 0 || toolbar.getMeasuredHeight() <= 0) {
+            return false;
+        }
+        if (slotVisible && slot.getHeight() <= 0) {
+            return false;
+        }
         return !keysVisible || ekv.getHeight() > 0;
     }
 
@@ -2175,12 +2324,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * dozens of buttons that was dozens of needless dirty-rect propagations per resume.
      */
     private static void kickLayoutTree(@Nullable View v) {
-        if (v == null) return;
+        if (v == null) {
+            return;
+        }
         v.requestLayout();
         v.invalidate();
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
-            for (int i = 0; i < vg.getChildCount(); i++) kickLayoutTree(vg.getChildAt(i));
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                kickLayoutTree(vg.getChildAt(i));
+            }
         }
     }
 
@@ -2203,7 +2356,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         ViewParent parent = container != null ? container.getParent() : ekv.getParent();
-        if (parent instanceof View) ((View) parent).requestLayout();
+        if (parent instanceof View) {
+            ((View) parent).requestLayout();
+        }
         applyBottomStripAnchors();
     }
 
@@ -2240,14 +2395,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // setting is changed in Settings. Guarded: the very first call happens before the
         // controllers are constructed.
         if (mDirectoryHistoryCtrl != null)
+        {
             mDirectoryHistoryCtrl.setExcludedDirectory(mProperties.getDefaultWorkingDirectory());
+        }
 
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.onReloadProperties();
+        }
     }
 
     public void applyTermuxTheme() {
-        if (mViewHelper != null) mViewHelper.applyTheme();
+        if (mViewHelper != null) {
+            mViewHelper.applyTheme();
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -2299,7 +2460,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final boolean showWallpaper = isWallpaperVisibleBehindTerminal();
 
         final Window window = getWindow();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
 
         if (showWallpaper) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
@@ -2329,17 +2492,25 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Push the configured background transparency to every terminal page. Mirrors setMargins(). */
     private void applyTerminalTransparency() {
-        if (mSessionPagerManager == null) return;
-        if (mProperties == null) return;
+        if (mSessionPagerManager == null) {
+            return;
+        }
+        if (mProperties == null) {
+            return;
+        }
         mSessionPagerManager.setTerminalBackgroundTransparency(getEffectiveBackgroundTransparency());
     }
 
     /** Push the stretched-glyph-grid setting to every terminal page and the overview. */
     private void applyTerminalStretchGlyphGrid() {
         final TermuxAppSharedPreferences prefs = getPreferences();
-        if (prefs == null) return;
+        if (prefs == null) {
+            return;
+        }
         final boolean enabled = prefs.isTerminalStretchGlyphGridEnabled();
-        if (mSessionPagerManager != null) mSessionPagerManager.setStretchGlyphGrid(enabled);
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setStretchGlyphGrid(enabled);
+        }
         if (mSessionOverviewController != null) {
             mSessionOverviewController.onStretchGlyphGridChanged();
         }
@@ -2355,7 +2526,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * kept the previous scheme's colours until the slot was rebound by the next tab addition.
      */
     public void applyPlaceholderColors() {
-        if (mSessionPagerManager != null) mSessionPagerManager.applyPlaceholderColors();
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.applyPlaceholderColors();
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -2376,12 +2549,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Blur radius in pixels for {@code FLAG_BLUR_BEHIND}: clamped to the user setting. */
     private int getBlurRadiusPx() {
         if (mProperties == null)
+        {
             return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_BLUR_RADIUS;
+        }
         final int r = mProperties.getTerminalBackgroundBlurRadius();
         if (r < TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_BACKGROUND_BLUR_RADIUS)
+        {
             return TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_BACKGROUND_BLUR_RADIUS;
+        }
         if (r > TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_BACKGROUND_BLUR_RADIUS)
+        {
             return TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_BACKGROUND_BLUR_RADIUS;
+        }
         return r;
     }
 
@@ -2391,7 +2570,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * processing all turn it off.
      */
     private boolean isCrossWindowBlurEnabledCompat() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return false;
+        }
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         return wm != null && wm.isCrossWindowBlurEnabled();
     }
@@ -2424,8 +2605,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void applyBackgroundBlur(boolean enabled) {
         final Window window = getWindow();
-        if (window == null) return;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        if (window == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return;
+        }
 
         if (enabled && !isCrossWindowBlurEnabledCompat()) {
             // Battery saver / GPU limitation / multimedia tunneling: the compositor would drop
@@ -2447,9 +2632,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * window stays uniform.
      */
     public int getEffectiveBackgroundTransparency() {
-        if (mProperties == null) return 0;
+        if (mProperties == null) {
+            return 0;
+        }
         final int percent = mProperties.getTerminalBackgroundTransparency();
-        if (percent <= 0) return 0;
+        if (percent <= 0) {
+            return 0;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && mProperties.getTerminalBackgroundBlurRadius() > 0
                 && !isCrossWindowBlurEnabledCompat()) {
@@ -2476,7 +2665,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applyOverviewWindowBackground(int color) {
         final Window window = getWindow();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         applySystemBarColors(window, color, ColorSchemeUtils.isColorLight(color), 0);
     }
 
@@ -2498,7 +2689,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         final Window window = getWindow();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         applySystemBarColors(window, background, isCachedSchemeLight(),
                 getEffectiveBackgroundTransparency());
     }
@@ -2511,7 +2704,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applyWindowBackgroundColor(int color) {
         final Window window = getWindow();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         applyWindowSurfaceColor(window, color, 0);
     }
 
@@ -2536,9 +2731,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Register the cross-window-blur availability listener (API 31+). */
     @RequiresApi(Build.VERSION_CODES.S)
     private void registerCrossWindowBlurListener() {
-        if (mCrossWindowBlurListener != null) return;   // already registered
+        if (mCrossWindowBlurListener != null) {
+            return;
+        }   // already registered
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        if (wm == null) return;
+        if (wm == null) {
+            return;
+        }
         mCrossWindowBlurListener = enabled -> applyBackgroundBlur(isWallpaperBlurRequested());
         // Delivers the current value immediately, so this also applies the right state on start.
         wm.addCrossWindowBlurEnabledListener(ContextCompat.getMainExecutor(this), mCrossWindowBlurListener);
@@ -2547,9 +2746,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Unregister the listener; it holds a reference to this activity. */
     @RequiresApi(Build.VERSION_CODES.S)
     private void unregisterCrossWindowBlurListener() {
-        if (mCrossWindowBlurListener == null) return;
+        if (mCrossWindowBlurListener == null) {
+            return;
+        }
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        if (wm != null) wm.removeCrossWindowBlurEnabledListener(mCrossWindowBlurListener);
+        if (wm != null) {
+            wm.removeCrossWindowBlurEnabledListener(mCrossWindowBlurListener);
+        }
         mCrossWindowBlurListener = null;
     }
 
@@ -2579,7 +2782,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // boundary instead of revealing it edge-to-edge. When the pager does not exist
         // yet (first call from onCreate, before setTermuxTerminalViewAndClients()),
         // SessionPagerManager.setup() applies the margins from the properties itself.
-        if (mSessionPagerManager == null) return;
+        if (mSessionPagerManager == null) {
+            return;
+        }
         mSessionPagerManager.setTerminalMargins(mProperties.getTerminalMarginLeft(),
                 mProperties.getTerminalMarginTop(),
                 mProperties.getTerminalMarginRight(),
@@ -2604,10 +2809,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mSessionPagerManager.setup();
 
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.onCreate();
+        }
 
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onCreate();
+        }
     }
 
     public void setTermuxSessionsListView() {
@@ -2648,7 +2857,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private void attachDirectoryHistorySwipeGesture(@NonNull ImageButton button,
                                                     @Nullable Boolean forcedUpward) {
         final DirectoryHistoryPopupController popup = mDirectoryHistoryPopupCtrl;
-        if (popup == null) return;
+        if (popup == null) {
+            return;
+        }
 
         final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         final float[] downXY = new float[2];
@@ -2679,7 +2890,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     disallowTabScrollIntercept(v, true);
                     return false;   // let click / long-press proceed
                 case MotionEvent.ACTION_MOVE: {
-                    if (!gestureActive[0]) return false;
+                    if (!gestureActive[0]) {
+                        return false;
+                    }
                     // Popup already open: track the finger to highlight items.
                     if (popup.isShowing()) {
                         popup.updateHighlight(event.getRawX(), event.getRawY());
@@ -2732,7 +2945,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         // for onTouchEvent(), then clear selected once the click has been posted.
                         final int generation = gestureGeneration[0];
                         v.post(() -> {
-                            if (gestureGeneration[0] == generation) v.setSelected(false);
+                            if (gestureGeneration[0] == generation) {
+                                v.setSelected(false);
+                            }
                         });
                         return false;   // let onTouchEvent() decide tap vs long-press
                     }
@@ -2741,6 +2956,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     v.setPressed(false);
                     return false;
                 }
+                default: break;
             }
             return false;
         });
@@ -2753,14 +2969,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void setOverviewAddSessionButtonView() {
         final ImageButton addButton = findViewById(R.id.session_overview_add_button);
-        if (addButton == null) return;
+        if (addButton == null) {
+            return;
+        }
         addButton.setOnClickListener(v -> {
-            if (mTermuxTerminalSessionActivityClient == null) return;
+            if (mTermuxTerminalSessionActivityClient == null) {
+                return;
+            }
             final boolean flight = mSessionOverviewController != null
                     && mSessionOverviewController.prepareAddTabFlight();
             mTermuxTerminalSessionActivityClient.addNewSessionInOverview(false, null);
             if (flight && mSessionOverviewController != null)
+            {
                 mSessionOverviewController.finishAddTabRequest();
+            }
         });
         attachDirectoryHistorySwipeGesture(addButton, true);
     }
@@ -2777,7 +2999,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         while (p != null && !(p instanceof android.widget.HorizontalScrollView)) {
             p = p.getParent();
         }
-        if (p != null) p.requestDisallowInterceptTouchEvent(disallow);
+        if (p != null) {
+            p.requestDisallowInterceptTouchEvent(disallow);
+        }
     }
 
     private void setTerminalToolbarView(Bundle savedInstanceState) {
@@ -2834,8 +3058,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Record per-session focus: when the text input gains focus, remember that
         // input goes to the panel (true) for the current session.
         editText.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) setFocusOnInputForCurrentSession(true);
-            if (!hasFocus) dismissAutoCompleteSuggestions();
+            if (hasFocus) {
+                setFocusOnInputForCurrentSession(true);
+            }
+            if (!hasFocus) {
+                dismissAutoCompleteSuggestions();
+            }
         });
 
         // Auto-complete + caret-reposition handled by AutoCompleteController in constructor.
@@ -2875,10 +3103,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void sendTextInputPanel(boolean appendEnter, boolean sendEnterIfEmpty, boolean hideKeyboardAfterSend) {
         TerminalSession session = getCurrentSession();
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         final EditText editText = getTerminalToolbarTextInput();
-        if (editText == null) return;
+        if (editText == null) {
+            return;
+        }
 
         // Sending text runs a terminal action, so dismiss the transient strip as typing would.
         onTerminalInteraction();
@@ -2947,7 +3179,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     public void setTerminalToolbarHeight() {
         final ExtraKeysView extraKeysView = getExtraKeysView();
-        if (extraKeysView == null) return;
+        if (extraKeysView == null) {
+            return;
+        }
 
         final int storedRows = (mTermuxTerminalExtraKeys == null
             || mTermuxTerminalExtraKeys.getExtraKeysInfo() == null)
@@ -2994,7 +3228,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private boolean applyExtraKeysCompaction(@Nullable Configuration changedConfig) {
         final ExtraKeysView extraKeysView = getExtraKeysView();
-        if (extraKeysView == null) return false;
+        if (extraKeysView == null) {
+            return false;
+        }
 
         final boolean fold = mPreferences.isExtraKeysCompactLandscapeEnabled(this)
             && isLandscape(changedConfig);
@@ -3017,10 +3253,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * @param changedConfig see {@link #applyExtraKeysCompaction(Configuration)}
      */
     private void updateExtraKeysCompaction(@Nullable Configuration changedConfig) {
-        if (!applyExtraKeysCompaction(changedConfig)) return;
+        if (!applyExtraKeysCompaction(changedConfig)) {
+            return;
+        }
 
         final ExtraKeysView extraKeysView = getExtraKeysView();
-        if (extraKeysView == null) return;
+        if (extraKeysView == null) {
+            return;
+        }
 
         if (mTermuxTerminalExtraKeys != null && mTermuxTerminalExtraKeys.getExtraKeysInfo() != null) {
             extraKeysView.reload(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);
@@ -3053,16 +3293,22 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private boolean isLandscape(@Nullable Configuration changedConfig) {
         if (changedConfig != null)
+        {
             return changedConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        }
 
         if (isBubbleWindow()) {
             final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
             if (decorView != null && decorView.getWidth() > 0 && decorView.getHeight() > 0)
+            {
                 return decorView.getWidth() > decorView.getHeight();
+            }
         }
 
         if (mLastConfigurationOrientation != Configuration.ORIENTATION_UNDEFINED)
+        {
             return mLastConfigurationOrientation == Configuration.ORIENTATION_LANDSCAPE;
+        }
 
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
@@ -3084,18 +3330,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (isBubbleWindow() && changedConfig == null) {
             final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
             if (decorView != null && decorView.getWidth() > 0 && decorView.getHeight() > 0)
+            {
                 return decorView.getWidth() > decorView.getHeight();
+            }
         }
-        if (changedConfig == null) return mLastWindowLandscape;
+        if (changedConfig == null) {
+            return mLastWindowLandscape;
+        }
         return TabStripMetrics.isWindowLandscape(changedConfig);
     }
 
     public void toggleTerminalToolbar() {
         final LinearLayout terminalToolbarContainer = getTerminalToolbarContainer();
-        if (terminalToolbarContainer == null) return;
+        if (terminalToolbarContainer == null) {
+            return;
+        }
 
         final boolean showNow = mPreferences.toogleShowTerminalToolbar();
-        Logger.showToast(this, (showNow ? getString(R.string.msg_terminal_panel_enabling) : getString(R.string.msg_terminal_panel_disabling)), true);
+        Logger.showToast(this, showNow ? getString(R.string.msg_terminal_panel_enabling) : getString(R.string.msg_terminal_panel_disabling), true);
 
         // The policy decides the container and its child together, so a stale extra-keys panel
         // cannot come back when the toolbar is enabled while the keyboard is down.
@@ -3115,10 +3367,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void saveTextInputForCurrentSession() {
         final TerminalSession session = getCurrentSession();
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
         final EditText textInputView = getTerminalToolbarTextInput();
-        if (textInputView == null) return;
-        if (mTiBoundSession != session) return;   // field shows another session — not ours to save
+        if (textInputView == null) {
+            return;
+        }
+        if (mTiBoundSession != session) {
+            return;
+        }   // field shows another session — not ours to save
 
         // The EditText keeps its selection even after losing focus, so getSelectionStart()
         // is valid regardless of focus — always record it, otherwise the caret jumps to
@@ -3164,7 +3422,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void restoreTextInputForSession(@Nullable TerminalSession session) {
         final EditText textInputView = getTerminalToolbarTextInput();
-        if (textInputView == null) return;
+        if (textInputView == null) {
+            return;
+        }
         mTiBoundSession = session;
         String text = session == null ? "" : mTextInputState.getInputText(session.mHandle);
         String target = text != null ? text : "";
@@ -3176,7 +3436,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mLastSavedInputSession = session;
             mLastSavedInputText = target;
         }
-        if (target.contentEquals(textInputView.getText())) return;   // already converged
+        if (target.contentEquals(textInputView.getText())) {
+            return;
+        }   // already converged
         mAutoCompleteCtrl.setRestoringInput(true);
         try {
             textInputView.setText(target);
@@ -3198,7 +3460,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * the watcher cannot resurrect the cleared record.
      */
     public void clearTextInputForSession(@NonNull TerminalSession session) {
-        if (mTiBoundSession == session) restoreTextInputForSession(null);
+        if (mTiBoundSession == session) {
+            restoreTextInputForSession(null);
+        }
         mTextInputState.clear(session);
         if (mLastSavedInputSession == session) {
             mLastSavedInputText = null;
@@ -3242,12 +3506,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final boolean overTerminal = isTabPanelOverTerminal(changedConfig);
         LinearLayout tabsContainer = findViewById(R.id.session_tabs_container);
         androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
-        if (tabsContainer == null || pager == null) return;
+        if (tabsContainer == null || pager == null) {
+            return;
+        }
 
         // The controller decides the strip's alpha and the floating controls' lift; switch it
         // first so the anchor pass below sees the arrangement that is actually being applied.
         if (mTabPanelOverlayController != null)
+        {
             mTabPanelOverlayController.setEnabled(overTerminal);
+        }
 
         RelativeLayout.LayoutParams tabsLp = (RelativeLayout.LayoutParams) tabsContainer.getLayoutParams();
         RelativeLayout.LayoutParams pagerLp = (RelativeLayout.LayoutParams) pager.getLayoutParams();
@@ -3266,7 +3534,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // An over-terminal strip takes no vertical space, so the pager keeps running to
             // the bottom strip and the tabs are simply painted over it.
             if (!overTerminal)
+            {
                 pagerLp.addRule(RelativeLayout.ABOVE, R.id.session_tabs_container);
+            }
             tabsContainer.setPadding(tabsContainer.getPaddingLeft(), 0,
                     tabsContainer.getPaddingRight(), dpToPx(2));
         } else {
@@ -3275,7 +3545,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // so the terminal touches the tabs.
             tabsLp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
             if (!overTerminal)
+            {
                 pagerLp.addRule(RelativeLayout.BELOW, R.id.session_tabs_container);
+            }
             tabsContainer.setPadding(tabsContainer.getPaddingLeft(), dpToPx(2),
                     tabsContainer.getPaddingRight(), 0);
         }
@@ -3312,7 +3584,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public void applyTabPanelOverTerminalSetting() {
         applyTabPanelPosition();
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.applyPanelColorsForCurrentScheme();
+        }
     }
 
     /**
@@ -3335,7 +3609,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private View bottomStripView() {
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
         if (panel != null && panel.getVisibility() == View.VISIBLE && !isTextInputPanelOverTerminal())
+        {
             return panel;
+        }
         return findViewById(R.id.terminal_toolbar_container);
     }
 
@@ -3361,7 +3637,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final androidx.viewpager2.widget.ViewPager2 pager = findViewById(R.id.terminal_view_pager);
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
         final View strip = bottomStripView();
-        if (tabsContainer == null || pager == null || panel == null || strip == null) return;
+        if (tabsContainer == null || pager == null || panel == null || strip == null) {
+            return;
+        }
         final int stripId = strip.getId();
         final boolean panelVisible = panel.getVisibility() == View.VISIBLE;
 
@@ -3411,7 +3689,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         anchorAboveStrip(root, R.id.toggle_text_input_button, floatingAnchorId);
         anchorAboveStrip(root, R.id.input_panel_actions, floatingAnchorId);
 
-        if (mTabPanelOverlayController != null) mTabPanelOverlayController.refreshLift();
+        if (mTabPanelOverlayController != null) {
+            mTabPanelOverlayController.refreshLift();
+        }
     }
 
     /**
@@ -3420,10 +3700,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * anchor would leave it floating wherever RelativeLayout happens to put it.
      */
     private static void anchorAboveStrip(@Nullable ViewGroup root, int viewId, int anchorId) {
-        if (root == null) return;
+        if (root == null) {
+            return;
+        }
         final View view = root.findViewById(viewId);
         final View anchor = root.findViewById(anchorId);
-        if (view == null || anchor == null) return;
+        if (view == null || anchor == null) {
+            return;
+        }
 
         final RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) view.getLayoutParams();
         lp.removeRule(RelativeLayout.ABOVE);
@@ -3441,6 +3725,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return isTabPanelAtBottom(null);
     }
 
+    /**
+     * @param changedConfig the configuration being applied on a rotation, or {@code null} to use
+     *                      the last dispatched orientation (see {@link #isLandscape(Configuration)}).
+     */
+    public boolean isTabPanelAtBottom(@Nullable Configuration changedConfig) {
+        final String position = getTabPanelPosition();
+        if (TermuxAppConstants.Preferences.TAB_PANEL_POSITION_BOTTOM_LANDSCAPE_TOP.equals(position))
+        {
+            return !isLandscape(changedConfig);
+        }
+        return "bottom".equals(position);
+    }
+
     /** Whether the session tabs panel floats over the terminal in the current window shape. */
     public boolean isTabPanelOverTerminal() {
         return isTabPanelOverTerminal(null);
@@ -3453,17 +3750,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public boolean isTabPanelOverTerminal(@Nullable Configuration changedConfig) {
         final String mode = TabPanelOverTerminalMode.read(termuxPrefs());
         return TabPanelOverTerminalMode.isEnabled(mode, isLandscape(changedConfig));
-    }
-
-    /**
-     * @param changedConfig the configuration being applied on a rotation, or {@code null} to use
-     *                      the last dispatched orientation (see {@link #isLandscape(Configuration)}).
-     */
-    public boolean isTabPanelAtBottom(@Nullable Configuration changedConfig) {
-        final String position = getTabPanelPosition();
-        if (TermuxAppConstants.Preferences.TAB_PANEL_POSITION_BOTTOM_LANDSCAPE_TOP.equals(position))
-            return !isLandscape(changedConfig);
-        return "bottom".equals(position);
     }
 
     /**
@@ -3490,7 +3776,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         // Update all existing tab views via the tabs controller.
         if (mTermuxSessionTabsController != null)
+        {
             mTermuxSessionTabsController.applyTabHeightMode(changedConfig);
+        }
 
         // Also update the add-tab button height. The landscape-aware mode follows the window's
         // shape, so take that shape from the dispatched configuration when there is one.
@@ -3523,19 +3811,25 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void scheduleTabHeightWindowShapeCheck() {
         final View root = mTermuxActivityRootView;
-        if (root == null) return;
+        if (root == null) {
+            return;
+        }
         androidx.core.view.OneShotPreDrawListener.add(root,
                 this::reconcileTabHeightWithWindowShape);
     }
 
     private void reconcileTabHeightWithWindowShape() {
-        if (isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
 
         // The measured window is the ground truth. Resources can still describe the previous
         // orientation when this runs, which is exactly the case this reconciliation exists for;
         // trusting them here could overwrite a correct dispatched mode with the old one.
         final boolean landscape = measureWindowLandscape();
-        if (landscape == mLastWindowLandscape) return;
+        if (landscape == mLastWindowLandscape) {
+            return;
+        }
         mLastWindowLandscape = landscape;
 
         final Configuration configuration =
@@ -3555,7 +3849,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         applyTabHeightMode(configuration);
         if (mSessionOverviewController != null)
+        {
             mSessionOverviewController.onWindowShapeCorrected(configuration);
+        }
     }
 
     /**
@@ -3571,14 +3867,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (isBubbleWindow()) {
             final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
             if (decorView != null && decorView.getWidth() > 0 && decorView.getHeight() > 0)
+            {
                 return decorView.getWidth() > decorView.getHeight();
+            }
             return mLastWindowLandscape;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             final android.graphics.Rect bounds =
                     getWindowManager().getCurrentWindowMetrics().getBounds();
             if (bounds.width() > 0 && bounds.height() > 0)
+            {
                 return bounds.width() > bounds.height();
+            }
         }
         return TabStripMetrics.isWindowLandscape(getResources().getConfiguration());
     }
@@ -3593,14 +3893,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (isBubbleWindow()) {
             final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
             if (decorView == null || decorView.getWidth() <= 0 || decorView.getHeight() <= 0)
+            {
                 return null;
+            }
             return new int[]{decorView.getWidth(), decorView.getHeight()};
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             final android.graphics.Rect bounds =
                     getWindowManager().getCurrentWindowMetrics().getBounds();
             if (bounds.width() > 0 && bounds.height() > 0)
+            {
                 return new int[]{bounds.width(), bounds.height()};
+            }
         }
         return null;
     }
@@ -3643,7 +3947,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applySessionOverviewFontSize() {
         if (mSessionOverviewController != null)
+        {
             mSessionOverviewController.onPreviewFontSizeChanged();
+        }
     }
 
     /**
@@ -3651,7 +3957,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * override in landscape when one is configured, otherwise the base size.
      */
     public void changeTerminalFontSize(boolean increase) {
-        if (mPreferences == null) return;
+        if (mPreferences == null) {
+            return;
+        }
         mPreferences.changeFontSize(increase, isLandscape(null));
         applyTerminalFontSize();
     }
@@ -3726,7 +4034,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         v.setPressed(true);
                         return true;
                     case MotionEvent.ACTION_MOVE: {
-                        if (!gestureActive[0]) return true;
+                        if (!gestureActive[0]) {
+                            return true;
+                        }
                         float dy = event.getRawY() - downXY[1];
                         float dx = event.getRawX() - downXY[0];
                         if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
@@ -3804,6 +4114,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         mButtonTouchInProgress = false;
                         return true;
                     }
+                    default: break;
                 }
                 return false;
             });
@@ -3827,7 +4138,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     private void setInputPanelActionButtonsView() {
         mInputPanelActions = findViewById(R.id.input_panel_actions);
-        if (mInputPanelActions == null) return;
+        if (mInputPanelActions == null) {
+            return;
+        }
 
         View historyButton = mInputPanelActions.findViewById(R.id.input_panel_history_button);
         if (historyButton != null) {
@@ -3864,9 +4177,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mInputPanelActions == null) {
             mInputPanelActions = findViewById(R.id.input_panel_actions);
         }
-        if (mInputPanelActions == null) return;
+        if (mInputPanelActions == null) {
+            return;
+        }
         final View pasteButton = mInputPanelActions.findViewById(R.id.input_panel_paste_button);
-        if (pasteButton == null) return;
+        if (pasteButton == null) {
+            return;
+        }
         final ClipboardManager clipboardManager = getClipboardManager();
         final boolean hasClip = clipboardManager != null && clipboardManager.hasPrimaryClip();
         final int wanted = hasClip ? View.VISIBLE : View.GONE;
@@ -3885,16 +4202,22 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Follow clipboard changes while this window is in front so the paste action can appear. */
     private void registerClipboardListener() {
-        if (mClipboardListenerRegistered) return;
+        if (mClipboardListenerRegistered) {
+            return;
+        }
         final ClipboardManager clipboardManager = getClipboardManager();
-        if (clipboardManager == null) return;
+        if (clipboardManager == null) {
+            return;
+        }
         clipboardManager.addPrimaryClipChangedListener(mClipboardChangedListener);
         mClipboardListenerRegistered = true;
         updatePasteActionButtonVisibility();
     }
 
     private void unregisterClipboardListener() {
-        if (!mClipboardListenerRegistered || mClipboardManager == null) return;
+        if (!mClipboardListenerRegistered || mClipboardManager == null) {
+            return;
+        }
         mClipboardManager.removePrimaryClipChangedListener(mClipboardChangedListener);
         mClipboardListenerRegistered = false;
     }
@@ -3925,7 +4248,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     v.setPressed(true);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
-                    if (!gestureActive[0]) return true;
+                    if (!gestureActive[0]) {
+                        return true;
+                    }
                     if (closePopupOnly[0]) {
                         v.setPressed(true);
                         return true;
@@ -3972,6 +4297,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     v.post(() -> mButtonTouchInProgress = false);
                     return true;
                 }
+                default: break;
             }
             return false;
         });
@@ -3991,6 +4317,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 case MotionEvent.ACTION_CANCEL:
                     v.post(() -> mButtonTouchInProgress = false);
                     break;
+                default: break;
             }
             return false;
         });
@@ -4026,7 +4353,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             try {
                 List<String> paths = AttachmentPicker.resolve(appContext, data, directory);
                 runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     if (paths.isEmpty()) {
                         Toast.makeText(TermuxActivity.this,
                             R.string.attachment_picker_empty, Toast.LENGTH_LONG).show();
@@ -4047,7 +4376,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private void showAttachmentPickerError(int messageResId, @NonNull Exception e) {
         Logger.logStackTraceWithMessage(LOG_TAG, "Attachment picker failed", e);
         runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             Toast.makeText(this, messageResId, Toast.LENGTH_LONG).show();
         });
     }
@@ -4057,7 +4388,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * spaces, into the text input field.
      */
     private void insertPathsIntoTextInput(@NonNull List<String> paths) {
-        if (paths.isEmpty()) return;
+        if (paths.isEmpty()) {
+            return;
+        }
         insertTextIntoTextInput(AttachmentPicker.joinPathsForInsertion(paths));
     }
 
@@ -4068,7 +4401,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void pasteClipboardIntoTextInput() {
         String text = ShareUtils.getTextStringFromClipboardIfSet(this, true);
-        if (text == null) return;
+        if (text == null) {
+            return;
+        }
         insertTextIntoTextInput(text);
     }
 
@@ -4079,7 +4414,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void insertTextIntoTextInput(@NonNull String text) {
         final EditText editText = getTerminalToolbarTextInput();
-        if (editText == null) return;
+        if (editText == null) {
+            return;
+        }
 
         if (!isTextInputVisible()) {
             setTextInputVisible(true);
@@ -4091,8 +4428,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int insertedStart;
         final int insertedEnd;
         if (editable != null) {
-            if (selStart < 0) selStart = editable.length();
-            if (selEnd   < 0) selEnd   = selStart;
+            if (selStart < 0) {
+                selStart = editable.length();
+            }
+            if (selEnd   < 0) {
+                selEnd   = selStart;
+            }
             if (selStart > selEnd) {
                 int tmp = selStart;
                 selStart = selEnd;
@@ -4128,7 +4469,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         updateInputPanelActionButtonsVisibility();
         ImageButton toggleTextInputButton = findViewById(R.id.toggle_text_input_button);
-        if (toggleTextInputButton == null) return;
+        if (toggleTextInputButton == null) {
+            return;
+        }
         final boolean isVisible = isTextInputVisible();
         // Floating over the terminal the panel rests exactly where this button is, at its size, so
         // a visible button would sit on top of the panel and reopen what is already open. In the
@@ -4184,7 +4527,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 findViewById(R.id.toggle_text_input_button)
         };
         for (final View view : views) {
-            if (view == null || view.getVisibility() != View.VISIBLE) continue;
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
             if (view.getId() == R.id.toggle_text_input_button
                     && isAddButtonMorphHoldingPencil()) {
                 // The overview add-button morph owns the pencil. Keep its full opacity until
@@ -4198,7 +4543,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             view.animate().alpha(0f)
                     .setDuration(TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS)
                     .withEndAction(() -> {
-                        if (generation != mOverviewFloatingControlsFadeGeneration) return;
+                        if (generation != mOverviewFloatingControlsFadeGeneration) {
+                            return;
+                        }
                         view.setVisibility(View.GONE);
                         view.setAlpha(1f);
                     })
@@ -4206,7 +4553,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         if (onEnd != null) {
             mMainHandler.postDelayed(() -> {
-                if (generation == mOverviewFloatingControlsFadeGeneration) onEnd.run();
+                if (generation == mOverviewFloatingControlsFadeGeneration) {
+                    onEnd.run();
+                }
             }, TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS);
         }
     }
@@ -4221,7 +4570,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 findViewById(R.id.toggle_text_input_button)
         };
         for (View view : views) {
-            if (view == null || view.getVisibility() != View.VISIBLE) continue;
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
             view.animate().cancel();
             view.setAlpha(0f);
             view.animate().alpha(1f)
@@ -4247,9 +4598,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mInputPanelActions == null) {
             mInputPanelActions = findViewById(R.id.input_panel_actions);
         }
-        if (mInputPanelActions == null) return;
+        if (mInputPanelActions == null) {
+            return;
+        }
         final ViewGroup.LayoutParams rawParams = mInputPanelActions.getLayoutParams();
-        if (!(rawParams instanceof RelativeLayout.LayoutParams)) return;
+        if (!(rawParams instanceof RelativeLayout.LayoutParams)) {
+            return;
+        }
         final RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) rawParams;
 
         final int toggleMarginEnd = getFloatingButtonLayoutMarginEnd(toggleButton);
@@ -4272,7 +4627,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mInputPanelActions == null) {
             mInputPanelActions = findViewById(R.id.input_panel_actions);
         }
-        if (mInputPanelActions == null) return;
+        if (mInputPanelActions == null) {
+            return;
+        }
         final int wanted = !isSessionOverviewShowing()
                 && isTextInputVisible() && isTextInputPanelOnScreen()
                 && areInputPanelQuickActionsEnabled() ? View.VISIBLE : View.GONE;
@@ -4290,7 +4647,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (appNightMode == NightMode.SYSTEM) {
             return ThemeUtils.isSystemNightModeEnabled();
         } else {
-            return (appNightMode == NightMode.TRUE);
+            return appNightMode == NightMode.TRUE;
         }
     }
 
@@ -4310,7 +4667,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     @Nullable
     private static Boolean getScrollbarState(@Nullable TerminalView view) {
-        if (view == null || view.mEmulator == null) return null;
+        if (view == null || view.mEmulator == null) {
+            return null;
+        }
         return view.mEmulator.getScreen().getActiveTranscriptRows() > 0;
     }
 
@@ -4361,7 +4720,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * as soon as the emulator is actually bound.
      */
     public void updateFloatingButtonMargin() {
-        if (isPagerScrollInProgress()) return;
+        if (isPagerScrollInProgress()) {
+            return;
+        }
         if (getScrollbarState(mTerminalView) == null) {
             // No settled value to compute — but the scroll path may still have left a translation
             // behind, because this method is what runs on the scroll's IDLE state and a cancelled
@@ -4398,11 +4759,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void applyTextInputPanelScrollbarMargin() {
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         // The tri-state, not hasScrollbar(): an unknown state means no emulator is bound yet, not
         // that there is no scrollbar. Writing the "no scrollbar" value there is what dropped the
         // panel's clearance after a theme change.
-        if (getScrollbarState(mTerminalView) == null) return;
+        if (getScrollbarState(mTerminalView) == null) {
+            return;
+        }
         final ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) panel.getLayoutParams();
         final boolean mustClearScrollbar = isTextInputPanelOverTerminal() && hasScrollbar(mTerminalView);
         // The resolving accessors, so an RTL window reads and writes the right-hand margin back
@@ -4410,7 +4775,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int wanted = mustClearScrollbar
                 ? computeSettledFloatingButtonMarginEnd(mTerminalView)
                 : dpToPx(TEXT_INPUT_PANEL_MARGIN_END_PLAIN_DP);
-        if (lp.getMarginEnd() == wanted) return;
+        if (lp.getMarginEnd() == wanted) {
+            return;
+        }
         lp.setMarginEnd(wanted);
         panel.setLayoutParams(lp);
     }
@@ -4423,6 +4790,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public int computeSettledFloatingButtonMarginEnd(@Nullable TerminalView view) {
         return computeSettledFloatingButtonMarginEnd(hasScrollbar(view));
+    }
+
+    private int computeSettledFloatingButtonMarginEnd(boolean hasScrollbar) {
+        int marginEnd = computeFloatingButtonMarginEnd(hasScrollbar, getResources());
+        // The terminal's own right inset only pushes the button further in when this
+        // page actually shows a scrollbar — that is when the button must clear the
+        // terminal edge/scrollbar. Without a scrollbar the button keeps its standard
+        // margin, independent of the terminal margins.
+        if (hasScrollbar) {
+            marginEnd += getTerminalRightInsetPx();
+        }
+        return marginEnd;
     }
 
     /**
@@ -4439,18 +4818,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return computeSettledFloatingButtonMarginEnd(hasScrollbar);
     }
 
-    private int computeSettledFloatingButtonMarginEnd(boolean hasScrollbar) {
-        int marginEnd = computeFloatingButtonMarginEnd(hasScrollbar, getResources());
-        // The terminal's own right inset only pushes the button further in when this
-        // page actually shows a scrollbar — that is when the button must clear the
-        // terminal edge/scrollbar. Without a scrollbar the button keeps its standard
-        // margin, independent of the terminal margins.
-        if (hasScrollbar) {
-            marginEnd += getTerminalRightInsetPx();
-        }
-        return marginEnd;
-    }
-
     /**
      * The terminal's right margin in pixels (from the "terminal-margin-right"
      * setting). The floating toggle-text-input button is offset by this amount so it
@@ -4460,7 +4827,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * this inset to its own marginEnd.
      */
     public int getTerminalRightInsetPx() {
-        if (mProperties == null) return 0;
+        if (mProperties == null) {
+            return 0;
+        }
         return (int) (mProperties.getTerminalMarginRight()
                 * getResources().getDisplayMetrics().density + 0.5f);
     }
@@ -4491,7 +4860,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** @return the floating toggle button, or null before the content view is inflated. */
     public ImageButton getFloatingButton() {
-        if (mFloatingButton == null) mFloatingButton = findViewById(R.id.toggle_text_input_button);
+        if (mFloatingButton == null) {
+            mFloatingButton = findViewById(R.id.toggle_text_input_button);
+        }
         return mFloatingButton;
     }
 
@@ -4520,15 +4891,21 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void applyFloatingButtonMarginEnd(int marginEndPx) {
         ImageButton toggleButton = getFloatingButton();
-        if (toggleButton == null) return;
+        if (toggleButton == null) {
+            return;
+        }
         final float translationX = getFloatingButtonLayoutMarginEnd(toggleButton) - marginEndPx;
         toggleButton.setTranslationX(translationX);
         // The overview add button deliberately does not follow this offset: it keeps its small
         // symmetric corner inset and the opening morph flies from the pencil into it.
         // Carry the same translation to the row so the gap to the pencil stays exact while the
         // button dodges the scrollbar.
-        if (mInputPanelActions == null) mInputPanelActions = findViewById(R.id.input_panel_actions);
-        if (mInputPanelActions != null) mInputPanelActions.setTranslationX(translationX);
+        if (mInputPanelActions == null) {
+            mInputPanelActions = findViewById(R.id.input_panel_actions);
+        }
+        if (mInputPanelActions != null) {
+            mInputPanelActions.setTranslationX(translationX);
+        }
     }
 
     /**
@@ -4571,7 +4948,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (toggleButton != null && toggleButton.getTranslationX() != 0f) {
             toggleButton.setTranslationX(0f);
         }
-        if (mInputPanelActions == null) mInputPanelActions = findViewById(R.id.input_panel_actions);
+        if (mInputPanelActions == null) {
+            mInputPanelActions = findViewById(R.id.input_panel_actions);
+        }
         if (mInputPanelActions != null && mInputPanelActions.getTranslationX() != 0f) {
             mInputPanelActions.setTranslationX(0f);
         }
@@ -4586,13 +4965,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * both the directory history and the message history).
      */
     public void onHistoryDirectoryChanged(@Nullable String resolvedCwd) {
-        if (!mMessageHistoryCtrl.isPerDirectoryEnabled()) return;
+        if (!mMessageHistoryCtrl.isPerDirectoryEnabled()) {
+            return;
+        }
         String newCwd = !TextUtils.isEmpty(resolvedCwd) ? resolvedCwd : getCurrentCwdForHistory();
         String oldCwd = mMessageHistoryCtrl.getHistoryCurrentDirectory();
         final int version = mMessageHistoryCtrl.getHistoryVersion();
         mMessageHistoryCtrl.onHistoryDirectoryChanged(
                 oldCwd != null ? oldCwd : newCwd, newCwd);
-        if (mMessageHistoryCtrl.getHistoryVersion() != version) onMessageHistoryChanged();
+        if (mMessageHistoryCtrl.getHistoryVersion() != version) {
+            onMessageHistoryChanged();
+        }
     }
 
     /**
@@ -4606,7 +4989,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * one directory never leak into another.
      */
     public void addToMessageHistory(@NonNull String message) {
-        if (MessageHistoryController.isBlankMessage(message)) return;
+        if (MessageHistoryController.isBlankMessage(message)) {
+            return;
+        }
         mMessageHistoryCtrl.addToMessageHistory(message, getCurrentCwdForHistory());
     }
 
@@ -4616,7 +5001,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * its position. See {@link MessageHistoryController#addNewOnTop}.
      */
     public void addNewOnTop(@NonNull String message) {
-        if (MessageHistoryController.isBlankMessage(message)) return;
+        if (MessageHistoryController.isBlankMessage(message)) {
+            return;
+        }
         mMessageHistoryCtrl.addNewOnTop(message, getCurrentCwdForHistory());
     }
 
@@ -4636,7 +5023,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             TerminalSession session = getCurrentSession();
             if (session != null) {
                 String cwd = session.getCwd();
-                if (!TextUtils.isEmpty(cwd)) return cwd;
+                if (!TextUtils.isEmpty(cwd)) {
+                    return cwd;
+                }
             }
         }
         return ".";
@@ -4655,7 +5044,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     @Override
     public void onMessageHistoryChanged() {
-        if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.onHistoryChanged();
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.onHistoryChanged();
+        }
     }
 
     /** Dismiss the history popup and reset highlight state. */
@@ -4666,14 +5057,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Override
     public void onInputHistoryAction(boolean saveToHistory, boolean clearInput) {
         final EditText editText = getTerminalToolbarTextInput();
-        if (editText == null) return;
+        if (editText == null) {
+            return;
+        }
 
         String existing = editText.getText().toString();
         if (saveToHistory && !MessageHistoryController.isBlankMessage(existing)) {
             addNewOnTop(existing);
         }
 
-        if (!clearInput) return;
+        if (!clearInput) {
+            return;
+        }
 
         if (!isTextInputVisible()) {
             setTextInputVisible(true);
@@ -4699,7 +5094,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Opens the input panel and inserts the message at the caret or replaces the whole field. */
     private void insertHistoryMessage(@NonNull String message, boolean insertAtCursor) {
         final EditText editText = getTerminalToolbarTextInput();
-        if (editText == null) return;
+        if (editText == null) {
+            return;
+        }
 
         if (!isTextInputVisible()) {
             setTextInputVisible(true);
@@ -4717,8 +5114,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 int selStart = editText.getSelectionStart();
                 int selEnd   = editText.getSelectionEnd();
 
-                if (selStart < 0) selStart = editable.length();
-                if (selEnd   < 0) selEnd   = selStart;
+                if (selStart < 0) {
+                    selStart = editable.length();
+                }
+                if (selEnd   < 0) {
+                    selEnd   = selStart;
+                }
                 if (selStart > selEnd) {
                     int tmp = selStart;
                     selStart = selEnd;
@@ -4754,7 +5155,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     @Override
     public void cancelHistoryRowWordSwipe() {
-        if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.cancelHistoryRowSwipe();
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.cancelHistoryRowSwipe();
+        }
     }
 
     // ============================================================================
@@ -4807,11 +5210,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         termuxSession = service.getTermuxSession(i);
                 final TerminalSession session =
                         (termuxSession == null) ? null : termuxSession.getTerminalSession();
-                if (session == null || session == current) continue;
+                if (session == null || session == current) {
+                    continue;
+                }
                 mDirectoryHistoryCtrl.recordCurrentDirectory(session);
             }
         }
-        if (current != null) mDirectoryHistoryCtrl.recordCurrentDirectory(current);
+        if (current != null) {
+            mDirectoryHistoryCtrl.recordCurrentDirectory(current);
+        }
     }
 
     /**
@@ -4827,16 +5234,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mSnapshotHandler.post(() -> consumer.accept(null));
             return;
         }
-        sCwdResolver.execute(() -> {
+        CWD_RESOLVER.execute(() -> {
             String cwd = null;
             try {
                 cwd = session.getCwd();
-            } catch (Throwable ignored) {
+            } catch (Exception ignored) {
                 // Process may have exited; fall back to null.
             }
             final String result = cwd;
             mSnapshotHandler.post(() -> {
-                if (mIsInvalidState) return;
+                if (mIsInvalidState) {
+                    return;
+                }
                 consumer.accept(result);
             });
         });
@@ -4908,7 +5317,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public static void applySystemBarColors(Window window, int surfaceBackground, boolean isLight,
                                             int transparencyPercent) {
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         applyWindowSurfaceColor(window, surfaceBackground, transparencyPercent);
         final View decorView = window.getDecorView();
 
@@ -4963,7 +5374,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Apply the effective transparency alpha to an opaque surface colour. */
     private static int windowSurfaceColor(int surfaceBackground, int transparencyPercent) {
-        if (transparencyPercent <= 0) return surfaceBackground;
+        if (transparencyPercent <= 0) {
+            return surfaceBackground;
+        }
         final int alpha = Math.round(255f * (100 - transparencyPercent) / 100f);
         return (surfaceBackground & 0x00FFFFFF) | (alpha << 24);
     }
@@ -5015,7 +5428,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Re-read the input-panel auto-complete settings and apply them live. */
     public void reloadAutoCompletePreferences() {
-        if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.reloadPreferences();
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.reloadPreferences();
+        }
     }
 
     private void setToggleKeyboardView() {
@@ -5064,10 +5479,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * from the platform) and came out white-on-white whenever the two disagreed.
      */
     public void showToast(String text, boolean longDuration) {
-        if (text == null || text.isEmpty()) return;
-        if (mLastToast != null) mLastToast.cancel();
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        if (mLastToast != null) {
+            mLastToast.cancel();
+        }
         mLastToast = ToastUtils.makeStyledToast(TermuxActivity.this, text, longDuration);
-        if (mLastToast == null) return;
+        if (mLastToast == null) {
+            return;
+        }
         mLastToast.setGravity(Gravity.TOP, 0, 0);
         mLastToast.show();
     }
@@ -5083,7 +5504,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public boolean onCreateOptionsMenu(Menu menu) {
         TerminalView tv = getTerminalView();
         if (tv != null)
+        {
             tv.showContextMenu();
+        }
         return false;
     }
 
@@ -5145,9 +5568,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         tintViewTreeText(listView, schemeFg);
         for (int i = 0; i < listView.getChildCount(); i++) {
             View item = listView.getChildAt(i);
-            if (item == null) continue;
+            if (item == null) {
+                continue;
+            }
             TextView title = item.findViewById(android.R.id.title);
-            if (title != null) title.setTextColor(schemeFg);
+            if (title != null) {
+                title.setTextColor(schemeFg);
+            }
             tintViewTreeText(item, schemeFg);
         }
     }
@@ -5191,21 +5618,28 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private static android.widget.ListView findContextMenuListView(@NonNull View source) {
         Object helper = getContextMenuHelper(source);
-        if (helper == null) return null;
+        if (helper == null) {
+            return null;
+        }
         // Framework path: MenuDialogHelper.getDialog() -> AlertDialog list view.
         Object dialog = invokeContextMenuGetDialog(helper);
         if (dialog instanceof android.app.Dialog) {
             android.view.View list = ((android.app.Dialog) dialog)
                     .findViewById(android.R.id.list);
-            if (list instanceof android.widget.ListView) return (android.widget.ListView) list;
+            if (list instanceof android.widget.ListView) {
+                return (android.widget.ListView) list;
+            }
         }
         // AppCompat path: MenuPopupHelper.mMenuView is the ListView.
         try {
             java.lang.reflect.Field menuViewField = helper.getClass().getDeclaredField("mMenuView");
             menuViewField.setAccessible(true);
             Object menuView = menuViewField.get(helper);
-            if (menuView instanceof android.widget.ListView) return (android.widget.ListView) menuView;
+            if (menuView instanceof android.widget.ListView) {
+                return (android.widget.ListView) menuView;
+            }
         } catch (Exception ignored) {
+            // Ignored.
         }
         return null;
     }
@@ -5217,7 +5651,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private static View findContextMenuPopupView(@NonNull View source) {
         Object helper = getContextMenuHelper(source);
-        if (helper == null) return null;
+        if (helper == null) {
+            return null;
+        }
         // Framework path: MenuDialogHelper.getDialog() -> AlertDialog whose content view is the menu.
         Object dialog = invokeContextMenuGetDialog(helper);
         if (dialog instanceof android.app.Dialog) {
@@ -5267,7 +5703,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Last-resort fallback: paint the popup window's background drawable directly. */
     private static void setContextMenuPopupBackground(@NonNull View source, int schemeBg) {
         Object helper = getContextMenuHelper(source);
-        if (helper == null) return;
+        if (helper == null) {
+            return;
+        }
         Object popupWindow = getContextMenuPopupWindow(helper);
         if (popupWindow instanceof android.widget.PopupWindow) {
             ((android.widget.PopupWindow) popupWindow)
@@ -5278,7 +5716,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Override
     public void toggleKeepScreenOn() {
         TerminalView terminalView = getTerminalView();
-        if (terminalView == null) return;
+        if (terminalView == null) {
+            return;
+        }
         if (terminalView.getKeepScreenOn()) {
             terminalView.setKeepScreenOn(false);
             mPreferences.setKeepScreenOn(false);
@@ -5297,22 +5737,30 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Override
     public void setKeepScreenOn(boolean keepOn) {
         TerminalView terminalView = getTerminalView();
-        if (terminalView != null) terminalView.setKeepScreenOn(keepOn);
+        if (terminalView != null) {
+            terminalView.setKeepScreenOn(keepOn);
+        }
     }
 
     @Override
     public void showUrlSelection() {
-        if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.showUrlSelection();
+        if (mTermuxTerminalViewClient != null) {
+            mTermuxTerminalViewClient.showUrlSelection();
+        }
     }
 
     @Override
     public void shareSessionTranscript() {
-        if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.shareSessionTranscript();
+        if (mTermuxTerminalViewClient != null) {
+            mTermuxTerminalViewClient.shareSessionTranscript();
+        }
     }
 
     @Override
     public void shareSelectedText() {
-        if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.shareSelectedText();
+        if (mTermuxTerminalViewClient != null) {
+            mTermuxTerminalViewClient.shareSelectedText();
+        }
     }
 
     @Override
@@ -5320,7 +5768,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Must go through the view client: it builds the ReportInfo (transcript + debug info) that
         // ReportActivity requires. Starting ReportActivity with a bare intent makes it call
         // finish() in updateUI() (mBundle == null), so the window only flashes and closes.
-        if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.reportIssueFromTranscript();
+        if (mTermuxTerminalViewClient != null) {
+            mTermuxTerminalViewClient.reportIssueFromTranscript();
+        }
     }
 
     @Override
@@ -5337,7 +5787,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @NonNull
     private CharSequence bubbleNotificationTitle(@Nullable TerminalSession session) {
         String title = session != null ? session.getTitle() : null;
-        if (title == null || title.trim().isEmpty()) title = getString(R.string.application_name);
+        if (title == null || title.trim().isEmpty()) {
+            title = getString(R.string.application_name);
+        }
         return title;
     }
 
@@ -5395,17 +5847,23 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mUserLeaveHintSeen = false;
 
         // Screen off / lock / our own screen taking over: no hint, or another window of ours is up.
-        if (!userLeft) return;
+        if (!userLeft) {
+            return;
+        }
 
         final int startedActivities = TermuxApplication.getStartedActivityCount();
         // Logged at info level because this is the only place the two indistinguishable-looking
         // stops (leaving the app vs. the app opening one of its own screens) can be told apart in a
         // bug report, and it fires only on a user-initiated leave.
         Logger.logInfo(LOG_TAG, "User left this window, other started activities: " + startedActivities);
-        if (startedActivities > 0) return;
+        if (startedActivities > 0) {
+            return;
+        }
 
         // Rotation and similar: this stop is not a departure, the window is being rebuilt.
-        if (isChangingConfigurations()) return;
+        if (isChangingConfigurations()) {
+            return;
+        }
 
         maybeAutoOpenBubbleOnBackground();
     }
@@ -5422,27 +5880,39 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void maybeAutoOpenBubbleOnBackground() {
         // The bubble is this same class. Without this, leaving the bubble would open another one.
-        if (isBubbleWindow()) return;
+        if (isBubbleWindow()) {
+            return;
+        }
 
         // The user is closing this window, not leaving it. Pressing Back to finish the activity also
         // routes through here on some versions, and floating a bubble over the launcher the user
         // just backed out to would be absurd.
-        if (isFinishing()) return;
+        if (isFinishing()) {
+            return;
+        }
 
-        if (!isBubbleAutoEnabled()) return;
+        if (!isBubbleAutoEnabled()) {
+            return;
+        }
 
         // If bubbles are switched off for the app, posting would leave an ordinary notification
         // behind on every trip to the background — noise with nothing to show for it.
-        if (!TermuxBubbleManager.areBubblesAvailable(this)) return;
+        if (!TermuxBubbleManager.areBubblesAvailable(this)) {
+            return;
+        }
 
         // Nothing to show. Opening a bubble here would spawn a shell just to have something on
         // screen, so leaving the app with no sessions at all does nothing.
         final TermuxService service = getTermuxService();
-        if (service == null || service.isTermuxSessionsEmpty()) return;
+        if (service == null || service.isTermuxSessionsEmpty()) {
+            return;
+        }
 
         // Already posted: re-posting refreshes the notification, but it also re-asserts
         // setAutoExpandBubble(true), which would un-collapse a bubble collapsed on purpose.
-        if (TermuxBubbleManager.isBubblePosted(this)) return;
+        if (TermuxBubbleManager.isBubblePosted(this)) {
+            return;
+        }
 
         TermuxBubbleManager.showBubble(this, bubbleNotificationTitle(getCurrentSession()));
     }
@@ -5464,7 +5934,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void maybeAutoHideBubbleOnForeground() {
         // The bubble resuming is not the app returning to the foreground.
-        if (isBubbleWindow()) return;
+        if (isBubbleWindow()) {
+            return;
+        }
         // A styling reload rebuilds this window, so the resume that follows is that rebuild rather
         // than a return from the background, and the bubble has to survive it. Only this window
         // consumes the flag: the bubble's own resume returned above.
@@ -5493,7 +5965,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void reassertTerminalViewSize() {
         TerminalView terminalView = getTerminalView();
-        if (terminalView != null) terminalView.reassertSessionSize();
+        if (terminalView != null) {
+            terminalView.reassertSessionSize();
+        }
     }
 
     @Override
@@ -5522,15 +5996,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if(PermissionUtils.checkAndRequestLegacyOrManageExternalStoragePermission(
             TermuxActivity.this, requestCode, !isPermissionCallback)) {
             if (isPermissionCallback)
+            {
                 Logger.logInfoAndShowToast(TermuxActivity.this, LOG_TAG,
                     getString(com.termux.shared.R.string.msg_storage_permission_granted_on_request));
+            }
 
             // Create the storage symlinks off the UI thread (native symlink calls).
             new Thread(() -> TermuxInstaller.setupStorageSymlinks(TermuxActivity.this)).start();
         } else {
             if (isPermissionCallback)
+            {
                 Logger.logInfoAndShowToast(TermuxActivity.this, LOG_TAG,
                     getString(com.termux.shared.R.string.msg_storage_permission_not_granted_on_request));
+            }
         }
     }
 
@@ -5585,14 +6063,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * or hold (active while pressed) mode.
      */
     private void applyExtraKeysSpecialButtonMode() {
-        if (mExtraKeysView == null || mProperties == null) return;
+        if (mExtraKeysView == null || mProperties == null) {
+            return;
+        }
         String mode = (String) mProperties.getInternalPropertyValue(
             TermuxPropertyConstants.KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE, true);
         ExtraKeysView.SpecialButtonMode buttonMode;
         if (TermuxPropertyConstants.IVALUE_EXTRA_KEYS_SPECIAL_BUTTON_MODE_HOLD.equals(mode))
+        {
             buttonMode = ExtraKeysView.SpecialButtonMode.HOLD;
+        }
         else
+        {
             buttonMode = ExtraKeysView.SpecialButtonMode.STICKY;
+        }
         mExtraKeysView.setSpecialButtonMode(buttonMode);
     }
 
@@ -5630,10 +6114,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         if (mSessionPagerManager != null)
+        {
             mSessionPagerManager.termuxSessionListNotifyUpdated(target);
+        }
 
         if (mSessionOverviewController != null)
+        {
             mSessionOverviewController.onSessionsChanged();
+        }
 
         // Keep the open-tabs snapshot fresh while sessions are alive, so a later
         // exit (e.g. the notification's Exit action, which kills sessions before
@@ -5672,11 +6160,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * notification outlives it, and moving the user would be worse than staying put.
      */
     protected void applyRequestedSession() {
-        if (mRequestedSessionHandle == null) return;
+        if (mRequestedSessionHandle == null) {
+            return;
+        }
         SessionPagerManager pager = getSessionPagerManager();
-        if (pager == null) return;
+        if (pager == null) {
+            return;
+        }
         TermuxService service = getTermuxService();
-        if (service == null) return; // still binding; onStart will come back
+        if (service == null) {
+            return;
+        } // still binding; onStart will come back
 
         TerminalSession session = service.getTerminalSessionForHandle(mRequestedSessionHandle);
         if (session == null) {
@@ -5684,7 +6178,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mRequestedSessionHandle = null;
             return;
         }
-        if (pager.selectSession(session)) mRequestedSessionHandle = null;
+        if (pager.selectSession(session)) {
+            mRequestedSessionHandle = null;
+        }
     }
 
     /**
@@ -5707,10 +6203,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * every session, so it has none of its own. The full-screen window does not fall back.
      */
     private void readRequestedSessionFromIntent() {
-        if (getIntent() == null) return;
+        if (getIntent() == null) {
+            return;
+        }
         String handle = getIntent().getStringExtra(TermuxConstants.EXTRA_TERMINAL_SESSION_HANDLE);
-        if (handle == null && isBubbleWindow()) handle = TermuxBubbleManager.lastNotifiedSession();
-        if (handle != null && !handle.trim().isEmpty()) mRequestedSessionHandle = handle;
+        if (handle == null && isBubbleWindow()) {
+            handle = TermuxBubbleManager.lastNotifiedSession();
+        }
+        if (handle != null && !handle.trim().isEmpty()) {
+            mRequestedSessionHandle = handle;
+        }
     }
 
     public boolean isActivityRecreated() {
@@ -5764,8 +6266,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     @Nullable
     public TerminalView getActiveTerminalView() {
-        if (mSessionPagerManager != null) return mSessionPagerManager.getActiveTerminalView();
-        if (mTerminalView != null) return mTerminalView;
+        if (mSessionPagerManager != null) {
+            return mSessionPagerManager.getActiveTerminalView();
+        }
+        if (mTerminalView != null) {
+            return mTerminalView;
+        }
         return null;
     }
 
@@ -5780,11 +6286,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void trackTerminalViewportSize() {
         final TerminalView terminal = getActiveTerminalView();
-        if (terminal == null) return;
+        if (terminal == null) {
+            return;
+        }
         final int width = terminal.getWidth();
         final int height = terminal.getHeight();
-        if (width <= 0 || height <= 0) return;
-        if (width == mLastTerminalViewWidth && height == mLastTerminalViewHeight) return;
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        if (width == mLastTerminalViewWidth && height == mLastTerminalViewHeight) {
+            return;
+        }
         mLastTerminalViewWidth = width;
         mLastTerminalViewHeight = height;
 
@@ -5823,7 +6335,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     pagerWidth, pagerHeight,
                     margins[0], margins[1], margins[2], margins[3],
                     mLastImeBottomPx);
-            if (content[0] > 0 && content[1] > 0) return content;
+            if (content[0] > 0 && content[1] > 0) {
+                return content;
+            }
         }
 
         // A laid-out page already excludes the margins; it is the fallback when the pager has
@@ -5832,7 +6346,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (terminal != null) {
             final int[] content = TerminalContentViewport.fromView(
                     terminal.getWidth(), terminal.getHeight(), mLastImeBottomPx);
-            if (content[0] > 0 && content[1] > 0) return content;
+            if (content[0] > 0 && content[1] > 0) {
+                return content;
+            }
         }
         return new int[]{0, 0};
     }
@@ -5947,7 +6463,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     @Override
     public void showKillSessionDialog(@NonNull TerminalSession session) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         final MaterialAlertDialogBuilder dialogBuilder = new MaterialAlertDialogBuilder(this);
         dialogBuilder.setIcon(android.R.drawable.ic_dialog_alert);
@@ -5962,11 +6480,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     @Override
     public void onResetTerminalSession(@NonNull TerminalSession session) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
         session.reset();
         showToast(getResources().getString(R.string.msg_terminal_reset), true);
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onResetTerminalSession();
+        }
     }
 
     /**
@@ -5983,8 +6505,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public TerminalSession getCurrentSession() {
         if (mSessionPagerManager != null) {
             TerminalSession active = mSessionPagerManager.getActiveSession();
-            if (active != null) return active;
-            if (getTermuxService() != null) return null;
+            if (active != null) {
+                return active;
+            }
+            if (getTermuxService() != null) {
+                return null;
+            }
         }
         return mTerminalView != null ? mTerminalView.getCurrentSession() : null;
     }
@@ -6020,7 +6546,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Nothing changed since the debounced write landed — the on-disk snapshot is already
         // current, so skip the N /proc readlinks entirely (onStop runs inside the window that
         // QueuedWork.waitToFinish() blocks on the main thread).
-        if (!mSnapshotDirty) return;
+        if (!mSnapshotDirty) {
+            return;
+        }
         mSnapshotDirty = false;
         mSessionSnapshotManager.saveSessionSnapshot();
     }
@@ -6047,7 +6575,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return mImeVisibleFromInsets;
         }
         return mImeVisibleFromInsets
-                || (mImeDetector != null && mImeDetector.isImeVisible());
+                || mImeDetector != null && mImeDetector.isImeVisible();
     }
 
     /** Recompute the IME visibility and fan out through {@link #onImeVisibilityChanged(boolean)}. */
@@ -6144,15 +6672,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // from the transient over-terminal tab strip. Dismiss it now instead of leaving
                 // it up until the idle timer expires; terminal and extra-key presses already
                 // take the same path.
-                if (mPressOnInputPanel) onTerminalInteraction();
+                if (mPressOnInputPanel) {
+                    onTerminalInteraction();
+                }
                 break;
             case MotionEvent.ACTION_UP:
-                if (pressMayDismissInputPanel(event.getRawX(), event.getRawY())) setTextInputVisible(false);
+                if (pressMayDismissInputPanel(event.getRawX(), event.getRawY())) {
+                    setTextInputVisible(false);
+                }
                 break;
             case MotionEvent.ACTION_CANCEL:
                 // No release to judge: poison the press so nothing is decided from it.
                 mPressKeepsPanel = true;
                 break;
+            default: break;
         }
         // Dispatch first: on ACTION_UP the extra-key button's click handler must still see that a
         // press is in progress, so a TOGGLE_INPUT_PANEL signal can use the state captured on
@@ -6196,13 +6729,21 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private boolean pressMayDismissInputPanel(float releaseX, float releaseY) {
         // Nothing to dismiss, and closing it anyway would save the draft and pull focus off the
         // terminal on every press.
-        if (!isTextInputVisible()) return false;
-        if (mPressKeepsPanel) return false;
+        if (!isTextInputVisible()) {
+            return false;
+        }
+        if (mPressKeepsPanel) {
+            return false;
+        }
         // The extra keys and the window around them: any press, tap or gesture alike.
-        if (!mPressOnTerminal) return true;
+        if (!mPressOnTerminal) {
+            return true;
+        }
         // The scrollbar thumb, read before the terminal view's own ACTION_UP clears it.
         final TerminalView terminal = getActiveTerminalView();
-        if (terminal != null && terminal.isScrollbarDragging()) return false;
+        if (terminal != null && terminal.isScrollbarDragging()) {
+            return false;
+        }
         // Otherwise on the terminal: a tap dismisses, a gesture does not.
         return pressIsTap(releaseX, releaseY);
     }
@@ -6214,22 +6755,30 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     private int touchSlopPx() {
-        if (mTouchSlopPx <= 0) mTouchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
+        if (mTouchSlopPx <= 0) {
+            mTouchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
+        }
         return mTouchSlopPx;
     }
 
     private View getTextInputPanelContainer() {
-        if (mTextInputPanelContainer == null) mTextInputPanelContainer = findViewById(R.id.terminal_toolbar_text_input_container);
+        if (mTextInputPanelContainer == null) {
+            mTextInputPanelContainer = findViewById(R.id.terminal_toolbar_text_input_container);
+        }
         return mTextInputPanelContainer;
     }
 
     private ViewGroup getSessionTabsContainer() {
-        if (mSessionTabsContainer == null) mSessionTabsContainer = findViewById(R.id.session_tabs_container);
+        if (mSessionTabsContainer == null) {
+            mSessionTabsContainer = findViewById(R.id.session_tabs_container);
+        }
         return mSessionTabsContainer;
     }
 
     private boolean isTouchInside(@Nullable View view, float x, float y) {
-        if (view == null || view.getVisibility() != View.VISIBLE) return false;
+        if (view == null || view.getVisibility() != View.VISIBLE) {
+            return false;
+        }
         view.getLocationOnScreen(mScreenLocation);
         return x >= mScreenLocation[0] && x < mScreenLocation[0] + view.getWidth()
             && y >= mScreenLocation[1] && y < mScreenLocation[1] + view.getHeight();
@@ -6247,18 +6796,30 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
+     * Applies the policy with the panel's current per-session visibility. Bubble cold starts call
+     * this directly because no IME transition follows there.
+     */
+    public void applyExtraKeysToKeyboardVisibility() {
+        applyExtraKeysToKeyboardVisibility(isTextInputVisible());
+    }
+
+    /**
      * @param changedConfig the configuration being applied, or {@code null} to use the last
      *                      dispatched orientation (see {@link #isLandscape(Configuration)})
      */
     private void applyExtraKeysToKeyboardVisibility(boolean inputPanelVisible,
                                                     @Nullable Configuration changedConfig) {
         final LinearLayout container = getTerminalToolbarContainer();
-        if (container == null || mPreferences == null) return;
+        if (container == null || mPreferences == null) {
+            return;
+        }
 
         final boolean toolbarEnabled = mPreferences.shouldShowTerminalToolbar();
         final int containerVisibility = toolbarEnabled ? View.VISIBLE : View.GONE;
         final boolean containerChanged = container.getVisibility() != containerVisibility;
-        if (containerChanged) container.setVisibility(containerVisibility);
+        if (containerChanged) {
+            container.setVisibility(containerVisibility);
+        }
 
         final ExtraKeysView extraKeys = getExtraKeysView();
         if (extraKeys != null) {
@@ -6280,7 +6841,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
         }
 
-        if (containerChanged) applyBottomStripAnchors(changedConfig);
+        if (containerChanged) {
+            applyBottomStripAnchors(changedConfig);
+        }
     }
 
     /**
@@ -6289,15 +6852,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private boolean shouldHideExtraKeysWithKeyboardNow() {
         return mPreferences.shouldHideExtraKeysWithKeyboard()
-            || (mPreferences.isExtraKeysKeyboardOnlyInLandscape() && isLandscape(null));
-    }
-
-    /**
-     * Applies the policy with the panel's current per-session visibility. Bubble cold starts call
-     * this directly because no IME transition follows there.
-     */
-    public void applyExtraKeysToKeyboardVisibility() {
-        applyExtraKeysToKeyboardVisibility(isTextInputVisible());
+            || mPreferences.isExtraKeysKeyboardOnlyInLandscape() && isLandscape(null);
     }
 
     /**
@@ -6310,11 +6865,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void setTextInputPanelVisible(boolean visible) {
         final View container = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (container == null) return;
+        if (container == null) {
+            return;
+        }
         container.setVisibility(visible ? View.VISIBLE : View.GONE);
 
         if (isTextInputPanelOverTerminal()) {
-            if (visible && mTextInputPanel != null) mTextInputPanel.updatePanelHeight();
+            if (visible && mTextInputPanel != null) {
+                mTextInputPanel.updatePanelHeight();
+            }
             applyTextInputPanelBottomMargin(dpToPx(6));
         } else {
             applyTextInputPanelBottomMargin(dpToPx(4));
@@ -6339,7 +6898,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * merely re-read.
      */
     public void applyTextInputPanelPlacement() {
-        if (mTextInputPanel != null) mTextInputPanel.setOverTerminal(isTextInputPanelOverTerminal());
+        if (mTextInputPanel != null) {
+            mTextInputPanel.setOverTerminal(isTextInputPanelOverTerminal());
+        }
         setTextInputPanelVisible(isTextInputVisible());
         updateToggleTextInputButtonIcon();
         mTermuxTerminalSessionActivityClient.applyPanelColorsForCurrentScheme();
@@ -6352,9 +6913,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void applyTextInputPanelBottomMargin(int marginPx) {
         final View panel = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         final ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) panel.getLayoutParams();
-        if (lp.bottomMargin == marginPx) return;
+        if (lp.bottomMargin == marginPx) {
+            return;
+        }
         lp.bottomMargin = marginPx;
         panel.setLayoutParams(lp);
     }
@@ -6365,9 +6930,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void setTextInputVisible(boolean visible) {
         // Use the controller dismiss() so the swipe-gesture suppression guard is also cleared.
-        if (!visible && mAutoCompleteCtrl != null) mAutoCompleteCtrl.dismiss();
-        else if (!visible) dismissAutoCompleteSuggestions();
-        if (!visible) dismissMessageHistoryPopup();
+        if (!visible && mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.dismiss();
+        }
+        else if (!visible) {
+            dismissAutoCompleteSuggestions();
+        }
+        if (!visible) {
+            dismissMessageHistoryPopup();
+        }
 
         View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
         if (textInputContainer != null) {
@@ -6406,7 +6977,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     terminalTarget.requestFocus();
                 } else {
                     final EditText hiddenInput = getTerminalToolbarTextInput();
-                    if (hiddenInput != null && hiddenInput.hasFocus()) hiddenInput.clearFocus();
+                    if (hiddenInput != null && hiddenInput.hasFocus()) {
+                        hiddenInput.clearFocus();
+                    }
                 }
             }
         }
@@ -6423,8 +6996,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public boolean hideTextInputPanelForOverview() {
         final boolean wasVisible = isTextInputVisible();
         if (wasVisible) {
-            if (mAutoCompleteCtrl != null) mAutoCompleteCtrl.dismiss();
-            else dismissAutoCompleteSuggestions();
+            if (mAutoCompleteCtrl != null) {
+                mAutoCompleteCtrl.dismiss();
+            }
+            else {
+                dismissAutoCompleteSuggestions();
+            }
             dismissMessageHistoryPopup();
             saveTextInputForCurrentSession();
         }
@@ -6432,7 +7009,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // rules run at the end of the fade, so the panel and the floating buttons disappear
         // together instead of snapping away on the first overview frame.
         fadeOutOverviewFloatingControls(() -> {
-            if (wasVisible) setTextInputPanelVisible(false);
+            if (wasVisible) {
+                setTextInputPanelVisible(false);
+            }
             updateToggleTextInputButtonIcon();
         });
         return wasVisible;
@@ -6457,16 +7036,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void restoreTextInputPanelAfterOverview(boolean fadeControls) {
         final View container = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (container == null) return;
+        if (container == null) {
+            return;
+        }
         // The current session owns the answer: it may have changed while the overview was open.
         // Do nothing when its panel is closed, or when the panel is already on screen.
-        if (!isTextInputVisible() || isTextInputPanelOnScreen()) return;
+        if (!isTextInputVisible() || isTextInputPanelOnScreen()) {
+            return;
+        }
         final TerminalSession session = getCurrentSession();
-        if (session != null) mTextInputState.setVisible(session.mHandle, true);
+        if (session != null) {
+            mTextInputState.setVisible(session.mHandle, true);
+        }
         setTextInputPanelVisible(true);
         restoreTextInputForSession(session);
         updateToggleTextInputButtonIcon();
-        if (fadeControls) fadeInOverviewFloatingControls();
+        if (fadeControls) {
+            fadeInOverviewFloatingControls();
+        }
     }
 
     /**
@@ -6494,7 +7081,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             && extraKeys.getVisibility() == View.VISIBLE;
 
         if (!eligible) {
-            if (mOverviewExtraKeysPanel != null) cancelExtraKeysPanelOverview();
+            if (mOverviewExtraKeysPanel != null) {
+                cancelExtraKeysPanelOverview();
+            }
             return null;
         }
 
@@ -6503,7 +7092,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // captured base alpha and let the new hide start from wherever it is now.
             panel.animate().cancel();
         } else {
-            if (mOverviewExtraKeysPanel != null) cancelExtraKeysPanelOverview();
+            if (mOverviewExtraKeysPanel != null) {
+                cancelExtraKeysPanelOverview();
+            }
             panel.animate().cancel();
             mOverviewExtraKeysPanelBaseAlpha = panel.getAlpha();
             panel.setTranslationY(0f);
@@ -6518,7 +7109,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Start the captured panel's downward slide and fade, once the overlay is on screen. */
     public void startExtraKeysPanelHideForOverview() {
         final View panel = mOverviewExtraKeysPanel;
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         mOverviewExtraKeysAnimationGeneration++;
         panel.animate().cancel();
         panel.animate()
@@ -6535,7 +7128,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     public void keepExtraKeysPanelHiddenForOverview() {
         final View panel = mOverviewExtraKeysPanel;
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         mOverviewExtraKeysAnimationGeneration++;
         panel.animate().cancel();
         panel.setAlpha(0f);
@@ -6545,7 +7140,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Slide the captured panel back up and fade it in as the overview leaves. */
     public void showExtraKeysPanelAfterOverview() {
         final View panel = mOverviewExtraKeysPanel;
-        if (panel == null) return;
+        if (panel == null) {
+            return;
+        }
         final int generation = ++mOverviewExtraKeysAnimationGeneration;
         panel.animate().cancel();
         panel.animate()
@@ -6638,6 +7235,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mTextInputState.isSoftKeyboardIntent(session));
     }
 
+    /** Apply per-session panel visibility with focus move (tab switch). */
+    public void applyTextInputVisibilityForSession(@Nullable TerminalSession session) {
+        applyTextInputVisibilityForSession(session, true);
+    }
+
     /**
      * As {@link #applyTextInputVisibilityForSession(TerminalSession, boolean)}, but lets the
      * caller decide whether the keyboard should be shown when focus lands on the panel
@@ -6648,7 +7250,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                                    boolean applyFocus,
                                                    boolean showKeyboardIfFocusedParam) {
         View textInputContainer = findViewById(R.id.terminal_toolbar_text_input_container);
-        if (textInputContainer == null) return;
+        if (textInputContainer == null) {
+            return;
+        }
 
         // Cold start + "hide keyboard on startup": default keyboard intent is "visible", which
         // would pop the IME after the startup hide (gate: isStartupSoftKeyboardHidePending).
@@ -6691,12 +7295,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // would report "hidden" for a keyboard that is still up (create used to close it).
             final boolean followKbOnSwitch = mPreferences.isKeyboardStateFollowTabSwitch();
             final boolean inheritedFromCreate = mKbStateCreateInProgress
-                    || (session != null && session.mHandle.equals(mKbStateInheritedSessionHandle));
+                    || session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
             retireKbStateInheritance(session);
             if (!followKbOnSwitch && !inheritedFromCreate && visible
                     && isFocusOnInputForSession(session) && !computeImeVisibility()) {
                 visible = false;
-                if (session != null) mTextInputState.setVisible(session.mHandle, false);
+                if (session != null) {
+                    mTextInputState.setVisible(session.mHandle, false);
+                }
                 setTextInputPanelVisible(false);
             }
             // Inherited-from-create + toggle OFF: re-assert the open keyboard once the rebuild
@@ -6794,16 +7400,26 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * that intent), when the IME already survived, or when the keyboard is disabled.
      */
     private boolean shouldSkipKeyboardReassert(@Nullable TerminalSession armed, boolean ignoreSessionIntent) {
-        if (isFinishing() || mIsPaused) return true;
+        if (isFinishing() || mIsPaused) {
+            return true;
+        }
         // A cold-start suppression (the "hide keyboard on startup" window, or a bubble's whole
         // cold start) must outlive this deferred re-assert: re-asserting the keyboard here would
         // undo it 300 ms later, which is exactly the "the preference looked broken" failure.
         if (mTermuxTerminalViewClient != null
-                && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending()) return true;
+                && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending()) {
+            return true;
+        }
         TerminalSession current = getCurrentSession();
-        if (current == null || current != armed) return true;                 // switched elsewhere meanwhile
-        if (!ignoreSessionIntent && !mTextInputState.isSoftKeyboardIntent(current)) return true; // user hid it meanwhile
-        if (computeImeVisibility()) return true;                              // it survived — nothing to do
+        if (current == null || current != armed) {
+            return true;
+        }                 // switched elsewhere meanwhile
+        if (!ignoreSessionIntent && !mTextInputState.isSoftKeyboardIntent(current)) {
+            return true;
+        } // user hid it meanwhile
+        if (computeImeVisibility()) {
+            return true;
+        }                              // it survived — nothing to do
         return KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
                 mPreferences.isSoftKeyboardEnabled(),
                 mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware());
@@ -6814,10 +7430,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * rebuild later detaches the served view and drops it, restore it per the session's memory.
      */
     private void scheduleSwitchKeyboardReassert(@Nullable View target) {
-        if (target == null) return;
+        if (target == null) {
+            return;
+        }
         final TerminalSession armed = getCurrentSession();
         target.postDelayed(() -> {
-            if (shouldSkipKeyboardReassert(armed, false)) return;
+            if (shouldSkipKeyboardReassert(armed, false)) {
+                return;
+            }
             KeyboardUtils.setSoftInputModeAdjustResize(this);
             com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(target,
                     this::computeImeVisibility);
@@ -6835,21 +7455,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final TerminalSession armed = getCurrentSession();
         final View anchor = getActiveTerminalView() != null
                 ? getActiveTerminalView() : getTerminalToolbarTextInput();
-        if (anchor == null) return;
+        if (anchor == null) {
+            return;
+        }
         anchor.postDelayed(() -> {
-            if (shouldSkipKeyboardReassert(armed, ignoreSessionIntent)) return;
+            if (shouldSkipKeyboardReassert(armed, ignoreSessionIntent)) {
+                return;
+            }
             View target = getActiveTerminalView();
-            if (target == null) target = getTerminalToolbarTextInput();
-            if (target == null) return;
+            if (target == null) {
+                target = getTerminalToolbarTextInput();
+            }
+            if (target == null) {
+                return;
+            }
             KeyboardUtils.setSoftInputModeAdjustResize(this);
             com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(target,
                     this::computeImeVisibility);
         }, 300);
-    }
-
-    /** Apply per-session panel visibility with focus move (tab switch). */
-    public void applyTextInputVisibilityForSession(@Nullable TerminalSession session) {
-        applyTextInputVisibilityForSession(session, true);
     }
 
     /**
@@ -6861,20 +7484,34 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Only moves focus; never shows/hides the IME (see {@code registerTerminalViewFocusListener}).
      */
     public void onActivePageViewAvailable(@NonNull TerminalView view) {
-        if (mIsPaused) return;
-        if (view.hasFocus()) return;
+        if (mIsPaused) {
+            return;
+        }
+        if (view.hasFocus()) {
+            return;
+        }
         // Live focus tests only: a hidden panel can still leave its per-session "focus was on
         // input" record set, which would wrongly refuse the hand-off while the panel still holds
         // the IME target. On-screen panel keeps focus so long-press selects a word, not the menu.
         final EditText currentInput = getTerminalToolbarTextInput();
-        if (currentInput != null && currentInput.hasFocus()) return;
-        if (isTextInputVisible()) return;
+        if (currentInput != null && currentInput.hasFocus()) {
+            return;
+        }
+        if (isTextInputVisible()) {
+            return;
+        }
         // Zero-width views cannot serve input — wait for layout.
         whenViewLaidOut(view, () -> {
-            if (view.hasFocus() || !view.isAttachedToWindow()) return;
-            if (isTextInputVisible()) return;
+            if (view.hasFocus() || !view.isAttachedToWindow()) {
+                return;
+            }
+            if (isTextInputVisible()) {
+                return;
+            }
             final EditText input = getTerminalToolbarTextInput();
-            if (input != null && input.hasFocus()) return;
+            if (input != null && input.hasFocus()) {
+                return;
+            }
             view.requestFocus();
         }, 6);
     }
@@ -6896,11 +7533,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
     }
 
-    @Override
-    public void reloadActivityStyling() {
-        reloadActivityStyling(true);
-    }
-
     /**
      * Apply or clear the fullscreen window flag according to the current fullscreen mode:
      * always on, on in landscape only, or off. Called on activity creation, on every styling
@@ -6914,14 +7546,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *                      the activity's own configuration (see {@link #isLandscape(Configuration)}).
      */
     private void setFullScreenFlags(@Nullable Configuration changedConfig) {
-        if (mPreferences == null) return;
+        if (mPreferences == null) {
+            return;
+        }
 
         final boolean fullScreen = mPreferences.shouldUseFullScreen(isLandscape(changedConfig));
         if (fullScreen != mFullScreenApplied) {
             if (fullScreen)
+            {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
             else
+            {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
             mFullScreenApplied = fullScreen;
         }
         setDisplayCutoutMode();
@@ -6941,14 +7579,25 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * were in, and its geometry is not tied to the screen edges.
      */
     private void setDisplayCutoutMode() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
-        if (isBubbleWindow()) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return;
+        }
+        if (isBubbleWindow()) {
+            return;
+        }
 
         DisplayCutoutUtils.allowWindowIntoCutout(getWindow());
 
         if (mTermuxActivityRootView != null)
+        {
             mTermuxActivityRootView.setExtendIntoDisplayCutout(
                     mPreferences != null && mPreferences.isExtendIntoCutout());
+        }
+    }
+
+    @Override
+    public void reloadActivityStyling() {
+        reloadActivityStyling(true);
     }
 
     public void reloadActivityStyling(boolean recreateActivity) {
@@ -6980,7 +7629,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // C4: reloadExtraKeys() returns true if it already rebuilt the grid (a session
                 // layout was applied). Only rebuild with the default layout when it returns false,
                 // avoiding a second full grid rebuild + height recalculation per styling reload.
-                boolean layoutReloaded = (mTermuxTerminalExtraKeys != null)
+                boolean layoutReloaded = mTermuxTerminalExtraKeys != null
                     && mTermuxTerminalExtraKeys.reloadExtraKeys();
 
                 mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
@@ -7020,13 +7669,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
 
         if (mTermuxTerminalSessionActivityClient != null)
+        {
             mTermuxTerminalSessionActivityClient.onReloadActivityStyling();
+        }
 
         // Restyle the whole activity (window, status bar, open popups) from the new scheme.
         applySchemeColors();
 
         if (mTermuxTerminalViewClient != null)
+        {
             mTermuxTerminalViewClient.onReloadActivityStyling();
+        }
 
         // To change the activity and drawer theme, activity needs to be recreated.
         // It will destroy the activity, including all stored variables and views, and onCreate()
@@ -7156,9 +7809,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         public static int[] pagerAndTabs(boolean tabsAtBottom, boolean overTerminal, int tabStripId,
                                          int bottomStripId) {
             if (!tabsAtBottom)
+            {
                 return new int[]{bottomStripId, NO_BOTTOM_EDGE};
+            }
             if (overTerminal)
+            {
                 return new int[]{bottomStripId, bottomStripId};
+            }
             return new int[]{tabStripId, bottomStripId};
         }
     }
@@ -7193,14 +7850,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                                  boolean keyboardVisible,
                                                  boolean inputPanelVisible,
                                                  boolean inputPanelOverTerminal) {
-            if (!toolbarEnabled) return false;
+            if (!toolbarEnabled) {
+                return false;
+            }
 
             // The panel in the keys' place owns the strip; showing both would stack two panels of
             // the same height. Over the terminal the panel is an overlay, so the keys stay.
-            if (inputPanelVisible && !inputPanelOverTerminal) return false;
+            if (inputPanelVisible && !inputPanelOverTerminal) {
+                return false;
+            }
 
             final boolean keyboardRequired = hideWithKeyboard
-                || (keyboardOnlyInLandscape && landscape);
+                || keyboardOnlyInLandscape && landscape;
             return !keyboardRequired || keyboardVisible;
         }
 
@@ -7217,8 +7878,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                                     boolean hideWithKeyboard,
                                                     boolean keyboardOnlyInLandscape,
                                                     boolean landscape) {
-            if (!toolbarEnabled) return false;
-            if (keyboardOnlyInLandscape && landscape) return false;
+            if (!toolbarEnabled) {
+                return false;
+            }
+            if (keyboardOnlyInLandscape && landscape) {
+                return false;
+            }
             return !hideWithKeyboard;
         }
     }
@@ -7254,12 +7919,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                       int leftMarginPx, int topMarginPx,
                                       int rightMarginPx, int bottomMarginPx,
                                       int imeBottomPx) {
-            if (pagerWidth <= 0 || pagerHeight <= 0) return new int[]{0, 0};
+            if (pagerWidth <= 0 || pagerHeight <= 0) {
+                return new int[]{0, 0};
+            }
 
             final int width = pagerWidth - leftMarginPx - rightMarginPx;
             final int height = pagerHeight - topMarginPx - bottomMarginPx
                     + Math.max(0, imeBottomPx);
-            if (width <= 0 || height <= 0) return new int[]{0, 0};
+            if (width <= 0 || height <= 0) {
+                return new int[]{0, 0};
+            }
             return new int[]{width, height};
         }
 
@@ -7276,7 +7945,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
          */
         @NonNull
         public static int[] fromView(int viewWidth, int viewHeight, int imeBottomPx) {
-            if (viewWidth <= 0 || viewHeight <= 0) return new int[]{0, 0};
+            if (viewWidth <= 0 || viewHeight <= 0) {
+                return new int[]{0, 0};
+            }
             return new int[]{viewWidth, viewHeight + Math.max(0, imeBottomPx)};
         }
     }
@@ -7334,9 +8005,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
          * the platform only recomputes it on a dispatch.
          */
         public void setExtendIntoDisplayCutout(boolean extend) {
-            if (mExtendIntoDisplayCutout == extend) return;
+            if (mExtendIntoDisplayCutout == extend) {
+                return;
+            }
             mExtendIntoDisplayCutout = extend;
-            if (mLastInsets != null) dispatchApplyWindowInsets(mLastInsets);
+            if (mLastInsets != null) {
+                dispatchApplyWindowInsets(mLastInsets);
+            }
         }
 
         @Override
@@ -7362,11 +8037,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
          * accumulating them onto the user padding, so nothing carries over.
          */
         private void applyDisplayCutoutPadding(WindowInsets insets) {
-            if (!mExtendIntoDisplayCutout || insets == null) return;
+            if (!mExtendIntoDisplayCutout || insets == null) {
+                return;
+            }
 
             WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
             Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) return;
+            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
+                return;
+            }
 
             Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
             setPadding(
@@ -7378,22 +8057,29 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         /** Top up {@code paddingBottom} to the IME inset; never shrinks — see class doc. */
         private void applyImeBottomPadding(WindowInsets insets) {
-            if (insets == null) return;
+            if (insets == null) {
+                return;
+            }
 
             WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
 
             int imeBottom = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-            if (imeBottom <= 0) return;
+            if (imeBottom <= 0) {
+                return;
+            }
 
             int systemBarsBottom = compat.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
             int want = Math.max(imeBottom, systemBarsBottom);
 
             int current = getPaddingBottom();
-            if (current >= want) return;
+            if (current >= want) {
+                return;
+            }
 
             setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), want);
         }
 
     }
 
+    public TermuxActivity() {}
 }

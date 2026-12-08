@@ -70,15 +70,22 @@ public final class SoftKeyboardRestore {
                                 @NonNull final ImeVisibilityProbe probe,
                                 final int n, final int wait,
                                 @NonNull final Once settled) {
-        if (probe.isImeVisible()) { settled.run(); return; }     // already there
+        if (probe.isImeVisible()) { settled.run();
+            return; }     // already there
         // Not attached OR zero-sized → the IME never serves such a view
         // ("Ignoring showSoftInput ... is not served"). Wait a frame, but boundedly.
         if (!target.isAttachedToWindow() || target.getWidth() <= 0 || target.getHeight() <= 0) {
-            if (wait < 10) target.post(() -> attempt(target, probe, n, wait + 1, settled));
-            else settled.run();          // gave up on ever being servable — report it
+            if (wait < 10) {
+                target.post(() -> attempt(target, probe, n, wait + 1, settled));
+            }
+            else {
+                settled.run();
+            }          // gave up on ever being servable — report it
             return;
         }
-        if (!target.hasFocus()) target.requestFocus();
+        if (!target.hasFocus()) {
+            target.requestFocus();
+        }
 
         logCaller();
         Context context = target.getContext();
@@ -90,12 +97,17 @@ public final class SoftKeyboardRestore {
 
         // Some IMEs take the request synchronously; settle right away instead of waiting a whole
         // retry interval for the probe to notice.
-        if (probe.isImeVisible()) { settled.run(); return; }
+        if (probe.isImeVisible()) { settled.run();
+            return; }
 
         if (n + 1 < MAX_ATTEMPTS) {
             target.postDelayed(() -> {
-                if (!probe.isImeVisible()) attempt(target, probe, n + 1, 0, settled);
-                else settled.run();
+                if (!probe.isImeVisible()) {
+                    attempt(target, probe, n + 1, 0, settled);
+                }
+                else {
+                    settled.run();
+                }
             }, RETRY_DELAY_MS);
         } else {
             settled.run();
@@ -113,7 +125,9 @@ public final class SoftKeyboardRestore {
         @Override
         public void run() {
             Runnable delegate = mDelegate;
-            if (delegate == null) return;
+            if (delegate == null) {
+                return;
+            }
             mDelegate = null;
             delegate.run();
         }

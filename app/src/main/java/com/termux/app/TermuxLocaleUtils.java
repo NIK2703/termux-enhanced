@@ -40,7 +40,9 @@ public final class TermuxLocaleUtils {
     @NonNull
     public static String getLocaleOverride() {
         LocaleListCompat locales = AppCompatDelegate.getApplicationLocales();
-        if (locales.isEmpty()) return "system";
+        if (locales.isEmpty()) {
+            return "system";
+        }
         String tag = locales.toLanguageTags();
         return (tag == null || tag.isEmpty()) ? "system" : tag;
     }

@@ -50,7 +50,9 @@ public class TermuxAppSharedProperties {
      */
     public static TermuxAppSharedProperties init(@NonNull Context context) {
         if (properties == null)
+        {
             properties = new TermuxAppSharedProperties(context);
+        }
 
         return properties;
     }
@@ -131,7 +133,9 @@ public class TermuxAppSharedProperties {
      */
     public static void migrateLegacyTermuxProperties(@NonNull Context context) {
         TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context, false);
-        if (prefs == null) return;
+        if (prefs == null) {
+            return;
+        }
 
         if (prefs.getBooleanByKey(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMUX_PROPERTIES_MIGRATED,
                 TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMUX_PROPERTIES_MIGRATED)) {
@@ -155,11 +159,17 @@ public class TermuxAppSharedProperties {
         Logger.logInfo(LOG_TAG, "Migrating legacy termux.properties from " + file.getAbsolutePath());
 
         for (String key : TermuxPropertyConstants.TERMUX_APP_PROPERTIES_LIST) {
-            if (!properties.containsKey(key)) continue;
-            if (!FORCE_MIGRATED_KEYS.contains(key) && prefs.isKeyPresentByKey(key)) continue;
+            if (!properties.containsKey(key)) {
+                continue;
+            }
+            if (!FORCE_MIGRATED_KEYS.contains(key) && prefs.isKeyPresentByKey(key)) {
+                continue;
+            }
 
             String value = properties.getProperty(key);
-            if (value == null) continue;
+            if (value == null) {
+                continue;
+            }
 
             if (TermuxPropertyConstants.isBooleanKey(key)) {
                 prefs.setGenericBoolean(key, SharedProperties.getBooleanValueForStringValue(key, value, false, false, LOG_TAG));
@@ -206,7 +216,9 @@ public class TermuxAppSharedProperties {
     private static File getLegacyPropertiesFile() {
         File file = SharedProperties.getPropertiesFileFromList(
                 TermuxConstants.TERMUX_PROPERTIES_FILE_PATHS_LIST, LOG_TAG);
-        if (file != null) return file;
+        if (file != null) {
+            return file;
+        }
 
         for (String path : TermuxConstants.TERMUX_PROPERTIES_FILE_PATHS_LIST) {
             File renamed = new File(path + ".migrated");
@@ -372,7 +384,9 @@ public class TermuxAppSharedProperties {
     /** Get the {@link TermuxPropertyConstants#KEY_NIGHT_MODE} value from SharedPreferences. */
     public static String getNightMode(Context context) {
         TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context, false);
-        if (prefs == null) return TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
+        if (prefs == null) {
+            return TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
+        }
         return prefs.getNightMode();
     }
 
@@ -395,7 +409,9 @@ public class TermuxAppSharedProperties {
      */
     public Object getInternalPropertyValue(String key, boolean cached) {
         TermuxAppSharedPreferences prefs = prefs();
-        if (key == null) return null;
+        if (key == null) {
+            return null;
+        }
 
         switch (key) {
             /* int */
@@ -456,11 +472,17 @@ public class TermuxAppSharedProperties {
             default:
                 // legacy boolean behaviours
                 if (TermuxPropertyConstants.TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
+                {
                     return prefs().getBooleanByKey(key, false);
+                }
                 if (TermuxPropertyConstants.TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST.contains(key))
+                {
                     return prefs().getBooleanByKey(key, true);
+                }
                 else
+                {
                     return prefs().getStringByKey(key);
+                }
         }
     }
 

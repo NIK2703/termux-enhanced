@@ -66,7 +66,9 @@ final class TerminalMetrics {
     private static TerminalMetrics fromPx(int textSizePx, int textSizeDp, float density,
                                           Typeface typeface) {
         final TerminalRenderer.Metrics measured = TerminalRenderer.metrics(textSizePx, typeface);
-        if (measured == null) return null;
+        if (measured == null) {
+            return null;
+        }
         return new TerminalMetrics(textSizeDp, density, textSizePx,
                 measured.fontWidth, measured.lineSpacing, measured.lineSpacingAndAscent);
     }

@@ -7,7 +7,7 @@ import java.util.HashMap;
 /** Special buttons (CTRL, ALT, SHIFT, FN) for {@link ExtraKeysView}. */
 public class SpecialButton {
 
-    private static final HashMap<String, SpecialButton> map = new HashMap<>();
+    private static final HashMap<String, SpecialButton> BUTTONS = new HashMap<>();
 
     public static final SpecialButton CTRL = new SpecialButton(KeyCombination.CTRL);
     public static final SpecialButton ALT = new SpecialButton(KeyCombination.ALT);
@@ -17,12 +17,12 @@ public class SpecialButton {
     private final String key;
 
     /**
-     * Registers {@code key} in {@link #map} so the button can be retrieved via
+     * Registers {@code key} in {@link #BUTTONS} so the button can be retrieved via
      * {@link #valueOf(String)}.
      */
     public SpecialButton(@NonNull final String key) {
         this.key = key;
-        map.put(key, this);
+        BUTTONS.put(key, this);
     }
 
     /** Get {@link #key} for this {@link SpecialButton}. */
@@ -32,7 +32,7 @@ public class SpecialButton {
 
     /** Get the {@link SpecialButton} registered for {@code key}, or {@code null} if none. */
     public static SpecialButton valueOf(String key) {
-        return map.get(key);
+        return BUTTONS.get(key);
     }
 
     @NonNull

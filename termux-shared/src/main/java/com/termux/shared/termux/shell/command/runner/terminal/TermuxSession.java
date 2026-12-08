@@ -83,17 +83,25 @@ public class TermuxSession {
                                         @Nullable HashMap<String, String> additionalEnvironment,
                                         final boolean setStdoutOnExit) {
         if (executionCommand.executable != null && executionCommand.executable.isEmpty())
+        {
             executionCommand.executable = null;
+        }
         if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty())
+        {
             executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
+        }
         if (executionCommand.workingDirectory.isEmpty())
+        {
             executionCommand.workingDirectory = "/";
+        }
         executionCommand.workingDirectory = TermuxShellEnvironment.sanitizeWorkingDirectory(
             currentPackageContext, executionCommand.workingDirectory);
 
         String defaultBinPath = shellEnvironmentClient.getDefaultBinPath();
         if (defaultBinPath.isEmpty())
+        {
             defaultBinPath = "/system/bin";
+        }
 
         boolean isLoginShell = false;
         if (executionCommand.executable == null) {
@@ -130,17 +138,23 @@ public class TermuxSession {
 
         String[] arguments = new String[commandArgs.length];
         arguments[0] = processName;
-        if (commandArgs.length > 1) System.arraycopy(commandArgs, 1, arguments, 1, commandArgs.length - 1);
+        if (commandArgs.length > 1) {
+            System.arraycopy(commandArgs, 1, arguments, 1, commandArgs.length - 1);
+        }
 
         executionCommand.arguments = arguments;
 
         if (executionCommand.commandLabel == null)
+        {
             executionCommand.commandLabel = processName;
+        }
 
         HashMap<String, String> environment = shellEnvironmentClient.setupShellCommandEnvironment(currentPackageContext,
             executionCommand);
         if (additionalEnvironment != null)
+        {
             environment.putAll(additionalEnvironment);
+        }
         List<String> environmentList = ShellEnvironmentUtils.convertEnvironmentToEnviron(environment);
         Collections.sort(environmentList);
         String[] environmentArray = environmentList.toArray(new String[0]);
@@ -176,14 +190,20 @@ public class TermuxSession {
      * {@link #processTermuxSessionResult(TermuxSession, ExecutionCommand)} to process the result.
      */
     public void finish() {
-        if (mTerminalSession.isRunning()) return;
+        if (mTerminalSession.isRunning()) {
+            return;
+        }
 
         int exitCode = mTerminalSession.getExitStatus();
 
         if (exitCode == 0)
+        {
             Logger.logDebug(LOG_TAG, "The \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession exited normally");
+        }
         else
+        {
             Logger.logDebug(LOG_TAG, "The \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession exited with code: " + exitCode);
+        }
 
         // If the execution command has already failed, like SIGKILL was sent, then don't continue
         if (mExecutionCommand.isStateFailed()) {
@@ -196,14 +216,18 @@ public class TermuxSession {
         appendTranscriptIfRequested();
 
         if (!mExecutionCommand.setState(ExecutionCommand.ExecutionState.EXECUTED))
+        {
             return;
+        }
 
         TermuxSession.processTermuxSessionResult(this, null);
     }
 
     private void appendTranscriptIfRequested() {
         if (this.mSetStdoutOnExit)
+        {
             mExecutionCommand.resultData.stdout.append(ShellUtils.getTerminalSessionTranscriptText(mTerminalSession, true, false));
+        }
     }
 
     /**
@@ -255,9 +279,13 @@ public class TermuxSession {
      */
     private static void processTermuxSessionResult(final TermuxSession termuxSession, ExecutionCommand executionCommand) {
         if (termuxSession != null)
+        {
             executionCommand = termuxSession.mExecutionCommand;
+        }
 
-        if (executionCommand == null) return;
+        if (executionCommand == null) {
+            return;
+        }
 
         if (executionCommand.shouldNotProcessResults()) {
             Logger.logDebug(LOG_TAG, "Ignoring duplicate call to process \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession result");
@@ -272,7 +300,9 @@ public class TermuxSession {
             // If a callback is not set and execution command didn't fail, then we set success state now
             // Otherwise, the callback host can set it himself when its done with the termuxSession
             if (!executionCommand.isStateFailed())
+            {
                 executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
+            }
         }
     }
 

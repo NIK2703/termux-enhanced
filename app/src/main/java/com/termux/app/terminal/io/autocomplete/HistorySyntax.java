@@ -29,7 +29,9 @@ final class HistorySyntax {
     static int activeLineStart(@NonNull CharSequence text, int caret) {
         int end = clampCaret(text, caret);
         for (int i = end - 1; i >= 0; i--) {
-            if (text.charAt(i) == '\n') return i + 1;
+            if (text.charAt(i) == '\n') {
+                return i + 1;
+            }
         }
         return 0;
     }
@@ -52,7 +54,9 @@ final class HistorySyntax {
             if (isSentenceEnd(c)
                     && (i + 1 == end || isWhitespace(text.charAt(i + 1)))) {
                 int j = i + 1;
-                while (j < end && isWhitespace(text.charAt(j))) j++;
+                while (j < end && isWhitespace(text.charAt(j))) {
+                    j++;
+                }
                 sentenceStart = j;
                 i = j;
             } else {
@@ -83,8 +87,12 @@ final class HistorySyntax {
     }
 
     private static int clampCaret(@NonNull CharSequence text, int caret) {
-        if (caret < 0) return 0;
-        if (caret > text.length()) return text.length();
+        if (caret < 0) {
+            return 0;
+        }
+        if (caret > text.length()) {
+            return text.length();
+        }
         return caret;
     }
 
@@ -116,13 +124,17 @@ final class HistorySyntax {
     static HistorySnapshot.SentenceSpans parseSentences(@NonNull String entry) {
         int lines = 1;
         for (int j = 0; j < entry.length(); j++) {
-            if (entry.charAt(j) == '\n') lines++;
+            if (entry.charAt(j) == '\n') {
+                lines++;
+            }
         }
         int[] starts = new int[lines];
         starts[0] = 0;
         int line = 1;
         for (int j = 0; j < entry.length(); j++) {
-            if (entry.charAt(j) == '\n') starts[line++] = j + 1;
+            if (entry.charAt(j) == '\n') {
+                starts[line++] = j + 1;
+            }
         }
 
         int count = 0;
@@ -149,9 +161,13 @@ final class HistorySyntax {
                 sStarts[si] = sentStart;
                 sEnds[si] = trimmedEnd;
                 si++;
-                if (sentEnd >= lineEnd) break;
+                if (sentEnd >= lineEnd) {
+                    break;
+                }
                 int next = sentEnd;
-                while (next < lineEnd && isWhitespace(entry.charAt(next))) next++;
+                while (next < lineEnd && isWhitespace(entry.charAt(next))) {
+                    next++;
+                }
                 pos = next;
             }
         }
@@ -169,7 +185,9 @@ final class HistorySyntax {
     }
 
     private static int lineEnd(String entry, int[] starts, int line) {
-        if (line + 1 < starts.length) return starts[line + 1] - 1;
+        if (line + 1 < starts.length) {
+            return starts[line + 1] - 1;
+        }
         return entry.length();
     }
 
@@ -179,9 +197,13 @@ final class HistorySyntax {
         while (pos < end) {
             int sentEnd = findSentenceEnd(entry, pos, end);
             count++;
-            if (sentEnd >= end) break;
+            if (sentEnd >= end) {
+                break;
+            }
             int next = sentEnd;
-            while (next < end && isWhitespace(entry.charAt(next))) next++;
+            while (next < end && isWhitespace(entry.charAt(next))) {
+                next++;
+            }
             pos = next;
         }
         return count;

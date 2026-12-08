@@ -40,19 +40,27 @@ public class AndroidUtils {
 
         String appInfo = getAppInfoMarkdownString(context, context.getPackageName());
         if (appInfo == null)
+        {
             return markdownString.toString();
+        }
         else
+        {
             markdownString.append(appInfo);
+        }
 
         String filesDir = context.getFilesDir().getAbsolutePath();
-        if (!filesDir.equals("/data/user/0/" + context.getPackageName() + "/files") &&
-            !filesDir.equals("/data/data/" + context.getPackageName() + "/files"))
+        if (!("/data/user/0/" + context.getPackageName() + "/files").equals(filesDir) &&
+            !("/data/data/" + context.getPackageName() + "/files").equals(filesDir))
+        {
             AndroidUtils.appendPropertyToMarkdown(markdownString,"FILES_DIR", filesDir);
+        }
 
         if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             Long userId = PackageUtils.getUserIdForPackage(context);
             if (userId == null || userId != 0)
+            {
                 AndroidUtils.appendPropertyToMarkdown(markdownString, "USER_ID", userId);
+            }
         }
 
         AndroidUtils.appendPropertyToMarkdownIfSet(markdownString,"PROFILE_OWNER", PackageUtils.getProfileOwnerPackageNameForUser(context));
@@ -68,9 +76,13 @@ public class AndroidUtils {
      */
     public static String getAppInfoMarkdownString(@NonNull final Context context, @NonNull final String packageName) {
         PackageInfo packageInfo = PackageUtils.getPackageInfoForPackage(context, packageName);
-        if (packageInfo == null) return null;
+        if (packageInfo == null) {
+            return null;
+        }
         ApplicationInfo applicationInfo = PackageUtils.getApplicationInfoForPackage(context, packageName);
-        if (applicationInfo == null) return null;
+        if (applicationInfo == null) {
+            return null;
+        }
 
         StringBuilder markdownString = new StringBuilder();
 
@@ -120,9 +132,13 @@ public class AndroidUtils {
         appendPropertyToMarkdown(markdownString,"OS_VERSION", getSystemPropertyWithAndroidAPI("os.version"));
         appendPropertyToMarkdown(markdownString, "SDK_INT", Build.VERSION.SDK_INT);
         if ("REL".equals(Build.VERSION.CODENAME))
+        {
             appendPropertyToMarkdown(markdownString, "RELEASE", Build.VERSION.RELEASE);
+        }
         else
+        {
             appendPropertyToMarkdown(markdownString, "CODENAME", Build.VERSION.CODENAME);
+        }
         appendPropertyToMarkdown(markdownString, "ID", Build.ID);
         appendPropertyToMarkdown(markdownString, "DISPLAY", Build.DISPLAY);
         appendPropertyToMarkdown(markdownString, "INCREMENTAL", Build.VERSION.INCREMENTAL);
@@ -137,9 +153,13 @@ public class AndroidUtils {
         if (Build.VERSION.SDK_INT > Build.VERSION_CODES.R) {
             Integer maxPhantomProcesses = PhantomProcessUtils.getActivityManagerMaxPhantomProcesses(context);
             if (maxPhantomProcesses != null)
+            {
                 appendPropertyToMarkdown(markdownString, "MAX_PHANTOM_PROCESSES", maxPhantomProcesses);
+            }
             else
+            {
                 appendLiteralPropertyToMarkdown(markdownString, "MAX_PHANTOM_PROCESSES", "- (*" + context.getString(R.string.msg_requires_dump_and_package_usage_stats_permissions) + "*)");
+            }
 
             appendPropertyToMarkdown(markdownString, "MONITOR_PHANTOM_PROCS", PhantomProcessUtils.getFeatureFlagMonitorPhantomProcsValueString(context).getName());
             appendPropertyToMarkdown(markdownString, "DEVICE_CONFIG_SYNC_DISABLED", PhantomProcessUtils.getSettingsGlobalDeviceConfigSyncDisabled(context));
@@ -174,7 +194,9 @@ public class AndroidUtils {
 
             InputStream inputStream = process.getInputStream();
             BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(inputStream));
-            String line, key, value;
+            String line;
+            String key;
+            String value;
 
             while ((line = bufferedReader.readLine()) != null) {
                 Matcher matcher = propertiesPattern.matcher(line);
@@ -182,7 +204,9 @@ public class AndroidUtils {
                     key = matcher.group(1);
                     value = matcher.group(2);
                     if (key != null && value != null && !key.isEmpty() && !value.isEmpty())
+                    {
                         systemProperties.put(key, value);
+                    }
                 }
             }
 
@@ -206,8 +230,12 @@ public class AndroidUtils {
     }
 
     public static void appendPropertyToMarkdownIfSet(StringBuilder markdownString, String label, Object value) {
-        if (value == null) return;
-        if (value instanceof String && (((String) value).isEmpty()) || "REL".equals(value)) return;
+        if (value == null) {
+            return;
+        }
+        if (value instanceof String && (((String) value).isEmpty()) || "REL".equals(value)) {
+            return;
+        }
         markdownString.append("\n").append(getPropertyMarkdown(label, value));
     }
 
@@ -242,4 +270,5 @@ public class AndroidUtils {
         return getTimeStamp("yyyy-MM-dd_HH.mm.ss.SSS", TimeZone.getDefault());
     }
 
+    private AndroidUtils() {}
 }

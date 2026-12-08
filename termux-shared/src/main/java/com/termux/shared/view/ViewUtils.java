@@ -59,4 +59,5 @@ public class ViewUtils {
         }
     }
 
+    private ViewUtils() {}
 }

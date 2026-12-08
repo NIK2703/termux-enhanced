@@ -150,13 +150,17 @@ public final class TermuxActivityUtils {
                     // A change dispatched just before stop() can still be queued on the main
                     // thread. Do not touch a window that is stopped or already going away.
                     if (mStarted && !mActivity.isFinishing() && !mActivity.isDestroyed())
+                    {
                         applyScreenOrientation(mActivity);
+                    }
                 }
             };
         }
 
         public void start() {
-            if (mStarted) return;
+            if (mStarted) {
+                return;
+            }
             mActivity.getContentResolver().registerContentObserver(
                     Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
                     false, mObserver);
@@ -164,7 +168,9 @@ public final class TermuxActivityUtils {
         }
 
         public void stop() {
-            if (!mStarted) return;
+            if (!mStarted) {
+                return;
+            }
             mActivity.getContentResolver().unregisterContentObserver(mObserver);
             mStarted = false;
         }
@@ -180,7 +186,9 @@ public final class TermuxActivityUtils {
      */
     private static boolean isBubbleWindow(@NonNull Activity activity) {
         if (activity instanceof TermuxActivity)
+        {
             return ((TermuxActivity) activity).isBubbleWindow();
+        }
 
         final Intent intent = activity.getIntent();
         return intent != null && intent.getBooleanExtra(EXTRA_IN_BUBBLE_WINDOW, false);

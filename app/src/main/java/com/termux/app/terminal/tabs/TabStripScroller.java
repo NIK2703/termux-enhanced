@@ -67,8 +67,12 @@ public final class TabStripScroller {
         public void run() {
             final long seq = mScrollSeqPending;
             mScrollSeqPending = -1;
-            if (seq < mScrollSeq) return;
-            if (!mHost.ready()) return;
+            if (seq < mScrollSeq) {
+                return;
+            }
+            if (!mHost.ready()) {
+                return;
+            }
             runCentreScroll(seq);
         }
     };
@@ -79,9 +83,13 @@ public final class TabStripScroller {
 
     /** Width of the tab row in the coordinate space used by HorizontalScrollView. */
     private int maxScrollFor(int viewportWidth) {
-        if (viewportWidth <= 0) return 0;
+        if (viewportWidth <= 0) {
+            return 0;
+        }
         final ViewGroup container = mHost.tabsContainer();
-        if (container == null) return 0;
+        if (container == null) {
+            return 0;
+        }
         final int measured = container.getMeasuredWidth();
         final int contentWidth = measured > 0 ? measured : container.getWidth();
         return Math.max(0, contentWidth - viewportWidth);
@@ -92,23 +100,37 @@ public final class TabStripScroller {
      * nothing while the right edge is pinned or the pager is moving.
      */
     public void clampActiveTabVisible() {
-        if (!mHost.ready()) return;
-        if (mHost.addPinActive()) return;
-        if (mHost.pageSwitchInProgress()) return;
+        if (!mHost.ready()) {
+            return;
+        }
+        if (mHost.addPinActive()) {
+            return;
+        }
+        if (mHost.pageSwitchInProgress()) {
+            return;
+        }
         // A CHANGING transition has measured widths ahead of laid-out child bounds. Scrolling
         // from that mix moves the strip to a position that is about to change again.
         final HorizontalScrollView scroll = mHost.tabsScroll();
         if (scroll instanceof ElasticHorizontalScrollView) {
             ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) scroll;
-            if (!elastic.isLayoutLive() || elastic.isContentFitted()) return;
+            if (!elastic.isLayoutLive() || elastic.isContentFitted()) {
+                return;
+            }
         }
         final int idx = mHost.currentSessionIndex();
         final ViewGroup container = mHost.tabsContainer();
-        if (idx < 0 || container == null || idx >= container.getChildCount() - 1) return;
+        if (idx < 0 || container == null || idx >= container.getChildCount() - 1) {
+            return;
+        }
         final View tabView = container.getChildAt(idx);
-        if (tabView == null) return;
+        if (tabView == null) {
+            return;
+        }
         final int viewport = scroll.getWidth();
-        if (viewport <= 0) return;
+        if (viewport <= 0) {
+            return;
+        }
         final int scrollX = scroll.getScrollX();
         final int maxScroll = maxScrollFor(viewport);
         int target = scrollX;
@@ -118,7 +140,9 @@ public final class TabStripScroller {
             target = tabView.getRight() - viewport;              // clipped on the right
         }
         target = Math.max(0, Math.min(target, maxScroll));
-        if (target != scrollX) scroll.scrollTo(target, 0);
+        if (target != scrollX) {
+            scroll.scrollTo(target, 0);
+        }
     }
 
     /**
@@ -129,12 +153,16 @@ public final class TabStripScroller {
      * leave the active tab clipped until some unrelated update.</p>
      */
     public void clampActiveTabVisibleWhenLive() {
-        if (!mHost.ready()) return;
+        if (!mHost.ready()) {
+            return;
+        }
         if (mHost.layoutLive()) {
             clampActiveTabVisible();
             return;
         }
-        if (mClampScheduled) return;
+        if (mClampScheduled) {
+            return;
+        }
         mClampScheduled = true;
         mHost.runWhenLayoutLive(() -> {
             mClampScheduled = false;
@@ -148,13 +176,17 @@ public final class TabStripScroller {
         cancelCentreScroll();
         cancelScrollAnim();
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (scroll != null) scroll.removeCallbacks(mScrollRunnable);
+        if (scroll != null) {
+            scroll.removeCallbacks(mScrollRunnable);
+        }
     }
 
     /** Follow a pager swipe by centring the interpolated point between two tabs. */
     public void followSwipe(View leftTab, View rightTab, float positionOffset) {
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (scroll == null) return;
+        if (scroll == null) {
+            return;
+        }
         final int leftCenter = leftTab.getLeft() + leftTab.getWidth() / 2;
         final int rightCenter = rightTab.getLeft() + rightTab.getWidth() / 2;
         final int interpolatedCenter =
@@ -171,19 +203,29 @@ public final class TabStripScroller {
 
     /** Scroll the strip to its right edge while the add pin owns it. */
     public void pinToEnd() {
-        if (!mHost.ready() || !mHost.pinActive()) return;
+        if (!mHost.ready() || !mHost.pinActive()) {
+            return;
+        }
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (scroll == null) return;
+        if (scroll == null) {
+            return;
+        }
         final int viewport = scroll.getWidth();
-        if (viewport <= 0) return;
+        if (viewport <= 0) {
+            return;
+        }
         final int maxScroll = maxScrollFor(viewport);
-        if (scroll.getScrollX() != maxScroll) scroll.scrollTo(maxScroll, 0);
+        if (scroll.getScrollX() != maxScroll) {
+            scroll.scrollTo(maxScroll, 0);
+        }
     }
 
     /** Queues a centre scroll. A newer request replaces the queued one. */
     public void requestCentreScroll(int index) {
         // Never fight an add pin.
-        if (mHost.addPinActive()) return;
+        if (mHost.addPinActive()) {
+            return;
+        }
         mPendingTabScrollIndex = index;
         mScrollSeq++;
         mScrollSeqPending = mScrollSeq;
@@ -209,13 +251,21 @@ public final class TabStripScroller {
     }
 
     public void applyImmediateCentreScroll(int index, boolean retried) {
-        if (!mHost.ready()) return;
+        if (!mHost.ready()) {
+            return;
+        }
         final ViewGroup container = mHost.tabsContainer();
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (container == null || scroll == null) return;
-        if (index < 0 || index >= container.getChildCount() - 1) return;
+        if (container == null || scroll == null) {
+            return;
+        }
+        if (index < 0 || index >= container.getChildCount() - 1) {
+            return;
+        }
         final View tabView = container.getChildAt(index);
-        if (tabView == null) return;
+        if (tabView == null) {
+            return;
+        }
         final int viewport = scroll.getWidth();
         if (viewport <= 0 || container.getMeasuredWidth() <= 0) {
             // Geometry is not ready yet. One non-animated pass after the pending layout is
@@ -226,7 +276,9 @@ public final class TabStripScroller {
             return;
         }
         final int scrollX = centredScrollX(tabView, viewport, maxScrollFor(viewport));
-        if (scroll.getScrollX() != scrollX) scroll.scrollTo(scrollX, 0);
+        if (scroll.getScrollX() != scrollX) {
+            scroll.scrollTo(scrollX, 0);
+        }
     }
 
     /**
@@ -237,40 +289,58 @@ public final class TabStripScroller {
      *            a newer request supersedes it.
      */
     private void runCentreScroll(long seq) {
-        if (!mHost.ready()) return;
+        if (!mHost.ready()) {
+            return;
+        }
 
         cancelCentreScroll();
 
         final int idx = mPendingTabScrollIndex;
-        if (idx < 0) return;
+        if (idx < 0) {
+            return;
+        }
 
         // Wait for the layout pass that positions the tabs.
         mPendingCentreScroll = new Runnable() {
             @Override
             public void run() {
                 mPendingCentreScroll = null;
-                if (!mHost.ready()) return;
-                if (seq < mScrollSeq) return;
+                if (!mHost.ready()) {
+                    return;
+                }
+                if (seq < mScrollSeq) {
+                    return;
+                }
                 final ViewGroup container = mHost.tabsContainer();
                 final HorizontalScrollView scroll = mHost.tabsScroll();
-                if (container == null || scroll == null) return;
-                if (idx >= container.getChildCount() - 1) return;
+                if (container == null || scroll == null) {
+                    return;
+                }
+                if (idx >= container.getChildCount() - 1) {
+                    return;
+                }
                 final View tabView = container.getChildAt(idx);
-                if (tabView == null) return;
+                if (tabView == null) {
+                    return;
+                }
                 final int viewport = scroll.getWidth();
                 final int scrollX = centredScrollX(tabView, viewport,
                         maxScrollFor(viewport));
                 // Drive scrollTo() to a fixed target; smoothScrollTo() would re-clamp it
                 // against the live content width.
                 final int fromX = scroll.getScrollX();
-                if (fromX == scrollX) return;
+                if (fromX == scrollX) {
+                    return;
+                }
                 buildScrollAnimator(fromX, scrollX,
                         TermuxAppConstants.TabStrip.REFLOW_DURATION_MS,
                         new DecelerateInterpolator()).start();
             }
         };
         final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (scroll != null) scroll.postDelayed(mPendingCentreScroll, SCROLL_SETTLE_DELAY_MS);
+        if (scroll != null) {
+            scroll.postDelayed(mPendingCentreScroll, SCROLL_SETTLE_DELAY_MS);
+        }
     }
 
     /**
@@ -286,18 +356,24 @@ public final class TabStripScroller {
         anim.setInterpolator(interpolator);
         anim.addUpdateListener(animation -> {
             final HorizontalScrollView scroll = mHost.tabsScroll();
-            if (scroll == null) return;
+            if (scroll == null) {
+                return;
+            }
             scroll.scrollTo((Integer) animation.getAnimatedValue(), 0);
         });
         anim.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mScrollAnim == animation) mScrollAnim = null;
+                if (mScrollAnim == animation) {
+                    mScrollAnim = null;
+                }
             }
 
             @Override
             public void onAnimationCancel(Animator animation) {
-                if (mScrollAnim == animation) mScrollAnim = null;
+                if (mScrollAnim == animation) {
+                    mScrollAnim = null;
+                }
             }
         });
         mScrollAnim = anim;
@@ -307,13 +383,17 @@ public final class TabStripScroller {
     private void cancelScrollAnim() {
         final ValueAnimator anim = mScrollAnim;
         mScrollAnim = null;
-        if (anim != null) anim.cancel();
+        if (anim != null) {
+            anim.cancel();
+        }
     }
 
     private void cancelCentreScroll() {
         if (mPendingCentreScroll != null) {
             final HorizontalScrollView scroll = mHost.tabsScroll();
-            if (scroll != null) scroll.removeCallbacks(mPendingCentreScroll);
+            if (scroll != null) {
+                scroll.removeCallbacks(mPendingCentreScroll);
+            }
             mPendingCentreScroll = null;
         }
     }
@@ -321,8 +401,12 @@ public final class TabStripScroller {
     /** Scroll X that centres {@code tabView}, clamped to the strip's scroll range. */
     private static int centredScrollX(View tabView, int viewportWidth, int maxScroll) {
         int scrollX = tabView.getLeft() - viewportWidth / 2 + tabView.getWidth() / 2;
-        if (scrollX < 0) scrollX = 0;
-        if (scrollX > maxScroll) scrollX = maxScroll;
+        if (scrollX < 0) {
+            scrollX = 0;
+        }
+        if (scrollX > maxScroll) {
+            scrollX = maxScroll;
+        }
         return scrollX;
     }
 }

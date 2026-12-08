@@ -77,14 +77,18 @@ public final class FloatingShadow {
      * spot shadow; setting only one leaves the other at the theme default.
      */
     public static void apply(@Nullable View view, int elevationPx, int shadowColor) {
-        if (view == null) return;
+        if (view == null) {
+            return;
+        }
         view.setElevation(elevationPx);
         setShadowColors(view, shadowColor);
     }
 
     /** Only the colour, so a flight can fade an existing shadow without changing its geometry. */
     public static void setShadowColors(@Nullable View view, int shadowColor) {
-        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return;
+        }
         view.setOutlineAmbientShadowColor(shadowColor);
         view.setOutlineSpotShadowColor(shadowColor);
     }

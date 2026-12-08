@@ -56,7 +56,9 @@ public class FileReceiverActivity extends AppCompatActivity {
     private static final String LOG_TAG = "FileReceiverActivity";
 
     static boolean isSharedTextAnUrl(String sharedText) {
-        if (sharedText == null || sharedText.isEmpty()) return false;
+        if (sharedText == null || sharedText.isEmpty()) {
+            return false;
+        }
 
         return Patterns.WEB_URL.matcher(sharedText).matches()
             || Pattern.matches("magnet:\\?xt=urn:btih:.*?", sharedText);
@@ -91,8 +93,12 @@ public class FileReceiverActivity extends AppCompatActivity {
                     handleUrlAndFinish(sharedText);
                 } else {
                     String subject = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_SUBJECT, null);
-                    if (subject == null) subject = sharedTitle;
-                    if (subject != null) subject += ".txt";
+                    if (subject == null) {
+                        subject = sharedTitle;
+                    }
+                    if (subject != null) {
+                        subject += ".txt";
+                    }
                     promptNameAndSave(new ByteArrayInputStream(sharedText.getBytes(StandardCharsets.UTF_8)), subject);
                 }
             } else {
@@ -150,12 +156,18 @@ public class FileReceiverActivity extends AppCompatActivity {
             try (Cursor c = getContentResolver().query(uri, projection, null, null, null)) {
                 if (c != null && c.moveToFirst()) {
                     final int fileNameColumnId = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (fileNameColumnId >= 0) attachmentFileName = c.getString(fileNameColumnId);
+                    if (fileNameColumnId >= 0) {
+                        attachmentFileName = c.getString(fileNameColumnId);
+                    }
                 }
             }
 
-            if (attachmentFileName == null) attachmentFileName = subjectFromIntent;
-            if (attachmentFileName == null) attachmentFileName = UriUtils.getUriFileBasename(uri, true);
+            if (attachmentFileName == null) {
+                attachmentFileName = subjectFromIntent;
+            }
+            if (attachmentFileName == null) {
+                attachmentFileName = UriUtils.getUriFileBasename(uri, true);
+            }
 
             InputStream in = getContentResolver().openInputStream(uri);
             promptNameAndSave(in, attachmentFileName);
@@ -169,7 +181,9 @@ public class FileReceiverActivity extends AppCompatActivity {
         TextInputDialogUtils.textInput(this, R.string.title_file_received_save, attachmentFileName,
             R.string.action_file_received_edit, text -> {
                 File outFile = saveStreamWithName(in, text);
-                if (outFile == null) return;
+                if (outFile == null) {
+                    return;
+                }
 
                 final File editorProgramFile = new File(EDITOR_PROGRAM);
                 if (!editorProgramFile.isFile()) {
@@ -187,13 +201,17 @@ public class FileReceiverActivity extends AppCompatActivity {
                 finish();
             },
             R.string.action_file_received_open_directory, text -> {
-                if (saveStreamWithName(in, text) == null) return;
+                if (saveStreamWithName(in, text) == null) {
+                    return;
+                }
 
                 startTermuxService(null, null, TERMUX_RECEIVEDIR);
                 finish();
             },
             android.R.string.cancel, text -> finish(), dialog -> {
-                if (mFinishOnDismissNameDialog) finish();
+                if (mFinishOnDismissNameDialog) {
+                    finish();
+                }
             });
     }
 
@@ -248,8 +266,12 @@ public class FileReceiverActivity extends AppCompatActivity {
     private void startTermuxService(Uri scriptUri, String[] args, String workdir) {
         Intent executeIntent = new Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE, scriptUri);
         executeIntent.setClass(FileReceiverActivity.this, TermuxService.class);
-        if (args != null) executeIntent.putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, args);
-        if (workdir != null) executeIntent.putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, workdir);
+        if (args != null) {
+            executeIntent.putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, args);
+        }
+        if (workdir != null) {
+            executeIntent.putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, workdir);
+        }
         startService(executeIntent);
     }
 
@@ -281,7 +303,10 @@ public class FileReceiverActivity extends AppCompatActivity {
             componentName,
             state, null, false, false);
         if (errmsg != null)
+        {
             Logger.logError(LOG_TAG, errmsg);
+        }
     }
 
+    public FileReceiverActivity() {}
 }

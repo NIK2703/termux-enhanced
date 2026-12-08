@@ -65,10 +65,14 @@ public final class TabTitleLayoutRenderer {
      */
     public void applyTitleLayout(TabStripRenderer.State state, boolean closeVisible) {
         final TextView titleView = state.titleView;
-        if (titleView == null || state.title == null) return;
+        if (titleView == null || state.title == null) {
+            return;
+        }
         // While the tab is expanding, its title is frozen at the final width and must not be
         // re-measured. The open animation restores it after clearing its animator tag.
-        if (mHost.isTabOpenAnimating(state.root)) return;
+        if (mHost.isTabOpenAnimating(state.root)) {
+            return;
+        }
         mHost.ensureDimens();
         // setMaxLines() may have run since the view was inflated; re-assert the fade contract
         // after every line-count change so a platform or theme ellipsis cannot come back.
@@ -159,7 +163,9 @@ public final class TabTitleLayoutRenderer {
      */
     public void applyTitleLayoutWithShift(TabStripRenderer.State state, boolean closeVisible, boolean animate) {
         final TextView titleView = state.titleView;
-        if (titleView == null) return;
+        if (titleView == null) {
+            return;
+        }
         final boolean canAnimate = animate
                 && mHost.canAnimateLayout()
                 && state.title != null
@@ -186,12 +192,16 @@ public final class TabTitleLayoutRenderer {
     /** Physical left edge the title will have after the current layout pass. */
     private int titleStartPx(TabStripRenderer.State state, boolean closeVisible) {
         final int stored = closeVisible ? state.selectedTitleStartPx : state.inactiveTitleStartPx;
-        if (stored >= 0) return stored;
+        if (stored >= 0) {
+            return stored;
+        }
         mHost.ensureDimens();
         final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
         final int padEnd = state.padEnd >= 0
                 ? state.padEnd : (closeVisible ? mHost.padEndPx() : mHost.padStartPx());
-        if (state.stableWidthPx <= 0) return padStart;
+        if (state.stableWidthPx <= 0) {
+            return padStart;
+        }
         final int closeMargin = closeVisible ? Math.max(0, state.closeMarginApplied) : 0;
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         return TabWidthPolicy.titleStart(rtl, state.stableWidthPx, padStart, padEnd,
@@ -202,7 +212,9 @@ public final class TabTitleLayoutRenderer {
     private void startTitleShift(TabStripRenderer.State state, float startTranslation) {
         cancelTitleShift(state);
         final TextView titleView = state.titleView;
-        if (titleView == null) return;
+        if (titleView == null) {
+            return;
+        }
         if (Math.abs(startTranslation) < 0.5f) {
             titleView.setTranslationX(0f);
             return;
@@ -216,7 +228,9 @@ public final class TabTitleLayoutRenderer {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (state.titleShiftAnimator != animation) return;
+                if (state.titleShiftAnimator != animation) {
+                    return;
+                }
                 state.titleShiftAnimator = null;
                 titleView.setTranslationX(0f);
             }
@@ -228,8 +242,12 @@ public final class TabTitleLayoutRenderer {
     public void cancelTitleShift(TabStripRenderer.State state) {
         final ValueAnimator animator = state.titleShiftAnimator;
         state.titleShiftAnimator = null;
-        if (animator != null) animator.cancel();
-        if (state.titleView != null) state.titleView.setTranslationX(0f);
+        if (animator != null) {
+            animator.cancel();
+        }
+        if (state.titleView != null) {
+            state.titleView.setTranslationX(0f);
+        }
     }
 
     /**
@@ -237,7 +255,9 @@ public final class TabTitleLayoutRenderer {
      * title-shift animator owns the translation and will finish it on its own.
      */
     public void clearSwipeShift(TabStripRenderer.State state) {
-        if (!state.swipeTitleShifted) return;
+        if (!state.swipeTitleShifted) {
+            return;
+        }
         state.swipeTitleShifted = false;
         if (state.titleShiftAnimator == null && state.titleView != null) {
             state.titleView.setTranslationX(0f);
@@ -253,7 +273,9 @@ public final class TabTitleLayoutRenderer {
      */
     public boolean setCloseButtonVisible(TabStripRenderer.State state, boolean visible, boolean animate) {
         final ImageButton close = state.closeButton;
-        if (close == null) return false;
+        if (close == null) {
+            return false;
+        }
         final int desired = visible ? View.VISIBLE : View.GONE;
         final boolean changed = close.getVisibility() != desired;
         if (!changed) {
@@ -296,7 +318,9 @@ public final class TabTitleLayoutRenderer {
 
     private void startCloseFade(TabStripRenderer.State state, float from, float to) {
         final ImageButton close = state.closeButton;
-        if (close == null) return;
+        if (close == null) {
+            return;
+        }
         cancelCloseFade(state);
         close.setAlpha(from);
         setCloseClickable(close, from >= CLOSE_CLICK_ALPHA);
@@ -316,7 +340,9 @@ public final class TabTitleLayoutRenderer {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (state.closeFadeAnimator != animation) return;
+                if (state.closeFadeAnimator != animation) {
+                    return;
+                }
                 state.closeFadeAnimator = null;
                 close.setAlpha(to);
                 setCloseClickable(close, to >= CLOSE_CLICK_ALPHA);
@@ -329,13 +355,21 @@ public final class TabTitleLayoutRenderer {
     public static void cancelCloseFade(TabStripRenderer.State state) {
         final ValueAnimator animator = state.closeFadeAnimator;
         state.closeFadeAnimator = null;
-        if (animator != null) animator.cancel();
+        if (animator != null) {
+            animator.cancel();
+        }
     }
 
     public static void setCloseClickable(ImageButton close, boolean clickable) {
-        if (close == null) return;
-        if (close.isClickable() != clickable) close.setClickable(clickable);
-        if (close.isFocusable() != clickable) close.setFocusable(clickable);
+        if (close == null) {
+            return;
+        }
+        if (close.isClickable() != clickable) {
+            close.setClickable(clickable);
+        }
+        if (close.isFocusable() != clickable) {
+            close.setFocusable(clickable);
+        }
     }
 
     /** Apply start/end insets; inactive tabs mirror the start inset on the end. */
@@ -343,7 +377,9 @@ public final class TabTitleLayoutRenderer {
         mHost.ensureDimens();
         final int desiredPadStart = mHost.padStartPx();
         final int desiredPadEnd = closeVisible ? mHost.padEndPx() : desiredPadStart;
-        if (state.padStart == desiredPadStart && state.padEnd == desiredPadEnd) return;
+        if (state.padStart == desiredPadStart && state.padEnd == desiredPadEnd) {
+            return;
+        }
         state.padStart = desiredPadStart;
         state.padEnd = desiredPadEnd;
         tabView.setPaddingRelative(desiredPadStart, tabView.getPaddingTop(),
@@ -358,9 +394,15 @@ public final class TabTitleLayoutRenderer {
      * close would overlap the wider inactive second line.
      */
     public void applySwipeAppearance(TabStripRenderer.State state, float selectedness, TabSwipeGhosts ghosts) {
-        if (state.titleView == null && state.closeButton == null) return;
-        if (Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag))) return;
-        if (mHost.isTabOpenAnimating(state.root)) return;
+        if (state.titleView == null && state.closeButton == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag))) {
+            return;
+        }
+        if (mHost.isTabOpenAnimating(state.root)) {
+            return;
+        }
         mHost.ensureDimens();
 
         final float fraction = Math.max(0f, Math.min(1f, selectedness));
@@ -415,7 +457,9 @@ public final class TabTitleLayoutRenderer {
      */
     private void primeSwipeSelectedGeometry(TabStripRenderer.State state) {
         final ImageButton close = state.closeButton;
-        if (close == null) return;
+        if (close == null) {
+            return;
+        }
         if (close.getVisibility() != View.VISIBLE) {
             cancelCloseFade(state);
             close.setVisibility(View.VISIBLE);

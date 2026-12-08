@@ -394,7 +394,7 @@ def build_java(data_path, variation_path, glib):
         "",
         "    /** True for the base characters of keycap sequences. */",
         "    public static boolean isKeycapBase(int codePoint) {",
-        "        return (codePoint >= '0' && codePoint <= '9')",
+        "        return codePoint >= '0' && codePoint <= '9'",
         "            || codePoint == '#' || codePoint == '*';",
         "    }",
         "}",

@@ -65,7 +65,9 @@ public final class TextFade {
         while (faded < FADE_CHARS && spanEnd > 0) {
             final int spanStart = Character.offsetByCodePoints(text, spanEnd, -1);
             final char last = text.charAt(spanStart);
-            if (last == '\n' || last == '\r') break;
+            if (last == '\n' || last == '\r') {
+                break;
+            }
             if (!Character.isWhitespace(last) && !Character.isSpaceChar(last)) {
                 faded++;
                 text.setSpan(new AlphaSpan(alphaForStep(faded)),
@@ -87,7 +89,9 @@ public final class TextFade {
         while (faded < FADE_CHARS && spanStart < limit) {
             final int spanEnd = Character.offsetByCodePoints(text, spanStart, 1);
             final char first = text.charAt(spanStart);
-            if (first == '\n' || first == '\r') break;
+            if (first == '\n' || first == '\r') {
+                break;
+            }
             if (!Character.isWhitespace(first) && !Character.isSpaceChar(first)) {
                 faded++;
                 text.setSpan(new AlphaSpan(headAlphaForStep(faded)),
@@ -102,7 +106,9 @@ public final class TextFade {
                                   int alpha) {
         final int from = Math.max(0, start);
         final int to = Math.min(endExclusive, text.length());
-        if (to <= from) return;
+        if (to <= from) {
+            return;
+        }
         text.setSpan(new AlphaSpan(alpha), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
@@ -110,12 +116,16 @@ public final class TextFade {
     public static boolean sameFades(@NonNull Spanned left, @NonNull Spanned right) {
         final AlphaSpan[] leftSpans = left.getSpans(0, left.length(), AlphaSpan.class);
         final AlphaSpan[] rightSpans = right.getSpans(0, right.length(), AlphaSpan.class);
-        if (leftSpans.length != rightSpans.length) return false;
+        if (leftSpans.length != rightSpans.length) {
+            return false;
+        }
         final boolean[] matched = new boolean[rightSpans.length];
         for (AlphaSpan leftSpan : leftSpans) {
             boolean found = false;
             for (int i = 0; i < rightSpans.length; i++) {
-                if (matched[i]) continue;
+                if (matched[i]) {
+                    continue;
+                }
                 final AlphaSpan rightSpan = rightSpans[i];
                 if (left.getSpanStart(leftSpan) == right.getSpanStart(rightSpan)
                         && left.getSpanEnd(leftSpan) == right.getSpanEnd(rightSpan)
@@ -125,7 +135,9 @@ public final class TextFade {
                     break;
                 }
             }
-            if (!found) return false;
+            if (!found) {
+                return false;
+            }
         }
         return true;
     }

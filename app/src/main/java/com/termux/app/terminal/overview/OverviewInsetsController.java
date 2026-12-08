@@ -67,18 +67,26 @@ public final class OverviewInsetsController {
      *         outside the padded root.
      */
     public boolean extend() {
-        if (mStatusBarExtensionApplied || mNavigationBarExtensionApplied) return true;
+        if (mStatusBarExtensionApplied || mNavigationBarExtensionApplied) {
+            return true;
+        }
         final FrameLayout overlay = mHost.overlay();
         final SessionOverviewGridView grid = mHost.grid();
         final ViewGroup rootView = mHost.rootView();
-        if (overlay == null || grid == null || rootView == null) return false;
+        if (overlay == null || grid == null || rootView == null) {
+            return false;
+        }
 
         final int topInset = rootView.getPaddingTop();
         final int bottomInset = rootView.getPaddingBottom();
-        if (topInset <= 0 && bottomInset <= 0) return false;
+        if (topInset <= 0 && bottomInset <= 0) {
+            return false;
+        }
 
         final ViewGroup.LayoutParams layoutParams = overlay.getLayoutParams();
-        if (!(layoutParams instanceof ViewGroup.MarginLayoutParams)) return false;
+        if (!(layoutParams instanceof ViewGroup.MarginLayoutParams)) {
+            return false;
+        }
 
         final ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) layoutParams;
         mOverlayOriginalTopMargin = margins.topMargin;
@@ -88,8 +96,12 @@ public final class OverviewInsetsController {
         mRootOriginalClipChildren = rootView.getClipChildren();
         mRootOriginalClipToPadding = rootView.getClipToPadding();
 
-        if (topInset > 0) margins.topMargin = mOverlayOriginalTopMargin - topInset;
-        if (bottomInset > 0) margins.bottomMargin = mOverlayOriginalBottomMargin - bottomInset;
+        if (topInset > 0) {
+            margins.topMargin = mOverlayOriginalTopMargin - topInset;
+        }
+        if (bottomInset > 0) {
+            margins.bottomMargin = mOverlayOriginalBottomMargin - bottomInset;
+        }
         overlay.setLayoutParams(margins);
         grid.setPadding(grid.getPaddingLeft(), mGridOriginalPaddingTop + topInset,
                 grid.getPaddingRight(), mGridOriginalPaddingBottom + bottomInset);
@@ -107,7 +119,9 @@ public final class OverviewInsetsController {
 
     /** Put the overlay back inside the content area and restore the normal system-bar chrome. */
     public void restore() {
-        if (!mStatusBarExtensionApplied && !mNavigationBarExtensionApplied) return;
+        if (!mStatusBarExtensionApplied && !mNavigationBarExtensionApplied) {
+            return;
+        }
 
         final FrameLayout overlay = mHost.overlay();
         if (overlay != null) {
@@ -153,7 +167,9 @@ public final class OverviewInsetsController {
     /** Keep the navigation bar transparent and its icons matched to the overview backdrop. */
     public void applyNavigation(int background) {
         final Window window = mHost.window();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             window.setNavigationBarColor(Color.TRANSPARENT);
         }
@@ -183,7 +199,9 @@ public final class OverviewInsetsController {
      */
     public void applyStatus(int background) {
         final Window window = mHost.window();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
 
         window.setStatusBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -207,7 +225,9 @@ public final class OverviewInsetsController {
     /** Restore the status-bar icon colour selected by the current terminal scheme. */
     public void restoreStatus() {
         final Window window = mHost.window();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
 
         final View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();

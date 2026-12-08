@@ -32,12 +32,16 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setPreferencesFromResource(R.xml.termux_terminal_preferences, rootKey);
 
         TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context, true);
-        if (prefs == null) return;
+        if (prefs == null) {
+            return;
+        }
 
         // --- Terminal: View ---
         configureIntEditText("delete-tmpdir-files-older-than-x-days-on-exit",
@@ -86,8 +90,10 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
         // constant rather than repeated as a literal in every translation.
         SwitchPreferenceCompat dedupPref = findPreference("notification_deduplication_enabled");
         if (dedupPref != null)
+        {
             dedupPref.setSummary(getString(R.string.termux_notification_deduplication_summary,
                 TermuxTerminalNotificationDispatcher.DUPLICATE_WINDOW_MS));
+        }
         configureSwitch("notification_deduplication_enabled", prefs.isNotificationDeduplicationEnabled(false),
             value -> prefs.setNotificationDeduplicationEnabled(value), false);
 
@@ -129,13 +135,17 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureSwitch(String key, boolean current,
                                  PreferenceValueSetter<Boolean> setter, boolean affectsStyling) {
         SwitchPreferenceCompat pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         pref.setChecked(current);
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             boolean value = (Boolean) newValue;
             setter.set(value);
-            if (affectsStyling) updateStyling();
+            if (affectsStyling) {
+                updateStyling();
+            }
             return true;
         });
     }
@@ -143,13 +153,19 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureListPreference(String key, String current, int valueArrayRes,
                                          PreferenceValueSetter<String> setter, boolean affectsStyling) {
         ListPreference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
-        if (current != null) pref.setValue(current);
+        if (current != null) {
+            pref.setValue(current);
+        }
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             String value = (String) newValue;
             setter.set(value);
-            if (affectsStyling) updateStyling();
+            if (affectsStyling) {
+                updateStyling();
+            }
             return true;
         });
     }
@@ -157,7 +173,9 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureStringEditText(String key, String current,
                                          PreferenceValueSetter<String> setter, boolean affectsStyling) {
         EditTextPreference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         pref.setText(current);
         pref.setSummary(current != null && !current.isEmpty() ? current : getString(R.string.empty_value_summary));
@@ -165,7 +183,9 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             String value = (String) newValue;
             setter.set(value);
             pref.setSummary(value != null && !value.isEmpty() ? value : getString(R.string.empty_value_summary));
-            if (affectsStyling) updateStyling();
+            if (affectsStyling) {
+                updateStyling();
+            }
             return true;
         });
     }
@@ -173,7 +193,9 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureIntEditText(String key, int current,
                                      PreferenceValueSetter<Integer> setter, boolean affectsStyling) {
         EditTextPreference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         String currentStr = String.valueOf(current);
         pref.setText(currentStr);
@@ -186,20 +208,28 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             } catch (NumberFormatException e) {
                 value = -1;
             }
-            if (value < -1) value = -1;
-            if (value > 100000) value = 100000;
+            if (value < -1) {
+                value = -1;
+            }
+            if (value > 100000) {
+                value = 100000;
+            }
             String normalized = String.valueOf(value);
             pref.setText(normalized);
             pref.setSummary(normalized);
             setter.set(value);
-            if (affectsStyling) updateStyling();
+            if (affectsStyling) {
+                updateStyling();
+            }
             return true;
         });
     }
 
     private void updateStyling() {
         Context context = getContext();
-        if (context != null) TermuxActivity.updateTermuxActivityStyling(context, true);
+        if (context != null) {
+            TermuxActivity.updateTermuxActivityStyling(context, true);
+        }
     }
 
     private interface PreferenceValueSetter<T> {
@@ -217,8 +247,12 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     }
 
     private int stringToBellBehaviour(String value) {
-        if ("beep".equals(value)) return 2;
-        if ("ignore".equals(value)) return 3;
+        if ("beep".equals(value)) {
+            return 2;
+        }
+        if ("ignore".equals(value)) {
+            return 3;
+        }
         return 1;
     }
 
@@ -246,7 +280,10 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     private void configureAddonVisibility(String key, boolean installed) {
         Preference pref = findPreference(key);
-        if (pref != null) pref.setVisible(installed);
+        if (pref != null) {
+            pref.setVisible(installed);
+        }
     }
 
+    public TerminalPreferencesFragment() {}
 }

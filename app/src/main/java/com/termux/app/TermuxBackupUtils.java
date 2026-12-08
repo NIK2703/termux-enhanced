@@ -120,6 +120,7 @@ public final class TermuxBackupUtils {
                     }
                 }
             } catch (IOException ignored) {
+                // Ignored.
             }
         });
         errPump.start();
@@ -161,7 +162,9 @@ public final class TermuxBackupUtils {
      */
     public static long getEstimatedBackupSize(@NonNull Context context, boolean excludeTmp) {
         Error health = checkTarHealth(context);
-        if (health != null) return 0;
+        if (health != null) {
+            return 0;
+        }
         final String filesDir = context.getFilesDir().getAbsolutePath();
         long total = runDuSize(filesDir, filesDir);
         // tar honors --exclude=usr/tmp, but toybox du has no --exclude flag, so subtract
@@ -202,7 +205,7 @@ public final class TermuxBackupUtils {
                 try (InputStream e = proc.getErrorStream()) {
                     byte[] buf = new byte[4096];
                     while (e.read(buf) > 0) { /* discard */ }
-                } catch (IOException ignored) { }
+                } catch (IOException ignored) { /* Ignored. */ }
             }, "DuStderrDrain");
             stderrDrain.start();
 
@@ -217,7 +220,7 @@ public final class TermuxBackupUtils {
             }
             if (!exited) {
                 proc.destroy();
-                try { proc.waitFor(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                try { proc.waitFor(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { /* Ignored. */ }
                 return 0;
             }
 
@@ -228,16 +231,19 @@ public final class TermuxBackupUtils {
                     new InputStreamReader(proc.getInputStream(), StandardCharsets.US_ASCII))) {
                 line = r.readLine();
             }
-            try { stderrDrain.join(1000); } catch (InterruptedException ignored) { }
+            try { stderrDrain.join(1000); } catch (InterruptedException ignored) { /* Ignored. */ }
             if (line != null) {
                 String trimmed = line.trim();
                 int space = trimmed.indexOf('\t');
-                if (space < 0) space = trimmed.indexOf(' ');
+                if (space < 0) {
+                    space = trimmed.indexOf(' ');
+                }
                 if (space > 0) {
                     return Long.parseLong(trimmed.substring(0, space));
                 }
             }
         } catch (Exception ignored) {
+            // Ignored.
         }
         return 0;
     }
@@ -256,11 +262,15 @@ public final class TermuxBackupUtils {
     private static String resolveTarBinary(@NonNull Context context) {
         TermuxBootstrapType type = TermuxBootstrapType.getInstalledType(context.getFilesDir());
         if (type == TermuxBootstrapType.NIX) {
-            if (new File(SYSTEM_TAR_BINARY).isFile()) return SYSTEM_TAR_BINARY;
+            if (new File(SYSTEM_TAR_BINARY).isFile()) {
+                return SYSTEM_TAR_BINARY;
+            }
             return null;
         }
         String runtimeTar = context.getFilesDir().getAbsolutePath() + "/usr/bin/tar";
-        if (new File(runtimeTar).isFile()) return runtimeTar;
+        if (new File(runtimeTar).isFile()) {
+            return runtimeTar;
+        }
         return null;
     }
 
@@ -318,10 +328,14 @@ public final class TermuxBackupUtils {
     private static String[] wrapTarCommand(@NonNull Context context,
                                            @NonNull String tarBinary,
                                            @NonNull String[] argv) {
-        if (isSystemTar(tarBinary)) return argv;
+        if (isSystemTar(tarBinary)) {
+            return argv;
+        }
         String prefixDir = context.getFilesDir().getAbsolutePath() + "/usr";
         String libDir = prefixDir + "/lib";
-        if (!TermuxPrefixRemap.needsSubstitution(context)) return argv;
+        if (!TermuxPrefixRemap.needsSubstitution(context)) {
+            return argv;
+        }
         if (!TermuxPrefixRemap.isRemapLibAvailable(libDir)) {
             TermuxPrefixRemap.ensureInstalled(context, libDir);
         }
@@ -341,7 +355,9 @@ public final class TermuxBackupUtils {
         if (tarBinary == null) {
             return new Error(context.getString(R.string.backup_restore_tar_not_found));
         }
-        if (tarBinary.equals(sTarHealthBinary)) return sTarHealthError;
+        if (tarBinary.equals(sTarHealthBinary)) {
+            return sTarHealthError;
+        }
         Error result = runTarHealthCheck(context, tarBinary);
         sTarHealthBinary = tarBinary;
         sTarHealthError = result;
@@ -375,7 +391,9 @@ public final class TermuxBackupUtils {
                               @Nullable java.util.concurrent.atomic.AtomicBoolean cancelled,
                               boolean excludeTmp) {
         final String tarBinary = requireHealthyTar(context, listener);
-        if (tarBinary == null) return;
+        if (tarBinary == null) {
+            return;
+        }
         final String filesDir = context.getFilesDir().getAbsolutePath();
         final String parentDir = context.getDataDir().getAbsolutePath();
 
@@ -406,7 +424,9 @@ public final class TermuxBackupUtils {
     private static void logDirState(String stage, String path) {
         // The recursive sizeOf() below costs ~2 syscalls per file in $PREFIX and used to run
         // unconditionally — up to 4 full tree walks per restore even at the default log level.
-        if (!Logger.isLoggable(Log.INFO)) return;
+        if (!Logger.isLoggable(Log.INFO)) {
+            return;
+        }
         File f = new File(path);
         if (!f.exists()) {
             Logger.logInfo(LOG_TAG, "[restore-state] " + stage + ": " + path
@@ -424,7 +444,11 @@ public final class TermuxBackupUtils {
             File[] children = f.listFiles();
             int count = (children != null) ? children.length : -1;
             long size = 0;
-            if (children != null) for (File c : children) size += sizeOf(c);
+            if (children != null) {
+                for (File c : children) {
+                size += sizeOf(c);
+            }
+            }
             sb.append(" entries=").append(count).append(" sizeBytes=").append(size);
         } else {
             sb.append(" length=").append(f.length());
@@ -434,10 +458,16 @@ public final class TermuxBackupUtils {
 
     /** Recursive size in bytes. */
     private static long sizeOf(File f) {
-        if (f.isFile()) return f.length();
+        if (f.isFile()) {
+            return f.length();
+        }
         long total = 0;
         File[] children = f.listFiles();
-        if (children != null) for (File c : children) total += sizeOf(c);
+        if (children != null) {
+            for (File c : children) {
+            total += sizeOf(c);
+        }
+        }
         return total;
     }
 
@@ -446,9 +476,13 @@ public final class TermuxBackupUtils {
      * into a dangling inode after the directory is deleted and recreated. */
     private static void clearDirectoryContents(String label, String dirPath) {
         File dir = new File(dirPath);
-        if (!dir.isDirectory()) return;
+        if (!dir.isDirectory()) {
+            return;
+        }
         File[] children = dir.listFiles();
-        if (children == null) return;
+        if (children == null) {
+            return;
+        }
         for (File child : children) {
             Error err = FileUtils.deleteFile(label, child.getAbsolutePath(), true, false,
                 FileTypes.FILE_TYPE_ANY_FLAGS);
@@ -467,7 +501,9 @@ public final class TermuxBackupUtils {
         final String parentDir = context.getDataDir().getAbsolutePath();
 
         final String tarBinary = requireHealthyTar(context, listener);
-        if (tarBinary == null) return;
+        if (tarBinary == null) {
+            return;
+        }
 
         // Diagnostic: state BEFORE any change.
         logDirState("BEFORE tar-start", filesDir);
@@ -587,7 +623,9 @@ public final class TermuxBackupUtils {
                 rollbackRestore(filesDir);
                 String msg = stderr.toString().trim();
                 logTarExit(exitCode, msg, false);
-                if (msg.isEmpty()) msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
+                if (msg.isEmpty()) {
+                    msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
+                }
                 listener.onResult(Result.failure(new Error(msg)));
             }
         } catch (Exception e) {
@@ -710,7 +748,9 @@ public final class TermuxBackupUtils {
                         // Snap to 100% exactly at true EOF (tar stream fully drained) by
                         // reporting the actual total (= bytesCopied) so the bar reaches 100%
                         // even when the pre-job estimate was slightly too large.
-                        if (progress != null) progress.onProgress(bytesCopied, bytesCopied);
+                        if (progress != null) {
+                            progress.onProgress(bytesCopied, bytesCopied);
+                        }
                     } catch (IOException e) {
                         pumpError.set(e);
                         Logger.logStackTraceWithMessage(LOG_TAG, "Error reading tar output stream", e);
@@ -735,7 +775,9 @@ public final class TermuxBackupUtils {
                         }
                         // Snap to 100% exactly at EOF (the loop only reports every 1MB, leaving
                         // the last partial chunk short of full).
-                        if (progress != null) progress.onProgress(bytesCopied, bytesCopied);
+                        if (progress != null) {
+                            progress.onProgress(bytesCopied, bytesCopied);
+                        }
                     } catch (IOException e) {
                         pumpError.set(e);
                         Logger.logStackTraceWithMessage(LOG_TAG, "Error feeding tar input stream", e);
@@ -774,7 +816,9 @@ public final class TermuxBackupUtils {
             } else {
                 String msg = stderr.toString().trim();
                 logTarExit(exitCode, msg, false);
-                if (msg.isEmpty()) msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
+                if (msg.isEmpty()) {
+                    msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
+                }
                 listener.onResult(Result.failure(new Error(msg)));
             }
         } catch (Exception e) {

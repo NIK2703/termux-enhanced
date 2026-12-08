@@ -104,9 +104,13 @@ public final class SessionPagerManager {
      */
     private int landOnSession(@Nullable TerminalSession target, int fallbackIndex,
                               boolean animate, boolean force) {
-        if (mTerminalPager == null || mTerminalPagerAdapter == null) return -1;
+        if (mTerminalPager == null || mTerminalPagerAdapter == null) {
+            return -1;
+        }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return -1;
+        if (service == null) {
+            return -1;
+        }
 
         final int size = service.getTermuxSessionsSize();
         if (size <= 0) {
@@ -115,11 +119,21 @@ public final class SessionPagerManager {
         }
 
         int index = (target != null) ? service.getIndexOfSession(target) : -1;
-        if (index < 0) index = fallbackIndex;
-        if (index < 0) index = getActiveIndex();
-        if (index < 0) index = 0;
-        if (index >= size) index = size - 1;
-        if (terminalSessionAt(service, index) == null) return -1;
+        if (index < 0) {
+            index = fallbackIndex;
+        }
+        if (index < 0) {
+            index = getActiveIndex();
+        }
+        if (index < 0) {
+            index = 0;
+        }
+        if (index >= size) {
+            index = size - 1;
+        }
+        if (terminalSessionAt(service, index) == null) {
+            return -1;
+        }
 
         mPendingLandingIndex = index;
         mPendingLandingApplied = false;
@@ -220,26 +234,38 @@ public final class SessionPagerManager {
      * the difference between "the tab strip highlights the wrong tab" and "highlights nothing".
      */
     public boolean isSessionLive(@Nullable TerminalSession session) {
-        if (session == null) return false;
+        if (session == null) {
+            return false;
+        }
         TermuxService service = mActivity.getTermuxService();
         return service != null && service.getIndexOfSession(session) >= 0;
     }
 
     /** Park the pager for a tab drag: drop the placeholder and close it to finger input. */
     public void prepareTabReorder() {
-        if (mTerminalPager == null) return;
+        if (mTerminalPager == null) {
+            return;
+        }
         cancelPlaceholder();
         mTerminalPager.setUserInputEnabled(false);
         RecyclerView pagerRv = getPagerRecyclerView();
-        if (pagerRv != null) pagerRv.stopScroll();
-        if (mOverscroll != null) mOverscroll.reset();
+        if (pagerRv != null) {
+            pagerRv.stopScroll();
+        }
+        if (mOverscroll != null) {
+            mOverscroll.reset();
+        }
     }
 
     /** Re-arm the placeholder and pager input after a drop or cancel. */
     public void finishTabReorder() {
-        if (mTerminalPager == null) return;
+        if (mTerminalPager == null) {
+            return;
+        }
         final int activeIndex = getActiveIndex();
-        if (activeIndex >= 0) managePlaceholderForPosition(activeIndex);
+        if (activeIndex >= 0) {
+            managePlaceholderForPosition(activeIndex);
+        }
         updatePagerUserInputEnabled();
     }
 
@@ -250,7 +276,9 @@ public final class SessionPagerManager {
      */
     public void moveSession(int fromIndex, int toIndex) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null || mTerminalPager == null || mTerminalPagerAdapter == null) return;
+        if (service == null || mTerminalPager == null || mTerminalPagerAdapter == null) {
+            return;
+        }
 
         final int size = service.getTermuxSessionsSize();
         if (fromIndex < 0 || toIndex < 0 || fromIndex >= size || toIndex >= size
@@ -259,9 +287,13 @@ public final class SessionPagerManager {
         }
 
         TerminalSession active = getActiveSession();
-        if (active == null) active = terminalSessionAt(service, mTerminalPager.getCurrentItem());
+        if (active == null) {
+            active = terminalSessionAt(service, mTerminalPager.getCurrentItem());
+        }
 
-        if (!service.moveTermuxSession(fromIndex, toIndex)) return;
+        if (!service.moveTermuxSession(fromIndex, toIndex)) {
+            return;
+        }
         mTerminalPagerAdapter.moveSession(fromIndex, toIndex, service.getTermuxSessions());
 
         int activeIndex;
@@ -295,12 +327,16 @@ public final class SessionPagerManager {
         int index = getActiveIndex();
         if (index >= 0) {
             TermuxSession termuxSession = service.getTermuxSession(index);
-            if (termuxSession != null) return termuxSession.getTerminalSession();
+            if (termuxSession != null) {
+                return termuxSession.getTerminalSession();
+            }
         }
         // Last resort: the view cache, but only while the session it shows is still alive.
         TerminalView view = mActivity.getTerminalView();
         TerminalSession shown = (view != null) ? view.getCurrentSession() : null;
-        if (shown != null && service.getIndexOfSession(shown) >= 0) return shown;
+        if (shown != null && service.getIndexOfSession(shown) >= 0) {
+            return shown;
+        }
         return null;
     }
 
@@ -316,7 +352,9 @@ public final class SessionPagerManager {
      *         repainting the active view), {@code false} before the pager has been populated.
      */
     public boolean onSessionTextChanged(@NonNull TerminalSession session) {
-        if (!mRenderWindowReady) return false;
+        if (!mRenderWindowReady) {
+            return false;
+        }
         if (session == mRenderSessionA || session == mRenderSessionB) {
             repaintRenderPage(session);
         }
@@ -331,9 +369,13 @@ public final class SessionPagerManager {
             // The active view is also reachable while the adapter's session->view map has not
             // caught up yet (e.g. a page bound in the same frame as the first output chunk).
             TerminalView active = mActivity.getTerminalView();
-            if (active != null && active.getCurrentSession() == session) view = active;
+            if (active != null && active.getCurrentSession() == session) {
+                view = active;
+            }
         }
-        if (view != null) view.onScreenUpdated();
+        if (view != null) {
+            view.onScreenUpdated();
+        }
     }
 
     /**
@@ -342,18 +384,28 @@ public final class SessionPagerManager {
      * already inside is left alone (its next output callback repaints it as usual).
      */
     private void setRenderWindow(@Nullable TerminalSession a, @Nullable TerminalSession b) {
-        if (a == b) b = null;
+        if (a == b) {
+            b = null;
+        }
         // Keep the adapter's exposed pair in sync even when the render pair did not change: the
         // adapter may have been created after the manager already resolved its first window.
-        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.setVisibleSessions(a, b);
-        if (mRenderWindowReady && a == mRenderSessionA && b == mRenderSessionB) return;
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.setVisibleSessions(a, b);
+        }
+        if (mRenderWindowReady && a == mRenderSessionA && b == mRenderSessionB) {
+            return;
+        }
         final TerminalSession previousA = mRenderSessionA;
         final TerminalSession previousB = mRenderSessionB;
         mRenderSessionA = a;
         mRenderSessionB = b;
         mRenderWindowReady = true;
-        if (a != null && a != previousA && a != previousB) repaintRenderPage(a);
-        if (b != null && b != previousA && b != previousB) repaintRenderPage(b);
+        if (a != null && a != previousA && a != previousB) {
+            repaintRenderPage(a);
+        }
+        if (b != null && b != previousA && b != previousB) {
+            repaintRenderPage(b);
+        }
     }
 
     /**
@@ -400,7 +452,9 @@ public final class SessionPagerManager {
             // Out of range means either no page has been selected yet or the settled item is the
             // trailing placeholder. Neither has a terminal to keep live.
             setRenderWindow(null, null);
-            if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onPagerAtRest(null);
+            if (mTerminalPagerAdapter != null) {
+                mTerminalPagerAdapter.onPagerAtRest(null);
+            }
             return;
         }
         final TerminalSession settled = terminalSessionAt(service, position);
@@ -408,7 +462,9 @@ public final class SessionPagerManager {
         // The close target is only pending until the pager really settles on it. Clearing it here
         // (rather than at selection time) keeps the page being left from reclaiming the live grid
         // while the close is still scrolling it away.
-        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onPagerAtRest(settled);
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.onPagerAtRest(settled);
+        }
     }
 
     /**
@@ -436,11 +492,17 @@ public final class SessionPagerManager {
      * doomed page's view is the bug this exists to fix.
      */
     public void parkOnSessionBeforeRemoval(@Nullable TerminalSession session) {
-        if (session == null || mTerminalPager == null) return;
+        if (session == null || mTerminalPager == null) {
+            return;
+        }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         final int index = service.getIndexOfSession(session);
-        if (index < 0 || index == mTerminalPager.getCurrentItem()) return;
+        if (index < 0 || index == mTerminalPager.getCurrentItem()) {
+            return;
+        }
         landOnSession(session, index, false);
     }
 
@@ -454,20 +516,26 @@ public final class SessionPagerManager {
      * @return {@code true} if it is the page now shown.
      */
     public boolean selectSession(@Nullable TerminalSession session) {
-        if (session == null || mTerminalPager == null) return false;
+        if (session == null || mTerminalPager == null) {
+            return false;
+        }
         TermuxService service = mActivity.getTermuxService();
         if (service == null) {
             mPendingInitialSession = session;
             return false;
         }
         int index = service.getIndexOfSession(session);
-        if (index < 0) return false;   // the session died; leave the window where it is
+        if (index < 0) {
+            return false;
+        }   // the session died; leave the window where it is
         return landOnSession(session, index, false) >= 0;
     }
 
     @Nullable
     private RecyclerView getPagerRecyclerView() {
-        if (mTerminalPager == null) return null;
+        if (mTerminalPager == null) {
+            return null;
+        }
         return (RecyclerView) mTerminalPager.getChildAt(0);
     }
 
@@ -477,7 +545,9 @@ public final class SessionPagerManager {
      */
     private void withTabsController(Consumer<TermuxSessionTabsController> action) {
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null) action.accept(tabs);
+        if (tabs != null) {
+            action.accept(tabs);
+        }
     }
 
     /**
@@ -486,7 +556,9 @@ public final class SessionPagerManager {
      */
     private void withDirectoryPicker(Consumer<DirectoryPickerController> action) {
         DirectoryPickerController picker = getDirectoryPicker();
-        if (picker != null) action.accept(picker);
+        if (picker != null) {
+            action.accept(picker);
+        }
     }
 
     private boolean withDirectoryPickerBool(Predicate<DirectoryPickerController> query) {
@@ -497,7 +569,9 @@ public final class SessionPagerManager {
     /** The session at {@code index} in the service's list, or null when there is none. */
     @Nullable
     private static TerminalSession terminalSessionAt(@Nullable TermuxService service, int index) {
-        if (service == null) return null;
+        if (service == null) {
+            return null;
+        }
         TermuxSession termuxSession = service.getTermuxSession(index);
         return (termuxSession != null) ? termuxSession.getTerminalSession() : null;
     }
@@ -533,7 +607,9 @@ public final class SessionPagerManager {
      */
     public void setTerminalMargins(int leftDp, int topDp, int rightDp, int bottomDp) {
         if (mTerminalPagerAdapter != null)
+        {
             mTerminalPagerAdapter.setTerminalMargins(leftDp, topDp, rightDp, bottomDp);
+        }
     }
 
     /**
@@ -554,13 +630,17 @@ public final class SessionPagerManager {
      */
     public void setTerminalBackgroundTransparency(int percent) {
         if (mTerminalPagerAdapter != null)
+        {
             mTerminalPagerAdapter.setTerminalBackgroundTransparency(percent);
+        }
     }
 
     /** Push the stretched-glyph-grid setting to every terminal page. */
     public void setStretchGlyphGrid(boolean stretch) {
         if (mTerminalPagerAdapter != null)
+        {
             mTerminalPagerAdapter.setStretchGlyphGrid(stretch);
+        }
     }
 
     /**
@@ -771,12 +851,18 @@ public final class SessionPagerManager {
                 @Override
                 public void onChildViewAttachedToWindow(@NonNull View child) {
                     RecyclerView.ViewHolder vh = attachRv.getChildViewHolder(child);
-                    if (!(vh instanceof TerminalPagerAdapter.TerminalPageViewHolder)) return;
+                    if (!(vh instanceof TerminalPagerAdapter.TerminalPageViewHolder)) {
+                        return;
+                    }
                     TerminalView attachedView = ((TerminalPagerAdapter.TerminalPageViewHolder) vh).mTerminalView;
-                    if (attachedView == null) return;
+                    if (attachedView == null) {
+                        return;
+                    }
                     TerminalSession attachedSession = attachedView.getCurrentSession();
                     // Idempotent: onPageBound only writes when this page IS the active one.
-                    if (attachedSession != null) onPageBound(attachedSession, attachedView);
+                    if (attachedSession != null) {
+                        onPageBound(attachedSession, attachedView);
+                    }
                 }
 
                 @Override
@@ -967,7 +1053,9 @@ public final class SessionPagerManager {
      */
     public void syncTerminalPagerToService() {
         TermuxService service = mActivity.getTermuxService();
-        if (mTerminalPager == null || mTerminalPagerAdapter == null || service == null) return;
+        if (mTerminalPager == null || mTerminalPagerAdapter == null || service == null) {
+            return;
+        }
 
         // If a cold-start session is being initialized on a background thread, defer the
         // ENTIRE pager sync (both adapter population and page selection).  The emulator
@@ -976,7 +1064,9 @@ public final class SessionPagerManager {
         // gets its items via syncWithServiceList() and the RecyclerView creates/binds the
         // ViewHolder for page 0.  At that point the session already has a running emulator,
         // so attachSession() → updateSize() will only resize, not fork again.
-        if (mColdStartSessionPending) return;
+        if (mColdStartSessionPending) {
+            return;
+        }
 
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
 
@@ -988,8 +1078,12 @@ public final class SessionPagerManager {
             target = mActivity.getTermuxTerminalSessionClient().getCurrentStoredSessionOrLast();
         }
         int index = (target != null) ? service.getIndexOfSession(target) : 0;
-        if (index < 0) index = 0;
-        if (index >= service.getTermuxSessionsSize()) index = service.getTermuxSessionsSize() - 1;
+        if (index < 0) {
+            index = 0;
+        }
+        if (index >= service.getTermuxSessionsSize()) {
+            index = service.getTermuxSessionsSize() - 1;
+        }
 
         if (index >= 0) {
             // The facade runs the startup landing explicitly: ViewPager2 does not fire
@@ -998,7 +1092,9 @@ public final class SessionPagerManager {
             final int landed = landOnSession(target, index, false);
             // Mirror the onPageSelected() behaviour: if we land on the last tab with the
             // feature enabled, present the trailing placeholder page so a right-swipe works.
-            if (landed >= 0 && !mColdStartSessionPending) managePlaceholderForPosition(landed);
+            if (landed >= 0 && !mColdStartSessionPending) {
+                managePlaceholderForPosition(landed);
+            }
         }
 
         // With fewer than two sessions there is nothing to swipe between, so disable
@@ -1013,7 +1109,9 @@ public final class SessionPagerManager {
      * page, so when the setting is on a single real session still has a "next page" to reveal.
      */
     private void updatePagerUserInputEnabled() {
-        if (mTerminalPager == null) return;
+        if (mTerminalPager == null) {
+            return;
+        }
         int count = (mTerminalPagerAdapter != null) ? mTerminalPagerAdapter.getItemCount() : 0;
         mTerminalPager.setUserInputEnabled(count >= 2);
     }
@@ -1029,8 +1127,12 @@ public final class SessionPagerManager {
 
     private boolean isPlaceholderEnabled() {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return false;
-        if (isAtMaxSessions()) return false;
+        if (service == null) {
+            return false;
+        }
+        if (isAtMaxSessions()) {
+            return false;
+        }
         return mSwipeRightmostNewTabEnabled;
     }
 
@@ -1041,9 +1143,13 @@ public final class SessionPagerManager {
      * soon as they move to any other tab.
      */
     private void managePlaceholderForPosition(int position) {
-        if (mTerminalPagerAdapter == null) return;
+        if (mTerminalPagerAdapter == null) {
+            return;
+        }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
 
         int realLast = service.getTermuxSessionsSize() - 1;
         if (mTerminalPagerAdapter.isPlaceholderActive()) {
@@ -1083,12 +1189,14 @@ public final class SessionPagerManager {
      * the gesture is repeatable.
      */
     private void commitPlaceholderToSession() {
-        if (mTerminalPagerAdapter == null) { cancelPlaceholder(); return; }
+        if (mTerminalPagerAdapter == null) { cancelPlaceholder();
+            return; }
         TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
         TermuxService service = mActivity.getTermuxService();
         int placeholderIndex = mTerminalPagerAdapter.getPlaceholderIndex();
 
-        if (service == null || client == null) { cancelPlaceholder(); return; }
+        if (service == null || client == null) { cancelPlaceholder();
+            return; }
         if (isAtMaxSessions()) {
             cancelPlaceholder();
             return;
@@ -1116,7 +1224,8 @@ public final class SessionPagerManager {
         } finally {
             mPlaceholderCommitInFlight = false;
         }
-        if (newSession == null) { cancelPlaceholder(); return; }
+        if (newSession == null) { cancelPlaceholder();
+            return; }
 
         // Unpicked rows start leaving on the settle's first frame (50 ms — gone long before the
         // overlay's own 150 ms fade finishes). The picked row is kept; a release outside the rows
@@ -1195,7 +1304,9 @@ public final class SessionPagerManager {
      * enough.
      */
     public void applyPlaceholderColors() {
-        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.applyPlaceholderColors();
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.applyPlaceholderColors();
+        }
     }
 
     /**
@@ -1204,7 +1315,9 @@ public final class SessionPagerManager {
      * top edge is the pager's top edge and no other correction is needed.
      */
     private float rawToPageY(float rawY) {
-        if (mTerminalPager == null) return rawY;
+        if (mTerminalPager == null) {
+            return rawY;
+        }
         if (!mPagerLocationValid) {
             mTerminalPager.getLocationOnScreen(mPagerLocation);
             mPagerLocationValid = true;
@@ -1227,8 +1340,12 @@ public final class SessionPagerManager {
         // The forced pick outlives this call by design: it is the only thing that still knows a row
         // was chosen once the pager has reported IDLE. Hiding the rows here would empty the page the
         // forced scroll is about to slide in.
-        if (mForcedPickPending) return;
-        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.hideDirectoryPicker();
+        if (mForcedPickPending) {
+            return;
+        }
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.hideDirectoryPicker();
+        }
     }
 
     /**
@@ -1247,8 +1364,12 @@ public final class SessionPagerManager {
      * fires at the same point of the settle, so the commit and fade-out run as for a full drag.
      */
     private void armForcedPick(@NonNull String directory) {
-        if (mTerminalPagerAdapter == null || !mTerminalPagerAdapter.isPlaceholderActive()) return;
-        if (mTerminalPager == null) return;
+        if (mTerminalPagerAdapter == null || !mTerminalPagerAdapter.isPlaceholderActive()) {
+            return;
+        }
+        if (mTerminalPager == null) {
+            return;
+        }
         mForcedPickDirectory = directory;
         mForcedPickPending = true;
         // NOTE: the row fade is deliberately NOT started here. It belongs to the commit — see
@@ -1267,7 +1388,9 @@ public final class SessionPagerManager {
      *                         between would make scrolling to it wrong).
      */
     private void forceCommitOntoPlaceholder(int placeholderIndex) {
-        if (!mForcedPickPending) return;  // the natural settle already committed with this pick
+        if (!mForcedPickPending) {
+            return;
+        }  // the natural settle already committed with this pick
         if (mTerminalPagerAdapter == null || !mTerminalPagerAdapter.isPlaceholderActive()
                 || placeholderIndex != mTerminalPagerAdapter.getPlaceholderIndex()) {
             // Nothing to commit into any more — drop the pick so the overlay (and with it the row
@@ -1281,7 +1404,9 @@ public final class SessionPagerManager {
         // would fight and the page would crawl — OverScroller and SmoothScroller are both driven by
         // ViewFlinger.
         final RecyclerView pagerRv = getPagerRecyclerView();
-        if (pagerRv != null) pagerRv.stopScroll();
+        if (pagerRv != null) {
+            pagerRv.stopScroll();
+        }
         // Same settle ViewPager2 performs after a drag that carried past the threshold: a smooth
         // scroll onto the page, which dispatches onPageSelected(placeholderIndex) right away — the
         // commit and its 150 ms fade-out start on this very frame.
@@ -1310,13 +1435,21 @@ public final class SessionPagerManager {
      * go on tracking the settle — otherwise the reveal freezes mid-gesture.
      */
     private float revealFor(int position, float positionOffset) {
-        if (mTerminalPagerAdapter == null) return -1f;
+        if (mTerminalPagerAdapter == null) {
+            return -1f;
+        }
         final int overlayPage = mTerminalPagerAdapter.getPlaceholderOverlayPage();
-        if (overlayPage < 0) return -1f;
+        if (overlayPage < 0) {
+            return -1f;
+        }
         // 0 while the pager sits on the page before it, 1 once it is fully revealed.
         final float reveal = (position + positionOffset) - (overlayPage - 1);
-        if (reveal < 0f) return 0f;
-        if (reveal > 1f) return 1f;
+        if (reveal < 0f) {
+            return 0f;
+        }
+        if (reveal > 1f) {
+            return 1f;
+        }
         return reveal;
     }
 
@@ -1331,14 +1464,18 @@ public final class SessionPagerManager {
      *               is no overlay page to drive.
      */
     private void applyOverlayReveal(float reveal) {
-        if (reveal < 0f) return;
+        if (reveal < 0f) {
+            return;
+        }
 
         // Before the anchor latch: the first frame the menu appears already has this width.
         withDirectoryPicker(picker -> {
             // Page fully off screen always precedes a gesture that can open the menu, so it is
             // where a leftover row fade from the previous gesture is dropped — never open on
             // already-dimmed rows. Free unless there is something to undo.
-            if (reveal <= 0f) picker.clearRowFade();
+            if (reveal <= 0f) {
+                picker.clearRowFade();
+            }
             picker.setRevealedFraction(reveal);
         });
         mTerminalPagerAdapter.setPlaceholderScrollOffset(reveal);
@@ -1357,9 +1494,15 @@ public final class SessionPagerManager {
      * @param reveal         {@link #revealFor(int, float)}'s value, not recomputed here.
      */
     private boolean shouldLatchAnchor(float positionOffset, float reveal) {
-        if (mAnchorLatched || positionOffset <= 0f) return false;
-        if (!mUserScrollInProgress || !mFingerDown) return false;
-        if (mTerminalPagerAdapter == null || !mTerminalPagerAdapter.isPlaceholderActive()) return false;
+        if (mAnchorLatched || positionOffset <= 0f) {
+            return false;
+        }
+        if (!mUserScrollInProgress || !mFingerDown) {
+            return false;
+        }
+        if (mTerminalPagerAdapter == null || !mTerminalPagerAdapter.isPlaceholderActive()) {
+            return false;
+        }
         return reveal > 0f;
     }
 
@@ -1386,10 +1529,18 @@ public final class SessionPagerManager {
      * (placeholder armed and pager on the last real page).
      */
     private void recordCurrentDirectoryForPicker() {
-        if (mTerminalPagerAdapter == null || mTerminalPager == null) return;
-        if (!mTerminalPagerAdapter.isPlaceholderActive()) return;
-        if (mTerminalPager.getCurrentItem() != mTerminalPagerAdapter.getSessionCount() - 1) return;
-        if (!withDirectoryPickerBool(DirectoryPickerController::isHistoryEnabled)) return;
+        if (mTerminalPagerAdapter == null || mTerminalPager == null) {
+            return;
+        }
+        if (!mTerminalPagerAdapter.isPlaceholderActive()) {
+            return;
+        }
+        if (mTerminalPager.getCurrentItem() != mTerminalPagerAdapter.getSessionCount() - 1) {
+            return;
+        }
+        if (!withDirectoryPickerBool(DirectoryPickerController::isHistoryEnabled)) {
+            return;
+        }
         mActivity.recordAllSessionDirectories();
         // Re-read the (now updated) history and pre-measure the labels while nothing is animating:
         // show() installs the rows a couple of frames later, on the gesture's critical frame.
@@ -1406,8 +1557,12 @@ public final class SessionPagerManager {
      */
     @NonNull
     private String resolvePickDirectory() {
-        if (mForcedPickPending && mForcedPickDirectory != null) return mForcedPickDirectory;
-        if (mPendingPickReady && mPendingPickDirectory != null) return mPendingPickDirectory;
+        if (mForcedPickPending && mForcedPickDirectory != null) {
+            return mForcedPickDirectory;
+        }
+        if (mPendingPickReady && mPendingPickDirectory != null) {
+            return mPendingPickDirectory;
+        }
         final String fallback = TermuxTerminalSessionActivityClient.resolveNewTabDirectory(mActivity);
         return (fallback != null) ? fallback : mActivity.getProperties().getDefaultWorkingDirectory();
     }
@@ -1451,7 +1606,9 @@ public final class SessionPagerManager {
      */
     private void applyLanding(int position, boolean force) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
 
         final int size = service.getTermuxSessionsSize();
         if (size == 0) {
@@ -1466,11 +1623,17 @@ public final class SessionPagerManager {
         }
         // Clamp instead of bailing out. An out-of-range index means the list shrank under us — the
         // one case where landing on a live page matters most.
-        if (position < 0) position = 0;
-        if (position >= size) position = size - 1;
+        if (position < 0) {
+            position = 0;
+        }
+        if (position >= size) {
+            position = size - 1;
+        }
 
         final TerminalSession selected = terminalSessionAt(service, position);
-        if (selected == null) return;
+        if (selected == null) {
+            return;
+        }
 
         if (!force && selected == mLastLandedSession) {
             TerminalView currentView = mActivity.getTerminalView();
@@ -1559,7 +1722,9 @@ public final class SessionPagerManager {
 
         // The landing is a positive "this page is now presented" signal. It may be the first time
         // the page can claim after the overview, so grant the claim before reasserting the size.
-        if (mTerminalPagerAdapter != null) mTerminalPagerAdapter.onSessionLanded(selected);
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.onSessionLanded(selected);
+        }
         // One comparison when the page was already bound and in the pager's live set; it earns its
         // keep for a session that was not — too far to be bound, or resized by the other window.
         reassertLandedPageSize(landedView);
@@ -1624,13 +1789,17 @@ public final class SessionPagerManager {
      * restored by {@code updateFloatingButtonMargin()} on the scroll's IDLE.
      */
     private void updateFloatingButtonMarginForScroll(int position, float positionOffset) {
-        if (mActivity == null) return;
+        if (mActivity == null) {
+            return;
+        }
 
         // position is the page being left, position+1 is the page being entered (for a right-swipe).
         // positionOffset goes from 0 (fully on position) to 1 (fully on position+1).
         TerminalView leftView = getPagerPageView(position);
         TerminalView rightView = getPagerPageView(position + 1);
-        if (leftView == null && rightView == null) return;
+        if (leftView == null && rightView == null) {
+            return;
+        }
 
         if (leftView == null) {
             // Only right page available — use its margin directly
@@ -1648,7 +1817,9 @@ public final class SessionPagerManager {
         int rightMargin = computeMarginEnd(rightView);
 
         // If both have the same margin, no interpolation needed
-        if (leftMargin == rightMargin) return;
+        if (leftMargin == rightMargin) {
+            return;
+        }
 
         // Interpolate between the two margins based on scroll progress
         int interpolatedMargin = Math.round(leftMargin * (1f - positionOffset) + rightMargin * positionOffset);
@@ -1666,7 +1837,9 @@ public final class SessionPagerManager {
      * at the seam where the scroll hands the margin back to the settled state.
      */
     private int computeMarginEnd(@Nullable TerminalView view) {
-        if (mActivity == null) return 0;
+        if (mActivity == null) {
+            return 0;
+        }
         return mActivity.computeSettledFloatingButtonMarginEnd(view);
     }
 
@@ -1681,16 +1854,22 @@ public final class SessionPagerManager {
      */
     @Nullable
     public TerminalView getPagerPageView(int position) {
-        if (mTerminalPager == null || mTerminalPagerAdapter == null) return null;
+        if (mTerminalPager == null || mTerminalPagerAdapter == null) {
+            return null;
+        }
         TermuxService service = mActivity.getTermuxService();
         if (service != null) {
             TerminalView bySession = mTerminalPagerAdapter.getViewForSession(
                     terminalSessionAt(service, position));
-            if (bySession != null) return bySession;
+            if (bySession != null) {
+                return bySession;
+            }
         }
         // Fallback for the rare case the map entry was dropped but the holder exists.
         RecyclerView rv = getPagerRecyclerView();
-        if (rv == null) return null;
+        if (rv == null) {
+            return null;
+        }
         RecyclerView.ViewHolder vh = rv.findViewHolderForAdapterPosition(position);
         if (vh instanceof TerminalPagerAdapter.TerminalPageViewHolder) {
             return ((TerminalPagerAdapter.TerminalPageViewHolder) vh).mTerminalView;
@@ -1709,7 +1888,9 @@ public final class SessionPagerManager {
      */
     private void onPageBound(@NonNull TerminalSession session, @NonNull TerminalView view) {
         TerminalSession active = getActiveSession();
-        if (active != session) return;
+        if (active != session) {
+            return;
+        }
         mActivity.setTerminalView(view);
         // The landing's other half: onTerminalPageSelected() could not do this when the page was not
         // bound yet, and attachSession()'s own updateSize() saw a view with no measured size.
@@ -1740,7 +1921,9 @@ public final class SessionPagerManager {
      * overview has suspended live size claims.
      */
     private static void reassertLandedPageSize(@Nullable TerminalView view) {
-        if (view == null) return;
+        if (view == null) {
+            return;
+        }
         view.reassertSessionSize();
     }
 
@@ -1754,7 +1937,9 @@ public final class SessionPagerManager {
      * rising edge on every bound page.
      */
     public void setWindowInFront(boolean inFront) {
-        if (mTerminalPagerAdapter == null) return;
+        if (mTerminalPagerAdapter == null) {
+            return;
+        }
         if (inFront && mRenderWindowReady) {
             mTerminalPagerAdapter.setVisibleSessions(mRenderSessionA, mRenderSessionB);
         }
@@ -1767,7 +1952,9 @@ public final class SessionPagerManager {
      * would resize its session back to the live terminal grid underneath the overview.
      */
     public void setSizeClaimsSuspended(boolean suspended) {
-        if (mTerminalPagerAdapter == null) return;
+        if (mTerminalPagerAdapter == null) {
+            return;
+        }
         mTerminalPagerAdapter.setSizeClaimsSuspended(suspended);
     }
 
@@ -1777,13 +1964,17 @@ public final class SessionPagerManager {
      * by a scroll or a later landing.
      */
     public void setSizeClaimsSuspended(boolean suspended, @Nullable TerminalSession resumeTarget) {
-        if (mTerminalPagerAdapter == null) return;
+        if (mTerminalPagerAdapter == null) {
+            return;
+        }
         mTerminalPagerAdapter.setSizeClaimsSuspended(suspended, resumeTarget);
     }
 
     /** Forget the close target when no page switch follows. */
     public void clearPendingSizeClaim() {
-        if (mTerminalPagerAdapter == null) return;
+        if (mTerminalPagerAdapter == null) {
+            return;
+        }
         mTerminalPagerAdapter.clearPendingSizeClaim();
     }
 
@@ -1814,11 +2005,15 @@ public final class SessionPagerManager {
         // the adapter there destroys the page ViewHolder mid-animation and the setCurrentItem(false)
         // snaps without the smooth settle — that is what read as an "abrupt" page switch.
         TermuxService service = mActivity.getTermuxService();
-        if (mTerminalPager == null || mTerminalPagerAdapter == null || service == null) return;
+        if (mTerminalPager == null || mTerminalPagerAdapter == null || service == null) {
+            return;
+        }
         // A placeholder commit is mid-flight and owns the adapter update for the session it just
         // created — see mPlaceholderCommitInFlight. Running the structural sync here would drop the
         // placeholder page out from under the settle and jump the pager without the animation.
-        if (mPlaceholderCommitInFlight) return;
+        if (mPlaceholderCommitInFlight) {
+            return;
+        }
 
         int newSize = service.getTermuxSessionsSize();
         // Compare REAL session counts — getItemCount() also counts the trailing placeholder page,
@@ -1847,11 +2042,17 @@ public final class SessionPagerManager {
             // Non-removal update: keep the active page.
             restoreIndex = getActiveIndex();
         }
-        if (restoreIndex < 0) restoreIndex = mTerminalPager.getCurrentItem();
-        if (restoreIndex < 0) restoreIndex = 0;
+        if (restoreIndex < 0) {
+            restoreIndex = mTerminalPager.getCurrentItem();
+        }
+        if (restoreIndex < 0) {
+            restoreIndex = 0;
+        }
         // Clamp to the new upper bound (e.g. closing the last tab should select the new last tab,
         // not leave the pager on a stale out-of-range position).
-        if (restoreIndex >= newSize) restoreIndex = newSize - 1;
+        if (restoreIndex >= newSize) {
+            restoreIndex = newSize - 1;
+        }
 
         // Sync the adapter with the live session list using incremental
         // notifications (notifyItemRangeInserted / notifyItemRangeRemoved)
@@ -1862,24 +2063,32 @@ public final class SessionPagerManager {
         // stopScroll() + setUserInputEnabled(false) still fire as a safety net
         // to suppress touch and smooth-scroll animations during the update.
         final RecyclerView pagerRv = getPagerRecyclerView();
-        if (pagerRv != null) pagerRv.stopScroll();
+        if (pagerRv != null) {
+            pagerRv.stopScroll();
+        }
         mTerminalPager.setUserInputEnabled(false);
         // stopScroll() does not release the edge effects, so an over-drag held at this
         // moment would survive the rebuild with the pager still displaced. The session
         // list is about to change shape anyway — drop the displacement.
-        if (mOverscroll != null) mOverscroll.reset();
+        if (mOverscroll != null) {
+            mOverscroll.reset();
+        }
 
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
 
         TerminalSession landingTarget = target;
-        if (landingTarget == null) landingTarget = terminalSessionAt(service, restoreIndex);
+        if (landingTarget == null) {
+            landingTarget = terminalSessionAt(service, restoreIndex);
+        }
 
         // The adapter now matches the live list. One landing owns the pager move, the active
         // index, the tab highlight and the per-session side effects. A close that already
         // landed its heir before removal passes force=false, so this sync cannot run a second
         // selection pass over the same tab.
         int activeIndex = landOnSession(landingTarget, restoreIndex, false, false);
-        if (activeIndex < 0) activeIndex = Math.max(0, mTerminalPager.getCurrentItem());
+        if (activeIndex < 0) {
+            activeIndex = Math.max(0, mTerminalPager.getCurrentItem());
+        }
 
         // Re-enable swipe only when there are ≥2 sessions — with a single tab a
         // horizontal drag should not show the stretch/bounce edge-effect animation.
@@ -1974,10 +2183,14 @@ public final class SessionPagerManager {
     /** Resolve the {@link TerminalView} of the currently active pager page, resolving it live. */
     @Nullable
     public TerminalView getActiveTerminalView() {
-        if (mActivity.getTerminalView() != null) return mActivity.getTerminalView();
+        if (mActivity.getTerminalView() != null) {
+            return mActivity.getTerminalView();
+        }
         if (mTerminalPager != null) {
             TerminalView pageView = getPagerPageView(mTerminalPager.getCurrentItem());
-            if (pageView != null) return pageView;
+            if (pageView != null) {
+                return pageView;
+            }
         }
         return null;
     }
@@ -2004,6 +2217,8 @@ public final class SessionPagerManager {
         }
         // Unhook the finger tracker so nothing outlives the activity.
         RecyclerView pagerRv = getPagerRecyclerView();
-        if (pagerRv != null) pagerRv.removeOnItemTouchListener(mPickerTouchListener);
+        if (pagerRv != null) {
+            pagerRv.removeOnItemTouchListener(mPickerTouchListener);
+        }
     }
 }

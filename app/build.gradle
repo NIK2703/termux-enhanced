@@ -14,7 +14,7 @@ ext {
 }
 
 android {
-    namespace "com.termux"
+    namespace = "com.termux"
 
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
@@ -73,10 +73,10 @@ android {
     splits {
         abi {
             // Per-ABI split APKs: one apk per architecture, no universal.
-            enable splitAPKsForReleaseBuilds.toBoolean()
+            enable = splitAPKsForReleaseBuilds.toBoolean()
             reset ()
             include(*project.ext.abiList)
-            universalApk false
+            universalApk = false
         }
     }
 
@@ -117,22 +117,22 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            signingConfig = signingConfigs.release
         }
 
         debug {
             applicationIdSuffix ".debug"
             manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux.debug"
             buildConfigField "String", "TERMUX_PACKAGE_NAME", "\"com.termux.debug\""
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.debug
         }
     }
 
     compileOptions {
         // Flag to enable support for the new language APIs
-        coreLibraryDesugaringEnabled true
+        coreLibraryDesugaringEnabled = true
 
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
@@ -175,7 +175,7 @@ android {
 
     packagingOptions {
         jniLibs {
-            useLegacyPackaging true
+            useLegacyPackaging = true
         }
     }
 
@@ -192,7 +192,7 @@ android {
     }
 
     buildFeatures {
-        buildConfig true
+        buildConfig = true
     }
 }
 
@@ -242,5 +242,9 @@ tasks.register('checkstyle', Checkstyle) {
     source android.sourceSets.main.java.srcDirs
     include '**/*.java'
     classpath = files()
+    configDirectory = rootProject.file('config/checkstyle')
     showViolations = true
+    if (rootProject.hasProperty('strictCheckstyle')) {
+        maxWarnings = 0
+    }
 }

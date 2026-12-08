@@ -77,7 +77,9 @@ public final class DirectoryHistoryController {
      */
     public void setExcludedDirectory(@Nullable String directory) {
         final String normalized = normalize(directory);
-        if (normalized == null ? mExcludedDirectory == null : normalized.equals(mExcludedDirectory)) return;
+        if (normalized == null ? mExcludedDirectory == null : normalized.equals(mExcludedDirectory)) {
+            return;
+        }
         mExcludedDirectory = normalized;
         boolean removed = false;
         for (int i = mDirectoryHistory.size() - 1; i >= 0; i--) {
@@ -86,7 +88,9 @@ public final class DirectoryHistoryController {
                 removed = true;
             }
         }
-        if (removed) save();
+        if (removed) {
+            save();
+        }
     }
 
     // ── Observers ──
@@ -104,26 +108,36 @@ public final class DirectoryHistoryController {
      */
     @Nullable
     public String recordCurrentDirectory(@Nullable TerminalSession session) {
-        if (session == null) return null;
+        if (session == null) {
+            return null;
+        }
         return recordCurrentDirectory(session.getCwd());
     }
 
     /** Overload taking an already-resolved cwd so a switch performs ONE /proc read. */
     public String recordCurrentDirectory(@Nullable String cwd) {
-        if (TextUtils.isEmpty(cwd)) return null;
+        if (TextUtils.isEmpty(cwd)) {
+            return null;
+        }
         addToDirectoryHistory(cwd);
         return cwd;
     }
 
     /** Add a visited directory. Deduplicated, newest first. */
     private void addToDirectoryHistory(@NonNull String directory) {
-        if (TextUtils.isEmpty(directory)) return;
+        if (TextUtils.isEmpty(directory)) {
+            return;
+        }
         // The default working directory is never a "recently visited" directory — it is the
         // implicit fallback of every add-tab action, so it must not be offered as a history entry.
-        if (isExcluded(directory)) return;
+        if (isExcluded(directory)) {
+            return;
+        }
         // Fast path: already the newest entry — the dedup below would re-insert it at
         // position 0 unchanged, so skip both the list churn AND the (disk) save.
-        if (!mDirectoryHistory.isEmpty() && directory.equals(mDirectoryHistory.get(0))) return;
+        if (!mDirectoryHistory.isEmpty() && directory.equals(mDirectoryHistory.get(0))) {
+            return;
+        }
         mDirectoryHistory.remove(directory);
         mDirectoryHistory.add(0, directory);
         trimToMaxSize();
@@ -144,7 +158,9 @@ public final class DirectoryHistoryController {
     public void load() {
         mDirectoryHistory.clear();
         String json = mPrefs.getString(PREF_DIRECTORY_HISTORY, null);
-        if (json == null) return;
+        if (json == null) {
+            return;
+        }
         try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
@@ -155,13 +171,18 @@ public final class DirectoryHistoryController {
                 }
             }
         } catch (JSONException ignored) {
+            // Ignored.
         }
-        if (trimToMaxSize()) save();
+        if (trimToMaxSize()) {
+            save();
+        }
     }
 
     public void save() {
         JSONArray arr = new JSONArray();
-        for (String s : mDirectoryHistory) arr.put(s);
+        for (String s : mDirectoryHistory) {
+            arr.put(s);
+        }
         mPrefs.edit().putString(PREF_DIRECTORY_HISTORY, arr.toString()).apply();
     }
 
@@ -180,15 +201,21 @@ public final class DirectoryHistoryController {
      */
     @Nullable
     private static String normalize(@Nullable String path) {
-        if (TextUtils.isEmpty(path)) return null;
+        if (TextUtils.isEmpty(path)) {
+            return null;
+        }
         String p = path;
-        while (p.length() > 1 && p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
         return p;
     }
 
     /** True when {@code directory} is the excluded (default working) directory. */
     private boolean isExcluded(@Nullable String directory) {
-        if (mExcludedDirectory == null) return false;
+        if (mExcludedDirectory == null) {
+            return false;
+        }
         final String normalized = normalize(directory);
         return normalized != null && normalized.equals(mExcludedDirectory);
     }

@@ -107,7 +107,9 @@ public class SessionOverviewGridView extends ViewGroup {
             mViewportHeight = visible;
             changed = true;
         }
-        if (changed) requestLayout();
+        if (changed) {
+            requestLayout();
+        }
     }
 
     /**
@@ -122,16 +124,22 @@ public class SessionOverviewGridView extends ViewGroup {
      */
     public void setViewportHeight(int height) {
         final int safeHeight = Math.max(0, height);
-        if (safeHeight == mViewportHeight) return;
+        if (safeHeight == mViewportHeight) {
+            return;
+        }
         mViewportHeight = safeHeight;
-        if (safeHeight > mMaxViewportHeight) mMaxViewportHeight = safeHeight;
+        if (safeHeight > mMaxViewportHeight) {
+            mMaxViewportHeight = safeHeight;
+        }
         forceLayout();
     }
 
     public void setCardAspect(double aspect) {
         final double next = (aspect > 0
                 && !Double.isNaN(aspect) && !Double.isInfinite(aspect)) ? aspect : 0;
-        if (mCardAspect == next) return;
+        if (mCardAspect == next) {
+            return;
+        }
         mCardAspect = next;
         requestLayout();
     }
@@ -140,7 +148,9 @@ public class SessionOverviewGridView extends ViewGroup {
     public void setCardSize(int widthPx, int heightPx) {
         final int width = Math.max(0, widthPx);
         final int height = Math.max(0, heightPx);
-        if (mExactCardWidth == width && mExactCardHeight == height) return;
+        if (mExactCardWidth == width && mExactCardHeight == height) {
+            return;
+        }
         mExactCardWidth = width;
         mExactCardHeight = height;
         requestLayout();
@@ -154,7 +164,9 @@ public class SessionOverviewGridView extends ViewGroup {
      * external geometry callback or a second requestLayout.</p>
      */
     public void setFillSlots(boolean fill) {
-        if (mFillSlots == fill) return;
+        if (mFillSlots == fill) {
+            return;
+        }
         mFillSlots = fill;
         requestLayout();
     }
@@ -211,22 +223,31 @@ public class SessionOverviewGridView extends ViewGroup {
         out[0] = 0;
         out[1] = childCount;
         final SessionOverviewGridMath.Layout layout = mLayout;
-        if (layout == null || !layout.hasCards() || childCount == 0) return;
-        if (viewportHeight <= 0) return;
+        if (layout == null || !layout.hasCards() || childCount == 0) {
+            return;
+        }
+        if (viewportHeight <= 0) {
+            return;
+        }
 
         final int viewportTop = scrollY - getTop();
         final int viewportBottom = viewportTop + viewportHeight;
-        final boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         int first = childCount;
         int end = 0;
         for (int i = 0; i < childCount; i++) {
             final SessionOverviewGridMath.Slot slot = layout.slot(i);
-            if (slot == null) continue;
+            if (slot == null) {
+                continue;
+            }
             final int top = getPaddingTop() + slot.top;
             final int bottom = top + layout.cardHeight;
             if (bottom > viewportTop && top < viewportBottom) {
-                if (i < first) first = i;
-                if (i + 1 > end) end = i + 1;
+                if (i < first) {
+                    first = i;
+                }
+                if (i + 1 > end) {
+                    end = i + 1;
+                }
             }
         }
         out[0] = first;
@@ -239,7 +260,9 @@ public class SessionOverviewGridView extends ViewGroup {
      */
     @Nullable
     public float[] getSlotCenters(int sessionCount) {
-        if (sessionCount <= 0 || getWidth() <= 0) return null;
+        if (sessionCount <= 0 || getWidth() <= 0) {
+            return null;
+        }
         final int stableHeight = Math.max(mViewportHeight, mMaxViewportHeight);
         final int stableViewportHeight = stableHeight > 0 ? stableHeight : getHeight();
         final int currentViewportHeight = mViewportHeight > 0 ? mViewportHeight : getHeight();
@@ -251,7 +274,9 @@ public class SessionOverviewGridView extends ViewGroup {
                 currentViewportHeight - getPaddingTop() - getPaddingBottom());
         final SessionOverviewGridMath.Layout layout = computeLayout(
                 sessionCount, availableWidth, stableAvailableHeight, visibleAvailableHeight);
-        if (!layout.hasCards()) return null;
+        if (!layout.hasCards()) {
+            return null;
+        }
 
         final boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         final float[] centers = new float[sessionCount * 2];
@@ -285,7 +310,9 @@ public class SessionOverviewGridView extends ViewGroup {
             viewportHeight = heightSize;
             mViewportHeight = heightSize;
         }
-        if (viewportHeight > mMaxViewportHeight) mMaxViewportHeight = viewportHeight;
+        if (viewportHeight > mMaxViewportHeight) {
+            mMaxViewportHeight = viewportHeight;
+        }
 
         final int availableWidth = Math.max(0,
                 measuredWidth - getPaddingLeft() - getPaddingRight());
@@ -324,13 +351,17 @@ public class SessionOverviewGridView extends ViewGroup {
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         final SessionOverviewGridMath.Layout layout = mLayout;
-        if (layout == null || !layout.hasCards()) return;
+        if (layout == null || !layout.hasCards()) {
+            return;
+        }
         final boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
 
         for (int i = 0; i < getChildCount(); i++) {
             final SessionOverviewGridMath.Slot slot = layout.slot(i);
             final View child = getChildAt(i);
-            if (slot == null || child == null) continue;
+            if (slot == null || child == null) {
+                continue;
+            }
             // Expand the child symmetrically around its preview slot. The card's padding keeps
             // the preview at the unexpanded size, so only the reserved stroke ring grows.
             final int inset = borderInsetOf(child);

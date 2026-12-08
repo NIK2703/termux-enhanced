@@ -52,10 +52,16 @@ final class HistoryDocument {
     }
 
     boolean isEmpty() {
-        if (!global.isEmpty()) return false;
-        if (!pending.isEmpty()) return false;
+        if (!global.isEmpty()) {
+            return false;
+        }
+        if (!pending.isEmpty()) {
+            return false;
+        }
         for (ArrayList<HistoryEntry> list : directories.values()) {
-            if (!list.isEmpty()) return false;
+            if (!list.isEmpty()) {
+                return false;
+            }
         }
         return true;
     }

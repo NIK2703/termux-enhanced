@@ -17,88 +17,107 @@ public class DebuggingPreferencesFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setupPreferences(DebuggingPreferencesDataStore.getInstance(context), R.xml.termux_float_debugging_preferences, rootKey);
 
         TermuxFloatAppSharedPreferences preferences = TermuxFloatAppSharedPreferences.build(context, true);
         if (preferences != null)
+        {
             configureLoggingPreferences(context, preferences.getLogLevel(true));
-    }
-}
-
-class DebuggingPreferencesDataStore extends PreferenceDataStore {
-
-    private final Context mContext;
-    private final TermuxFloatAppSharedPreferences mPreferences;
-
-    private static DebuggingPreferencesDataStore mInstance;
-
-    private DebuggingPreferencesDataStore(Context context) {
-        mContext = context;
-        mPreferences = TermuxFloatAppSharedPreferences.build(context, true);
-    }
-
-    public static synchronized DebuggingPreferencesDataStore getInstance(Context context) {
-        if (mInstance == null) {
-            mInstance = new DebuggingPreferencesDataStore(context);
         }
-        return mInstance;
     }
+    public DebuggingPreferencesFragment() {}
 
-    @Override
-    @Nullable
-    public String getString(String key, @Nullable String defValue) {
-        if (mPreferences == null) return null;
-        if (key == null) return null;
+        private static class DebuggingPreferencesDataStore extends PreferenceDataStore {
 
-        switch (key) {
-            case "log_level":
-                return String.valueOf(mPreferences.getLogLevel(true));
-            default:
+        private final Context mContext;
+        private final TermuxFloatAppSharedPreferences mPreferences;
+
+        private static DebuggingPreferencesDataStore mInstance;
+
+        private DebuggingPreferencesDataStore(Context context) {
+            mContext = context;
+            mPreferences = TermuxFloatAppSharedPreferences.build(context, true);
+        }
+
+        public static synchronized DebuggingPreferencesDataStore getInstance(Context context) {
+            if (mInstance == null) {
+                mInstance = new DebuggingPreferencesDataStore(context);
+            }
+            return mInstance;
+        }
+
+        @Override
+        @Nullable
+        public String getString(String key, @Nullable String defValue) {
+            if (mPreferences == null) {
                 return null;
+            }
+            if (key == null) {
+                return null;
+            }
+
+            switch (key) {
+                case "log_level":
+                    return String.valueOf(mPreferences.getLogLevel(true));
+                default:
+                    return null;
+            }
         }
-    }
 
-    @Override
-    public void putString(String key, @Nullable String value) {
-        if (mPreferences == null) return;
-        if (key == null) return;
+        @Override
+        public void putString(String key, @Nullable String value) {
+            if (mPreferences == null) {
+                return;
+            }
+            if (key == null) {
+                return;
+            }
 
-        switch (key) {
-            case "log_level":
-                if (value != null) {
-                    mPreferences.setLogLevel(mContext, Integer.parseInt(value), true);
-                }
-                break;
-            default:
-                break;
+            switch (key) {
+                case "log_level":
+                    if (value != null) {
+                        mPreferences.setLogLevel(mContext, Integer.parseInt(value), true);
+                    }
+                    break;
+                default:
+                    break;
+            }
         }
-    }
 
-    @Override
-    public void putBoolean(String key, boolean value) {
-        if (mPreferences == null) return;
-        if (key == null) return;
+        @Override
+        public void putBoolean(String key, boolean value) {
+            if (mPreferences == null) {
+                return;
+            }
+            if (key == null) {
+                return;
+            }
 
-        switch (key) {
-            case "terminal_view_key_logging_enabled":
-                mPreferences.setTerminalViewKeyLoggingEnabled(value, true);
-                break;
-            default:
-                break;
+            switch (key) {
+                case "terminal_view_key_logging_enabled":
+                    mPreferences.setTerminalViewKeyLoggingEnabled(value, true);
+                    break;
+                default:
+                    break;
+            }
         }
-    }
 
-    @Override
-    public boolean getBoolean(String key, boolean defValue) {
-        if (mPreferences == null) return false;
-        switch (key) {
-            case "terminal_view_key_logging_enabled":
-                return mPreferences.isTerminalViewKeyLoggingEnabled(true);
-            default:
+        @Override
+        public boolean getBoolean(String key, boolean defValue) {
+            if (mPreferences == null) {
                 return false;
+            }
+            switch (key) {
+                case "terminal_view_key_logging_enabled":
+                    return mPreferences.isTerminalViewKeyLoggingEnabled(true);
+                default:
+                    return false;
+            }
         }
-    }
 
+    }
 }

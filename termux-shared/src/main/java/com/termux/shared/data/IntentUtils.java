@@ -20,9 +20,13 @@ public class IntentUtils {
         String value = intent.getStringExtra(key);
         if (value == null || value.isEmpty()) {
             if (def != null && !def.isEmpty())
+            {
                 return def;
+            }
             else
+            {
                 return null;
+            }
         }
         return value;
     }
@@ -57,27 +61,37 @@ public class IntentUtils {
         String[] value = intent.getStringArrayExtra(key);
         if (value == null || value.length == 0) {
             if (def != null && def.length != 0)
+            {
                 return def;
+            }
             else
+            {
                 return null;
+            }
         }
         return value;
     }
 
     public static String getIntentString(Intent intent) {
-        if (intent == null) return null;
+        if (intent == null) {
+            return null;
+        }
 
         return intent.toString() + "\n" + getBundleString(intent.getExtras());
     }
 
     public static String getBundleString(Bundle bundle) {
-        if (bundle == null || bundle.size() == 0) return "Bundle[]";
+        if (bundle == null || bundle.size() == 0) {
+            return "Bundle[]";
+        }
 
         StringBuilder bundleString = new StringBuilder("Bundle[\n");
         boolean first = true;
         for (String key : bundle.keySet()) {
             if (!first)
+            {
                 bundleString.append("\n");
+            }
 
             bundleString.append(key).append(": `");
 
@@ -117,4 +131,5 @@ public class IntentUtils {
         return bundleString.toString();
     }
 
+    private IntentUtils() {}
 }

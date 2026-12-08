@@ -18,7 +18,7 @@ import java.util.List;
 
 public class Logger {
 
-    private static String DEFAULT_LOG_TAG = "Logger";
+    private static String defaultLogTag = "Logger";
 
     public static final int LOG_LEVEL_OFF = 0; // log nothing
     public static final int LOG_LEVEL_NORMAL = 1; // start logging error, warn and info messages and stacktraces
@@ -27,7 +27,7 @@ public class Logger {
 
     public static final int DEFAULT_LOG_LEVEL = LOG_LEVEL_NORMAL;
     public static final int MAX_LOG_LEVEL = LOG_LEVEL_VERBOSE;
-    private static int CURRENT_LOG_LEVEL = DEFAULT_LOG_LEVEL;
+    private static int currentLogLevel = DEFAULT_LOG_LEVEL;
 
     /**
      * The maximum size of the log entry payload that can be written to the logger. An attempt to
@@ -53,7 +53,7 @@ public class Logger {
      * {@link #isLoggable(int)} first instead of relying on the check inside
      * {@link #logMessage(int, String, String)} — by then the string has already been built. */
     public static int getLogLevel() {
-        return CURRENT_LOG_LEVEL;
+        return currentLogLevel;
     }
 
     /** Whether a message with the given {@link Log} priority would actually reach logcat. */
@@ -62,34 +62,48 @@ public class Logger {
             case Log.ERROR:
             case Log.WARN:
             case Log.INFO:
-                return CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL;
+                return currentLogLevel >= LOG_LEVEL_NORMAL;
             case Log.DEBUG:
-                return CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG;
+                return currentLogLevel >= LOG_LEVEL_DEBUG;
             case Log.VERBOSE:
-                return CURRENT_LOG_LEVEL >= LOG_LEVEL_VERBOSE;
+                return currentLogLevel >= LOG_LEVEL_VERBOSE;
             default:
-                return CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL;
+                return currentLogLevel >= LOG_LEVEL_NORMAL;
         }
     }
 
     public static void logMessage(int logPriority, String tag, String message) {
-        if (logPriority == Log.ERROR && CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL)
+        if (logPriority == Log.ERROR && currentLogLevel >= LOG_LEVEL_NORMAL)
+        {
             Log.e(getFullTag(tag), message);
-        else if (logPriority == Log.WARN && CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL)
+        }
+        else if (logPriority == Log.WARN && currentLogLevel >= LOG_LEVEL_NORMAL)
+        {
             Log.w(getFullTag(tag), message);
-        else if (logPriority == Log.INFO && CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL)
+        }
+        else if (logPriority == Log.INFO && currentLogLevel >= LOG_LEVEL_NORMAL)
+        {
             Log.i(getFullTag(tag), message);
-        else if (logPriority == Log.DEBUG && CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG)
+        }
+        else if (logPriority == Log.DEBUG && currentLogLevel >= LOG_LEVEL_DEBUG)
+        {
             Log.d(getFullTag(tag), message);
-        else if (logPriority == Log.VERBOSE && CURRENT_LOG_LEVEL >= LOG_LEVEL_VERBOSE)
+        }
+        else if (logPriority == Log.VERBOSE && currentLogLevel >= LOG_LEVEL_VERBOSE)
+        {
             Log.v(getFullTag(tag), message);
+        }
     }
 
     public static void logExtendedMessage(int logLevel, String tag, String message) {
-        if (message == null) return;
+        if (message == null) {
+            return;
+        }
         // Check the level BEFORE splitting: the loop below allocates an ArrayList and a
         // substring per chunk, which was wasted work whenever the level filtered it out.
-        if (!isLoggable(logLevel)) return;
+        if (!isLoggable(logLevel)) {
+            return;
+        }
 
         int cutOffIndex;
         int nextNewlineIndex;
@@ -117,7 +131,9 @@ public class Logger {
 
         for(int i=0; i<messagesList.size(); i++) {
             if (messagesList.size() > 1)
+            {
                 prefix = "(" + (i + 1) + "/" + messagesList.size() + ")\n";
+            }
             logMessage(logLevel, tag, prefix + messagesList.get(i));
         }
     }
@@ -127,7 +143,7 @@ public class Logger {
     }
 
     public static void logError(String message) {
-        logMessage(Log.ERROR, DEFAULT_LOG_TAG, message);
+        logMessage(Log.ERROR, defaultLogTag, message);
     }
 
     public static void logErrorExtended(String tag, String message) {
@@ -135,13 +151,17 @@ public class Logger {
     }
 
     public static void logErrorPrivate(String tag, String message) {
-        if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG)
+        if (currentLogLevel >= LOG_LEVEL_DEBUG)
+        {
             logMessage(Log.ERROR, tag, message);
+        }
     }
 
     public static void logErrorPrivateExtended(String tag, String message) {
-        if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG)
+        if (currentLogLevel >= LOG_LEVEL_DEBUG)
+        {
             logExtendedMessage(Log.ERROR, tag, message);
+        }
     }
 
     public static void logWarn(String tag, String message) {
@@ -161,7 +181,7 @@ public class Logger {
     }
 
     public static void logDebug(String message) {
-        logMessage(Log.DEBUG, DEFAULT_LOG_TAG, message);
+        logMessage(Log.DEBUG, defaultLogTag, message);
     }
 
     public static void logDebugExtended(String tag, String message) {
@@ -173,7 +193,7 @@ public class Logger {
     }
 
     public static void logVerbose(String message) {
-        logMessage(Log.VERBOSE, DEFAULT_LOG_TAG, message);
+        logMessage(Log.VERBOSE, defaultLogTag, message);
     }
 
     public static void logVerboseExtended(String tag, String message) {
@@ -193,7 +213,7 @@ public class Logger {
     }
 
     private static void logAndShowToast(Context context, String tag, String message, int logPriority, int requiredLogLevel) {
-        if (CURRENT_LOG_LEVEL >= requiredLogLevel) {
+        if (currentLogLevel >= requiredLogLevel) {
             logMessage(logPriority, tag, message);
             showToast(context, message, true);
         }
@@ -204,22 +224,32 @@ public class Logger {
     }
 
     public static void logStackTraceWithMessage(String message, Throwable throwable) {
-        logStackTraceWithMessage(DEFAULT_LOG_TAG, message, throwable);
+        logStackTraceWithMessage(defaultLogTag, message, throwable);
     }
 
     public static String getMessageAndStackTraceString(String message, Throwable throwable) {
         if (message == null && throwable == null)
+        {
             return null;
+        }
         else if (message != null && throwable != null)
+        {
             return message + ":\n" + getStackTraceString(throwable);
+        }
         else if (throwable == null)
+        {
             return message;
+        }
         else
+        {
             return getStackTraceString(throwable);
+        }
     }
 
     public static String getStackTraceString(Throwable throwable) {
-        if (throwable == null) return null;
+        if (throwable == null) {
+            return null;
+        }
 
         String stackTraceString = null;
 
@@ -242,7 +272,9 @@ public class Logger {
     }
 
     public static String[] getStackTracesStringArray(List<Throwable> throwablesList) {
-        if (throwablesList == null) return null;
+        if (throwablesList == null) {
+            return null;
+        }
         final String[] stackTraceStringArray = new String[throwablesList.size()];
         for (int i = 0; i < throwablesList.size(); i++) {
             stackTraceStringArray[i] = getStackTraceString(throwablesList.get(i));
@@ -251,7 +283,9 @@ public class Logger {
     }
 
     public static String getStackTracesString(String label, String[] stackTraceStringArray) {
-        if (label == null) label = "StackTraces:";
+        if (label == null) {
+            label = "StackTraces:";
+        }
         StringBuilder stackTracesString = new StringBuilder(label);
 
         if (stackTraceStringArray == null || stackTraceStringArray.length == 0) {
@@ -259,7 +293,9 @@ public class Logger {
         } else {
             for (int i = 0; i != stackTraceStringArray.length; i++) {
                 if (stackTraceStringArray.length > 1)
+                {
                     stackTracesString.append("\n\nStacktrace ").append(i + 1);
+                }
 
                 stackTracesString.append("\n```\n").append(stackTraceStringArray[i]).append("\n```\n");
             }
@@ -269,7 +305,9 @@ public class Logger {
     }
 
     public static String getStackTracesMarkdownString(String label, String[] stackTraceStringArray) {
-        if (label == null) label = "StackTraces";
+        if (label == null) {
+            label = "StackTraces";
+        }
         StringBuilder stackTracesString = new StringBuilder("### " + label);
 
         if (stackTraceStringArray == null || stackTraceStringArray.length == 0) {
@@ -277,7 +315,9 @@ public class Logger {
         } else {
             for (int i = 0; i != stackTraceStringArray.length; i++) {
                 if (stackTraceStringArray.length > 1)
+                {
                     stackTracesString.append("\n\n\n#### Stacktrace ").append(i + 1);
+                }
 
                 stackTracesString.append("\n\n```\n").append(stackTraceStringArray[i]).append("\n```");
             }
@@ -290,20 +330,30 @@ public class Logger {
 
     public static String getSingleLineLogStringEntry(String label, Object object, String def) {
         if (object != null)
+        {
             return label + ": `" + object + "`";
+        }
         else
+        {
             return  label + ": "  +  def;
+        }
     }
 
     public static String getMultiLineLogStringEntry(String label, Object object, String def) {
         if (object != null)
+        {
             return label + ":\n```\n" + object + "\n```\n";
+        }
         else
+        {
             return  label + ": "  +  def;
+        }
     }
 
     public static void showToast(final Context context, final String toastText, boolean longDuration) {
-        if (context == null || DataUtils.isNullOrEmpty(toastText)) return;
+        if (context == null || DataUtils.isNullOrEmpty(toastText)) {
+            return;
+        }
 
         // ToastUtils paints the toast with the terminal colour scheme so its text can never
         // blend into its own background (a plain Toast inherited half of the scheme theme and
@@ -321,7 +371,9 @@ public class Logger {
     }
 
     public static CharSequence[] getLogLevelLabelsArray(Context context, CharSequence[] logLevels) {
-        if (logLevels == null) return null;
+        if (logLevels == null) {
+            return null;
+        }
 
         CharSequence[] logLevelLabels = new CharSequence[logLevels.length];
 
@@ -344,26 +396,32 @@ public class Logger {
 
     @NonNull
     public static String getDefaultLogTag() {
-        return DEFAULT_LOG_TAG;
+        return defaultLogTag;
     }
 
     /**
      * IllegalArgumentException will be thrown if tag.length() > 23 for Nougat (7.0) and prior releases.
      * https://developer.android.com/reference/android/util/Log#isLoggable(java.lang.String,%20int) */
     public static void setDefaultLogTag(@NonNull String defaultLogTag) {
-        DEFAULT_LOG_TAG = defaultLogTag.length() >= 23 ? defaultLogTag.substring(0, 22) : defaultLogTag;
+        defaultLogTag = defaultLogTag.length() >= 23 ? defaultLogTag.substring(0, 22) : defaultLogTag;
     }
 
     public static int setLogLevel(Context context, int logLevel) {
         if (isLogLevelValid(logLevel))
-            CURRENT_LOG_LEVEL = logLevel;
+        {
+            currentLogLevel = logLevel;
+        }
         else
-            CURRENT_LOG_LEVEL = DEFAULT_LOG_LEVEL;
+        {
+            currentLogLevel = DEFAULT_LOG_LEVEL;
+        }
 
         if (context != null)
-            showToast(context, context.getString(R.string.log_level_value, getLogLevelLabel(context, CURRENT_LOG_LEVEL)),true);
+        {
+            showToast(context, context.getString(R.string.log_level_value, getLogLevelLabel(context, currentLogLevel)),true);
+        }
 
-        return CURRENT_LOG_LEVEL;
+        return currentLogLevel;
     }
 
     /** The colon character ":" must not exist inside the tag, otherwise the `logcat` command
@@ -373,24 +431,35 @@ public class Logger {
      * https://cs.android.com/android/platform/superproject/+/android-12.0.0_r4:system/logging/logcat/logcat.cpp;l=884
      * */
     public static String getFullTag(String tag) {
-        if (DEFAULT_LOG_TAG.equals(tag))
+        if (defaultLogTag.equals(tag))
+        {
             return tag;
+        }
         else
-            return DEFAULT_LOG_TAG + "." + tag;
+        {
+            return defaultLogTag + "." + tag;
+        }
     }
 
     public static boolean isLogLevelValid(Integer logLevel) {
-        return (logLevel != null && logLevel >= LOG_LEVEL_OFF && logLevel <= MAX_LOG_LEVEL);
+        return logLevel != null && logLevel >= LOG_LEVEL_OFF && logLevel <= MAX_LOG_LEVEL;
     }
 
-    /** Check if custom log level is valid and >= {@link #CURRENT_LOG_LEVEL}. If custom log level is
-     * not valid then {@link #LOG_LEVEL_VERBOSE} must be >= {@link #CURRENT_LOG_LEVEL}. */
+    /** Check if custom log level is valid and >= {@link #currentLogLevel}. If custom log level is
+     * not valid then {@link #LOG_LEVEL_VERBOSE} must be >= {@link #currentLogLevel}. */
     public static boolean shouldEnableLoggingForCustomLogLevel(Integer customLogLevel) {
-        if (CURRENT_LOG_LEVEL <= LOG_LEVEL_OFF) return false;
-        if (customLogLevel == null) return CURRENT_LOG_LEVEL >= LOG_LEVEL_VERBOSE; // Use default app log level
-        if (customLogLevel <= LOG_LEVEL_OFF) return false;
+        if (currentLogLevel <= LOG_LEVEL_OFF) {
+            return false;
+        }
+        if (customLogLevel == null) {
+            return currentLogLevel >= LOG_LEVEL_VERBOSE;
+        } // Use default app log level
+        if (customLogLevel <= LOG_LEVEL_OFF) {
+            return false;
+        }
         customLogLevel = Logger.isLogLevelValid(customLogLevel) ? customLogLevel: Logger.LOG_LEVEL_VERBOSE;
-        return (customLogLevel >= CURRENT_LOG_LEVEL);
+        return customLogLevel >= currentLogLevel;
     }
 
+    private Logger() {}
 }

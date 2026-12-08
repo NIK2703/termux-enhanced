@@ -65,9 +65,13 @@ public final class DirectoryPickerLayout {
          * {@link #listTop}/{@link #rowHeight}; truncated entries lie outside {@link #rows}.
          */
         public int indexAt(float pageY) {
-            if (!hasList() || rowHeight <= 0f) return -1;
+            if (!hasList() || rowHeight <= 0f) {
+                return -1;
+            }
             final float relative = pageY - listTop;
-            if (relative < 0f) return -1;
+            if (relative < 0f) {
+                return -1;
+            }
             final int index = (int) (relative / rowHeight);
             return (index >= 0 && index < rows) ? index : -1;
         }
@@ -80,7 +84,9 @@ public final class DirectoryPickerLayout {
          * @return index into the item list, or -1 when {@code row} is not a row of this list.
          */
         public int itemIndexAt(int row) {
-            if (row < 0 || row >= rows) return -1;
+            if (row < 0 || row >= rows) {
+                return -1;
+            }
             return rows - 1 - row;
         }
     }

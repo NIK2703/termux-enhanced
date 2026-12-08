@@ -88,18 +88,26 @@ public final class AppShell {
         }
 
         if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty())
+        {
             executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
+        }
         if (executionCommand.workingDirectory.isEmpty())
+        {
             executionCommand.workingDirectory = "/";
+        }
 
         // Transform executable path to shell/session name, e.g. "/bin/do-something.sh" => "do-something.sh".
         String executableBasename = ShellUtils.getExecutableBasename(executionCommand.executable);
 
         if (executionCommand.shellName == null)
+        {
             executionCommand.shellName = executableBasename;
+        }
 
         if (executionCommand.commandLabel == null)
+        {
             executionCommand.commandLabel = executableBasename;
+        }
 
         // Setup command args
         final String[] commandArray = shellEnvironmentClient.setupShellCommandArguments(executionCommand.executable, executionCommand.arguments);
@@ -108,7 +116,9 @@ public final class AppShell {
         HashMap<String, String> environment = shellEnvironmentClient.setupShellCommandEnvironment(currentPackageContext,
             executionCommand);
         if (additionalEnvironment != null)
+        {
             environment.putAll(additionalEnvironment);
+        }
         List<String> environmentList = ShellEnvironmentUtils.convertEnvironmentToEnviron(environment);
         Collections.sort(environmentList);
         String[] environmentArray = environmentList.toArray(new String[0]);
@@ -173,18 +183,18 @@ public final class AppShell {
 
         mExecutionCommand.resultData.exitCode = null;
 
-        DataOutputStream STDIN = new DataOutputStream(mProcess.getOutputStream());
-        StreamGobbler STDOUT = new StreamGobbler(mExecutionCommand.mPid + "-stdout", mProcess.getInputStream(), mExecutionCommand.resultData.stdout, mExecutionCommand.backgroundCustomLogLevel);
-        StreamGobbler STDERR = new StreamGobbler(mExecutionCommand.mPid + "-stderr", mProcess.getErrorStream(), mExecutionCommand.resultData.stderr, mExecutionCommand.backgroundCustomLogLevel);
+        DataOutputStream stdin = new DataOutputStream(mProcess.getOutputStream());
+        StreamGobbler stdout = new StreamGobbler(mExecutionCommand.mPid + "-stdout", mProcess.getInputStream(), mExecutionCommand.resultData.stdout, mExecutionCommand.backgroundCustomLogLevel);
+        StreamGobbler stderr = new StreamGobbler(mExecutionCommand.mPid + "-stderr", mProcess.getErrorStream(), mExecutionCommand.resultData.stderr, mExecutionCommand.backgroundCustomLogLevel);
 
-        STDOUT.start();
-        STDERR.start();
+        stdout.start();
+        stderr.start();
 
         if (!DataUtils.isNullOrEmpty(mExecutionCommand.stdin)) {
             try {
-                STDIN.write((mExecutionCommand.stdin + "\n").getBytes(StandardCharsets.UTF_8));
-                STDIN.flush();
-                STDIN.close();
+                stdin.write((mExecutionCommand.stdin + "\n").getBytes(StandardCharsets.UTF_8));
+                stdin.flush();
+                stdin.close();
             } catch(IOException e) {
                 if (e.getMessage() != null && (e.getMessage().contains("EPIPE") || e.getMessage().contains("Stream closed"))) {
                     // Method most horrid to catch broken pipe, in which case we
@@ -209,18 +219,22 @@ public final class AppShell {
         // ensure gobblers are done and the process is destroyed: required for
         // guaranteed resource cleanup on Android even if not needed in theory
         try {
-            STDIN.close();
+            stdin.close();
         } catch (IOException e) {
             // might be closed already
         }
-        STDOUT.join();
-        STDERR.join();
+        stdout.join();
+        stderr.join();
         mProcess.destroy();
 
         if (exitCode == 0)
+        {
             Logger.logDebug(LOG_TAG, "The \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" AppShell with pid " + mExecutionCommand.mPid + " exited normally");
+        }
         else
+        {
             Logger.logDebug(LOG_TAG, "The \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" AppShell with pid " + mExecutionCommand.mPid + " exited with code: " + exitCode);
+        }
 
         // If the execution command has already failed, like SIGKILL was sent, then don't continue
         if (mExecutionCommand.isStateFailed()) {
@@ -231,7 +245,9 @@ public final class AppShell {
         mExecutionCommand.resultData.exitCode = exitCode;
 
         if (!mExecutionCommand.setState(ExecutionState.EXECUTED))
+        {
             return;
+        }
 
         AppShell.processAppShellResult(this, null);
     }
@@ -294,9 +310,13 @@ public final class AppShell {
      */
     private static void processAppShellResult(final AppShell appShell, ExecutionCommand executionCommand) {
         if (appShell != null)
+        {
             executionCommand = appShell.mExecutionCommand;
+        }
 
-        if (executionCommand == null) return;
+        if (executionCommand == null) {
+            return;
+        }
 
         if (executionCommand.shouldNotProcessResults()) {
             Logger.logDebug(LOG_TAG, "Ignoring duplicate call to process \"" + executionCommand.getCommandIdAndLabelLogString() + "\" AppShell result");
@@ -311,7 +331,9 @@ public final class AppShell {
             // If a callback is not set and execution command didn't fail, then we set success state now
             // Otherwise, the callback host can set it himself when its done with the appShell
             if (!executionCommand.isStateFailed())
+            {
                 executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
+            }
         }
     }
 

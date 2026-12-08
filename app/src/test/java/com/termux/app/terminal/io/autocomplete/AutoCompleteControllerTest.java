@@ -505,7 +505,8 @@ public class AutoCompleteControllerTest {
     }
 
     @Test
-    public void deletedSuggestionStaysHiddenWhenTheEntryIsPromoted() {        history.addToMessageHistory("git status", HOME);
+    public void deletedSuggestionStaysHiddenWhenTheEntryIsPromoted() {
+        history.addToMessageHistory("git status", HOME);
         history.addToMessageHistory("git commit", HOME);
         type("git s");
         assertTrue(controller.deleteSuggestion(controller.getCandidate(0)));

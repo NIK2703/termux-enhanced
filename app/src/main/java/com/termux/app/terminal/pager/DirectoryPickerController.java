@@ -17,7 +17,6 @@ import com.termux.app.terminal.io.autocomplete.DirectoryHistoryController;
 
 import java.util.ArrayList;
 import java.util.function.Consumer;
-import com.termux.app.terminal.pager.TerminalPagerAdapter;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 
 /**
@@ -171,7 +170,9 @@ public final class DirectoryPickerController {
      */
     public void refreshItems() {
         buildItems();
-        if (mView != null) mView.premeasure(mItems);
+        if (mView != null) {
+            mView.premeasure(mItems);
+        }
     }
 
     /** Drop the view references (page recycled / slot rebound to a real session). */
@@ -202,7 +203,9 @@ public final class DirectoryPickerController {
      * would stay armed and the next menu would open with its rows dimmed.
      */
     public void endFadeOut() {
-        if (mRowFadeActive) resetRowFade();
+        if (mRowFadeActive) {
+            resetRowFade();
+        }
         mFadingView = null;
     }
 
@@ -218,7 +221,9 @@ public final class DirectoryPickerController {
      */
     public void setRevealedFraction(float fraction) {
         final float clamped = Math.max(0f, Math.min(1f, fraction));
-        if (clamped == mRevealedFraction) return;
+        if (clamped == mRevealedFraction) {
+            return;
+        }
         mRevealedFraction = clamped;
         forEachSurface(mRevealConsumer);
     }
@@ -230,7 +235,9 @@ public final class DirectoryPickerController {
      * @param pageHeight height of the placeholder page.
      */
     public void show(float anchorY, float pageHeight) {
-        if (pageHeight <= 0f) return;
+        if (pageHeight <= 0f) {
+            return;
+        }
         mPageHeight = pageHeight;
         // A new gesture: the previous release fade (if any) must not carry over, or the list would
         // open with rows already dimmed.
@@ -261,9 +268,13 @@ public final class DirectoryPickerController {
     /** Move the highlight to whatever row the finger is over (no-op when it did not change). */
     public void updateFinger(float pageY) {
         final int index = indexAt(pageY);
-        if (index == mHighlight) return;
+        if (index == mHighlight) {
+            return;
+        }
         mHighlight = index;
-        if (mView != null) mView.setHighlight(index);
+        if (mView != null) {
+            mView.setHighlight(index);
+        }
     }
 
     /**
@@ -279,7 +290,9 @@ public final class DirectoryPickerController {
     @Nullable
     public String resolvePick(float pageY) {
         final DirectoryPickerLayout.Result layout = mLayout;
-        if (layout == null) return null;
+        if (layout == null) {
+            return null;
+        }
         final int itemIndex = layout.itemIndexAt(layout.indexAt(pageY));
         return (itemIndex >= 0) ? mItems.get(itemIndex) : null;
     }
@@ -329,7 +342,9 @@ public final class DirectoryPickerController {
      * fade can never survive into the next pull-out. Returns immediately when idle (one comparison).
      */
     public void clearRowFade() {
-        if (!mRowFadeActive) return;
+        if (!mRowFadeActive) {
+            return;
+        }
         resetRowFade();
     }
 
@@ -344,7 +359,9 @@ public final class DirectoryPickerController {
             // to land on the settle's IDLE: a layout traversal at the end of every placeholder gesture.
             mView.setVisibility(View.INVISIBLE);
         }
-        if (mHintContent != null) mHintContent.setTranslationY(0f);
+        if (mHintContent != null) {
+            mHintContent.setTranslationY(0f);
+        }
     }
 
     // ── internals ───────────────────────────────────────────────────────────────────────────
@@ -360,14 +377,20 @@ public final class DirectoryPickerController {
     /** The 10 newest visited directories, newest first. Empty when the switch is off. */
     private void buildItems() {
         mItems.clear();
-        if (!isHistoryEnabled()) return;
+        if (!isHistoryEnabled()) {
+            return;
+        }
         DirectoryHistoryController history = mActivity.getDirectoryHistoryController();
-        if (history == null) return;
+        if (history == null) {
+            return;
+        }
         final ArrayList<String> all = history.getHistoryList();
         final int count = Math.min(MAX_ITEMS, all.size());
         for (int i = 0; i < count; i++) {
             final String path = all.get(i);
-            if (path != null && !path.isEmpty()) mItems.add(path);
+            if (path != null && !path.isEmpty()) {
+                mItems.add(path);
+            }
         }
     }
 
@@ -378,8 +401,12 @@ public final class DirectoryPickerController {
      */
     private float measureHintHeight() {
         final View hint = mHintContent;
-        if (hint == null) return dp(HINT_FALLBACK_DP);
-        if (hint.getHeight() > 0) return hint.getHeight();
+        if (hint == null) {
+            return dp(HINT_FALLBACK_DP);
+        }
+        if (hint.getHeight() > 0) {
+            return hint.getHeight();
+        }
         final View parent = (hint.getParent() instanceof View) ? (View) hint.getParent() : null;
         final int width = (parent != null && parent.getWidth() > 0)
                 ? parent.getWidth()
@@ -398,7 +425,9 @@ public final class DirectoryPickerController {
      */
     private void positionHint() {
         final View hint = mHintContent;
-        if (hint == null) return;
+        if (hint == null) {
+            return;
+        }
         final DirectoryPickerLayout.Result layout = mLayout;
         if (layout == null || layout.mode == DirectoryPickerLayout.Mode.NONE) {
             hint.setTranslationY(0f);
@@ -423,22 +452,28 @@ public final class DirectoryPickerController {
         forEachSurface(mColorConsumer);
     }
 
+    private void applyColors(@NonNull DirectoryPickerView view) {
+        TermuxColorSchemeManager colors = mActivity.getTermuxColorSchemeManager();
+        if (colors == null) {
+            return;
+        }
+        view.setColors(colors.getHistoryTextColor(), colors.getHistoryHighlightFill(),
+                colors.getHistoryPopupSepColor());
+    }
+
     /**
      * Run {@code action} on the bound surface and, when different, on the surface a running commit
      * fade-out still owns — the pair every "push to both handles" path walks.
      */
     private void forEachSurface(@NonNull Consumer<DirectoryPickerView> action) {
-        if (mView != null) action.accept(mView);
+        if (mView != null) {
+            action.accept(mView);
+        }
         // The surface a running commit fade-out still drives is no longer the bound one, but it is
         // still on screen — it must keep receiving reveal/colour writes for the rest of the settle.
-        if (mFadingView != null && mFadingView != mView) action.accept(mFadingView);
-    }
-
-    private void applyColors(@NonNull DirectoryPickerView view) {
-        TermuxColorSchemeManager colors = mActivity.getTermuxColorSchemeManager();
-        if (colors == null) return;
-        view.setColors(colors.getHistoryTextColor(), colors.getHistoryHighlightFill(),
-                colors.getHistoryPopupSepColor());
+        if (mFadingView != null && mFadingView != mView) {
+            action.accept(mFadingView);
+        }
     }
 
     /**

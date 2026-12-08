@@ -77,11 +77,11 @@ public final class TerminalColorScheme {
             String value = (String) entries.getValue();
             int colorIndex;
 
-            if (key.equals("foreground")) {
+            if ("foreground".equals(key)) {
                 colorIndex = TextStyle.COLOR_INDEX_FOREGROUND;
-            } else if (key.equals("background")) {
+            } else if ("background".equals(key)) {
                 colorIndex = TextStyle.COLOR_INDEX_BACKGROUND;
-            } else if (key.equals("cursor")) {
+            } else if ("cursor".equals(key)) {
                 colorIndex = TextStyle.COLOR_INDEX_CURSOR;
                 cursorPropExists = true;
             } else if (key.startsWith("color")) {
@@ -96,13 +96,17 @@ public final class TerminalColorScheme {
 
             int colorValue = TerminalColors.parse(value);
             if (colorValue == 0)
+            {
                 throw new IllegalArgumentException("Property '" + key + "' has invalid color: '" + value + "'");
+            }
 
             mDefaultColors[colorIndex] = colorValue;
         }
 
         if (!cursorPropExists)
+        {
             setCursorColorForBackground();
+        }
     }
 
     /**
@@ -117,9 +121,13 @@ public final class TerminalColorScheme {
         int brightness = TerminalColors.getPerceivedBrightnessOfColor(backgroundColor);
         if (brightness > 0) {
             if (brightness < TerminalColors.LIGHT_BACKGROUND_BRIGHTNESS_THRESHOLD)
+            {
                 mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = 0xffffffff;
+            }
             else
+            {
                 mDefaultColors[TextStyle.COLOR_INDEX_CURSOR] = 0xff000000;
+            }
         }
     }
 

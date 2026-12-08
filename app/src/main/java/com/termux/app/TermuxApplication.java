@@ -70,7 +70,7 @@ public class TermuxApplication extends Application {
         // Init app wide SharedProperties loaded from SharedPreferences
         TermuxAppSharedProperties properties = TermuxAppSharedProperties.init(context);
 
-        TermuxShellManager shellManager = TermuxShellManager.init(context);
+        TermuxShellManager.init(context);
 
         TermuxThemeUtils.setAppNightMode(properties.getNightMode());
 
@@ -124,7 +124,9 @@ public class TermuxApplication extends Application {
 
         // Load the log level from shared preferences and set it to the {@link Logger.CURRENT_LOG_LEVEL}
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(context);
-        if (preferences == null) return;
+        if (preferences == null) {
+            return;
+        }
         preferences.setLogLevel(null, preferences.getLogLevel());
     }
 
@@ -146,7 +148,9 @@ public class TermuxApplication extends Application {
 
         @Override
         public void onActivityStopped(Activity activity) {
-            if (sStartedActivityCount > 0) sStartedActivityCount--;
+            if (sStartedActivityCount > 0) {
+                sStartedActivityCount--;
+            }
             Logger.logVerbose(LOG_TAG, "Activity stopped: " + activity.getClass().getSimpleName()
                     + ", started count: " + sStartedActivityCount);
         }
@@ -165,6 +169,8 @@ public class TermuxApplication extends Application {
 
         @Override
         public void onActivityDestroyed(Activity activity) {}
+        private StartedActivityCounter() {}
     }
 
+    public TermuxApplication() {}
 }

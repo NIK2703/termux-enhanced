@@ -15,19 +15,29 @@ final class HistoryText {
     /** Strips edge whitespace; returns an empty string for null. */
     @NonNull
     static String trim(@Nullable String message) {
-        if (message == null) return "";
+        if (message == null) {
+            return "";
+        }
         int start = 0;
         int end = message.length();
-        while (start < end && isEdgeWhitespace(message.charAt(start))) start++;
-        while (end > start && isEdgeWhitespace(message.charAt(end - 1))) end--;
+        while (start < end && isEdgeWhitespace(message.charAt(start))) {
+            start++;
+        }
+        while (end > start && isEdgeWhitespace(message.charAt(end - 1))) {
+            end--;
+        }
         return start == 0 && end == message.length() ? message : message.substring(start, end);
     }
 
     /** Whether the value is null or consists only of edge whitespace. */
     static boolean isBlank(@Nullable String message) {
-        if (message == null) return true;
+        if (message == null) {
+            return true;
+        }
         for (int i = 0; i < message.length(); i++) {
-            if (!isEdgeWhitespace(message.charAt(i))) return false;
+            if (!isEdgeWhitespace(message.charAt(i))) {
+                return false;
+            }
         }
         return true;
     }
@@ -48,9 +58,15 @@ final class HistoryText {
      * because the next path segment continues it.
      */
     static boolean isAbsorbablePrefix(@NonNull String shorter, @NonNull String expanded) {
-        if (shorter.isEmpty() || shorter.length() >= expanded.length()) return false;
-        if (!expanded.startsWith(shorter)) return false;
-        if (isWordBoundary(shorter.charAt(shorter.length() - 1))) return true;
+        if (shorter.isEmpty() || shorter.length() >= expanded.length()) {
+            return false;
+        }
+        if (!expanded.startsWith(shorter)) {
+            return false;
+        }
+        if (isWordBoundary(shorter.charAt(shorter.length() - 1))) {
+            return true;
+        }
         return isWordBoundary(expanded.charAt(shorter.length()));
     }
 

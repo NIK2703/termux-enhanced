@@ -58,7 +58,9 @@ public final class ImeVisibilityDetector {
 
     /** Start listening. Idempotent. */
     public void attach() {
-        if (mAttached) return;
+        if (mAttached) {
+            return;
+        }
         mDecorView.getViewTreeObserver().addOnGlobalLayoutListener(mLayoutListener);
         mAttached = true;
         // Seed the initial state so the first real change fires a callback.
@@ -69,7 +71,9 @@ public final class ImeVisibilityDetector {
 
     /** Stop listening. Idempotent. Call from onDestroy(). */
     public void detach() {
-        if (!mAttached) return;
+        if (!mAttached) {
+            return;
+        }
         mDecorView.getViewTreeObserver().removeOnGlobalLayoutListener(mLayoutListener);
         mAttached = false;
     }
@@ -95,7 +99,7 @@ public final class ImeVisibilityDetector {
         boolean visible = heightPx > 0;
 
         if (visible != mLastVisible
-                || (visible && Math.abs(heightPx - mLastHeightPx) > 40)) {
+                || visible && Math.abs(heightPx - mLastHeightPx) > 40) {
             publishState(visible, heightPx);
         }
     }
@@ -110,7 +114,9 @@ public final class ImeVisibilityDetector {
         mDecorView.getWindowVisibleDisplayFrame(mVisibleFrame);
 
         int screenH = mDecorView.getHeight();
-        if (screenH <= 0) screenH = mScreenHeightPx;
+        if (screenH <= 0) {
+            screenH = mScreenHeightPx;
+        }
 
         int hidden = screenH - mVisibleFrame.bottom;
         if (hidden > screenH * KEYBOARD_THRESHOLD_FRACTION) {

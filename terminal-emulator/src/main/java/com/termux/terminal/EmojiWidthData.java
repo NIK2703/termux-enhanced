@@ -783,7 +783,7 @@ public final class EmojiWidthData {
 
     /** True for the base characters of keycap sequences. */
     public static boolean isKeycapBase(int codePoint) {
-        return (codePoint >= '0' && codePoint <= '9')
+        return codePoint >= '0' && codePoint <= '9'
             || codePoint == '#' || codePoint == '*';
     }
 }

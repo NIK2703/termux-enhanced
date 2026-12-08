@@ -1,9 +1,6 @@
 package com.termux.app.bubble;
 
-import android.os.Bundle;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxActivity;
 
@@ -19,4 +16,5 @@ public class TermuxBubbleActivity extends TermuxActivity {
     public boolean isBubbleWindow() {
         return true;
     }
+    public TermuxBubbleActivity() {}
 }

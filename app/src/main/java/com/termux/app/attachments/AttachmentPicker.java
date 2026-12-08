@@ -67,17 +67,23 @@ public final class AttachmentPicker {
                                        boolean directory) throws IOException {
         if (directory) {
             Uri treeUri = data.getData();
-            if (treeUri == null) return Collections.emptyList();
+            if (treeUri == null) {
+                return Collections.emptyList();
+            }
 
             String path = resolveTreePath(context, treeUri);
-            if (path == null) throw new DirectoryNotLocalException();
+            if (path == null) {
+                throw new DirectoryNotLocalException();
+            }
             return Collections.singletonList(path);
         }
 
         Set<String> paths = new LinkedHashSet<>();
         for (Uri uri : getSelectedUris(data)) {
             String path = resolveFilePath(context, uri);
-            if (path == null) throw new FileNotLocalException(uri);
+            if (path == null) {
+                throw new FileNotLocalException(uri);
+            }
             paths.add(path);
         }
         return new ArrayList<>(paths);
@@ -88,7 +94,9 @@ public final class AttachmentPicker {
     public static String joinPathsForInsertion(@NonNull List<String> paths) {
         StringBuilder joined = new StringBuilder();
         for (String path : paths) {
-            if (joined.length() > 0) joined.append(' ');
+            if (joined.length() > 0) {
+                joined.append(' ');
+            }
             appendQuotedPath(joined, path);
         }
         return joined.toString();
@@ -117,12 +125,16 @@ public final class AttachmentPicker {
         if (clipData != null) {
             for (int i = 0; i < clipData.getItemCount(); i++) {
                 Uri uri = clipData.getItemAt(i).getUri();
-                if (uri != null) uris.add(uri);
+                if (uri != null) {
+                    uris.add(uri);
+                }
             }
         }
         if (uris.isEmpty()) {
             Uri uri = data.getData();
-            if (uri != null) uris.add(uri);
+            if (uri != null) {
+                uris.add(uri);
+            }
         }
         return new ArrayList<>(uris);
     }
@@ -133,10 +145,14 @@ public final class AttachmentPicker {
         if (ContentResolver.SCHEME_FILE.equals(scheme)) {
             return readablePath(uri.getPath());
         }
-        if (!ContentResolver.SCHEME_CONTENT.equals(scheme)) return null;
+        if (!ContentResolver.SCHEME_CONTENT.equals(scheme)) {
+            return null;
+        }
 
         String authority = uri.getAuthority();
-        if (authority == null) return null;
+        if (authority == null) {
+            return null;
+        }
 
         // Termux's own document provider uses the absolute path as the document id.
         if (isTermuxDocumentsAuthority(context, authority)) {
@@ -153,16 +169,22 @@ public final class AttachmentPicker {
         }
 
         String documentId = getDocumentId(uri);
-        if (documentId == null) return null;
+        if (documentId == null) {
+            return null;
+        }
         String path = readablePath(resolveDocumentId(context, authority, documentId));
-        if (path == null) path = readablePath(queryDataColumn(context, uri));
+        if (path == null) {
+            path = readablePath(queryDataColumn(context, uri));
+        }
         return path;
     }
 
     @Nullable
     private static String resolveTreePath(@NonNull Context context, @NonNull Uri treeUri) {
         String authority = treeUri.getAuthority();
-        if (authority == null) return null;
+        if (authority == null) {
+            return null;
+        }
 
         String documentId;
         try {
@@ -170,7 +192,9 @@ public final class AttachmentPicker {
         } catch (IllegalArgumentException e) {
             return null;
         }
-        if (documentId == null || documentId.isEmpty()) return null;
+        if (documentId == null || documentId.isEmpty()) {
+            return null;
+        }
 
         String path;
         if (isTermuxDocumentsAuthority(context, authority)) {
@@ -185,9 +209,13 @@ public final class AttachmentPicker {
             path = null;
         }
 
-        if (path == null) path = queryDataColumn(context, treeUri);
+        if (path == null) {
+            path = queryDataColumn(context, treeUri);
+        }
 
-        if (path == null) return null;
+        if (path == null) {
+            return null;
+        }
         File directory = new File(path);
         return directory.isDirectory() && directory.canRead()
             ? directory.getAbsolutePath() : null;
@@ -207,7 +235,9 @@ public final class AttachmentPicker {
         }
 
         // Some third-party providers use absolute paths as document ids.
-        if (documentId.startsWith("/")) return documentId;
+        if (documentId.startsWith("/")) {
+            return documentId;
+        }
 
         return null;
     }
@@ -215,7 +245,9 @@ public final class AttachmentPicker {
     @Nullable
     private static String resolveExternalStorageDocumentId(@NonNull String documentId) {
         int separator = documentId.indexOf(':');
-        if (separator < 0) return null;
+        if (separator < 0) {
+            return null;
+        }
 
         String volume = documentId.substring(0, separator);
         String relativePath = documentId.substring(separator + 1);
@@ -229,7 +261,9 @@ public final class AttachmentPicker {
         } else {
             root = new File("/storage", volume);
         }
-        if (!root.isDirectory()) return null;
+        if (!root.isDirectory()) {
+            return null;
+        }
 
         return buildPathUnderRoot(root, relativePath);
     }
@@ -255,7 +289,9 @@ public final class AttachmentPicker {
     @Nullable
     private static String resolveDownloadsDocumentId(@NonNull Context context,
                                                       @NonNull String documentId) {
-        if (documentId.startsWith("raw:")) return documentId.substring(4);
+        if (documentId.startsWith("raw:")) {
+            return documentId.substring(4);
+        }
 
         if (documentId.startsWith("msf:")) {
             Long id = parseLong(documentId.substring(4));
@@ -263,7 +299,9 @@ public final class AttachmentPicker {
         }
 
         Long id = parseLong(documentId);
-        if (id == null) return null;
+        if (id == null) {
+            return null;
+        }
 
         // Legacy DownloadManager ids are not MediaStore ids; only the old provider URI maps
         // them safely. It is gone on recent Android versions.
@@ -275,11 +313,15 @@ public final class AttachmentPicker {
     private static String resolveMediaDocumentId(@NonNull Context context,
                                                  @NonNull String documentId) {
         int separator = documentId.indexOf(':');
-        if (separator < 0) return null;
+        if (separator < 0) {
+            return null;
+        }
 
         String type = documentId.substring(0, separator);
         Long id = parseLong(documentId.substring(separator + 1));
-        if (id == null) return null;
+        if (id == null) {
+            return null;
+        }
 
         Uri collection;
         switch (type) {
@@ -322,7 +364,9 @@ public final class AttachmentPicker {
                 int column = cursor.getColumnIndex("_data");
                 if (column >= 0) {
                     String path = cursor.getString(column);
-                    if (path != null && !path.isEmpty()) return path;
+                    if (path != null && !path.isEmpty()) {
+                        return path;
+                    }
                 }
             }
         } catch (Exception ignored) {
@@ -333,7 +377,9 @@ public final class AttachmentPicker {
 
     @Nullable
     static String readablePath(@Nullable String path) {
-        if (path == null || path.isEmpty()) return null;
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
         File file = new File(path);
         return file.isFile() && file.canRead() ? file.getAbsolutePath() : null;
     }

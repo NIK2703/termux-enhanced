@@ -93,7 +93,9 @@ public final class TerminalRow {
      * {@link #mStyleUniformFrom} for why {@code column + 1} is the new bound.
      */
     void noteStyleWritten(int column) {
-        if (column >= mStyleUniformFrom) mStyleUniformFrom = Math.min(mColumns, column + 1);
+        if (column >= mStyleUniformFrom) {
+            mStyleUniformFrom = Math.min(mColumns, column + 1);
+        }
     }
 
     /**
@@ -102,7 +104,9 @@ public final class TerminalRow {
      * {@link #noteStyleWritten} call per column.
      */
     void noteStyleRangeWritten(int endExclusive) {
-        if (endExclusive > mStyleUniformFrom) mStyleUniformFrom = Math.min(mColumns, endExclusive);
+        if (endExclusive > mStyleUniformFrom) {
+            mStyleUniformFrom = Math.min(mColumns, endExclusive);
+        }
     }
 
     /** G3: first column from which every cell is known to share one style (see {@link #mStyleUniformFrom}). */
@@ -125,7 +129,9 @@ public final class TerminalRow {
      * @return the current text buffer; callers that keep a local alias must take it from here.
      */
     private char[] ensureTextCapacity(int required) {
-        if (required <= mText.length) return mText;
+        if (required <= mText.length) {
+            return mText;
+        }
         final char[] grown = new char[Math.max(required, mText.length + mColumns)];
         System.arraycopy(mText, 0, grown, 0, mText.length);
         mText = grown;
@@ -169,13 +175,23 @@ public final class TerminalRow {
      *         per-cell path.
      */
     boolean copyPlainInterval(TerminalRow line, int sourceX, int destinationX, int length) {
-        if (length <= 0) return true;
-        if (sourceX < 0 || destinationX < 0) return false;
-        if (mHasNonOneWidthOrSurrogateChars || line.mHasNonOneWidthOrSurrogateChars) return false;
+        if (length <= 0) {
+            return true;
+        }
+        if (sourceX < 0 || destinationX < 0) {
+            return false;
+        }
+        if (mHasNonOneWidthOrSurrogateChars || line.mHasNonOneWidthOrSurrogateChars) {
+            return false;
+        }
         // Both rows are one char per column, but their column counts may differ (reflow), so bound
         // against both. mStyle.length == mColumns; mText is over-allocated.
-        if (sourceX + length > line.mStyle.length || destinationX + length > mStyle.length) return false;
-        if (sourceX + length > line.mText.length || destinationX + length > mText.length) return false;
+        if (sourceX + length > line.mStyle.length || destinationX + length > mStyle.length) {
+            return false;
+        }
+        if (sourceX + length > line.mText.length || destinationX + length > mText.length) {
+            return false;
+        }
 
         noteContentChanged();
         // E4: the copy keeps the row blank & uniform only when both rows already were, under the
@@ -186,21 +202,27 @@ public final class TerminalRow {
         System.arraycopy(line.mStyle, sourceX, mStyle, destinationX, length);
         // G3: styles in [destinationX, destinationX+length) are now arbitrary.
         noteStyleRangeWritten(destinationX + length);
-        if (!staysUniform) mBlankAndUniform = false;
+        if (!staysUniform) {
+            mBlankAndUniform = false;
+        }
         // A1: the memoised column -> index map is unchanged (index == column in both rows, and
         // nothing shifted), but it was derived by scanning: drop it so it is rebuilt afresh.
         mCachedColumn = -1;
         mCachedCharIndex = -1;
         // Defensive: a plain row always has mSpaceUsed == mColumns, so this is a no-op in practice.
         // It keeps the "mSpaceUsed covers everything written" invariant true if that ever changes.
-        if (mSpaceUsed < destinationX + length) mSpaceUsed = (short) (destinationX + length);
+        if (mSpaceUsed < destinationX + length) {
+            mSpaceUsed = (short) (destinationX + length);
+        }
         return true;
     }
 
     /** NOTE: The sourceX2 is exclusive. */
     public void copyInterval(TerminalRow line, int sourceX1, int sourceX2, int destinationX) {
         // B2/F6: plain rows are two arraycopies instead of one setChar() per cell.
-        if (copyPlainInterval(line, sourceX1, destinationX, sourceX2 - sourceX1)) return;
+        if (copyPlainInterval(line, sourceX1, destinationX, sourceX2 - sourceX1)) {
+            return;
+        }
         noteContentChanged();
         mHasNonOneWidthOrSurrogateChars |= line.mHasNonOneWidthOrSurrogateChars;
         // E4: a bulk copy can leave the row blank, but proving that costs a scan. Just drop the
@@ -208,7 +230,7 @@ public final class TerminalRow {
         mBlankAndUniform = false;
         final int x1 = line.findStartOfColumn(sourceX1);
         final int x2 = line.findStartOfColumn(sourceX2);
-        boolean startingFromSecondHalfOfWideChar = (sourceX1 > 0 && line.wideDisplayCharacterStartingAt(sourceX1 - 1));
+        boolean startingFromSecondHalfOfWideChar = sourceX1 > 0 && line.wideDisplayCharacterStartingAt(sourceX1 - 1);
         final char[] sourceChars = (this == line) ? Arrays.copyOf(line.mText, line.mText.length) : line.mText;
         int latestNonCombiningWidth = 0;
         for (int i = x1; i < x2; i++) {
@@ -235,7 +257,9 @@ public final class TerminalRow {
 
     /** Note that the column may end up past the second half of a wide character. */
     public int findStartOfColumn(int column) {
-        if (column == mColumns) return getSpaceUsed();
+        if (column == mColumns) {
+            return getSpaceUsed();
+        }
 
         // A1: resume the scan from the memoized position when the requested column is at or after it,
         // which is the common case for left-to-right output. Otherwise scan from the start.
@@ -281,9 +305,13 @@ public final class TerminalRow {
      * Returns 0 for an empty/out-of-range position.
      */
     int getClusterWidth(int column) {
-        if (column < 0 || column >= mColumns) return 0;
+        if (column < 0 || column >= mColumns) {
+            return 0;
+        }
         final int charIndex = findStartOfColumn(column);
-        if (charIndex >= mSpaceUsed) return 0;
+        if (charIndex >= mSpaceUsed) {
+            return 0;
+        }
         final int end = EmojiWidth.clusterEnd(mText, charIndex, mSpaceUsed);
         return EmojiWidth.clusterWidthAtEnd(mText, charIndex, end);
     }
@@ -296,7 +324,9 @@ public final class TerminalRow {
      * all width and cursor bookkeeping has to use that column, not the spacer.</p>
      */
     int findClusterStartColumn(int column) {
-        if (column > 0 && wideDisplayCharacterStartingAt(column - 1)) return column - 1;
+        if (column > 0 && wideDisplayCharacterStartingAt(column - 1)) {
+            return column - 1;
+        }
         return column;
     }
 
@@ -305,13 +335,19 @@ public final class TerminalRow {
      * regional indicator (and can therefore absorb a second one as a flag).
      */
     boolean isSingleRegionalIndicator(int column) {
-        if (column < 0 || column >= mColumns) return false;
+        if (column < 0 || column >= mColumns) {
+            return false;
+        }
         final int charIndex = findStartOfColumn(column);
-        if (charIndex >= mSpaceUsed) return false;
+        if (charIndex >= mSpaceUsed) {
+            return false;
+        }
         final int codePoint = Character.isHighSurrogate(mText[charIndex])
             ? Character.toCodePoint(mText[charIndex], mText[charIndex + 1])
             : mText[charIndex];
-        if (!EmojiWidthData.isRegionalIndicator(codePoint)) return false;
+        if (!EmojiWidthData.isRegionalIndicator(codePoint)) {
+            return false;
+        }
         final int end = EmojiWidth.clusterEnd(mText, charIndex, mSpaceUsed);
         return end == charIndex + Character.charCount(codePoint);
     }
@@ -331,7 +367,9 @@ public final class TerminalRow {
      * — measured 20% <em>slower</em> than the original. The plain loop leaves the memo intact.</p>
      */
     private boolean wideDisplayCharacterStartingAt(int column) {
-        if (column < 0 || column >= mColumns) return false;
+        if (column < 0 || column >= mColumns) {
+            return false;
+        }
         int currentColumn;
         int currentCharIndex;
         if (column >= mCachedColumn && mCachedColumn >= 0 && mCachedCharIndex >= 0 && mCachedCharIndex <= mSpaceUsed) {
@@ -346,9 +384,13 @@ public final class TerminalRow {
             int newCharIndex = EmojiWidth.clusterEnd(mText, currentCharIndex, mSpaceUsed);
             int wcwidth = EmojiWidth.clusterWidthAtEnd(mText, currentCharIndex, newCharIndex);
             if (wcwidth > 0) {
-                if (currentColumn == column) return wcwidth == 2;
+                if (currentColumn == column) {
+                    return wcwidth == 2;
+                }
                 currentColumn += wcwidth;
-                if (currentColumn > column) return false;
+                if (currentColumn > column) {
+                    return false;
+                }
             }
             currentCharIndex = newCharIndex;
         }
@@ -429,15 +471,12 @@ public final class TerminalRow {
             System.arraycopy(text, oldEnd, text, oldStart + replacementLength, mSpaceUsed - oldEnd);
         }
         System.arraycopy(chars, start, text, oldStart, clusterLength);
-        if (freedBlank != 0) text[oldStart + clusterLength] = ' ';
+        if (freedBlank != 0) {
+            text[oldStart + clusterLength] = ' ';
+        }
         mSpaceUsed = (short) newSpaceUsed;
         mCachedColumn = -1;
         mCachedCharIndex = -1;
-    }
-
-    // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
-    public void setChar(int columnToSet, int codePoint, long style) {
-        setChar(columnToSet, codePoint, style, false);
     }
 
     /**
@@ -450,7 +489,9 @@ public final class TerminalRow {
      * row's cluster invariants.</p>
      */
     void setAsciiRun(int columnToSet, byte[] bytes, int offset, int length, long style) {
-        if (length <= 0) return;
+        if (length <= 0) {
+            return;
+        }
         if (columnToSet < 0 || columnToSet + length > mColumns
                 || offset < 0 || offset + length > bytes.length) {
             throw new IllegalArgumentException("TerminalRow.setAsciiRun(): column=" + columnToSet
@@ -477,7 +518,9 @@ public final class TerminalRow {
         for (int i = 0; i < length; i++) {
             final int value = bytes[offset + i] & 0xFF;
             mText[columnToSet + i] = (char) value;
-            if (value != ' ') hasNonSpace = true;
+            if (value != ' ') {
+                hasNonSpace = true;
+            }
         }
         if (!keepUniformStyle) {
             Arrays.fill(mStyle, columnToSet, end, style);
@@ -487,7 +530,7 @@ public final class TerminalRow {
         // that style differs from the old one: every cell was overwritten and the style fill
         // covered the whole row. Only a partial overwrite, or any non-space byte, splits it.
         if (wasBlankAndUniform && (hasNonSpace
-                || (!keepUniformStyle && (columnToSet != 0 || end != mColumns)))) {
+                || !keepUniformStyle && (columnToSet != 0 || end != mColumns))) {
             mBlankAndUniform = false;
         }
         if (mSpaceUsed < end) {
@@ -496,6 +539,11 @@ public final class TerminalRow {
             mCachedColumn = -1;
             mCachedCharIndex = -1;
         }
+    }
+
+    // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
+    public void setChar(int columnToSet, int codePoint, long style) {
+        setChar(columnToSet, codePoint, style, false);
     }
 
     /**
@@ -509,7 +557,9 @@ public final class TerminalRow {
      */
     void setChar(int columnToSet, int codePoint, long style, boolean forceCombining) {
         if (columnToSet  < 0 || columnToSet >= mStyle.length)
+        {
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
+        }
 
         noteContentChanged();
         // E4: read the reference style *before* overwriting it, otherwise a space written with a
@@ -519,7 +569,9 @@ public final class TerminalRow {
         mStyle[columnToSet] = style;
         // G3: keep the uniform-style-suffix bound valid (see the field's comment).
         noteStyleWritten(columnToSet);
-        if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle)) mBlankAndUniform = false;
+        if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle)) {
+            mBlankAndUniform = false;
+        }
 
         final int newCodePointDisplayWidth = forceCombining ? 0 : WcWidth.width(codePoint);
 
@@ -534,17 +586,23 @@ public final class TerminalRow {
 
         final boolean newIsCombining = forceCombining || newCodePointDisplayWidth <= 0;
 
-        boolean wasExtraColForWideChar = (columnToSet > 0) && wideDisplayCharacterStartingAt(columnToSet - 1);
+        boolean wasExtraColForWideChar = columnToSet > 0 && wideDisplayCharacterStartingAt(columnToSet - 1);
 
         if (newIsCombining) {
             // When standing at second half of wide character and inserting combining:
-            if (wasExtraColForWideChar) columnToSet--;
+            if (wasExtraColForWideChar) {
+                columnToSet--;
+            }
         } else {
             // Check if we are overwriting the second half of a wide character starting at the previous column:
-            if (wasExtraColForWideChar) setChar(columnToSet - 1, ' ', style);
+            if (wasExtraColForWideChar) {
+                setChar(columnToSet - 1, ' ', style);
+            }
             // Check if we are overwriting the first half of a wide character starting at the next column:
             boolean overwritingWideCharInNextColumn = newCodePointDisplayWidth == 2 && wideDisplayCharacterStartingAt(columnToSet + 1);
-            if (overwritingWideCharInNextColumn) setChar(columnToSet + 1, ' ', style);
+            if (overwritingWideCharInNextColumn) {
+                setChar(columnToSet + 1, ' ', style);
+            }
         }
 
         char[] text = mText;
@@ -564,7 +622,9 @@ public final class TerminalRow {
         if (newIsCombining) {
             int combiningCharsCount = WcWidth.zeroWidthCharsCount(mText, oldStartOfColumnIndex, oldStartOfColumnIndex + oldCharactersUsedForColumn);
             if (combiningCharsCount >= MAX_COMBINING_CHARACTERS_PER_COLUMN)
+            {
                 return;
+            }
         }
 
         int newCharactersUsedForColumn = Character.charCount(codePoint);
@@ -695,7 +755,11 @@ public final class TerminalRow {
 
     boolean isBlank() {
         for (int charIndex = 0, charLen = getSpaceUsed(); charIndex < charLen; charIndex++)
-            if (mText[charIndex] != ' ') return false;
+        {
+            if (mText[charIndex] != ' ') {
+                return false;
+            }
+        }
         return true;
     }
 

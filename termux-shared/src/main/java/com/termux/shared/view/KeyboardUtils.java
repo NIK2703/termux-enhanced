@@ -33,10 +33,14 @@ public class KeyboardUtils {
      * {@code true}.
      */
     public static void toggleSoftKeyboard(final Context context) {
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
         InputMethodManager inputMethodManager = getInputMethodManager(context);
         if (inputMethodManager != null)
+        {
             inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        }
     }
 
     /**
@@ -56,37 +60,53 @@ public class KeyboardUtils {
      * https://cs.android.com/android/platform/superproject/+/android-11.0.0_r3:frameworks/base/core/java/android/inputmethodservice/InputMethodService.java;l=2022
      */
     public static void showSoftKeyboard(final Context context, final View view) {
-        if (context == null || view == null) return;
+        if (context == null || view == null) {
+            return;
+        }
         InputMethodManager inputMethodManager = getInputMethodManager(context);
         if (inputMethodManager != null)
+        {
             inputMethodManager.showSoftInput(view, 0);
+        }
     }
 
     public static void hideSoftKeyboard(final Context context, final View view) {
-        if (context == null || view == null) return;
+        if (context == null || view == null) {
+            return;
+        }
         InputMethodManager inputMethodManager = getInputMethodManager(context);
         if (inputMethodManager != null)
+        {
             inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        }
     }
 
     public static void disableSoftKeyboard(final Activity activity, final View view) {
-        if (activity == null || view == null) return;
+        if (activity == null || view == null) {
+            return;
+        }
         hideSoftKeyboard(activity, view);
         setDisableSoftKeyboardFlags(activity);
     }
 
     public static void setDisableSoftKeyboardFlags(final Activity activity) {
         if (hasWindow(activity))
+        {
             activity.getWindow().setFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        }
     }
 
     public static void clearDisableSoftKeyboardFlags(final Activity activity) {
         if (hasWindow(activity))
+        {
             activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        }
     }
 
     public static boolean areDisableSoftKeyboardFlagsSet(final Activity activity) {
-        if (!hasWindow(activity)) return false;
+        if (!hasWindow(activity)) {
+            return false;
+        }
         return (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) != 0;
     }
 
@@ -129,8 +149,12 @@ public class KeyboardUtils {
      * Reading {@code getAttributes()} is a plain field read — no IPC — so the check is free.
      */
     private static void setSoftInputMode(final Activity activity, final int mode) {
-        if (!hasWindow(activity)) return;
-        if (activity.getWindow().getAttributes().softInputMode == mode) return;
+        if (!hasWindow(activity)) {
+            return;
+        }
+        if (activity.getWindow().getAttributes().softInputMode == mode) {
+            return;
+        }
         activity.getWindow().setSoftInputMode(mode);
     }
 
@@ -145,7 +169,9 @@ public class KeyboardUtils {
      * keyboard is connected, otherwise {@code false}.
      */
     public static boolean isHardKeyboardConnected(final Context context) {
-        if (context == null) return false;
+        if (context == null) {
+            return false;
+        }
 
         Configuration config = context.getResources().getConfiguration();
         return config.keyboard != Configuration.KEYBOARD_NOKEYS
@@ -182,4 +208,5 @@ public class KeyboardUtils {
         }
     }
 
+    private KeyboardUtils() {}
 }

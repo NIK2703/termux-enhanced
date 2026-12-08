@@ -51,7 +51,9 @@ public final class SessionOverviewTabStripGhostView extends FrameLayout {
     /** Remove the static copy whose own flying ghost is about to be installed. */
     public void removeTab(@NonNull View sourceTab) {
         final View ghost = mTabs.remove(sourceTab);
-        if (ghost != null) removeView(ghost);
+        if (ghost != null) {
+            removeView(ghost);
+        }
     }
 
     @Override

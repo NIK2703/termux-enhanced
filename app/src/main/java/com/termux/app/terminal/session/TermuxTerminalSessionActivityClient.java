@@ -178,7 +178,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         this.mEndScrollFallback = () -> {
             if (mPendingEndScrollSession != null) {
                 TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-                if (tabs != null) tabs.ops.scrollStripToEnd();
+                if (tabs != null) {
+                    tabs.ops.scrollStripToEnd();
+                }
                 mPendingEndScrollSession = null;
             }
         };
@@ -273,7 +275,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private void runIfVisible(java.lang.Runnable action) {
-        if (!mActivity.isVisible()) return;
+        if (!mActivity.isVisible()) {
+            return;
+        }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             action.run();
         } else {
@@ -315,7 +319,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mPendingEndScrollSession = null;
             mMainHandler.removeCallbacks(mEndScrollFallback);
             TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-            if (tabs != null) tabs.ops.scrollStripToEnd();
+            if (tabs != null) {
+                tabs.ops.scrollStripToEnd();
+            }
             // Still refresh the tab list so the new title paints.
             termuxSessionListNotifyUpdated();
             return;
@@ -327,7 +333,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private void scheduleTitleRefresh() {
-        if (mTitleRefreshPending) return;
+        if (mTitleRefreshPending) {
+            return;
+        }
         mTitleRefreshPending = true;
         mMainHandler.post(mTitleRefreshRunnable);
     }
@@ -340,11 +348,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void runTitleRefresh() {
         mTitleRefreshPending = false;
-        if (mActivity.isFinishing()) return;
+        if (mActivity.isFinishing()) {
+            return;
+        }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null) tabs.ops.refreshTabAppearance(service.getTermuxSessions());
+        if (tabs != null) {
+            tabs.ops.refreshTabAppearance(service.getTermuxSessions());
+        }
         mActivity.onSessionOverviewTitlesChanged();
         // For unnamed sessions the (animated) title doubles as the session name for the
         // extra-keys profile match; the reloadMap=false variant never touches disk. While an
@@ -353,7 +367,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // letting the old title put the panel back on the old profile.
         TerminalSession profileSession = (mPendingExtraKeysSession != null)
                 ? mPendingExtraKeysSession : mActivity.getCurrentSession();
-        if (profileSession != null) applySessionExtraKeys(profileSession, false);
+        if (profileSession != null) {
+            applySessionExtraKeys(profileSession, false);
+        }
     }
 
     /**
@@ -390,7 +406,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (termuxSession != null) {
             isPluginExecutionCommandWithPendingResult = termuxSession.getExecutionCommand().isPluginExecutionCommandWithPendingResult();
             if (isPluginExecutionCommandWithPendingResult)
+            {
                 Logger.logVerbose(LOG_TAG, "The \"" + finishedSession.mSessionName + "\" session will be force finished automatically since result in pending.");
+            }
         }
 
         if (mActivity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
@@ -421,7 +439,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
             if (text != null) {
                 TerminalView tv = mActivity.getTerminalView();
-                if (tv != null && tv.mEmulator != null) tv.mEmulator.paste(text);
+                if (tv != null && tv.mEmulator != null) {
+                    tv.mEmulator.paste(text);
+                }
             }
         });
     }
@@ -436,10 +456,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_BEEP:
                 loadBellSoundPool();
                 if (mBellSoundPool != null)
+                {
                     mBellSoundPool.play(mBellSoundId, 1.f, 1.f, 1, 0, 1.f);
+                }
                 break;
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_IGNORE:
                 break;
+            default: break;
         }
         });
     }
@@ -471,11 +494,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     @Override
     public void setTerminalShellPid(@NonNull TerminalSession terminalSession, int pid) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
-        
+        if (service == null) {
+            return;
+        }
+
         TermuxSession termuxSession = service.getTermuxSessionForTerminalSession(terminalSession);
         if (termuxSession != null)
+        {
             termuxSession.getExecutionCommand().mPid = pid;
+        }
     }
 
     /**
@@ -555,7 +582,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate,
                                   boolean immediateTabScroll, boolean scrollTabStrip) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         // Switching sessions invalidates any in-flight shell-completion context
         // (cwd, cwd-bound candidates, running bash subprocess). Dismiss the
@@ -572,17 +601,25 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }
 
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         int index = service.getIndexOfSession(session);
-        if (index < 0) return;
+        if (index < 0) {
+            return;
+        }
 
         SessionPagerManager pagerManager = mActivity.getSessionPagerManager();
-        if (pagerManager == null) return;
+        if (pagerManager == null) {
+            return;
+        }
         // One landing owns the pager move, the active index, the tab highlight and the
         // per-session bookkeeping. This includes the "already on this page" case, where
         // ViewPager2 would otherwise silently skip its callback.
         int landed = pagerManager.landOnSession(session, index, animate);
-        if (landed < 0) return;
+        if (landed < 0) {
+            return;
+        }
 
         // Tab click (animate == false): no intermediate onPageScrolled events, so centre the
         // selected tab ourselves from the strip's current scroll position. Scroll-only — the
@@ -601,7 +638,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * {@link #setCurrentSession} so a swipe does not re-trigger a pager scroll / toast loop.
      */
     public void onSessionPageSelected(TerminalSession session) {
-        if (session == null) return;
+        if (session == null) {
+            return;
+        }
 
         // The overview may have applied this session's profile while the panel was still hidden.
         // The real page selection now owns the profile, including any title change that happened
@@ -616,7 +655,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // guarantees the terminal matches the current night mode.
         // On the first page selection after (re)start force a real application (recreate case);
         // every other switch hits the gate in checkForFontAndColors() and is a cheap no-op.
-        if (mPendingPostStartRecovery) invalidateAppliedScheme();
+        if (mPendingPostStartRecovery) {
+            invalidateAppliedScheme();
+        }
         checkForFontAndColors();
 
         // NOTE: the session-change toast path (notifyOfSessionChange()) was removed — the user
@@ -665,15 +706,21 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     public void switchToSession(boolean forward) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
 
         TerminalSession currentTerminalSession = mActivity.getCurrentSession();
         int index = service.getIndexOfSession(currentTerminalSession);
         int size = service.getTermuxSessionsSize();
         if (forward) {
-            if (++index >= size) index = 0;
+            if (++index >= size) {
+                index = 0;
+            }
         } else {
-            if (--index < 0) index = size - 1;
+            if (--index < 0) {
+                index = size - 1;
+            }
         }
 
         setCurrentSessionByIndex(service, index);
@@ -681,7 +728,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     public void switchToSession(int index) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
 
         setCurrentSessionByIndex(service, index);
     }
@@ -690,25 +739,33 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private void setCurrentSessionByIndex(@NonNull TermuxService service, int index) {
         TermuxSession termuxSession = service.getTermuxSession(index);
         if (termuxSession != null)
+        {
             setCurrentSession(termuxSession.getTerminalSession());
+        }
     }
 
     /** Index of {@code session} in the live service list, or -1 when there is no service/session. */
     private int indexOfSession(TerminalSession session) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return -1;
+        if (service == null) {
+            return -1;
+        }
         return service.getIndexOfSession(session);
     }
 
     /** Run {@code action} on the active terminal view when one exists. */
     private void withTerminalView(@NonNull TerminalViewAction action) {
         TerminalView terminalView = mActivity.getTerminalView();
-        if (terminalView != null) action.apply(terminalView);
+        if (terminalView != null) {
+            action.apply(terminalView);
+        }
     }
 
     @SuppressLint("InflateParams")
     public void renameSession(final TerminalSession sessionToRename) {
-        if (sessionToRename == null) return;
+        if (sessionToRename == null) {
+            return;
+        }
 
         TextInputDialogUtils.textInput(mActivity, R.string.title_rename_session, sessionToRename.mSessionName, R.string.action_rename_session_confirm, text -> {
             renameSession(sessionToRename, text);
@@ -717,23 +774,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private void renameSession(TerminalSession sessionToRename, String text) {
-        if (sessionToRename == null) return;
+        if (sessionToRename == null) {
+            return;
+        }
         sessionToRename.mSessionName = text;
         TermuxService service = mActivity.getTermuxService();
         if (service != null) {
             TermuxSession termuxSession = service.getTermuxSessionForTerminalSession(sessionToRename);
             if (termuxSession != null)
+            {
                 termuxSession.getExecutionCommand().shellName = text;
+            }
         }
         // Session-name based extra-keys: re-evaluate if the renamed session is the active one.
         if (mActivity.getCurrentSession() == sessionToRename) {
             applySessionExtraKeys(sessionToRename);
         }
-    }
-
-    /** Convenience overload of {@link #applySessionExtraKeys(TerminalSession, boolean)} with {@code reloadMap = true}. */
-    private void applySessionExtraKeys(@NonNull TerminalSession session) {
-        applySessionExtraKeys(session, true);
     }
 
     /**
@@ -755,10 +811,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * not changed, so its profile is restored while the panel is still hidden.
      */
     public void cancelSessionExtraKeysForOverview() {
-        if (mPendingExtraKeysSession == null) return;
+        if (mPendingExtraKeysSession == null) {
+            return;
+        }
         mPendingExtraKeysSession = null;
         TerminalSession current = mActivity.getCurrentSession();
-        if (current != null) applySessionExtraKeys(current, false);
+        if (current != null) {
+            applySessionExtraKeys(current, false);
+        }
     }
 
     /**
@@ -772,17 +832,32 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *                  (high-frequency title path) only the in-memory match runs, and the
      *                  whole call is skipped while the resolved name is unchanged.
      */
+    /** Convenience overload of {@link #applySessionExtraKeys(TerminalSession, boolean)} with {@code reloadMap = true}. */
+    private void applySessionExtraKeys(@NonNull TerminalSession session) {
+        applySessionExtraKeys(session, true);
+    }
+
     private void applySessionExtraKeys(@NonNull TerminalSession session, boolean reloadMap) {
         // mSessionName is null for unnamed sessions, so prefer it, then the emulator
         // title (what the tab shows). Both null -> no profile match -> default layout.
         String sessionName = session.mSessionName;
-        if (TextUtils.isEmpty(sessionName)) sessionName = session.getTitle();
-        if (TextUtils.isEmpty(sessionName)) sessionName = null;
-        if (!reloadMap && TextUtils.equals(sessionName, mLastExtraKeysSessionName)) return;
+        if (TextUtils.isEmpty(sessionName)) {
+            sessionName = session.getTitle();
+        }
+        if (TextUtils.isEmpty(sessionName)) {
+            sessionName = null;
+        }
+        if (!reloadMap && TextUtils.equals(sessionName, mLastExtraKeysSessionName)) {
+            return;
+        }
         mLastExtraKeysSessionName = sessionName;
         TermuxTerminalExtraKeys extraKeys = mActivity.getTermuxTerminalExtraKeys();
-        if (extraKeys == null) return;
-        if (reloadMap) extraKeys.reloadSessionMap();
+        if (extraKeys == null) {
+            return;
+        }
+        if (reloadMap) {
+            extraKeys.reloadSessionMap();
+        }
         extraKeys.onSessionNameChanged(sessionName);
     }
 
@@ -814,7 +889,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     @Nullable
     public static String getCurrentSessionCwd(@Nullable TermuxActivity activity) {
-        if (activity == null) return null;
+        if (activity == null) {
+            return null;
+        }
         TerminalSession session = activity.getCurrentSession();
         return (session != null) ? session.getCwd() : null;
     }
@@ -835,7 +912,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public static String resolveNewTabDirectory(@NonNull TermuxActivity activity) {
         final boolean inheritActive = activity.getSharedPreferences(TermuxAppConstants.Preferences.FILE_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREF_NEW_TAB_IN_ACTIVE_SESSION_DIRECTORY, false);
-        if (!inheritActive) return activity.getProperties().getDefaultWorkingDirectory();
+        if (!inheritActive) {
+            return activity.getProperties().getDefaultWorkingDirectory();
+        }
         return getCurrentSessionCwd(activity);
     }
 
@@ -870,7 +949,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // JNI.createSubprocess() (fork + PTY setup) runs here, NOT on the UI thread.
             session.updateSize(80, 24, 10, 10);
             activity.runOnUiThread(() -> {
-                if (activity.isFinishing()) return;
+                if (activity.isFinishing()) {
+                    return;
+                }
                 afterInit.run();
             });
         }, "TermSessionInit[" + session.mHandle + "]").start();
@@ -900,7 +981,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             @Nullable String directory, @NonNull NewSessionSelectMode selectMode,
             boolean showLimitDialog, boolean allowColdStart) {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return null;
+        if (service == null) {
+            return null;
+        }
 
         if (service.getTermuxSessionsSize() >= TermuxAppConstants.MAX_SESSIONS) {
             if (showLimitDialog) {
@@ -936,7 +1019,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean inheritedFocusOnInput = mActivity.isFocusOnInputForSession(outgoingSession);
         mActivity.getTextInputState().setSoftKeyboardVisibleIntent(inheritedKeyboard);
         if (outgoingSession != null)
+        {
             mActivity.getTextInputState().setSoftKeyboardIntent(outgoingSession, inheritedKeyboard);
+        }
 
         // Open the rebuild window before the session is added: adding it rebuilds the adapter and
         // can detach the served IME target, and the system's resulting IME HIDE must not be
@@ -959,20 +1044,32 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean keepCurrentPage =
                 selectMode == NewSessionSelectMode.APPEND_WITHOUT_SELECT
                         && outgoingSession != null;
-        if (keepCurrentPage) mActivity.setPendingInitialSession(outgoingSession);
+        if (keepCurrentPage) {
+            mActivity.setPendingInitialSession(outgoingSession);
+        }
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null && !keepCurrentPage) tabs.ops.expectSelectedNewTab();
+        if (tabs != null && !keepCurrentPage) {
+            tabs.ops.expectSelectedNewTab();
+        }
         TermuxSession newTermuxSession;
         try {
             newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
         } catch (RuntimeException e) {
-            if (keepCurrentPage) mActivity.setPendingInitialSession(null);
-            if (tabs != null) tabs.ops.clearExpectedSelectedNewTab();
+            if (keepCurrentPage) {
+                mActivity.setPendingInitialSession(null);
+            }
+            if (tabs != null) {
+                tabs.ops.clearExpectedSelectedNewTab();
+            }
             throw e;
         }
         if (newTermuxSession == null) {
-            if (keepCurrentPage) mActivity.setPendingInitialSession(null);
-            if (tabs != null) tabs.ops.clearExpectedSelectedNewTab();
+            if (keepCurrentPage) {
+                mActivity.setPendingInitialSession(null);
+            }
+            if (tabs != null) {
+                tabs.ops.clearExpectedSelectedNewTab();
+            }
             mActivity.endKbStateCreate();
             return null;
         }
@@ -1025,7 +1122,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 && newTerminalSession.getEmulator() == null;
         if (isColdStart) {
             // The pager attaches this session later; there is no open animation to target.
-            if (tabs != null) tabs.ops.clearExpectedSelectedNewTab();
+            if (tabs != null) {
+                tabs.ops.clearExpectedSelectedNewTab();
+            }
             initSessionEmulatorOnBackgroundThread(mActivity, newTerminalSession);
             return newTermuxSession;
         }
@@ -1040,7 +1139,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void armEndScrollForNewSession(@NonNull TerminalSession session) {
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null) tabs.setEndScrollReserved(true);
+        if (tabs != null) {
+            tabs.setEndScrollReserved(true);
+        }
         markPendingEndScrollSession(session);
     }
 
@@ -1083,7 +1184,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // Publish the emulator write to the UI thread and repaint the new card. The shell's
             // own output and title callbacks do the rest once they arrive.
             SessionOverviewController overview = mActivity.getSessionOverviewController();
-            if (overview != null) overview.onSessionTextChanged(session);
+            if (overview != null) {
+                overview.onSessionTextChanged(session);
+            }
         });
     }
 
@@ -1136,7 +1239,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void setCurrentStoredSession() {
         TerminalSession currentSession = mActivity.getCurrentSession();
         if (currentSession != null)
+        {
             mActivity.getPreferences().setCurrentSession(currentSession.mHandle);
+        }
     }
 
     /** The current session as stored or the last one if that does not exist. */
@@ -1147,13 +1252,19 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return stored;
         } else {
             TermuxService service = mActivity.getTermuxService();
-            if (service == null) return null;
+            if (service == null) {
+                return null;
+            }
 
             TermuxSession termuxSession = service.getLastTermuxSession();
             if (termuxSession != null)
+            {
                 return termuxSession.getTerminalSession();
+            }
             else
+            {
                 return null;
+            }
         }
     }
 
@@ -1161,10 +1272,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         String sessionHandle = mActivity.getPreferences().getCurrentSession();
 
         if (sessionHandle == null)
+        {
             return null;
+        }
 
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return null;
+        if (service == null) {
+            return null;
+        }
 
         return service.getTerminalSessionForHandle(sessionHandle);
     }
@@ -1172,7 +1287,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void removeFinishedSession(TerminalSession finishedSession) {
         // Return pressed with finished session - remove it.
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
 
         // Drop the per-session saved text input for the removed session.
         mActivity.clearTextInputForSession(finishedSession);
@@ -1196,7 +1313,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // its right neighbour (pickHeir); a background close keeps the session the user is on —
         // passing the heir there dragged the user to a neighbour of a tab they were not viewing.
         final TerminalSession active = mActivity.getCurrentSession();
-        final boolean closingIsActive = (active == finishedSession);
+        final boolean closingIsActive = active == finishedSession;
         final TerminalSession target = closingIsActive ? pickHeir(service, finishedSession) : active;
 
         // An animated close already used the tap-style switch after detaching its tab. This
@@ -1256,14 +1373,20 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public static TerminalSession pickHeir(@androidx.annotation.NonNull TermuxService service,
                                     @androidx.annotation.NonNull TerminalSession closingSession) {
         final int removedIndex = service.getIndexOfSession(closingSession);
-        if (removedIndex < 0) return null;
+        if (removedIndex < 0) {
+            return null;
+        }
         if (removedIndex + 1 < service.getTermuxSessionsSize()) {
             TermuxSession right = service.getTermuxSession(removedIndex + 1);
-            if (right != null) return right.getTerminalSession();
+            if (right != null) {
+                return right.getTerminalSession();
+            }
         }
         if (removedIndex - 1 >= 0) {
             TermuxSession left = service.getTermuxSession(removedIndex - 1);
-            if (left != null) return left.getTerminalSession();
+            if (left != null) {
+                return left.getTerminalSession();
+            }
         }
         return null;
     }
@@ -1399,7 +1522,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *         program set with OSC 4/11/12.
      */
     private boolean ensureColorSchemeLoaded(boolean isNight, String key) {
-        if (key.equals(mLoadedColorSchemeKey)) return false;
+        if (key.equals(mLoadedColorSchemeKey)) {
+            return false;
+        }
         // One shared resolution chain: Termux:Style file -> Monet, but ONLY when this theme
         // actually selected one of the Monet entries -> the built-in light/dark scheme.
         // Routing through ColorSchemeUtils is what stops "Default" from being silently replaced by
@@ -1425,7 +1550,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void checkForFontAndColors() {
         final boolean isNight = TermuxActivity.isNightModeActive();
         final String key = resolveSchemeKey(isNight);
-        if (key.equals(mAppliedSchemeKey)) return;
+        if (key.equals(mAppliedSchemeKey)) {
+            return;
+        }
         mAppliedSchemeKey = key;
         // Hand the very same key down: recomputing it inside would produce a different string
         // once the Monet palette exists, which would look like "changed again" on the next
@@ -1457,7 +1584,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 TerminalEmulator emulator = terminalView.mEmulator;
                 if (emulator == null) {
                     TerminalSession session = terminalView.getCurrentSession();
-                    if (session != null) emulator = session.getEmulator();
+                    if (session != null) {
+                        emulator = session.getEmulator();
+                    }
                 }
                 if (emulator != null) {
                     emulator.mColors.reset();
@@ -1544,15 +1673,23 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void resetAllEmulatorColors() {
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         final int n = service.getTermuxSessionsSize();
         for (int i = 0; i < n; i++) {
             TermuxSession ts = service.getTermuxSession(i);
-            if (ts == null) continue;
+            if (ts == null) {
+                continue;
+            }
             TerminalSession session = ts.getTerminalSession();
-            if (session == null) continue;
+            if (session == null) {
+                continue;
+            }
             TerminalEmulator emulator = session.getEmulator();
-            if (emulator != null) emulator.mColors.reset();
+            if (emulator != null) {
+                emulator.mColors.reset();
+            }
         }
     }
 
@@ -1579,8 +1716,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             terminalView.invalidate();
             // Running it on background pages would snap their scroll to the bottom; invalidate()
             // alone is a full repaint.
-            if (resyncScreen && terminalView == active) terminalView.onScreenUpdated();
-            if (typeface != null) terminalView.setTypeface(typeface);
+            if (resyncScreen && terminalView == active) {
+                terminalView.onScreenUpdated();
+            }
+            if (typeface != null) {
+                terminalView.setTypeface(typeface);
+            }
         });
     }
 
@@ -1618,14 +1759,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void forEachBoundTerminalView(@NonNull TerminalViewAction action) {
         final TerminalView active = mActivity.getTerminalView();
-        if (active != null) action.apply(active);
+        if (active != null) {
+            action.apply(active);
+        }
 
         androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        if (pager == null) return;
+        if (pager == null) {
+            return;
+        }
         RecyclerView.Adapter<?> adapter = pager.getAdapter();
-        if (!(adapter instanceof TerminalPagerAdapter)) return;
+        if (!(adapter instanceof TerminalPagerAdapter)) {
+            return;
+        }
         ((TerminalPagerAdapter) adapter).forEachPageTerminalView(view -> {
-            if (view == active) return; // already handled above
+            if (view == active) {
+                return;
+            } // already handled above
             action.apply(view);
         });
     }
@@ -1675,7 +1824,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // "scheme bg at alpha A over the wallpaper" as the terminal itself. Painting opaque
         // panel bars on top would punch hard holes into the translucent look.
         View toolbar = mActivity.findViewById(R.id.terminal_toolbar_container);
-        if (toolbar != null) toolbar.setBackgroundColor(Color.TRANSPARENT);
+        if (toolbar != null) {
+            toolbar.setBackgroundColor(Color.TRANSPARENT);
+        }
         ExtraKeysView extraKeys = mActivity.getExtraKeysView();
         if (extraKeys != null) {
             extraKeys.setBackgroundColor(Color.TRANSPARENT);

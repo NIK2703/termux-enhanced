@@ -16,4 +16,5 @@ public class UriScheme {
     /** Filesystem or android app asset. https://www.rfc-editor.org/rfc/rfc8089.html. */
     public static final String SCHEME_FILE = "file";
 
+    private UriScheme() {}
 }

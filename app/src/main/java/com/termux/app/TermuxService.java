@@ -75,6 +75,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** This service is only bound from inside the same process and never uses IPC. */
     public class LocalBinder extends Binder {
         public final TermuxService service = TermuxService.this;
+        public LocalBinder() {}
     }
 
     private final IBinder mBinder = new LocalBinder();
@@ -110,7 +111,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         public void setTerminalShellPid(@NonNull TerminalSession terminalSession, int pid) {
             TermuxSession termuxSession = mService.getTermuxSessionForTerminalSession(terminalSession);
             if (termuxSession != null)
+            {
                 termuxSession.getExecutionCommand().mPid = pid;
+            }
         }
 
         /**
@@ -177,19 +180,27 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         // Transform executable path to shell/session name, e.g. "/bin/do-something.sh" => "do-something.sh".
         if (executionCommand.shellName == null && executionCommand.executable != null)
+        {
             executionCommand.shellName = ShellUtils.getExecutableBasename(executionCommand.executable);
+        }
 
         ShellCreateMode shellCreateMode = processShellCreateMode(executionCommand);
         if (shellCreateMode == null)
+        {
             return new ShellReuseResult<>(true, null);
+        }
 
         T existing = null;
         if (ShellCreateMode.NO_SHELL_WITH_NAME.equals(shellCreateMode)) {
             existing = finder.apply(executionCommand.shellName);
             if (existing != null)
+            {
                 Logger.logVerbose(LOG_TAG, "Existing " + kind + " with \"" + executionCommand.shellName + "\" shell name found for shell create mode \"" + shellCreateMode.getMode() + "\"");
+            }
             else
+            {
                 Logger.logVerbose(LOG_TAG, "No existing " + kind + " with \"" + executionCommand.shellName + "\" shell name found for shell create mode \"" + shellCreateMode.getMode() + "\"");
+            }
         }
         return new ShellReuseResult<>(false, existing);
     }
@@ -197,7 +208,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private void reportExecutionCommandFailure(@NonNull ExecutionCommand executionCommand, String kind) {
         Logger.logError(LOG_TAG, "Failed to execute new " + kind + " command for:\n" + executionCommand.getCommandIdAndLabelLogString());
         if (executionCommand.isPluginExecutionCommand)
+        {
             TermuxPluginUtils.processPluginExecutionCommandError(this, LOG_TAG, executionCommand, false);
+        }
         else {
             Logger.logError(LOG_TAG, "Set log level to debug or higher to see error in logs");
             Logger.logErrorPrivateExtended(LOG_TAG, executionCommand.toString());
@@ -207,27 +220,37 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Remove the execution command from the pending plugin execution commands list since it has now been processed. */
     private void removePendingPluginExecutionCommand(@NonNull ExecutionCommand executionCommand) {
         if (executionCommand.isPluginExecutionCommand)
+        {
             mShellManager.mPendingPluginExecutionCommands.remove(executionCommand);
+        }
     }
 
     @Nullable
     private synchronized <T> T findShellForName(List<T> shells, String name, Function<T, String> shellNameOf) {
-        if (DataUtils.isNullOrEmpty(name)) return null;
+        if (DataUtils.isNullOrEmpty(name)) {
+            return null;
+        }
         for (int i = 0, len = shells.size(); i < len; i++) {
             T shell = shells.get(i);
             String shellName = shellNameOf.apply(shell);
             if (shellName != null && shellName.equals(name))
+            {
                 return shell;
+            }
         }
         return null;
     }
 
     private static int indexOfTerminalSession(List<TermuxSession> sessions, @Nullable TerminalSession terminalSession) {
-        if (terminalSession == null) return -1;
+        if (terminalSession == null) {
+            return -1;
+        }
 
         for (int i = 0; i < sessions.size(); i++) {
             if (sessions.get(i).getTerminalSession().equals(terminalSession))
+            {
                 return i;
+            }
         }
         return -1;
     }
@@ -260,7 +283,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // refresh, for one) is delivered after the Exit action tore the notification down, and
         // publishing it again would re-post a foreground notification reporting the sessions the
         // same teardown killed.
-        if (!mWantsToStop) runStartForeground();
+        if (!mWantsToStop) {
+            runStartForeground();
+        }
 
         String action = null;
         if (intent != null) {
@@ -313,7 +338,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         actionReleaseWakeLock(false);
         if (!mWantsToStop)
+        {
             killAllTermuxExecutionCommands();
+        }
 
         TermuxShellManager.onAppExit(this);
         // Session handles die with this service, so their UI state can never be read again.
@@ -392,15 +419,21 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             processResult = mWantsToStop || executionCommand.isPluginExecutionCommandWithPendingResult();
             termuxSessions.get(i).killIfExecuting(this, processResult);
             if (!processResult)
+            {
                 mShellManager.mTermuxSessions.remove(termuxSessions.get(i));
+            }
         }
 
         for (int i = 0; i < termuxTasks.size(); i++) {
             ExecutionCommand executionCommand = termuxTasks.get(i).getExecutionCommand();
             if (executionCommand.isPluginExecutionCommandWithPendingResult())
+            {
                 termuxTasks.get(i).killIfExecuting(this, true);
+            }
             else
+            {
                 mShellManager.mTermuxTasks.remove(termuxTasks.get(i));
+            }
         }
 
         for (int i = 0; i < pendingPluginExecutionCommands.size(); i++) {
@@ -462,7 +495,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
 
         if (updateNotification)
+        {
             updateNotification();
+        }
 
         Logger.logDebug(LOG_TAG, "WakeLocks released successfully");
     }
@@ -481,7 +516,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         executionCommand.isPluginExecutionCommand = true;
 
         executionCommand.runner = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RUNNER,
-            (intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_BACKGROUND, false) ? Runner.APP_SHELL.getName() : Runner.TERMINAL_SESSION.getName()));
+            intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_BACKGROUND, false) ? Runner.APP_SHELL.getName() : Runner.TERMINAL_SESSION.getName());
         if (Runner.runnerOf(executionCommand.runner) == null) {
             String errmsg = this.getString(R.string.error_termux_service_invalid_execution_command_runner, executionCommand.runner);
             executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), errmsg);
@@ -496,7 +531,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             executionCommand.executable = UriUtils.getUriFilePathWithFragment(executionCommand.executableUri);
             executionCommand.arguments = IntentUtils.getStringArrayExtraIfSet(intent, TERMUX_SERVICE.EXTRA_ARGUMENTS, null);
             if (Runner.APP_SHELL.equalsRunner(executionCommand.runner))
+            {
                 executionCommand.stdin = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_STDIN, null);
+            }
             executionCommand.backgroundCustomLogLevel = IntentUtils.getIntegerExtraIfSet(intent, TERMUX_SERVICE.EXTRA_BACKGROUND_CUSTOM_LOG_LEVEL, null);
         }
 
@@ -520,14 +557,20 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
 
         if (executionCommand.shellCreateMode == null)
+        {
             executionCommand.shellCreateMode = ShellCreateMode.ALWAYS.getMode();
+        }
 
         mShellManager.mPendingPluginExecutionCommands.add(executionCommand);
 
         if (Runner.APP_SHELL.equalsRunner(executionCommand.runner))
+        {
             executeTermuxTaskCommand(executionCommand);
+        }
         else if (Runner.TERMINAL_SESSION.equalsRunner(executionCommand.runner))
+        {
             executeTermuxSessionCommand(executionCommand);
+        }
         else {
             String errmsg = getString(R.string.error_termux_service_unsupported_execution_command_runner, executionCommand.runner);
             executionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), errmsg);
@@ -536,20 +579,26 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     private void executeTermuxTaskCommand(ExecutionCommand executionCommand) {
-        if (executionCommand == null) return;
+        if (executionCommand == null) {
+            return;
+        }
 
         ShellReuseResult<AppShell> result = resolveExistingShell(executionCommand, "background", "TermuxTask",
             this::getTermuxTaskForShellName);
-        if (result.abort) return;
+        if (result.abort) {
+            return;
+        }
 
-        AppShell newTermuxTask = result.existing != null
-            ? result.existing
-            : createTermuxTask(executionCommand);
+        if (result.existing == null) {
+            createTermuxTask(executionCommand);
+        }
     }
 
     @Nullable
     public synchronized AppShell createTermuxTask(ExecutionCommand executionCommand) {
-        if (executionCommand == null) return null;
+        if (executionCommand == null) {
+            return null;
+        }
 
         Logger.logDebug(LOG_TAG, "Creating \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxTask");
 
@@ -561,7 +610,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         executionCommand.setShellCommandShellEnvironment = true;
 
         if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE)
+        {
             Logger.logVerboseExtended(LOG_TAG, executionCommand.toString());
+        }
 
         AppShell newTermuxTask = AppShell.execute(this, executionCommand, this,
             new TermuxShellEnvironment(), null,false);
@@ -589,7 +640,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 Logger.logVerbose(LOG_TAG, "The onTermuxTaskExited() callback called for \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxTask command");
 
                 if (executionCommand != null && executionCommand.isPluginExecutionCommand)
+                {
                     TermuxPluginUtils.processPluginExecutionCommandResult(this, LOG_TAG, executionCommand);
+                }
 
                 mShellManager.mTermuxTasks.remove(termuxTask);
             }
@@ -599,16 +652,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Execute a shell command in a foreground {@link TermuxSession}. */
     private void executeTermuxSessionCommand(ExecutionCommand executionCommand) {
-        if (executionCommand == null) return;
+        if (executionCommand == null) {
+            return;
+        }
 
         ShellReuseResult<TermuxSession> result = resolveExistingShell(executionCommand, "foreground", "TermuxSession",
             this::getTermuxSessionForShellName);
-        if (result.abort) return;
+        if (result.abort) {
+            return;
+        }
 
         TermuxSession newTermuxSession = result.existing != null
             ? result.existing
             : createTermuxSession(executionCommand);
-        if (newTermuxSession == null) return;
+        if (newTermuxSession == null) {
+            return;
+        }
 
         handleSessionAction(DataUtils.getIntFromString(executionCommand.sessionAction,
             TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_OPEN_ACTIVITY),
@@ -631,7 +690,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Create a {@link TermuxSession}. */
     @Nullable
     public synchronized TermuxSession createTermuxSession(ExecutionCommand executionCommand) {
-        if (executionCommand == null) return null;
+        if (executionCommand == null) {
+            return null;
+        }
 
         // Nix-on-Droid: nix-on-droid switch replaces bin/login and stages a
         // fresh .login-inner.new, so re-apply the fork path patches before
@@ -649,7 +710,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         executionCommand.terminalTranscriptRows = mProperties.getTerminalTranscriptRows();
 
         if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE)
+        {
             Logger.logVerboseExtended(LOG_TAG, executionCommand.toString());
+        }
 
         // If the execution command was started for a plugin, only then will the stdout be set
         // Otherwise if command was manually started by the user like by adding a new terminal session,
@@ -668,7 +731,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // Every bound window gets the notify, otherwise the session list of the window that did
         // not would go stale.
         for (TermuxTerminalSessionActivityClient client : mTermuxTerminalSessionActivityClients)
+        {
             client.termuxSessionListNotifyUpdated();
+        }
 
         updateNotification();
 
@@ -682,7 +747,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         int index = getIndexOfSession(sessionToRemove);
 
         if (index >= 0)
+        {
             mShellManager.mTermuxSessions.get(index).finish();
+        }
 
         return index;
     }
@@ -721,7 +788,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             Logger.logVerbose(LOG_TAG, "The onTermuxSessionExited() callback called for \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession command");
 
             if (executionCommand != null && executionCommand.isPluginExecutionCommand)
+            {
                 TermuxPluginUtils.processPluginExecutionCommandResult(this, LOG_TAG, executionCommand);
+            }
 
             mShellManager.mTermuxSessions.remove(termuxSession);
 
@@ -741,8 +810,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     private ShellCreateMode processShellCreateMode(@NonNull ExecutionCommand executionCommand) {
         if (ShellCreateMode.ALWAYS.equalsMode(executionCommand.shellCreateMode))
-            return ShellCreateMode.ALWAYS; // Default
+        {
+            return ShellCreateMode.ALWAYS;
+        } // Default
         else if (ShellCreateMode.NO_SHELL_WITH_NAME.equalsMode(executionCommand.shellCreateMode))
+        {
             if (DataUtils.isNullOrEmpty(executionCommand.shellName)) {
                 TermuxPluginUtils.setAndProcessPluginExecutionCommandError(this, LOG_TAG, executionCommand, false,
                     getString(R.string.error_termux_service_execution_command_shell_name_unset, executionCommand.shellCreateMode));
@@ -750,6 +822,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             } else {
                return ShellCreateMode.NO_SHELL_WITH_NAME;
             }
+        }
         else {
             TermuxPluginUtils.setAndProcessPluginExecutionCommandError(this, LOG_TAG, executionCommand, false,
                 getString(R.string.error_termux_service_unsupported_execution_command_shell_create_mode, executionCommand.shellCreateMode));
@@ -768,7 +841,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_OPEN_ACTIVITY:
                 if (getTermuxSessionsSize() == 1)
+                {
                     setCurrentStoredTerminalSession(newTerminalSession);
+                }
                 startTermuxActivity();
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_DONT_OPEN_ACTIVITY:
@@ -777,7 +852,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_DONT_OPEN_ACTIVITY:
                 if (getTermuxSessionsSize() == 1)
+                {
                     setCurrentStoredTerminalSession(newTerminalSession);
+                }
                 break;
             default:
                 Logger.logError(LOG_TAG, "Invalid sessionAction: \"" + sessionAction + "\". Force using default sessionAction.");
@@ -795,9 +872,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             TermuxActivity.startTermuxActivity(this);
         } else {
             TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
-            if (preferences == null) return;
+            if (preferences == null) {
+                return;
+            }
             if (preferences.arePluginErrorNotificationsEnabled(false))
+            {
                 Logger.showToast(this, this.getString(R.string.error_display_over_other_apps_permission_not_granted_to_start_terminal), true);
+            }
         }
     }
 
@@ -817,13 +898,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      * @param termuxTerminalSessionActivityClient the window's {@link TerminalSessionClient} implementation.
      */
     public synchronized void setTermuxTerminalSessionClient(TermuxTerminalSessionActivityClient termuxTerminalSessionActivityClient) {
-        if (termuxTerminalSessionActivityClient == null) return;
+        if (termuxTerminalSessionActivityClient == null) {
+            return;
+        }
 
         mTermuxTerminalSessionActivityClients.addIfAbsent(termuxTerminalSessionActivityClient);
         mMuxClient.addSecondary(termuxTerminalSessionActivityClient);
 
         for (int i = 0; i < mShellManager.mTermuxSessions.size(); i++)
+        {
             mShellManager.mTermuxSessions.get(i).getTerminalSession().updateTerminalSessionClient(mMuxClient);
+        }
     }
 
     /**
@@ -832,7 +917,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      * installed on the sessions (its primary delegate never changes).
      */
     public synchronized void unsetTermuxTerminalSessionClient(TermuxTerminalSessionActivityClient termuxTerminalSessionActivityClient) {
-        if (termuxTerminalSessionActivityClient == null) return;
+        if (termuxTerminalSessionActivityClient == null) {
+            return;
+        }
 
         mTermuxTerminalSessionActivityClients.remove(termuxTerminalSessionActivityClient);
         mMuxClient.removeSecondary(termuxTerminalSessionActivityClient);
@@ -844,7 +931,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      */
     public synchronized void unsetAllTermuxTerminalSessionClients() {
         for (TermuxTerminalSessionActivityClient client : mTermuxTerminalSessionActivityClients)
+        {
             mMuxClient.removeSecondary(client);
+        }
         mTermuxTerminalSessionActivityClients.clear();
     }
 
@@ -854,7 +943,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      */
     private void setCurrentSessionInAllWindows(@NonNull TerminalSession newTerminalSession) {
         for (TermuxTerminalSessionActivityClient client : mTermuxTerminalSessionActivityClients)
+        {
             client.setCurrentSession(newTerminalSession);
+        }
     }
 
     private Notification buildNotification() {
@@ -868,20 +959,26 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         String notificationText = getResources().getQuantityString(
             com.termux.R.plurals.notification_sessions, sessionCount, sessionCount);
         if (taskCount > 0)
+        {
             notificationText += getResources().getQuantityString(
                 com.termux.R.plurals.notification_tasks_separator, taskCount, taskCount);
+        }
         final boolean wakeLockHeld = mWakeLock != null;
-        if (wakeLockHeld) notificationText += getString(com.termux.R.string.notification_wake_lock_held);
+        if (wakeLockHeld) {
+            notificationText += getString(com.termux.R.string.notification_wake_lock_held);
+        }
 
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
         // otherwise use a low priority
-        int priority = (wakeLockHeld) ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+        int priority = wakeLockHeld ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
 
         Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
             TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
             TermuxConstants.TERMUX_APP_NAME, notificationText, null,
             contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
-        if (builder == null)  return null;
+        if (builder == null)  {
+            return null;
+        }
 
         // No need to show a timestamp:
         builder.setShowWhen(false);
@@ -922,7 +1019,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     private void setupNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
 
         NotificationUtils.setupNotificationChannel(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
             TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
@@ -948,17 +1047,25 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      */
     private void republishNotification() {
         Notification notification = buildNotification();
-        if (notification == null) return;
+        if (notification == null) {
+            return;
+        }
         NotificationManager notificationManager = getSystemService(NotificationManager.class);
-        if (notificationManager == null) return;
+        if (notificationManager == null) {
+            return;
+        }
         notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, notification);
     }
 
     private void setCurrentStoredTerminalSession(TerminalSession terminalSession) {
-        if (terminalSession == null) return;
+        if (terminalSession == null) {
+            return;
+        }
         // Make the newly created session the current one to be displayed
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
-        if (preferences == null) return;
+        if (preferences == null) {
+            return;
+        }
         preferences.setCurrentSession(terminalSession.mHandle);
     }
 
@@ -977,14 +1084,20 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     @Nullable
     public synchronized TermuxSession getTermuxSession(int index) {
         if (index >= 0 && index < mShellManager.mTermuxSessions.size())
+        {
             return mShellManager.mTermuxSessions.get(index);
+        }
         else
+        {
             return null;
+        }
     }
 
     @Nullable
     public synchronized TermuxSession getTermuxSessionForTerminalSession(TerminalSession terminalSession) {
-        if (terminalSession == null) return null;
+        if (terminalSession == null) {
+            return null;
+        }
 
         int index = indexOfTerminalSession(mShellManager.mTermuxSessions, terminalSession);
         return index >= 0 ? mShellManager.mTermuxSessions.get(index) : null;
@@ -1003,7 +1116,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         for (int i = 0, len = mShellManager.mTermuxSessions.size(); i < len; i++) {
             terminalSession = mShellManager.mTermuxSessions.get(i).getTerminalSession();
             if (terminalSession.mHandle.equals(sessionHandle))
+            {
                 return terminalSession;
+            }
         }
         return null;
     }
@@ -1070,7 +1185,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onTextChanged(@NonNull TerminalSession changedSession) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onTextChanged(changedSession), "onTextChanged");
+            if (primary != null) {
+                guard(() -> primary.onTextChanged(changedSession), "onTextChanged");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onTextChanged(changedSession), "onTextChanged");
             }
@@ -1079,7 +1196,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onTitleChanged(@NonNull TerminalSession updatedSession) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onTitleChanged(updatedSession), "onTitleChanged");
+            if (primary != null) {
+                guard(() -> primary.onTitleChanged(updatedSession), "onTitleChanged");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onTitleChanged(updatedSession), "onTitleChanged");
             }
@@ -1088,7 +1207,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onSessionFinished(@NonNull TerminalSession finishedSession) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onSessionFinished(finishedSession), "onSessionFinished");
+            if (primary != null) {
+                guard(() -> primary.onSessionFinished(finishedSession), "onSessionFinished");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onSessionFinished(finishedSession), "onSessionFinished");
             }
@@ -1097,7 +1218,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onCopyTextToClipboard(@NonNull TerminalSession session, String text) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
+            if (primary != null) {
+                guard(() -> primary.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
             }
@@ -1106,7 +1229,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
+            if (primary != null) {
+                guard(() -> primary.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
             }
@@ -1115,7 +1240,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onBell(@NonNull TerminalSession session) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onBell(session), "onBell");
+            if (primary != null) {
+                guard(() -> primary.onBell(session), "onBell");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onBell(session), "onBell");
             }
@@ -1128,13 +1255,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onNotification(@NonNull TerminalSession session, @NonNull TerminalNotification notification) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onNotification(session, notification), "onNotification");
+            if (primary != null) {
+                guard(() -> primary.onNotification(session, notification), "onNotification");
+            }
         }
 
         @Override
         public void onColorsChanged(@NonNull TerminalSession session) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onColorsChanged(session), "onColorsChanged");
+            if (primary != null) {
+                guard(() -> primary.onColorsChanged(session), "onColorsChanged");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onColorsChanged(session), "onColorsChanged");
             }
@@ -1143,7 +1274,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void onTerminalCursorStateChange(boolean state) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
+            if (primary != null) {
+                guard(() -> primary.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
             }
@@ -1152,7 +1285,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void setTerminalShellPid(@NonNull TerminalSession session, int pid) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) guard(() -> primary.setTerminalShellPid(session, pid), "setTerminalShellPid");
+            if (primary != null) {
+                guard(() -> primary.setTerminalShellPid(session, pid), "setTerminalShellPid");
+            }
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.setTerminalShellPid(session, pid), "setTerminalShellPid");
             }
@@ -1168,11 +1303,15 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             TermuxTerminalSessionClientBase primary = mPrimary;
             if (primary != null) {
                 Integer style = primary.getTerminalCursorStyle();
-                if (style != null) return style;
+                if (style != null) {
+                    return style;
+                }
             }
             for (TerminalSessionClient client : mSecondaries) {
                 Integer style = client.getTerminalCursorStyle();
-                if (style != null) return style;
+                if (style != null) {
+                    return style;
+                }
             }
             return null;
         }
@@ -1182,22 +1321,34 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         @Override
         public void logError(String tag, String message) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) primary.logError(tag, message);
-            else super.logError(tag, message);
+            if (primary != null) {
+                primary.logError(tag, message);
+            }
+            else {
+                super.logError(tag, message);
+            }
         }
 
         @Override
         public void logWarn(String tag, String message) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) primary.logWarn(tag, message);
-            else super.logWarn(tag, message);
+            if (primary != null) {
+                primary.logWarn(tag, message);
+            }
+            else {
+                super.logWarn(tag, message);
+            }
         }
 
         @Override
         public void logStackTraceWithMessage(String tag, String message, Exception e) {
             TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) primary.logStackTraceWithMessage(tag, message, e);
-            else super.logStackTraceWithMessage(tag, message, e);
+            if (primary != null) {
+                primary.logStackTraceWithMessage(tag, message, e);
+            }
+            else {
+                super.logStackTraceWithMessage(tag, message, e);
+            }
         }
 
         /** Run one fan-out step, isolating a broken delegate from the rest. */
@@ -1208,6 +1359,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 Logger.logStackTraceWithMessage(LOG_TAG, "A delegate threw in " + callback, e);
             }
         }
+        private MuxClient() {}
     }
 
+    public TermuxService() {}
 }

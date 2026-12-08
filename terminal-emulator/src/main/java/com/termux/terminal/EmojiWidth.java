@@ -37,9 +37,15 @@ public final class EmojiWidth {
      * cluster is never empty, so callers can always make progress.</p>
      */
     public static int clusterEnd(char[] chars, int start, int limit) {
-        if (start < 0) start = 0;
-        if (limit > chars.length) limit = chars.length;
-        if (start >= limit) return limit;
+        if (start < 0) {
+            start = 0;
+        }
+        if (limit > chars.length) {
+            limit = chars.length;
+        }
+        if (start >= limit) {
+            return limit;
+        }
 
         final int base = codePointAt(chars, start, limit);
         int end = start + Character.charCount(base);
@@ -56,7 +62,9 @@ public final class EmojiWidth {
 
         // A leading combining mark is its own (zero-width) cluster. It cannot
         // absorb a following base; that is the row's "missing base" case.
-        if (WcWidth.width(base) <= 0) return end;
+        if (WcWidth.width(base) <= 0) {
+            return end;
+        }
 
         while (end < limit) {
             final int codePoint = codePointAt(chars, end, limit);
@@ -92,7 +100,9 @@ public final class EmojiWidth {
      * Width of the complete cluster starting at {@code start}: 0, 1 or 2.
      */
     public static int clusterWidth(char[] chars, int start, int limit) {
-        if (start < 0 || start >= limit || start >= chars.length) return 0;
+        if (start < 0 || start >= limit || start >= chars.length) {
+            return 0;
+        }
         return clusterWidthAtEnd(chars, start, clusterEnd(chars, start, limit));
     }
 
@@ -104,19 +114,29 @@ public final class EmojiWidth {
      * {@link #clusterWidth(char[], int, int)}, without scanning the cluster twice.</p>
      */
     public static int clusterWidthAtEnd(char[] chars, int start, int end) {
-        if (start < 0 || start >= end || start >= chars.length) return 0;
-        if (end > chars.length) end = chars.length;
-        if (start >= end) return 0;
+        if (start < 0 || start >= end || start >= chars.length) {
+            return 0;
+        }
+        if (end > chars.length) {
+            end = chars.length;
+        }
+        if (start >= end) {
+            return 0;
+        }
 
         final int base = codePointAt(chars, start, end);
         final int baseWidth = WcWidth.width(base);
-        if (baseWidth <= 0) return 0;
+        if (baseWidth <= 0) {
+            return 0;
+        }
 
         if (EmojiWidthData.isRegionalIndicator(base)) {
             final int afterBase = start + Character.charCount(base);
             if (afterBase < end) {
                 final int next = codePointAt(chars, afterBase, end);
-                if (EmojiWidthData.isRegionalIndicator(next)) return 2;
+                if (EmojiWidthData.isRegionalIndicator(next)) {
+                    return 2;
+                }
             }
             return baseWidth;
         }

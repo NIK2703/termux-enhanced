@@ -232,7 +232,9 @@ public final class TermuxActivityPopupController {
                 // Preview: collapse newlines to spaces, wrap to at most 2 lines with an alpha fade.
                 // Only allocate when the message actually has a newline or outer whitespace.
                 String display = message;
-                if (message.indexOf('\n') >= 0) display = message.replace("\n", " ");
+                if (message.indexOf('\n') >= 0) {
+                    display = message.replace("\n", " ");
+                }
                 if (display.length() == 0
                         || display.charAt(0) <= ' '
                         || display.charAt(display.length() - 1) <= ' ') {
@@ -256,8 +258,8 @@ public final class TermuxActivityPopupController {
                         ViewGroup.LayoutParams.MATCH_PARENT, mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
             }
             final boolean clearOnly = MessageHistoryController.isBlankMessage(inputText)
-                    || (mMessageHistoryCtrl != null
-                        && mMessageHistoryCtrl.containsMessage(inputText));
+                    || mMessageHistoryCtrl != null
+                        && mMessageHistoryCtrl.containsMessage(inputText);
             if (clearOnly) {
                 addSyntheticHistoryRow(content, mContext.getString(R.string.input_history_clear),
                         MESSAGE_HISTORY_CLEAR_ONLY_TAG, padH, padV);
@@ -342,7 +344,9 @@ public final class TermuxActivityPopupController {
         // A press on the anchor also counts as ACTION_OUTSIDE. Swallow just that case so the
         // button's release is not treated as a fresh tap that reopens the popup.
         mHistoryPopup.setTouchInterceptor((popup, event) -> {
-            if (!interactive || event.getActionMasked() != MotionEvent.ACTION_OUTSIDE) return false;
+            if (!interactive || event.getActionMasked() != MotionEvent.ACTION_OUTSIDE) {
+                return false;
+            }
             final int[] loc = new int[2];
             anchor.getLocationOnScreen(loc);
             final float x = event.getRawX();
@@ -381,20 +385,26 @@ public final class TermuxActivityPopupController {
         final android.widget.ScrollView scrollRef1 = scroll;
         scrollRef1.post(() -> {
             View child = scrollRef1.getChildAt(0);
-            if (child != null) scrollRef1.scrollTo(0, child.getHeight());
+            if (child != null) {
+                scrollRef1.scrollTo(0, child.getHeight());
+            }
         });
     }
 
     /** Wipe message history for ALL directories (per-directory mode only). */
     private void clearAllDirectoriesHistory() {
-        if (mMessageHistoryCtrl == null) return;
+        if (mMessageHistoryCtrl == null) {
+            return;
+        }
         mMessageHistoryCtrl.clearAllPerDirectory();
         mHost.onMessageHistoryChanged();
     }
 
     /** Wipe the message history for the current context (global or current directory). */
     private void clearAllHistory() {
-        if (mMessageHistoryCtrl == null) return;
+        if (mMessageHistoryCtrl == null) {
+            return;
+        }
         mMessageHistoryCtrl.clearCurrent(mHost.getCurrentCwdForHistory());
         mHost.onMessageHistoryChanged();
     }
@@ -511,7 +521,9 @@ public final class TermuxActivityPopupController {
     }
 
     private void bindInteractiveInputActionSegment(@Nullable TextView segment, int tag) {
-        if (segment == null) return;
+        if (segment == null) {
+            return;
+        }
         segment.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -521,6 +533,7 @@ public final class TermuxActivityPopupController {
                 case MotionEvent.ACTION_CANCEL:
                     clearHistoryHighlight();
                     break;
+                default: break;
             }
             return false;
         });
@@ -554,13 +567,19 @@ public final class TermuxActivityPopupController {
 
     @Nullable
     private TextView getInputHistoryActionView(int tag) {
-        if (tag == MESSAGE_HISTORY_SAVE_TAG) return mHistorySaveActionView;
-        if (tag == MESSAGE_HISTORY_CLEAR_ONLY_TAG) return mHistoryClearActionView;
+        if (tag == MESSAGE_HISTORY_SAVE_TAG) {
+            return mHistorySaveActionView;
+        }
+        if (tag == MESSAGE_HISTORY_CLEAR_ONLY_TAG) {
+            return mHistoryClearActionView;
+        }
         return null;
     }
 
     private int resolveInputHistoryActionAt(float rawX, int rowLeft, int rowWidth) {
-        if (rowWidth <= 0) return Integer.MIN_VALUE;
+        if (rowWidth <= 0) {
+            return Integer.MIN_VALUE;
+        }
         // Use the laid-out bounds: the middle is narrower and RTL swaps sides.
         if (isPointInsideSegment(mHistorySaveActionView, rawX, rowLeft)) {
             return MESSAGE_HISTORY_SAVE_TAG;
@@ -621,7 +640,9 @@ public final class TermuxActivityPopupController {
                 case MotionEvent.ACTION_DOWN:
                     return false;
                 case MotionEvent.ACTION_MOVE: {
-                    if (rejected[0]) return false;
+                    if (rejected[0]) {
+                        return false;
+                    }
                     float dx = event.getRawX() - down[0];
                     float dy = event.getRawY() - down[1];
                     if (!engaged[0]) {
@@ -630,7 +651,9 @@ public final class TermuxActivityPopupController {
                             v.cancelLongPress();
                             return false;
                         }
-                        if (dx >= -touchSlop || Math.abs(dx) <= Math.abs(dy)) return false;
+                        if (dx >= -touchSlop || Math.abs(dx) <= Math.abs(dy)) {
+                            return false;
+                        }
                         engaged[0] = true;
                         v.cancelLongPress();
                         mHost.cancelHistoryRowWordSwipe();
@@ -656,7 +679,9 @@ public final class TermuxActivityPopupController {
                     }
                     v.setPressed(false);
                     v.setBackgroundColor(normal);
-                    if (!engaged[0]) return false;
+                    if (!engaged[0]) {
+                        return false;
+                    }
                     boolean remove = action == MotionEvent.ACTION_UP
                             && -v.getTranslationX() >= SwipeDeleteMath.threshold(mSwipeDeleteFloorPx, v.getWidth());
                     if (remove) {
@@ -670,6 +695,7 @@ public final class TermuxActivityPopupController {
                     }
                     return true;
                 }
+                default: break;
             }
             return false;
         });
@@ -688,7 +714,9 @@ public final class TermuxActivityPopupController {
     /** Tapping a synthetic action row runs the same action as the pencil release. */
     private void bindInteractiveHistoryRow(@NonNull View row) {
         final Object tag = row.getTag();
-        if (!(tag instanceof Integer)) return;
+        if (!(tag instanceof Integer)) {
+            return;
+        }
         final int selected = (Integer) tag;
         final int highlight = mColorSchemeManager.getHistoryHighlightFill();
         // Returning false keeps the normal click handling; a tap has no drag, so paint on DOWN.
@@ -701,6 +729,7 @@ public final class TermuxActivityPopupController {
                 case MotionEvent.ACTION_CANCEL:
                     v.setBackgroundColor(Color.TRANSPARENT);
                     break;
+                default: break;
             }
             return false;
         });
@@ -735,7 +764,9 @@ public final class TermuxActivityPopupController {
                 ((ViewGroup) holder.getParent()).removeView(holder);
             }
         }
-        if (generation != mHistoryPopupGeneration || !isHistoryPopupShowing()) return;
+        if (generation != mHistoryPopupGeneration || !isHistoryPopupShowing()) {
+            return;
+        }
 
         final int historySize = mMessageHistoryCtrl == null
                 ? 0 : mMessageHistoryCtrl.getHistoryList().size();
@@ -771,7 +802,9 @@ public final class TermuxActivityPopupController {
         int count = 0;
         for (View view : mHistoryItemViews) {
             Object tag = view.getTag();
-            if (tag instanceof Integer && (Integer) tag >= 0) count++;
+            if (tag instanceof Integer && (Integer) tag >= 0) {
+                count++;
+            }
         }
         return count;
     }
@@ -785,12 +818,16 @@ public final class TermuxActivityPopupController {
             return;
         }
         View content = mHistoryScroll.getChildAt(0);
-        if (content == null) return;
+        if (content == null) {
+            return;
+        }
         content.measure(
                 View.MeasureSpec.makeMeasureSpec(mHistoryPopupWidthPx, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int height = Math.min(content.getMeasuredHeight(), mHistoryPopupMaxHeightPx);
-        if (height == mHistoryPopup.getHeight()) return;
+        if (height == mHistoryPopup.getHeight()) {
+            return;
+        }
         int yOff = -(mHistoryAnchor.getHeight() + height + mHistoryPopupGapPx);
         mHistoryPopup.update(mHistoryAnchor, 0, yOff, mHistoryPopupWidthPx, height);
     }
@@ -800,7 +837,9 @@ public final class TermuxActivityPopupController {
         final View anchor = mHistoryAnchor;
         final boolean interactive = mHistoryInteractive;
         final int generation = mHistoryPopupGeneration;
-        if (anchor == null || !isHistoryPopupShowing()) return;
+        if (anchor == null || !isHistoryPopupShowing()) {
+            return;
+        }
         anchor.post(() -> {
             if (anchor.isAttachedToWindow()
                     && generation == mHistoryPopupGeneration
@@ -886,7 +925,9 @@ public final class TermuxActivityPopupController {
                 }
             }
         }
-        if (newIndex == mHistoryHighlightIndex) return;
+        if (newIndex == mHistoryHighlightIndex) {
+            return;
+        }
 
         // P1 repaint: touch only the previously-active and now-active rows, not
         // the entire list, so a drag repaint is O(1) rather than O(N) invalidates.
@@ -966,7 +1007,7 @@ public final class TermuxActivityPopupController {
             mHost.cancelHistoryRowWordSwipe();
         }
         if (mHistoryPopup != null) {
-            try { mHistoryPopup.dismiss(); } catch (Exception ignored) {}
+            try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
             mHistoryPopup = null;
         }
         mHistoryItemViews.clear();
@@ -1021,10 +1062,14 @@ public final class TermuxActivityPopupController {
 
     public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
         TerminalSession currentSession = mHost.getCurrentSession();
-        if (currentSession == null) return;
+        if (currentSession == null) {
+            return;
+        }
 
         TerminalView terminalView = mHost.getTerminalView();
-        if (terminalView == null) return;
+        if (terminalView == null) {
+            return;
+        }
 
         TermuxActivityViewHelper.buildContextMenu(menu, mContext, mContext.getResources(), terminalView,
             currentSession.getPid(), currentSession.isRunning(), mHost.isKeepScreenOn());
@@ -1045,10 +1090,14 @@ public final class TermuxActivityPopupController {
                 mHost.shareSelectedText();
                 return true;
             case TermuxAppConstants.ContextMenu.AUTOFILL_USERNAME:
-                if (terminalView != null) terminalView.requestAutoFillUsername();
+                if (terminalView != null) {
+                    terminalView.requestAutoFillUsername();
+                }
                 return true;
             case TermuxAppConstants.ContextMenu.AUTOFILL_PASSWORD:
-                if (terminalView != null) terminalView.requestAutoFillPassword();
+                if (terminalView != null) {
+                    terminalView.requestAutoFillPassword();
+                }
                 return true;
             case TermuxAppConstants.ContextMenu.RESET_TERMINAL:
                 mHost.onResetTerminalSession(session);

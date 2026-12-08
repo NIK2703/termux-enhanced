@@ -117,6 +117,7 @@ public class TextSelectionHandleView extends View {
                 mHotspotX = handleWidth / (float) 4;
                 break;
             }
+            default: break;
         }
 
         mHandleHeight = mHandleDrawable.getIntrinsicHeight();
@@ -145,7 +146,9 @@ public class TextSelectionHandleView extends View {
         coords[1] += mPointY;
 
         if (mHandle != null)
+        {
             mHandle.showAtLocation(terminalView, 0, coords[0], coords[1]);
+        }
     }
 
     public void hide() {
@@ -185,7 +188,9 @@ public class TextSelectionHandleView extends View {
             if (isShowing()) {
                 coords = terminalWindowCoords();
                 if (mHandle != null)
+                {
                     mHandle.update(coords[0] + mPointX, coords[1] + mPointY, getWidth(), getHeight());
+                }
             } else {
                 show();
             }
@@ -323,6 +328,8 @@ public class TextSelectionHandleView extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 mIsDragging = false;
+                break;
+            default: break;
         }
         return true;
     }
@@ -339,9 +346,13 @@ public class TextSelectionHandleView extends View {
 
     public boolean isShowing() {
         if (mHandle != null)
+        {
             return mHandle.isShowing();
+        }
         else
+        {
             return false;
+        }
     }
 
     public boolean isParentNull() {

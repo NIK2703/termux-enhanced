@@ -15,30 +15,33 @@ public class TermuxWidgetPreferencesFragment extends TermuxPreferenceFragmentBas
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setupPreferences(TermuxWidgetPreferencesDataStore.getInstance(context), R.xml.termux_widget_preferences, rootKey);
     }
 
-}
+    public TermuxWidgetPreferencesFragment() {}
 
-class TermuxWidgetPreferencesDataStore extends PreferenceDataStore {
+    private static class TermuxWidgetPreferencesDataStore extends PreferenceDataStore {
 
-    private final Context mContext;
-    private final TermuxWidgetAppSharedPreferences mPreferences;
+        private final Context mContext;
+        private final TermuxWidgetAppSharedPreferences mPreferences;
 
-    private static TermuxWidgetPreferencesDataStore mInstance;
+        private static TermuxWidgetPreferencesDataStore mInstance;
 
-    private TermuxWidgetPreferencesDataStore(Context context) {
-        mContext = context;
-        mPreferences = TermuxWidgetAppSharedPreferences.build(context, true);
-    }
-
-    public static synchronized TermuxWidgetPreferencesDataStore getInstance(Context context) {
-        if (mInstance == null) {
-            mInstance = new TermuxWidgetPreferencesDataStore(context);
+        private TermuxWidgetPreferencesDataStore(Context context) {
+            mContext = context;
+            mPreferences = TermuxWidgetAppSharedPreferences.build(context, true);
         }
-        return mInstance;
-    }
 
+        public static synchronized TermuxWidgetPreferencesDataStore getInstance(Context context) {
+            if (mInstance == null) {
+                mInstance = new TermuxWidgetPreferencesDataStore(context);
+            }
+            return mInstance;
+        }
+
+    }
 }

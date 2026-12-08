@@ -69,11 +69,17 @@ public class TermuxActivityViewHelper {
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.SELECT_URL, Menu.NONE, R.string.action_select_url);
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.SHARE_TRANSCRIPT, Menu.NONE, R.string.action_share_transcript);
         if (!com.termux.shared.data.DataUtils.isNullOrEmpty(terminalView.getStoredSelectedText()))
+        {
             menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.SHARE_SELECTED_TEXT, Menu.NONE, R.string.action_share_selected_text);
+        }
         if (autoFillEnabled)
+        {
             menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.AUTOFILL_USERNAME, Menu.NONE, R.string.action_autofill_username);
+        }
         if (autoFillEnabled)
+        {
             menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.AUTOFILL_PASSWORD, Menu.NONE, R.string.action_autofill_password);
+        }
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.RESET_TERMINAL, Menu.NONE, R.string.action_reset_terminal);
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.KILL_PROCESS, Menu.NONE,
             resources.getString(R.string.action_kill_process, sessionPid))

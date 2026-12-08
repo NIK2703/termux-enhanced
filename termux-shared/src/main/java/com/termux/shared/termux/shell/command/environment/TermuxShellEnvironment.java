@@ -116,14 +116,16 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         return resolveEnvFilePath(context, "termux.env");
     }
 
-    static String resolveEnvTempFilePath(@NonNull Context context) {
-        return resolveEnvFilePath(context, "termux.env.tmp");
-    }
-
     private static String resolveEnvFilePath(@NonNull Context context, @NonNull String suffix) {
         if (isNixBootstrap(context))
+        {
             return context.getFilesDir().getAbsolutePath() + "/nix-root/etc/termux/" + suffix;
+        }
         return resolvePrefixDirPath(context) + "/etc/termux/" + suffix;
+    }
+
+    static String resolveEnvTempFilePath(@NonNull Context context) {
+        return resolveEnvFilePath(context, "termux.env.tmp");
     }
 
     private static boolean isNixBootstrap(@NonNull Context context) {
@@ -169,7 +171,9 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
             return;
         }
         Thread existing = sEnvWriteThread;
-        if (existing != null && existing.isAlive()) return;
+        if (existing != null && existing.isAlive()) {
+            return;
+        }
         Thread thread = new Thread(() -> writeEnvironmentToFile(currentPackageContext),
             "writeEnvironmentToFile");
         thread.setDaemon(true);
@@ -215,11 +219,15 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
 
         HashMap<String, String> termuxAppEnvironment = TermuxAppShellEnvironment.getEnvironment(currentPackageContext);
         if (termuxAppEnvironment != null)
+        {
             environment.putAll(termuxAppEnvironment);
+        }
 
         HashMap<String, String> termuxApiAppEnvironment = TermuxAPIShellEnvironment.getEnvironment(currentPackageContext);
         if (termuxApiAppEnvironment != null)
+        {
             environment.putAll(termuxApiAppEnvironment);
+        }
 
         // Check installed bootstrap type before computing prefix — Nix needs the real filesDir
         if (isNixBootstrap(currentPackageContext)) {
@@ -342,14 +350,18 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
     @NonNull
     @Override
     public String getDefaultWorkingDirectoryPath() {
-        if (sResolvedHomeDirPath != null) return sResolvedHomeDirPath;
+        if (sResolvedHomeDirPath != null) {
+            return sResolvedHomeDirPath;
+        }
         return TermuxConstants.TERMUX_HOME_DIR_PATH;
     }
 
     @NonNull
     @Override
     public String getDefaultBinPath() {
-        if (sResolvedBinDirPath != null) return sResolvedBinDirPath;
+        if (sResolvedBinDirPath != null) {
+            return sResolvedBinDirPath;
+        }
         return TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH;
     }
 
@@ -380,7 +392,9 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
      */
     private String[] setupNixLoginCommand(String[] argv) {
         String filesDir = canonicalFilesDir();
-        if (filesDir == null) return argv;
+        if (filesDir == null) {
+            return argv;
+        }
         String nixRoot = filesDir + "/nix-root";
         File login = new File(nixRoot, "bin/login");
         if (!login.isFile()) {
@@ -462,7 +476,9 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
      * between Java-side paths and the patched bootstrap scripts.
      */
     private static String canonicalFilesDir() {
-        if (sInitContext == null) return null;
+        if (sInitContext == null) {
+            return null;
+        }
         return canonicalize(sInitContext.getFilesDir().getAbsolutePath());
     }
 

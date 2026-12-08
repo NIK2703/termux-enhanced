@@ -55,7 +55,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setPreferencesFromResource(R.xml.termux_display_preferences, rootKey);
 
@@ -73,7 +75,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
             themePref.setOnPreferenceChangeListener((preference, newValue) -> {
                 String val = (String) newValue;
-                if (prefs != null) prefs.setNightMode(val);
+                if (prefs != null) {
+                    prefs.setNightMode(val);
+                }
                 NightMode.setAppNightMode(val);
                 Context ctx = getContext();
                 if (ctx != null) {
@@ -133,23 +137,31 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                 ? prefs.getFullScreenMode()
                 : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_FULLSCREEN_MODE);
             fullScreenPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                if (prefs != null) prefs.setFullScreenMode((String) newValue);
+                if (prefs != null) {
+                    prefs.setFullScreenMode((String) newValue);
+                }
                 updateStyling();
                 // The mode applies to this window too, which the terminal-only styling reload
                 // does not reach.
                 if (getActivity() instanceof SettingsActivity)
+                {
                     getActivity().recreate();
+                }
                 return true;
             });
         }
 
         // --- Window: extend into the display cutout ---
         configureSwitch("extend-into-cutout", prefs != null && prefs.isExtendIntoCutout(),
-            value -> { if (prefs != null) prefs.setExtendIntoCutout(value); }, true);
+            value -> { if (prefs != null) {
+                prefs.setExtendIntoCutout(value);
+            } }, true);
 
         // --- Window: bubble on background ---
         configureSwitch("bubble-on-background", prefs != null && prefs.isBubbleOnBackgroundEnabled(),
-            value -> { if (prefs != null) prefs.setBubbleOnBackgroundEnabled(value); });
+            value -> { if (prefs != null) {
+                prefs.setBubbleOnBackgroundEnabled(value);
+            } });
         configureBubbleOnBackgroundSupport();
         configureBubbleWindowHeightPreference(prefs);
 
@@ -176,7 +188,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureSessionOverviewPreviewThrottle(@Nullable TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref = findPreference(
             TermuxPreferenceConstants.TERMUX_APP.KEY_SESSION_OVERVIEW_PREVIEW_FPS);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         // Detach the framework store before touching min/max: setMin/setMax may clamp and
         // persist the current value, which must go through the explicit listener below.
@@ -193,7 +207,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             final int newFps = SessionOverviewPreviewThrottle.clampFps((Integer) newValue);
-            if (prefs != null) prefs.setSessionOverviewPreviewFps(newFps);
+            if (prefs != null) {
+                prefs.setSessionOverviewPreviewFps(newFps);
+            }
             return true;
         });
     }
@@ -206,7 +222,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         @Nullable TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref = findPreference(
             TermuxPreferenceConstants.TERMUX_APP.KEY_SESSION_OVERVIEW_ACTIVE_TERMINAL_HIGHLIGHT);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         pref.setPersistent(false);
         pref.setMin(TermuxPreferenceConstants.TERMUX_APP
@@ -256,7 +274,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                 boolean enabled = (Boolean) newValue;
                 prefs.setTerminalCursorBlinkEnabled(enabled);
                 Preference ratePref = findPreference("terminal-cursor-blink-rate");
-                if (ratePref != null) ratePref.setEnabled(enabled);
+                if (ratePref != null) {
+                    ratePref.setEnabled(enabled);
+                }
                 updateStyling();
                 return true;
             });
@@ -271,7 +291,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         // Sync initial rate pref enabled state
         Preference ratePref = findPreference("terminal-cursor-blink-rate");
-        if (ratePref != null) ratePref.setEnabled(prefs.getTerminalCursorBlinkEnabled());
+        if (ratePref != null) {
+            ratePref.setEnabled(prefs.getTerminalCursorBlinkEnabled());
+        }
 
         configureSwitch(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID,
             prefs.isTerminalStretchGlyphGridEnabled(),
@@ -312,7 +334,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref = findPreference("terminal-font-size");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         pref.setMin(prefs.getMinFontSize());
         pref.setMax(prefs.getMaxFontSize());
@@ -335,7 +359,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureLandscapeFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
         final UnitSeekBarPreference pref = findPreference("terminal-font-size-landscape");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final int minFontSize = prefs.getMinFontSize();
         final int maxSliderValue = prefs.getMaxFontSize() - minFontSize + 1;
@@ -367,7 +393,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureOverviewFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
         final UnitSeekBarPreference pref = findPreference("terminal-font-size-overview");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final int minFontSize = prefs.getMinFontSize();
         final int maxSliderValue = prefs.getMaxFontSize() - minFontSize + 1;
@@ -393,7 +421,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureSeekBarInt(String key, int current,
                                      PreferenceValueSetter<Integer> setter) {
         final SeekBarPreference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         // The seek bar max is defined in the XML preference; clamp any previously
         // stored value (e.g. from an older build with a higher max) so the terminal
@@ -431,7 +461,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureBackgroundBlurRadiusSeekBar(TermuxAppSharedPreferences prefs) {
         mBlurRadiusPref = findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_BACKGROUND_BLUR_RADIUS);
-        if (mBlurRadiusPref == null) return;
+        if (mBlurRadiusPref == null) {
+            return;
+        }
 
         mBlurRadiusPref.setPersistent(false);
         // Older build with a higher max — clamp so an out-of-range radius never reaches setBlurBehindRadius.
@@ -441,7 +473,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         mBlurRadiusPref.setOnPreferenceChangeListener((preference, newValue) -> {
             prefs.setTerminalBackgroundBlurRadius((Integer) newValue);
             Context ctx = getContext();
-            if (ctx != null) TermuxActivity.updateTermuxActivityStyling(ctx, false);
+            if (ctx != null) {
+                TermuxActivity.updateTermuxActivityStyling(ctx, false);
+            }
             return true;
         });
     }
@@ -458,7 +492,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureBackgroundTransparencySeekBar(TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref =
             findPreference(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_BACKGROUND_TRANSPARENCY);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         pref.setPersistent(false);
         // Older build with a higher max — clamp so the terminal never keeps an out-of-range value.
@@ -471,7 +507,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             // Crossing the 0% boundary also flips the usefulness of the blur switch.
             updateBackgroundBlurPrefState(prefs);
             Context ctx = getContext();
-            if (ctx != null) TermuxActivity.updateTermuxActivityStyling(ctx, false);
+            if (ctx != null) {
+                TermuxActivity.updateTermuxActivityStyling(ctx, false);
+            }
             return true;
         });
     }
@@ -480,15 +518,21 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                                          PreferenceValueSetter<Integer> setter,
                                          int titleRes, int min, int max) {
         final Preference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         updateIntEditSummary(pref, current);
 
         AtomicInteger currentRef = new AtomicInteger(current);
         pref.setOnPreferenceClickListener(preference -> {
-            if (!preference.isEnabled()) return false;
+            if (!preference.isEnabled()) {
+                return false;
+            }
             Context ctx = getContext();
-            if (ctx == null) return true;
+            if (ctx == null) {
+                return true;
+            }
 
             EditText input = new EditText(ctx);
             input.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -501,8 +545,12 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     try {
                         int value = Integer.parseInt(input.getText().toString());
-                        if (value < min) value = min;
-                        if (value > max) value = max;
+                        if (value < min) {
+                            value = min;
+                        }
+                        if (value > max) {
+                            value = max;
+                        }
                         setter.set(value);
                         currentRef.set(value);
                         updateIntEditSummary(pref, currentRef.get());
@@ -534,14 +582,18 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureSwitch(String key, boolean current, PreferenceValueSetter<Boolean> setter,
                                  boolean appliesToHostWindow) {
         final SwitchPreferenceCompat pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setPersistent(false);
         pref.setChecked(current);
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             setter.set((Boolean) newValue);
             updateStyling();
             if (appliesToHostWindow && getActivity() instanceof SettingsActivity)
+            {
                 getActivity().recreate();
+            }
             return true;
         });
     }
@@ -572,7 +624,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureBubbleOnBackgroundSupport() {
         final SwitchPreferenceCompat pref = findPreference("bubble-on-background");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setEnabled(TermuxBubbleManager.isSupported(requireContext()));
     }
 
@@ -583,7 +637,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      */
     private void configureBubbleWindowHeightPreference(@Nullable TermuxAppSharedPreferences prefs) {
         final SeekBarPreference pref = findPreference("bubble-window-height-percent");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         pref.setPersistent(false);
         pref.setValue(prefs != null
@@ -592,14 +648,18 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         pref.setEnabled(TermuxBubbleManager.isSupported(requireContext()));
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
-            if (prefs != null) prefs.setBubbleWindowHeightPercent((Integer) newValue);
+            if (prefs != null) {
+                prefs.setBubbleWindowHeightPercent((Integer) newValue);
+            }
             return true;
         });
     }
 
     private void updateStyling() {
         Context ctx = getContext();
-        if (ctx != null) TermuxActivity.updateTermuxActivityStyling(ctx, true);
+        if (ctx != null) {
+            TermuxActivity.updateTermuxActivityStyling(ctx, true);
+        }
     }
 
     private static String cursorStyleToString(int style) {
@@ -611,20 +671,30 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     }
 
     private static int stringToCursorStyle(String value) {
-        if ("underline".equals(value)) return 1;
-        if ("bar".equals(value)) return 2;
+        if ("underline".equals(value)) {
+            return 1;
+        }
+        if ("bar".equals(value)) {
+            return 2;
+        }
         return 0;
     }
 
     private void configureDirectoryHistoryMaxPreference() {
         final androidx.preference.SeekBarPreference pref = findPreference(TermuxAppConstants.Preferences.DIRECTORY_HISTORY_MAX);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final SharedPreferences termuxPrefs = termuxPrefs();
         pref.setPersistent(false);
         int current = termuxPrefs.getInt(TermuxAppConstants.Preferences.DIRECTORY_HISTORY_MAX, 20);
-        if (current < 10) current = 10;
-        if (current > 100) current = 100;
+        if (current < 10) {
+            current = 10;
+        }
+        if (current > 100) {
+            current = 100;
+        }
         pref.setValue(current);
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
@@ -642,13 +712,17 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     private void configureColorSchemePreference(String key, boolean isNight) {
         final Preference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         updateColorSchemeSummary(pref, isNight);
 
         pref.setOnPreferenceClickListener(preference -> {
             Context ctx = getContext();
-            if (ctx == null) return true;
+            if (ctx == null) {
+                return true;
+            }
             ColorSchemeUtils.showColorSchemeDialog(ctx, isNight, pref.getTitle(),
                 getString(R.string.error_styling_not_installed), () -> {
                     updateColorSchemeSummary(pref, isNight);
@@ -667,7 +741,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     private void wireSliderListener(String key, Context context) {
         SeekBarPreference slider = findPreference(key);
-        if (slider == null) return;
+        if (slider == null) {
+            return;
+        }
         slider.setOnPreferenceChangeListener((preference, newValue) -> {
             TermuxActivity.updateTermuxActivityStyling(context, false);
             return true;
@@ -678,7 +754,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     private void configureTermuxPrefsSwitch(String key, boolean defaultValue) {
         final SwitchPreferenceCompat pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final SharedPreferences termuxPrefs = termuxPrefs();
         pref.setPersistent(false);
@@ -698,7 +776,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureTabPanelOverTerminalPreference() {
         final ListPreference pref = findPreference(
             TermuxAppConstants.Preferences.TAB_PANEL_OVER_TERMINAL);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final SharedPreferences termuxPrefs = termuxPrefs();
         pref.setValue(TabPanelOverTerminalMode.read(termuxPrefs));
@@ -716,7 +796,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     private void configureTabListPrefWithBroadcast(String key, String defaultValue, String action) {
         final ListPreference pref = findPreference(key);
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
 
         final SharedPreferences termuxPrefs = termuxPrefs();
         pref.setPersistent(false);
@@ -732,4 +814,5 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         });
     }
 
+    public DisplayPreferencesFragment() {}
 }

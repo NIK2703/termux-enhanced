@@ -34,10 +34,14 @@ public class ProcessUtils {
      */
     @Nullable
     public static String getAppProcessNameForPid(@NonNull Context context, int pid) {
-        if (pid < 0) return null;
+        if (pid < 0) {
+            return null;
+        }
 
         ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        if (activityManager == null) return null;
+        if (activityManager == null) {
+            return null;
+        }
         try {
             List<ActivityManager.RunningAppProcessInfo> runningApps = activityManager.getRunningAppProcesses();
             if (runningApps == null) {
@@ -55,4 +59,5 @@ public class ProcessUtils {
         return null;
     }
 
+    private ProcessUtils() {}
 }

@@ -72,7 +72,9 @@ public final class BackupDialogActivity extends AppCompatActivity {
         // SingleTop re-delivery: if the activity is reused (e.g. user tapped the notification
         // twice quickly), re-attach to the running operation. The controller's reopen() is
         // idempotent for an already-active dialog and cleanly handles the finished case.
-        if (mController != null) mController.reopen(this);
+        if (mController != null) {
+            mController.reopen(this);
+        }
     }
 
     @Override
@@ -94,12 +96,17 @@ public final class BackupDialogActivity extends AppCompatActivity {
         super.onPause();
         // If the dialog is still up when we are paused (e.g. user tapped "Background" or the app
         // was minimized), move the operation to the notification and let this host finish.
-        if (mController != null) mController.detach();
+        if (mController != null) {
+            mController.detach();
+        }
     }
 
     @Override
     protected void onDestroy() {
-        if (mController != null) mController.detach();
+        if (mController != null) {
+            mController.detach();
+        }
         super.onDestroy();
     }
+    public BackupDialogActivity() {}
 }

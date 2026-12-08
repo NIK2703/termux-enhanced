@@ -44,27 +44,7 @@ public class TermuxShellUtils {
                     if (buffer[0] == 0x7F && buffer[1] == 'E' && buffer[2] == 'L' && buffer[3] == 'F') {
                         // Elf file, do nothing.
                     } else if (buffer[0] == '#' && buffer[1] == '!') {
-                        // Try to parse shebang.
-                        StringBuilder builder = new StringBuilder();
-                        for (int i = 2; i < bytesRead; i++) {
-                            char c = (char) buffer[i];
-                            if (c == ' ' || c == '\n') {
-                                if (builder.length() == 0) {
-                                    // Skip whitespace after shebang.
-                                } else {
-                                    // End of shebang.
-                                    String shebangExecutable = builder.toString();
-                                    if (shebangExecutable.startsWith("/usr") || shebangExecutable.startsWith("/bin")) {
-                                        String[] parts = shebangExecutable.split("/");
-                                        String binary = parts[parts.length - 1];
-                                        interpreter = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + binary;
-                                    }
-                                    break;
-                                }
-                            } else {
-                                builder.append(c);
-                            }
-                        }
+                        interpreter = parseShebangInterpreter(buffer, bytesRead);
                     } else {
                         // No shebang and no ELF, use standard shell.
                         interpreter = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/sh";
@@ -76,10 +56,42 @@ public class TermuxShellUtils {
         }
 
         List<String> result = new ArrayList<>();
-        if (interpreter != null) result.add(interpreter);
+        if (interpreter != null) {
+            result.add(interpreter);
+        }
         result.add(executable);
-        if (arguments != null) Collections.addAll(result, arguments);
+        if (arguments != null) {
+            Collections.addAll(result, arguments);
+        }
         return result.toArray(new String[0]);
+    }
+
+    /**
+     * Parse a {@code #!} line and return the Termux interpreter for a {@code /usr} or {@code /bin}
+     * executable, or {@code null} when the shebang names something else.
+     */
+    @Nullable
+    private static String parseShebangInterpreter(@NonNull byte[] buffer, int bytesRead) {
+        StringBuilder builder = new StringBuilder();
+        for (int i = 2; i < bytesRead; i++) {
+            char c = (char) buffer[i];
+            if (c != ' ' && c != '\n') {
+                builder.append(c);
+                continue;
+            }
+            if (builder.length() == 0) {
+                // Skip whitespace after the shebang marker.
+                continue;
+            }
+            String shebangExecutable = builder.toString();
+            if (!shebangExecutable.startsWith("/usr") && !shebangExecutable.startsWith("/bin")) {
+                return null;
+            }
+            String[] parts = shebangExecutable.split("/");
+            String binary = parts[parts.length - 1];
+            return TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + binary;
+        }
+        return null;
     }
 
     /** Clear files under {@link TermuxConstants#TERMUX_TMP_PREFIX_DIR_PATH}. */
@@ -90,7 +102,9 @@ public class TermuxShellUtils {
         // also allow users who don't want TMPDIR to be cleared automatically on termux exit, since
         // it may remove files still being used by background processes (#1159).
         if(onlyIfExists && !FileUtils.directoryFileExists(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH, false))
+        {
             return;
+        }
 
         Error error;
 
@@ -99,7 +113,9 @@ public class TermuxShellUtils {
 
         // Disable currently until FileUtils.deleteFilesOlderThanXDays() is fixed.
         if (days > 0)
+        {
             days = 0;
+        }
 
         if (days < 0) {
             Logger.logInfo(LOG_TAG, "Not clearing termux $TMPDIR");
@@ -119,4 +135,5 @@ public class TermuxShellUtils {
         }
     }
 
+    private TermuxShellUtils() {}
 }

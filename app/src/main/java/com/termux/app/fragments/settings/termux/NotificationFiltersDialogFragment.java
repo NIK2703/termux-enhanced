@@ -48,8 +48,10 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
         Context context = requireContext();
         mPrefs = TermuxAppSharedPreferences.build(context);
         if (mPrefs != null)
+        {
             mFilters.addAll(NotificationPrefixFilter.parse(
                 mPrefs.getNotificationPrefixFilters(false)));
+        }
 
         mAdapter = new BaseAdapter() {
             @Override
@@ -133,7 +135,9 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
 
     private void saveFilters() {
         if (mPrefs != null)
+        {
             mPrefs.setNotificationPrefixFilters(NotificationPrefixFilter.serialize(mFilters));
+        }
     }
 
     private void deleteFilter(@NonNull NotificationPrefixFilter filter) {
@@ -154,8 +158,12 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
         EditText prefixInput = view.findViewById(R.id.notification_filter_prefix);
 
         if (current != null) {
-            if (current.getMode() == NotificationPrefixFilter.Mode.BODY) bodyMode.setChecked(true);
-            else titleMode.setChecked(true);
+            if (current.getMode() == NotificationPrefixFilter.Mode.BODY) {
+                bodyMode.setChecked(true);
+            }
+            else {
+                titleMode.setChecked(true);
+            }
             prefixInput.setText(current.getPrefix());
             prefixInput.setSelection(prefixInput.length());
         } else {
@@ -189,8 +197,12 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
                     return;
                 }
 
-                if (editing) mFilters.set(position, filter);
-                else mFilters.add(filter);
+                if (editing) {
+                    mFilters.set(position, filter);
+                }
+                else {
+                    mFilters.add(filter);
+                }
                 saveFilters();
                 mAdapter.notifyDataSetChanged();
                 dialog.dismiss();
@@ -201,9 +213,12 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(prefixInput, InputMethodManager.SHOW_IMPLICIT);
+            if (imm != null) {
+                imm.showSoftInput(prefixInput, InputMethodManager.SHOW_IMPLICIT);
+            }
         });
 
         dialog.show();
     }
+    public NotificationFiltersDialogFragment() {}
 }

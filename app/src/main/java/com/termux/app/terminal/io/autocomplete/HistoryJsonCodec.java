@@ -42,7 +42,9 @@ final class HistoryJsonCodec {
 
     @Nullable
     static String encode(@NonNull HistoryDocument document) {
-        if (document.epoch.isEmpty()) return null;
+        if (document.epoch.isEmpty()) {
+            return null;
+        }
         try {
             JSONObject root = new JSONObject();
             root.put("v", VERSION);
@@ -56,7 +58,9 @@ final class HistoryJsonCodec {
             Collections.sort(dirKeys);
             for (String key : dirKeys) {
                 ArrayList<HistoryEntry> list = document.directories.get(key);
-                if (list == null || list.isEmpty()) continue;
+                if (list == null || list.isEmpty()) {
+                    continue;
+                }
                 dirs.put(key, encodeList(list));
             }
             root.put("dirs", dirs);
@@ -68,32 +72,52 @@ final class HistoryJsonCodec {
 
     @Nullable
     static HistoryDocument decode(@Nullable String json) {
-        if (json == null) return null;
+        if (json == null) {
+            return null;
+        }
         try {
             JSONObject root = new JSONObject(json);
             int version = root.optInt("v", -1);
-            if (version != VERSION && version != VERSION_V2) return null;
+            if (version != VERSION && version != VERSION_V2) {
+                return null;
+            }
 
             Object rawNext = root.opt("nextId");
-            if (!(rawNext instanceof Number)) return null;
+            if (!(rawNext instanceof Number)) {
+                return null;
+            }
             IdAllocator ids = new IdAllocator(((Number) rawNext).longValue());
 
             Object rawGlobal = root.opt("global");
-            if (!(rawGlobal instanceof JSONArray)) return null;
+            if (!(rawGlobal instanceof JSONArray)) {
+                return null;
+            }
             ArrayList<HistoryEntry> global = decodeList((JSONArray) rawGlobal, ids);
-            if (global == null) return null;
+            if (global == null) {
+                return null;
+            }
 
             Object rawDirs = root.opt("dirs");
-            if (!(rawDirs instanceof JSONObject)) return null;
+            if (!(rawDirs instanceof JSONObject)) {
+                return null;
+            }
             JSONObject dirsObject = (JSONObject) rawDirs;
             LinkedHashMap<String, ArrayList<HistoryEntry>> dirs = new LinkedHashMap<>();
             for (String key : sortedKeys(dirsObject)) {
-                if (key.isEmpty()) return null;
+                if (key.isEmpty()) {
+                    return null;
+                }
                 Object rawArray = dirsObject.opt(key);
-                if (!(rawArray instanceof JSONArray)) return null;
+                if (!(rawArray instanceof JSONArray)) {
+                    return null;
+                }
                 ArrayList<HistoryEntry> list = decodeList((JSONArray) rawArray, ids);
-                if (list == null) return null;
-                if (!list.isEmpty()) dirs.put(key, list);
+                if (list == null) {
+                    return null;
+                }
+                if (!list.isEmpty()) {
+                    dirs.put(key, list);
+                }
             }
 
             ArrayList<HistoryEntry> pending = new ArrayList<>();
@@ -101,9 +125,13 @@ final class HistoryJsonCodec {
             boolean initialized = !dirs.isEmpty() || global.isEmpty();
             if (version == VERSION) {
                 Object rawPending = root.opt("pending");
-                if (!(rawPending instanceof JSONArray)) return null;
+                if (!(rawPending instanceof JSONArray)) {
+                    return null;
+                }
                 pending = decodeList((JSONArray) rawPending, ids);
-                if (pending == null) return null;
+                if (pending == null) {
+                    return null;
+                }
 
                 Object rawEpoch = root.opt("epoch");
                 if (!(rawEpoch instanceof String) || ((String) rawEpoch).isEmpty()) {
@@ -112,12 +140,16 @@ final class HistoryJsonCodec {
                 epoch = (String) rawEpoch;
 
                 Object rawInitialized = root.opt("perDirInitialized");
-                if (!(rawInitialized instanceof Boolean)) return null;
+                if (!(rawInitialized instanceof Boolean)) {
+                    return null;
+                }
                 initialized = (Boolean) rawInitialized;
             } else {
                 Object rawInitialized = root.opt("perDirInitialized");
                 if (rawInitialized != null) {
-                    if (!(rawInitialized instanceof Boolean)) return null;
+                    if (!(rawInitialized instanceof Boolean)) {
+                        return null;
+                    }
                     initialized = (Boolean) rawInitialized;
                 }
             }
@@ -143,9 +175,13 @@ final class HistoryJsonCodec {
         if (perDirectory != null) {
             for (String key : sortedKeys(perDirectory)) {
                 JSONArray array = perDirectory.optJSONArray(key);
-                if (array == null) continue;
+                if (array == null) {
+                    continue;
+                }
                 ArrayList<HistoryEntry> list = decodeLegacyList(array, ids);
-                if (!list.isEmpty()) dirs.put(key, list);
+                if (!list.isEmpty()) {
+                    dirs.put(key, list);
+                }
             }
         }
         return new HistoryDocument(global, Collections.<HistoryEntry>emptyList(), dirs,
@@ -174,15 +210,19 @@ final class HistoryJsonCodec {
     private static ArrayList<HistoryEntry> decodeList(@Nullable JSONArray array,
             @NonNull IdAllocator ids) {
         ArrayList<HistoryEntry> out = new ArrayList<>();
-        if (array == null) return out;
+        if (array == null) {
+            return out;
+        }
         HashSet<String> seen = new HashSet<>();
         for (int i = 0; i < array.length(); i++) {
             Object raw = array.opt(i);
-            if (!(raw instanceof JSONObject)) return null;
+            if (!(raw instanceof JSONObject)) {
+                return null;
+            }
             JSONObject object = (JSONObject) raw;
             Object rawId = object.opt("id");
             Object rawText = object.opt("text");
-            if ((rawId != null && !(rawId instanceof Number))
+            if (rawId != null && !(rawId instanceof Number)
                     || !(rawText instanceof String)) {
                 return null;
             }
@@ -203,7 +243,9 @@ final class HistoryJsonCodec {
 
     @Nullable
     private static JSONArray parseArray(@Nullable String json) {
-        if (json == null) return null;
+        if (json == null) {
+            return null;
+        }
         try {
             return new JSONArray(json);
         } catch (JSONException e) {
@@ -213,7 +255,9 @@ final class HistoryJsonCodec {
 
     @Nullable
     private static JSONObject parseObject(@Nullable String json) {
-        if (json == null) return null;
+        if (json == null) {
+            return null;
+        }
         try {
             return new JSONObject(json);
         } catch (JSONException e) {
@@ -225,13 +269,19 @@ final class HistoryJsonCodec {
     private static ArrayList<HistoryEntry> decodeLegacyList(@Nullable JSONArray array,
             @NonNull IdAllocator ids) {
         ArrayList<HistoryEntry> out = new ArrayList<>();
-        if (array == null) return out;
+        if (array == null) {
+            return out;
+        }
         HashSet<String> seen = new HashSet<>();
         for (int i = 0; i < array.length(); i++) {
             Object raw = array.opt(i);
-            if (!(raw instanceof String)) continue;
+            if (!(raw instanceof String)) {
+                continue;
+            }
             String text = HistoryText.trim((String) raw);
-            if (text.isEmpty() || !seen.add(text)) continue;
+            if (text.isEmpty() || !seen.add(text)) {
+                continue;
+            }
             out.add(new HistoryEntry(ids.allocate(), text));
         }
         return out;
@@ -240,7 +290,9 @@ final class HistoryJsonCodec {
     @NonNull
     private static ArrayList<String> sortedKeys(@NonNull JSONObject object) {
         ArrayList<String> keys = new ArrayList<>();
-        for (Iterator<String> it = object.keys(); it.hasNext(); ) keys.add(it.next());
+        for (Iterator<String> it = object.keys(); it.hasNext(); ) {
+            keys.add(it.next());
+        }
         Collections.sort(keys);
         return keys;
     }
@@ -260,20 +312,28 @@ final class HistoryJsonCodec {
 
         long use(long candidate) {
             if (candidate > 0 && mUsed.add(candidate)) {
-                if (candidate >= mNext) mNext = candidate + 1;
+                if (candidate >= mNext) {
+                    mNext = candidate + 1;
+                }
                 return candidate;
             }
             return allocate();
         }
 
         void reserve(long candidate) {
-            if (candidate <= 0) return;
+            if (candidate <= 0) {
+                return;
+            }
             mUsed.add(candidate);
-            if (candidate >= mNext) mNext = candidate + 1;
+            if (candidate >= mNext) {
+                mNext = candidate + 1;
+            }
         }
 
         long allocate() {
-            while (mUsed.contains(mNext)) mNext++;
+            while (mUsed.contains(mNext)) {
+                mNext++;
+            }
             long id = mNext++;
             mUsed.add(id);
             return id;

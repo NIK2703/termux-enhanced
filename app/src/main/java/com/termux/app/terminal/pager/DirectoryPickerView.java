@@ -118,7 +118,9 @@ public final class DirectoryPickerView extends View {
      * {@link #mMeasuredLabels}, which is what makes the next measure run instead of reuse.
      */
     public void setLabelTextSize(float px) {
-        if (mTextPaint.getTextSize() == px && mFadeTextPaint.getTextSize() == px) return;
+        if (mTextPaint.getTextSize() == px && mFadeTextPaint.getTextSize() == px) {
+            return;
+        }
         mTextPaint.setTextSize(px);
         mFadeTextPaint.setTextSize(px);
         // The cached widths are in the old size, so they must not be reused.
@@ -164,7 +166,9 @@ public final class DirectoryPickerView extends View {
         // Reuse the widths when this list is a prefix of the measured one (the normal case: the
         // controller pre-measures the full history and this call installs its first `rows` entries);
         // only a history that changed in between pays for the shaping.
-        if (!isMeasuredPrefix()) measureInto(mItems);
+        if (!isMeasuredPrefix()) {
+            measureInto(mItems);
+        }
         invalidate();
     }
 
@@ -175,16 +179,22 @@ public final class DirectoryPickerView extends View {
      * covers (the view is recycled between gestures and history rarely changes).
      */
     public void premeasure(@NonNull List<String> items) {
-        if (isMeasuredPrefixOf(items)) return;
+        if (isMeasuredPrefixOf(items)) {
+            return;
+        }
         measureInto(items);
     }
 
     /** @return true if {@link #mLabelWidths} already covers {@code items} entry by entry. */
     private boolean isMeasuredPrefixOf(@NonNull List<String> items) {
         final int count = items.size();
-        if (count > mMeasuredLabels.size()) return false;
+        if (count > mMeasuredLabels.size()) {
+            return false;
+        }
         for (int i = 0; i < count; i++) {
-            if (!java.util.Objects.equals(items.get(i), mMeasuredLabels.get(i))) return false;
+            if (!java.util.Objects.equals(items.get(i), mMeasuredLabels.get(i))) {
+                return false;
+            }
         }
         return true;
     }
@@ -196,7 +206,9 @@ public final class DirectoryPickerView extends View {
 
     /** Highlight the row under the finger; {@code -1} clears it. */
     public void setHighlight(int index) {
-        if (index == mHighlight) return;
+        if (index == mHighlight) {
+            return;
+        }
         mHighlight = index;
         invalidate();
     }
@@ -212,7 +224,9 @@ public final class DirectoryPickerView extends View {
      */
     public void setRowFade(int keepRow, float alpha) {
         final float clamped = Math.max(0f, Math.min(1f, alpha));
-        if (keepRow == mFadeKeepRow && clamped == mRowFadeAlpha) return;
+        if (keepRow == mFadeKeepRow && clamped == mRowFadeAlpha) {
+            return;
+        }
         mFadeKeepRow = keepRow;
         mRowFadeAlpha = clamped;
         invalidate();
@@ -225,7 +239,9 @@ public final class DirectoryPickerView extends View {
      */
     public void setRevealedWidth(float px) {
         final float clamped = Math.max(0f, px);
-        if (clamped == mRevealedWidth) return;
+        if (clamped == mRevealedWidth) {
+            return;
+        }
         mRevealedWidth = clamped;
         applyRevealTranslation();
     }
@@ -242,7 +258,9 @@ public final class DirectoryPickerView extends View {
         final float width = getWidth();
         // Not laid out yet: bind() pushes a reveal while the page is still being measured; the
         // width is real by onSizeChanged, which re-applies it.
-        if (width <= 0f) return;
+        if (width <= 0f) {
+            return;
+        }
         // Math.min keeps the "unconstrained" default (and any over-wide value) at translation 0.
         setTranslationX(Math.min(mRevealedWidth, width) - width);
     }
@@ -260,7 +278,9 @@ public final class DirectoryPickerView extends View {
      */
     private void measureInto(@NonNull List<String> items) {
         final int count = items.size();
-        if (mLabelWidths.length < count) mLabelWidths = new float[count];
+        if (mLabelWidths.length < count) {
+            mLabelWidths = new float[count];
+        }
         for (int i = 0; i < count; i++) {
             mLabelWidths[i] = mTextPaint.measureText(items.get(i));
         }
@@ -272,13 +292,17 @@ public final class DirectoryPickerView extends View {
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
         final DirectoryPickerLayout.Result layout = mLayout;
-        if (layout == null || !layout.hasList() || mItems.isEmpty()) return;
+        if (layout == null || !layout.hasList() || mItems.isEmpty()) {
+            return;
+        }
 
         // Canonical (fully revealed) geometry; the reveal is the view's own translation and the
         // page's bounds clip the rest, so nothing below depends on the reveal — which is what lets
         // the display list survive the whole gesture.
         final float rowWidth = getWidth();
-        if (rowWidth <= 0f) return;
+        if (rowWidth <= 0f) {
+            return;
+        }
 
         final int rowCount = Math.min(mItems.size(), layout.rows);
         final float rowHeight = layout.rowHeight;
@@ -298,7 +322,9 @@ public final class DirectoryPickerView extends View {
         for (int i = 0; i < rowCount; i++) {
             final float top = layout.listTop + i * rowHeight;
             final float bottom = top + rowHeight;
-            if (bottom <= 0f || top >= getHeight()) continue; // clipped away entirely
+            if (bottom <= 0f || top >= getHeight()) {
+                continue;
+            } // clipped away entirely
 
             // The preserved row keeps the ordinary paints; everything else switches to the faded
             // ones for the duration of the fade.
@@ -319,7 +345,9 @@ public final class DirectoryPickerView extends View {
             // The row→entry mapping comes from the layout, so the newest entry is always on the row
             // nearest the finger (the list is reversed relative to the data).
             final int itemIndex = layout.itemIndexAt(i);
-            if (itemIndex < 0) continue;
+            if (itemIndex < 0) {
+                continue;
+            }
             canvas.drawText(mItems.get(itemIndex), textRight - mLabelWidths[itemIndex],
                     top + baselineOffset, textPaint);
         }

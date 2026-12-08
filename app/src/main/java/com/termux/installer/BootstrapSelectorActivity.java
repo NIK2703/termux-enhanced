@@ -123,7 +123,9 @@ public class BootstrapSelectorActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (mBound) {
-            if (mService != null) mService.setListener(null);
+            if (mService != null) {
+                mService.setListener(null);
+            }
             unbindService(mConnection);
             mBound = false;
             mService = null;
@@ -156,7 +158,9 @@ public class BootstrapSelectorActivity extends Activity {
     }
 
     private void startDownload() {
-        if (mAutoSelectedSource == null) return;
+        if (mAutoSelectedSource == null) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
@@ -169,13 +173,17 @@ public class BootstrapSelectorActivity extends Activity {
     }
 
     private boolean hasNotificationPermission() {
-        if (Build.VERSION.SDK_INT < 33) return true;
+        if (Build.VERSION.SDK_INT < 33) {
+            return true;
+        }
         return ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
             == PackageManager.PERMISSION_GRANTED;
     }
 
     private void doDownload() {
-        if (mAutoSelectedSource == null) return;
+        if (mAutoSelectedSource == null) {
+            return;
+        }
         if (hasNotificationPermission()) {
             BootstrapDownloadService.startDownload(this, mAutoSelectedSource);
         } else {
@@ -209,7 +217,9 @@ public class BootstrapSelectorActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_PICK_ZIP && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
-            if (uri != null) confirmLocalZip(uri);
+            if (uri != null) {
+                confirmLocalZip(uri);
+            }
         }
     }
 
@@ -232,19 +242,23 @@ public class BootstrapSelectorActivity extends Activity {
     private void setButtonsEnabled(boolean enabled) {
         mDownloadButton.setEnabled(enabled);
         mPickZipButton.setEnabled(enabled);
-        if (enabled) mRetryButton.setVisibility(View.GONE);
+        if (enabled) {
+            mRetryButton.setVisibility(View.GONE);
+        }
     }
 
     private void takePersistableUriPermission(Uri uri) {
         try {
             getContentResolver().takePersistableUriPermission(uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { /* Ignored. */ }
     }
 
     private void showProgressDialog(String progressMessage,
                                     int percent, boolean indeterminate) {
-        if (isFinishing() || !mResumed) return;
+        if (isFinishing() || !mResumed) {
+            return;
+        }
         if (mProgressDialog == null) {
             View view = getLayoutInflater().inflate(com.termux.R.layout.dialog_bootstrap_progress, null);
             mProgressDialog = new AlertDialog.Builder(this)
@@ -259,13 +273,19 @@ public class BootstrapSelectorActivity extends Activity {
             bar.setIndeterminate(indeterminate);
             bar.setProgress(percent);
         }
-        if (text != null) text.setText(progressMessage);
+        if (text != null) {
+            text.setText(progressMessage);
+        }
     }
 
     private void showFailedDialog(String errorMessage) {
-        if (isFinishing() || !mResumed) return;
+        if (isFinishing() || !mResumed) {
+            return;
+        }
         dismissProgressDialog();
-        if (mFailedDialog != null && mFailedDialog.isShowing()) return;
+        if (mFailedDialog != null && mFailedDialog.isShowing()) {
+            return;
+        }
         mFailedDialog = new AlertDialog.Builder(this)
             .setTitle(com.termux.R.string.bootstrap_download_status_failed)
             .setMessage(errorMessage)
@@ -293,7 +313,7 @@ public class BootstrapSelectorActivity extends Activity {
 
     private void dismissFailedDialog() {
         if (mFailedDialog != null) {
-            try { mFailedDialog.dismiss(); } catch (RuntimeException ignored) {}
+            try { mFailedDialog.dismiss(); } catch (RuntimeException ignored) { /* Ignored. */ }
             mFailedDialog = null;
         }
     }
@@ -309,7 +329,9 @@ public class BootstrapSelectorActivity extends Activity {
     }
 
     private void updateUiFromState(BootstrapDownloadService.State state) {
-        if (state == null || isFinishing()) return;
+        if (state == null || isFinishing()) {
+            return;
+        }
 
         boolean busy = state.isBusy();
 
@@ -335,4 +357,5 @@ public class BootstrapSelectorActivity extends Activity {
         setResult(RESULT_OK);
         finish();
     }
+    public BootstrapSelectorActivity() {}
 }

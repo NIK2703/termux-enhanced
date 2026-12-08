@@ -18,7 +18,9 @@ public class AppCompatActivityUtils {
      *              {@code false} → {@link AppCompatDelegate#setDefaultNightMode(int)}.
      */
     public static void setNightMode(AppCompatActivity activity, String name, boolean local) {
-        if (name == null) return;
+        if (name == null) {
+            return;
+        }
         NightMode nightMode = NightMode.modeOf(name);
         if (nightMode != null) {
             if (local) {
@@ -36,7 +38,9 @@ public class AppCompatActivityUtils {
     public static void setToolbar(@NonNull AppCompatActivity activity, @IdRes int id) {
         Toolbar toolbar = activity.findViewById(id);
         if (toolbar != null)
+        {
             activity.setSupportActionBar(toolbar);
+        }
     }
 
     /** Show or hide the back button in the activity toolbar. */
@@ -54,4 +58,5 @@ public class AppCompatActivityUtils {
         }
     }
 
+    private AppCompatActivityUtils() {}
 }

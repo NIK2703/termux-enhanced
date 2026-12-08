@@ -14,7 +14,9 @@ public final class TabWidthPolicy {
 
     /** Title content width used by the stable outer width. Truncated titles use the base cap. */
     public static int contentWidth(boolean truncated, int naturalWidthPx, int baseMaxWidthPx) {
-        if (truncated) return Math.max(0, baseMaxWidthPx);
+        if (truncated) {
+            return Math.max(0, baseMaxWidthPx);
+        }
         return Math.max(0, Math.min(naturalWidthPx, baseMaxWidthPx));
     }
 
@@ -33,7 +35,9 @@ public final class TabWidthPolicy {
      */
     public static int selectedTitleWidth(boolean truncated, int contentWidthPx,
                                   int baseMaxWidthPx, int gapPx) {
-        if (!truncated) return Math.max(0, contentWidthPx);
+        if (!truncated) {
+            return Math.max(0, contentWidthPx);
+        }
         return Math.max(0, baseMaxWidthPx) + Math.max(0, gapPx);
     }
 
@@ -43,7 +47,9 @@ public final class TabWidthPolicy {
      */
     public static int inactiveTitleWidth(boolean truncated, int stableWidthPx, int padStartPx,
                                   int contentWidthPx) {
-        if (!truncated) return Math.max(0, contentWidthPx);
+        if (!truncated) {
+            return Math.max(0, contentWidthPx);
+        }
         return Math.max(0, stableWidthPx - 2 * Math.max(0, padStartPx));
     }
 

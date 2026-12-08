@@ -80,12 +80,18 @@ public final class TabOpenAnimation {
      * Used when an opaque overview snapshot covers the strip.
      */
     public void finishAll(ViewGroup container) {
-        if (container == null) return;
+        if (container == null) {
+            return;
+        }
         for (int i = 0, n = container.getChildCount() - 1; i < n; i++) {
             final View tabView = container.getChildAt(i);
-            if (tabView == null) continue;
+            if (tabView == null) {
+                continue;
+            }
             final Object tag = tabView.getTag(R.id.session_tab_open_anim_tag);
-            if (!(tag instanceof Animator)) continue;
+            if (!(tag instanceof Animator)) {
+                continue;
+            }
             cancel(tabView);
             final TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
             final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
@@ -100,10 +106,14 @@ public final class TabOpenAnimation {
 
     public void start(final View tabView) {
         final ViewGroup container = mHost.tabsContainer();
-        if (tabView == null || container == null) return;
+        if (tabView == null || container == null) {
+            return;
+        }
         mHost.ensureDimens();
         final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
-        if (lp == null) return;
+        if (lp == null) {
+            return;
+        }
 
         final TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
         // The expansion owns the title; a selection slide from a reused view must not survive
@@ -161,7 +171,9 @@ public final class TabOpenAnimation {
         anim.setDuration(DURATION_MS);
         anim.setInterpolator(ACCELERATE_DECELERATE);
         anim.addUpdateListener(animation -> {
-            if (tabView.getParent() != container) return;
+            if (tabView.getParent() != container) {
+                return;
+            }
             lp.width = (Integer) animation.getAnimatedValue();
             tabView.setLayoutParams(lp);
             if (titleView != null) {
@@ -173,7 +185,9 @@ public final class TabOpenAnimation {
 
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (mFinished) return;
+                if (mFinished) {
+                    return;
+                }
                 mFinished = true;
                 if (tabView.getTag(R.id.session_tab_open_anim_tag) == animation) {
                     tabView.setTag(R.id.session_tab_open_anim_tag, null);
@@ -210,9 +224,13 @@ public final class TabOpenAnimation {
      * first so the end callback cannot reset the width of a view that is leaving.
      */
     public void cancel(View tabView) {
-        if (tabView == null) return;
+        if (tabView == null) {
+            return;
+        }
         Object tag = tabView.getTag(R.id.session_tab_open_anim_tag);
-        if (!(tag instanceof Animator)) return;
+        if (!(tag instanceof Animator)) {
+            return;
+        }
         tabView.setTag(R.id.session_tab_open_anim_tag, null);
         Animator anim = (Animator) tag;
         if (anim instanceof ValueAnimator) {
@@ -227,15 +245,21 @@ public final class TabOpenAnimation {
     /** Restore the title's final layout and opacity after its tab has finished expanding. */
     private void restoreTitle(View tabView) {
         TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
-        if (state.titleView != null) state.titleView.setAlpha(1f);
-        if (state.title == null) return;
+        if (state.titleView != null) {
+            state.titleView.setAlpha(1f);
+        }
+        if (state.title == null) {
+            return;
+        }
         boolean closeVisible = state.closeButton != null
                 && state.closeButton.getVisibility() == View.VISIBLE;
         mHost.titleLayout().applyTitleLayoutWithShift(state, closeVisible, false);
     }
 
     private void onEnded() {
-        if (mRunning > 0) mRunning--;
+        if (mRunning > 0) {
+            mRunning--;
+        }
         mHost.onOpenAnimationEnded(mRunning == 0);
     }
 }

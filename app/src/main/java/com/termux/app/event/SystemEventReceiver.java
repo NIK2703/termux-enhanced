@@ -32,14 +32,20 @@ public class SystemEventReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(@NonNull Context context, @Nullable Intent intent) {
-        if (intent == null) return;
+        if (intent == null) {
+            return;
+        }
         // Building the full intent string is only worth it when debug logging is actually on;
         // previously it was materialized on every broadcast and then discarded at the normal level.
         if (Logger.isLoggable(Log.DEBUG))
+        {
             Logger.logDebug(LOG_TAG, "Intent Received:\n" + IntentUtils.getIntentString(intent));
+        }
 
         String action = intent.getAction();
-        if (action == null) return;
+        if (action == null) {
+            return;
+        }
 
         switch (action) {
             case Intent.ACTION_BOOT_COMPLETED:
@@ -93,4 +99,5 @@ public class SystemEventReceiver extends BroadcastReceiver {
         context.unregisterReceiver(getInstance());
     }
 
+    public SystemEventReceiver() {}
 }

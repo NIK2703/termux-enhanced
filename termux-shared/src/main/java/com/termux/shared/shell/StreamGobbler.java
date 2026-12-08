@@ -91,16 +91,22 @@ public class StreamGobbler extends Thread {
         String defaultLogTag = Logger.getDefaultLogTag();
         boolean loggingEnabled = Logger.shouldEnableLoggingForCustomLogLevel(mLogLevel);
         if (loggingEnabled)
+        {
             Logger.logVerbose(LOG_TAG, "Using custom log level: " + mLogLevel + ", current log level: " + Logger.getLogLevel());
+        }
 
         // keep reading the InputStream until it ends (or an error occurs)
         try {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (loggingEnabled)
-                    Logger.logVerboseForce(defaultLogTag + "Command", String.format(Locale.ENGLISH, "[%s] %s", shell, line)); // This will get truncated by LOGGER_ENTRY_MAX_LEN, likely 4KB
+                {
+                    Logger.logVerboseForce(defaultLogTag + "Command", String.format(Locale.ENGLISH, "[%s] %s", shell, line));
+                } // This will get truncated by LOGGER_ENTRY_MAX_LEN, likely 4KB
 
-                if (stringWriter != null) stringWriter.append(line).append("\n");
+                if (stringWriter != null) {
+                    stringWriter.append(line).append("\n");
+                }
             }
         } catch (IOException e) {
             // reader probably closed, expected exit condition

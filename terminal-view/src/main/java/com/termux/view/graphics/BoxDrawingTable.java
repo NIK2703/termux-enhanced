@@ -129,4 +129,5 @@ final class BoxDrawingTable {
         final int index = codePoint - 0x2500;
         return index >= 0 && index < TABLE.length ? TABLE[index] : null;
     }
+    private BoxDrawingTable() {}
 }

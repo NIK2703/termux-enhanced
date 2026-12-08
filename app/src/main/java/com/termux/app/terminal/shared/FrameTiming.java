@@ -26,7 +26,9 @@ public final class FrameTiming {
      * @return a finite ratio in {@code [0, CAP_MS / REFERENCE_MS]}; {@code 1} on the first tick
      */
     public static float ratio(long nowMs, long lastMs) {
-        if (lastMs == 0L) return 1f;
+        if (lastMs == 0L) {
+            return 1f;
+        }
         final long deltaMs = Math.max(0L, Math.min(nowMs - lastMs, CAP_MS));
         return deltaMs / REFERENCE_MS;
     }

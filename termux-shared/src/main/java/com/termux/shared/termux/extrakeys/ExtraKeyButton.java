@@ -123,7 +123,9 @@ public class ExtraKeyButton {
         } else if (macroFromConfig != null) {
             // Quote-aware: a literal token containing whitespace (e.g. "ls -la" ENTER) stays one token.
             keys = BindingTokenizer.tokenizeMacro(macroFromConfig);
-            if (keys.isEmpty()) keys.add("");
+            if (keys.isEmpty()) {
+                keys.add("");
+            }
             this.macro = true;
         } else if (swipeUp != null || swipeDown != null || swipeLeft != null || swipeRight != null) {
             keys = new ArrayList<>();
@@ -152,7 +154,9 @@ public class ExtraKeyButton {
         } else {
             StringBuilder displayBuilder = new StringBuilder();
             for (int di = 0; di < keys.size(); di++) {
-                if (di > 0) displayBuilder.append(' ');
+                if (di > 0) {
+                    displayBuilder.append(' ');
+                }
                 displayBuilder.append(extraKeyDisplayMap.get(keys.get(di), keys.get(di)));
             }
             this.display = displayBuilder.toString();

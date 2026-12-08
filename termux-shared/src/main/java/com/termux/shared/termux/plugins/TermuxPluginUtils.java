@@ -54,7 +54,9 @@ public class TermuxPluginUtils {
      * @param executionCommand The {@link ExecutionCommand} to process.
      */
     public static void processPluginExecutionCommandResult(final Context context, String logTag, final ExecutionCommand executionCommand) {
-        if (executionCommand == null) return;
+        if (executionCommand == null) {
+            return;
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
         Error error = null;
@@ -88,7 +90,9 @@ public class TermuxPluginUtils {
         }
 
         if (!executionCommand.isStateFailed() && error == null)
+        {
             executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
+        }
     }
 
     /** Set pending-result variables and send the result; returns the send error or {@code null}. */
@@ -97,9 +101,13 @@ public class TermuxPluginUtils {
                                                     final ExecutionCommand executionCommand,
                                                     boolean isExecutionCommandLoggingEnabled) {
         if (executionCommand.resultConfig.resultPendingIntent != null)
+        {
             setPluginResultPendingIntentVariables(executionCommand);
+        }
         if (executionCommand.resultConfig.resultDirectoryPath != null)
+        {
             setPluginResultDirectoryVariables(executionCommand);
+        }
 
         Error error = ResultSender.sendCommandResultData(context, logTag, executionCommand.getCommandIdAndLabelLogString(),
             executionCommand.resultConfig, executionCommand.resultData, isExecutionCommandLoggingEnabled);
@@ -160,7 +168,9 @@ public class TermuxPluginUtils {
     public static void processPluginExecutionCommandError(final Context context, String logTag,
                                                           final ExecutionCommand executionCommand,
                                                           boolean forceNotification) {
-        if (context == null || executionCommand == null) return;
+        if (context == null || executionCommand == null) {
+            return;
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
         Error error;
@@ -188,7 +198,9 @@ public class TermuxPluginUtils {
             }
 
             // No need to show notifications if a pending intent was sent, let the caller handle the result himself
-            if (!forceNotification) return;
+            if (!forceNotification) {
+                return;
+            }
         }
 
         sendPluginCommandErrorNotification(context, logTag, null,
@@ -223,7 +235,9 @@ public class TermuxPluginUtils {
 
         // Set default resultFileBasename if resultSingleFile is true to `<executable_basename>-<timestamp>.log`
         if (resultConfig.resultSingleFile && resultConfig.resultFileBasename == null)
+        {
             resultConfig.resultFileBasename = ShellUtils.getExecutableBasename(executionCommand.executable) + "-" + AndroidUtils.getCurrentMilliSecondLocalTimeStamp() + ".log";
+        }
     }
 
     /**
@@ -318,7 +332,9 @@ public class TermuxPluginUtils {
                                                           String callingPackageName) {
         // Note: Do not change currentPackageContext or termuxPackageContext passed to functions or things will break
 
-        if (currentPackageContext == null) return;
+        if (currentPackageContext == null) {
+            return;
+        }
         String currentPackageName = currentPackageContext.getPackageName();
 
         final Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
@@ -328,30 +344,42 @@ public class TermuxPluginUtils {
         }
 
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(termuxPackageContext);
-        if (preferences == null) return;
+        if (preferences == null) {
+            return;
+        }
 
         // If user has disabled notifications for plugin commands, then just return
         if (!preferences.arePluginErrorNotificationsEnabled(true) && !forceNotification)
+        {
             return;
+        }
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
 
         if (showToast)
+        {
             Logger.showToast(currentPackageContext, notificationTextString, true);
+        }
 
         if (title == null || title.toString().isEmpty())
+        {
             title = currentPackageContext.getString(com.termux.shared.R.string.title_plugin_execution_command_error, TermuxConstants.TERMUX_APP_NAME);
+        }
 
         Logger.logDebug(logTag, "Sending \"" + title + "\" notification.");
 
         StringBuilder reportString = new StringBuilder(message);
 
         if (appInfoMode != null)
+        {
             reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode,
                 callingPackageName != null ? callingPackageName : currentPackageName));
+        }
 
         if (addDeviceInfo)
+        {
             reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
+        }
 
         String userActionName = UserAction.PLUGIN_EXECUTION_COMMAND.getName();
 
@@ -364,7 +392,9 @@ public class TermuxPluginUtils {
                 FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
 
         ReportActivity.NewInstanceResult result = ReportActivity.newInstance(termuxPackageContext, reportInfo);
-        if (result.contentIntent == null) return;
+        if (result.contentIntent == null) {
+            return;
+        }
 
         // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
         int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
@@ -373,7 +403,9 @@ public class TermuxPluginUtils {
 
         PendingIntent deleteIntent = null;
         if (result.deleteIntent != null)
+        {
             deleteIntent = PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+        }
 
         setupPluginCommandErrorsNotificationChannel(termuxPackageContext);
 
@@ -382,11 +414,15 @@ public class TermuxPluginUtils {
         Notification.Builder builder = getPluginCommandErrorsNotificationBuilder(currentPackageContext, termuxPackageContext,
             title, notificationTextCharSequence, notificationTextCharSequence, contentIntent, deleteIntent,
             NotificationUtils.NOTIFICATION_MODE_VIBRATE);
-        if (builder == null) return;
+        if (builder == null) {
+            return;
+        }
 
         NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
         if (notificationManager != null)
+        {
             notificationManager.notify(nextNotificationId, builder.build());
+        }
     }
 
     /**
@@ -425,7 +461,9 @@ public class TermuxPluginUtils {
      * @param context The {@link Context} for operations.
      */
     public static void setupPluginCommandErrorsNotificationChannel(final Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         NotificationUtils.setupNotificationChannel(context, TermuxConstants.TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_ID,
             TermuxConstants.TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH);
     }
@@ -448,4 +486,5 @@ public class TermuxPluginUtils {
         return errmsg;
     }
 
+    private TermuxPluginUtils() {}
 }

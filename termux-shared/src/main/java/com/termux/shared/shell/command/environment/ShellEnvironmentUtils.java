@@ -1,6 +1,6 @@
 package com.termux.shared.shell.command.environment;
 
-import static com.termux.shared.shell.command.environment.UnixShellEnvironment.*;
+import static com.termux.shared.shell.command.environment.UnixShellEnvironment.ENV_HOME;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -37,7 +37,9 @@ public class ShellEnvironmentUtils {
         for (String name : environmentMap.keySet()) {
             value = environmentMap.get(name);
             if (isValidEnvironmentVariableNameValuePair(name, value, true))
+            {
                 environmentList.add(name + "=" + environmentMap.get(name));
+            }
         }
         return environmentList;
     }
@@ -106,13 +108,17 @@ public class ShellEnvironmentUtils {
     public static boolean isValidEnvironmentVariableNameValuePair(@Nullable String name, @Nullable String value, boolean logErrors) {
         if (!isValidEnvironmentVariableName(name)) {
             if (logErrors)
+            {
                 Logger.logErrorPrivate(LOG_TAG, "Invalid environment variable name. name=`" + name + "`, value=`" + value + "`");
+            }
             return false;
         }
 
         if (!isValidEnvironmentVariableValue(value)) {
             if (logErrors)
+            {
                 Logger.logErrorPrivate(LOG_TAG, "Invalid environment variable value. name=`" + name + "`, value=`" + value + "`");
+            }
             return false;
         }
 
@@ -172,4 +178,5 @@ public class ShellEnvironmentUtils {
         }
     }
 
+    private ShellEnvironmentUtils() {}
 }

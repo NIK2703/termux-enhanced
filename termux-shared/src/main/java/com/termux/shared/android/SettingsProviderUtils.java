@@ -60,7 +60,9 @@ public class SettingsProviderUtils {
                             return Settings.Global.getString(context.getContentResolver(), key);
                         case URI:
                             return Settings.Global.getUriFor(key);
+                        default: break;
                     }
+                    break;
                 case SECURE:
                     switch (type) {
                         case FLOAT:
@@ -73,7 +75,9 @@ public class SettingsProviderUtils {
                             return Settings.Secure.getString(context.getContentResolver(), key);
                         case URI:
                             return Settings.Secure.getUriFor(key);
+                        default: break;
                     }
+                    break;
                 case SYSTEM:
                     switch (type) {
                         case FLOAT:
@@ -86,7 +90,10 @@ public class SettingsProviderUtils {
                             return Settings.System.getString(context.getContentResolver(), key);
                         case URI:
                             return Settings.System.getUriFor(key);
+                        default: break;
                     }
+                    break;
+                default: break;
             }
         } catch (Settings.SettingNotFoundException e) {
             // Ignore
@@ -96,4 +103,5 @@ public class SettingsProviderUtils {
         return def;
     }
 
+    private SettingsProviderUtils() {}
 }

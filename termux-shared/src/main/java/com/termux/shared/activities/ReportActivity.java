@@ -133,9 +133,13 @@ public class ReportActivity extends AppCompatActivity {
         mBundle = null;
         Intent intent = getIntent();
         if (intent != null)
+        {
             mBundle = intent.getExtras();
+        }
         else if (savedInstanceState != null)
+        {
             mBundle = savedInstanceState;
+        }
 
         updateUI();
 
@@ -180,7 +184,9 @@ public class ReportActivity extends AppCompatActivity {
         }
 
         Window window = getWindow();
-        if (window == null) return;
+        if (window == null) {
+            return;
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         window.setBackgroundDrawable(new ColorDrawable(surface));
         window.setStatusBarColor(surface);
@@ -191,7 +197,9 @@ public class ReportActivity extends AppCompatActivity {
 
     /** Tint {@code drawable} with {@code color}, if present. */
     private static void tintDrawable(android.graphics.drawable.Drawable drawable, int color) {
-        if (drawable == null) return;
+        if (drawable == null) {
+            return;
+        }
         DrawableCompat.setTintList(drawable, ColorStateList.valueOf(color));
     }
 
@@ -200,7 +208,9 @@ public class ReportActivity extends AppCompatActivity {
         TypedValue value = new TypedValue();
         if (getTheme().resolveAttribute(attr, value, true)) {
             if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT)
+            {
                 return value.data;
+            }
             if (value.resourceId != 0) {
                 try {
                     return ContextCompat.getColor(this, value.resourceId);
@@ -229,7 +239,8 @@ public class ReportActivity extends AppCompatActivity {
     private void updateUI() {
 
         if (mBundle == null) {
-            finish(); return;
+            finish();
+            return;
         }
 
         mReportInfo = null;
@@ -244,10 +255,13 @@ public class ReportActivity extends AppCompatActivity {
                     if (result.error != null) {
                         Logger.logErrorExtended(LOG_TAG, result.error.toString());
                         Logger.showToast(this, Error.getMinimalErrorString(result.error), true);
-                        finish(); return;
+                        finish();
+                        return;
                     } else {
                         if (result.serializableObject != null)
+                        {
                             mReportInfo = (ReportInfo) result.serializableObject;
+                        }
                     }
                 } catch (Exception e) {
                     Logger.logErrorAndShowToast(this, LOG_TAG, e.getMessage());
@@ -259,15 +273,20 @@ public class ReportActivity extends AppCompatActivity {
         }
 
         if (mReportInfo == null) {
-            finish(); return;
+            finish();
+            return;
         }
 
         final ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             if (mReportInfo.reportTitle != null)
+            {
                 actionBar.setTitle(mReportInfo.reportTitle);
+            }
             else
+            {
                 actionBar.setTitle(TermuxConstants.TERMUX_APP_NAME + " App Report");
+            }
         }
 
         RecyclerView recyclerView = findViewById(R.id.recycler_view);
@@ -295,7 +314,9 @@ public class ReportActivity extends AppCompatActivity {
      * (see {@link ReportListAdapter}).
      */
     private void setupReportActions() {
-        if (mReportListAdapter == null) return;
+        if (mReportListAdapter == null) {
+            return;
+        }
 
         if (sReportActionHost == null || mReportInfo == null) {
             mReportListAdapter.setActions(null);
@@ -334,7 +355,9 @@ public class ReportActivity extends AppCompatActivity {
 
     /** Hand a clicked action button over to the host app. */
     private void dispatchReportAction(final ReportAction action) {
-        if (sReportActionHost == null) return;
+        if (sReportActionHost == null) {
+            return;
+        }
         Logger.logInfo(LOG_TAG, "Report action \"" + action.id + "\" clicked");
         try {
             sReportActionHost.onReportActionClicked(this, mReportInfo, action);
@@ -378,7 +401,9 @@ public class ReportActivity extends AppCompatActivity {
             mActions.clear();
             if (actions != null) {
                 for (ReportAction action : actions) {
-                    if (action != null && !action.title.isEmpty()) mActions.add(action);
+                    if (action != null && !action.title.isEmpty()) {
+                        mActions.add(action);
+                    }
                 }
             }
             notifyDataSetChanged();
@@ -391,7 +416,9 @@ public class ReportActivity extends AppCompatActivity {
 
         @Override
         public int getItemViewType(int position) {
-            if (isActionItem(position)) return VIEW_TYPE_ACTION;
+            if (isActionItem(position)) {
+                return VIEW_TYPE_ACTION;
+            }
             return mReportAdapter.getItemViewType(position - mActions.size()) + 1;
         }
 
@@ -457,7 +484,9 @@ public class ReportActivity extends AppCompatActivity {
         if (mReportInfo.reportSaveFilePath == null) {
             MenuItem item = menu.findItem(R.id.menu_item_save_report_to_file);
             if (item != null)
+            {
                 item.setEnabled(false);
+            }
         }
 
         return true;
@@ -492,7 +521,9 @@ public class ReportActivity extends AppCompatActivity {
         // Forward every result to the host app, so it can receive the results of the intents it
         // started from ReportActionHost.onReportActionClicked() (e.g. a file chosen with
         // ACTION_CREATE_DOCUMENT). The host ignores request codes it does not own.
-        if (sReportActionHost == null) return;
+        if (sReportActionHost == null) {
+            return;
+        }
         try {
             sReportActionHost.onReportActionActivityResult(this, mReportInfo, requestCode, resultCode, data);
         } catch (Exception e) {
@@ -521,7 +552,9 @@ public class ReportActivity extends AppCompatActivity {
         StringBuilder reportString = new StringBuilder();
 
         if (mReportInfo.reportStringPrefix != null)
+        {
             reportString.append(mReportInfo.reportStringPrefix);
+        }
 
         String reportMarkdownString = ReportInfo.getReportInfoMarkdownString(mReportInfo);
         int reportMarkdownStringSize = reportMarkdownString.getBytes().length;
@@ -538,7 +571,9 @@ public class ReportActivity extends AppCompatActivity {
         reportMarkdownString = null;
 
         if (mReportInfo.reportStringSuffix != null)
+        {
             reportString.append(mReportInfo.reportStringSuffix);
+        }
 
         int reportStringSize = reportString.length();
         if (reportStringSize > ACTIVITY_TEXT_SIZE_LIMIT_IN_BYTES) {
@@ -576,7 +611,9 @@ public class ReportActivity extends AppCompatActivity {
      */
     public static void startReportActivity(@NonNull final Context context, @NonNull ReportInfo reportInfo) {
         NewInstanceResult result = newInstance(context, reportInfo);
-        if (result.contentIntent == null) return;
+        if (result.contentIntent == null) {
+            return;
+        }
         context.startActivity(result.contentIntent);
     }
 
@@ -636,7 +673,9 @@ public class ReportActivity extends AppCompatActivity {
     }
 
     private static Intent createDeleteIntent(@NonNull final Context context, final String reportInfoFilePath) {
-        if (reportInfoFilePath == null) return null;
+        if (reportInfoFilePath == null) {
+            return null;
+        }
 
         Intent intent = new Intent(context, ReportActivityBroadcastReceiver.class);
         intent.setAction(ACTION_DELETE_REPORT_INFO_OBJECT_FILE);
@@ -655,7 +694,9 @@ public class ReportActivity extends AppCompatActivity {
     }
 
     private static void deleteReportInfoFile(Context context, String reportInfoFilePath) {
-        if (context == null || reportInfoFilePath == null) return;
+        if (context == null || reportInfoFilePath == null) {
+            return;
+        }
 
         // Extra protection for mainly if someone set `exported="true"` for ReportActivityBroadcastReceiver
         String reportInfoDirectoryPath = getReportInfoDirectoryPath(context);
@@ -758,19 +799,25 @@ public class ReportActivity extends AppCompatActivity {
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null) return;
+            if (intent == null) {
+                return;
+            }
 
             String action = intent.getAction();
             Logger.logVerbose(LOG_TAG, "onReceive: \"" + action + "\" action");
 
             if (ACTION_DELETE_REPORT_INFO_OBJECT_FILE.equals(action)) {
                 Bundle bundle = intent.getExtras();
-                if (bundle == null) return;
+                if (bundle == null) {
+                    return;
+                }
                 if (bundle.containsKey(EXTRA_REPORT_INFO_OBJECT_FILE_PATH)) {
                     deleteReportInfoFile(context, bundle.getString(EXTRA_REPORT_INFO_OBJECT_FILE_PATH));
                 }
             }
         }
+        public ReportActivityBroadcastReceiver() {}
     }
 
+    public ReportActivity() {}
 }

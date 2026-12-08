@@ -96,7 +96,9 @@ public final class TerminalSession extends TerminalOutput {
         mClient = client;
 
         if (mEmulator != null)
+        {
             mEmulator.updateTerminalSessionClient(client);
+        }
     }
 
     /** Inform the attached pty of the new size and reflow or initialize the emulator. */
@@ -137,8 +139,12 @@ public final class TerminalSession extends TerminalOutput {
                     final byte[] buffer = new byte[4096];
                     while (true) {
                         int read = termIn.read(buffer);
-                        if (read == -1) return;
-                        if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
+                        if (read == -1) {
+                            return;
+                        }
+                        if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) {
+                            return;
+                        }
                         mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
                     }
                 } catch (Exception e) {
@@ -154,7 +160,9 @@ public final class TerminalSession extends TerminalOutput {
                 try (FileOutputStream termOut = new FileOutputStream(terminalFileDescriptorWrapped)) {
                     while (true) {
                         int bytesToWrite = mTerminalToProcessIOQueue.read(buffer, true);
-                        if (bytesToWrite == -1) return;
+                        if (bytesToWrite == -1) {
+                            return;
+                        }
                         termOut.write(buffer, 0, bytesToWrite);
                     }
                 } catch (IOException e) {
@@ -176,18 +184,22 @@ public final class TerminalSession extends TerminalOutput {
     /** Write data to the shell process. */
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
+        if (mShellPid > 0) {
+            mTerminalToProcessIOQueue.write(data, offset, count);
+        }
     }
 
     /** Write the Unicode code point to the terminal encoded in UTF-8. */
     public void writeCodePoint(boolean prependEscape, int codePoint) {
-        if (codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+        if (codePoint > 1114111 || codePoint >= 0xD800 && codePoint <= 0xDFFF) {
             // 1114111 (= 2**16 + 1024**2 - 1) is the highest code point, [0xD800,0xDFFF] is the surrogate range.
             throw new IllegalArgumentException("Invalid code point: " + codePoint);
         }
 
         int bufferPosition = 0;
-        if (prependEscape) mUtf8InputBuffer[bufferPosition++] = TerminalConstants.Ascii.ESC;
+        if (prependEscape) {
+            mUtf8InputBuffer[bufferPosition++] = TerminalConstants.Ascii.ESC;
+        }
 
         if (codePoint <= /* 7 bits */0b1111111) {
             mUtf8InputBuffer[bufferPosition++] = (byte) codePoint;
@@ -243,7 +255,9 @@ public final class TerminalSession extends TerminalOutput {
     };
 
     private void notifyScreenUpdateCoalesced() {
-        if (mScreenUpdateScheduled) return;
+        if (mScreenUpdateScheduled) {
+            return;
+        }
         mScreenUpdateScheduled = true;
         mChoreographer.postFrameCallback(mScreenUpdateFrameCallback);
     }
@@ -318,7 +332,9 @@ public final class TerminalSession extends TerminalOutput {
      * ignored.
      */
     public void setTerminalFocused(boolean focused) {
-        if (mEmulator == null) return;
+        if (mEmulator == null) {
+            return;
+        }
         mEmulator.setTerminalFocused(focused);
     }
 
@@ -406,6 +422,7 @@ public final class TerminalSession extends TerminalOutput {
             }
         }
 
+        MainThreadHandler() {}
     }
 
 }

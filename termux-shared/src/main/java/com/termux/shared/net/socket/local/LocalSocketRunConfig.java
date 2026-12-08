@@ -100,9 +100,13 @@ public class LocalSocketRunConfig implements Serializable {
         mAbstractNamespaceSocket = path.getBytes(StandardCharsets.UTF_8)[0] == 0;
 
         if (mAbstractNamespaceSocket)
+        {
             mPath = path;
+        }
         else
+        {
             mPath = FileUtils.getCanonicalPath(path, null);
+        }
     }
 
 
@@ -144,9 +148,13 @@ public class LocalSocketRunConfig implements Serializable {
 
     static int normalizeFD(int fd) {
         if (fd >= 0)
+        {
             return fd;
+        }
         else
+        {
             return -1;
+        }
     }
 
     /** Get {@link #mReceiveTimeout} if set, otherwise {@link #DEFAULT_RECEIVE_TIMEOUT}. */

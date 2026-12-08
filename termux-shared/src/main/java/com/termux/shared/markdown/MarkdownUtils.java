@@ -38,8 +38,8 @@ import io.noties.markwon.linkify.LinkifyPlugin;
 
 public class MarkdownUtils {
 
-    public static final String backtick = "`";
-    public static final Pattern backticksPattern = Pattern.compile("(" + backtick + "+)");
+    public static final String BACKTICK = "`";
+    public static final Pattern BACKTICKS_PATTERN = Pattern.compile("(" + BACKTICK + "+)");
 
     /** Separators and heading prefix shared by every generated report string. */
     public static final String SECTION_SEPARATOR = "\n\n";
@@ -69,8 +69,12 @@ public class MarkdownUtils {
      * @return Returns the markdown code {@link String}.
      */
     public static String getMarkdownCodeForString(String string, boolean codeBlock) {
-        if (string == null) return null;
-        if (string.isEmpty()) return "";
+        if (string == null) {
+            return null;
+        }
+        if (string.isEmpty()) {
+            return "";
+        }
 
         int maxConsecutiveBackTicksCount = getMaxConsecutiveBackTicksCount(string);
 
@@ -78,20 +82,30 @@ public class MarkdownUtils {
         // of consecutive ticks in the string itself
         int backticksCountToUse;
         if (codeBlock)
+        {
             backticksCountToUse = maxConsecutiveBackTicksCount + 3;
+        }
         else
+        {
             backticksCountToUse = maxConsecutiveBackTicksCount + 1;
+        }
 
-        String backticksToUse = Strings.repeat(backtick, backticksCountToUse);
+        String backticksToUse = Strings.repeat(BACKTICK, backticksCountToUse);
 
         if (codeBlock)
+        {
             return backticksToUse + "\n" + string + "\n" + backticksToUse;
+        }
         else {
             // add a space to any prefixed or suffixed backtick characters
-            if (string.startsWith(backtick))
+            if (string.startsWith(BACKTICK))
+            {
                 string = " " + string;
-            if (string.endsWith(backtick))
+            }
+            if (string.endsWith(BACKTICK))
+            {
                 string = string + " ";
+            }
 
             return backticksToUse + string + backticksToUse;
         }
@@ -99,18 +113,22 @@ public class MarkdownUtils {
 
     /** Max consecutive backticks "`" in {@code string}. */
     public static int getMaxConsecutiveBackTicksCount(String string) {
-        if (string == null || string.isEmpty()) return 0;
+        if (string == null || string.isEmpty()) {
+            return 0;
+        }
 
         int maxCount = 0;
         int matchCount;
         String match;
 
-        Matcher matcher = backticksPattern.matcher(string);
+        Matcher matcher = BACKTICKS_PATTERN.matcher(string);
         while(matcher.find()) {
             match = matcher.group(1);
             matchCount = match != null ? match.length() : 0;
             if (matchCount > maxCount)
+            {
                 maxCount = matchCount;
+            }
         }
 
         return maxCount;
@@ -124,23 +142,35 @@ public class MarkdownUtils {
 
     public static String getSingleLineMarkdownStringEntry(String label, Object object, String def) {
         if (object != null)
+        {
             return "**" + label + "**: " + getMarkdownCodeForString(object.toString(), false) +  "  ";
+        }
         else
+        {
             return "**" + label + "**: " + def +  "  ";
+        }
     }
 
     public static String getMultiLineMarkdownStringEntry(String label, Object object, String def) {
         if (object != null)
+        {
             return "**" + label + "**:\n" + getMarkdownCodeForString(object.toString(), true) + "\n";
+        }
         else
+        {
             return "**" + label + "**: " + def + "\n";
+        }
     }
 
     public static String getLinkMarkdownString(String label, String url) {
         if (url != null)
+        {
             return "[" + label.replaceAll("]", "\\\\]") + "](" + url.replaceAll("\\)", "\\\\)") +  ")";
+        }
         else
+        {
             return label;
+        }
     }
 
 
@@ -211,9 +241,12 @@ public class MarkdownUtils {
     }
 
     public static Spanned getSpannedMarkdownText(Context context, String string) {
-        if (context == null || string == null) return null;
+        if (context == null || string == null) {
+            return null;
+        }
         final Markwon markwon = getSpannedMarkwonBuilder(context);
         return markwon.toMarkdown(string);
     }
 
+    private MarkdownUtils() {}
 }

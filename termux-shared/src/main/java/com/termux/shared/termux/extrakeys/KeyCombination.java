@@ -30,7 +30,9 @@ public final class KeyCombination {
 
     /** True if the token is one of the four modifier keys, in any letter case. */
     public static boolean isModifier(@Nullable String token) {
-        if (token == null) return false;
+        if (token == null) {
+            return false;
+        }
         String upper = token.toUpperCase(Locale.US);
         return CTRL.equals(upper) || ALT.equals(upper) || SHIFT.equals(upper) || FN.equals(upper);
     }
@@ -43,8 +45,10 @@ public final class KeyCombination {
     @NonNull
     public static String canonicalize(@NonNull String token) {
         String upper = token.toUpperCase(Locale.US);
-        if (isModifier(upper) || ExtraKeysConstants.PRIMARY_KEY_CODES_FOR_STRINGS.containsKey(upper))
+        if (isModifier(upper) || ExtraKeysConstants.primaryKeyCodesForStrings.containsKey(upper))
+        {
             return upper;
+        }
         return token;
     }
 
@@ -55,9 +59,13 @@ public final class KeyCombination {
     @NonNull
     public static List<String> parse(@Nullable String stored) {
         List<String> tokens = new ArrayList<>();
-        if (stored == null) return tokens;
+        if (stored == null) {
+            return tokens;
+        }
         String value = stored.trim();
-        if (value.isEmpty()) return tokens;
+        if (value.isEmpty()) {
+            return tokens;
+        }
 
         List<String> raw = BindingTokenizer.tokenizeMacro(value);
         // Legacy single token like "ctrl+a" — split it into modifiers and key.
@@ -65,12 +73,16 @@ public final class KeyCombination {
             raw = new ArrayList<>();
             for (String part : value.split("\\+")) {
                 String part1 = part.trim();
-                if (!part1.isEmpty()) raw.add(part1);
+                if (!part1.isEmpty()) {
+                    raw.add(part1);
+                }
             }
         }
 
         for (String token : raw) {
-            if (!token.isEmpty()) tokens.add(canonicalize(token));
+            if (!token.isEmpty()) {
+                tokens.add(canonicalize(token));
+            }
         }
         return tokens;
     }
@@ -89,7 +101,9 @@ public final class KeyCombination {
     /** True if the combination contains a key (a non-modifier token) for the modifiers to apply to. */
     public static boolean hasKey(@NonNull List<String> tokens) {
         for (String token : tokens) {
-            if (!isModifier(token)) return true;
+            if (!isModifier(token)) {
+                return true;
+            }
         }
         return false;
     }
@@ -98,7 +112,9 @@ public final class KeyCombination {
     @Nullable
     public static String keyOf(@NonNull List<String> tokens) {
         for (int i = tokens.size() - 1; i >= 0; i--) {
-            if (!isModifier(tokens.get(i))) return tokens.get(i);
+            if (!isModifier(tokens.get(i))) {
+                return tokens.get(i);
+            }
         }
         return null;
     }
@@ -111,7 +127,9 @@ public final class KeyCombination {
     public static String toDisplayString(@NonNull List<String> tokens) {
         StringBuilder sb = new StringBuilder();
         for (String token : tokens) {
-            if (sb.length() > 0) sb.append(" + ");
+            if (sb.length() > 0) {
+                sb.append(" + ");
+            }
             sb.append(displayToken(token));
         }
         return sb.toString();
@@ -120,10 +138,18 @@ public final class KeyCombination {
     @NonNull
     private static String displayToken(@NonNull String token) {
         String upper = token.toUpperCase(Locale.US);
-        if (CTRL.equals(upper)) return "Ctrl";
-        if (ALT.equals(upper)) return "Alt";
-        if (SHIFT.equals(upper)) return "Shift";
-        if (FN.equals(upper)) return "Fn";
+        if (CTRL.equals(upper)) {
+            return "Ctrl";
+        }
+        if (ALT.equals(upper)) {
+            return "Alt";
+        }
+        if (SHIFT.equals(upper)) {
+            return "Shift";
+        }
+        if (FN.equals(upper)) {
+            return "Fn";
+        }
         return token;
     }
 }

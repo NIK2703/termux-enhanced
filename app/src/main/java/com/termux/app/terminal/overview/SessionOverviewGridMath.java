@@ -122,7 +122,9 @@ public final class SessionOverviewGridMath {
                 return false;
             }
             for (Slot slot : slots) {
-                if (slot == null) return false;
+                if (slot == null) {
+                    return false;
+                }
             }
             return true;
         }
@@ -134,7 +136,9 @@ public final class SessionOverviewGridMath {
 
         /** Logical slot for a card index, before RTL mirroring. */
         public Slot slot(int index) {
-            if (index < 0 || index >= slots.length) return null;
+            if (index < 0 || index >= slots.length) {
+                return null;
+            }
             return slots[index];
         }
 
@@ -144,13 +148,17 @@ public final class SessionOverviewGridMath {
          */
         public int visualLeft(int index, boolean rtl) {
             final Slot slot = slot(index);
-            if (slot == null) return 0;
+            if (slot == null) {
+                return 0;
+            }
             return rtl ? availableWidth - slot.right : slot.left;
         }
 
         public float centerX(int index, boolean rtl) {
             final Slot slot = slot(index);
-            if (slot == null) return 0f;
+            if (slot == null) {
+                return 0f;
+            }
             return rtl ? availableWidth - slot.centerX() : slot.centerX();
         }
 
@@ -246,7 +254,9 @@ public final class SessionOverviewGridMath {
 
     /** Recompute only the vertical placement for the viewport that is actually visible. */
     public static Layout recenter(Layout layout, int visibleHeightPx) {
-        if (!layout.hasCards()) return layout;
+        if (!layout.hasCards()) {
+            return layout;
+        }
         final int visibleHeight = Math.max(0, visibleHeightPx);
         final int top;
         final int gridHeight;

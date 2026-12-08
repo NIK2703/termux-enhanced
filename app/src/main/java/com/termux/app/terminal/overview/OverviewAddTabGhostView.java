@@ -96,7 +96,9 @@ public final class OverviewAddTabGhostView extends FrameLayout {
      * scales that copy into the current morph rectangle on every frame.
      */
     public void setCardContent(@Nullable View content) {
-        if (mCardContent == content) return;
+        if (mCardContent == content) {
+            return;
+        }
         if (mCardContent != null && mCardContent.getParent() == this) {
             removeView(mCardContent);
         }
@@ -182,7 +184,9 @@ public final class OverviewAddTabGhostView extends FrameLayout {
     /** Place the card copy at its natural size, then scale it into the current flight frame. */
     private void layoutContentInFrame() {
         final View content = mCardContent;
-        if (content == null || content.getWidth() <= 0 || content.getHeight() <= 0) return;
+        if (content == null || content.getWidth() <= 0 || content.getHeight() <= 0) {
+            return;
+        }
         final float scaleX = mRect.width() / content.getWidth();
         final float scaleY = mRect.height() / content.getHeight();
         content.setPivotX(0f);
@@ -195,7 +199,9 @@ public final class OverviewAddTabGhostView extends FrameLayout {
 
     private void drawPlus(@NonNull Canvas canvas) {
         final Drawable plus = mPlusIcon;
-        if (plus == null || mPlusAlpha <= 0f) return;
+        if (plus == null || mPlusAlpha <= 0f) {
+            return;
+        }
         final int size = Math.max(1, Math.round(mPlusIconSizePx));
         final float cx = mRect.centerX();
         final float cy = mRect.centerY();

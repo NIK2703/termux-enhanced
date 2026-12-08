@@ -36,7 +36,9 @@ public class ShareUtils {
      * @param title the chooser title.
      */
     public static void openSystemAppChooser(final Context context, final Intent intent, final String title) {
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         final Intent chooserIntent = new Intent(Intent.ACTION_CHOOSER);
         chooserIntent.putExtra(Intent.EXTRA_INTENT, intent);
@@ -67,7 +69,9 @@ public class ShareUtils {
      * @param title the share-menu title.
      */
     public static void shareText(final Context context, final String subject, final String text, @Nullable final String title) {
-        if (context == null || text == null) return;
+        if (context == null || text == null) {
+            return;
+        }
 
         final Intent shareTextIntent = new Intent(Intent.ACTION_SEND);
         shareTextIntent.setType("text/plain");
@@ -96,16 +100,22 @@ public class ShareUtils {
      */
     public static void copyTextToClipboard(Context context, @Nullable final String clipDataLabel,
                                            final String text, final String toastString) {
-        if (context == null || text == null) return;
+        if (context == null || text == null) {
+            return;
+        }
 
         ClipboardManager clipboardManager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboardManager == null) return;
+        if (clipboardManager == null) {
+            return;
+        }
 
         clipboardManager.setPrimaryClip(ClipData.newPlainText(clipDataLabel,
             truncateForTransaction(text)));
 
         if (toastString != null && !toastString.isEmpty())
+        {
             Logger.showToast(context, toastString, true);
+        }
     }
 
     /**
@@ -115,7 +125,9 @@ public class ShareUtils {
     @Nullable
     public static String getTextStringFromClipboardIfSet(Context context, boolean coerceToText) {
         CharSequence textCharSequence = getTextFromClipboard(context, coerceToText);
-        if (textCharSequence == null) return null;
+        if (textCharSequence == null) {
+            return null;
+        }
         String textString = textCharSequence.toString();
         return !textString.isEmpty() ? textString : null;
     }
@@ -129,16 +141,24 @@ public class ShareUtils {
      */
     @Nullable
     public static CharSequence getTextFromClipboard(Context context, boolean coerceToText) {
-        if (context == null) return null;
+        if (context == null) {
+            return null;
+        }
 
         ClipboardManager clipboardManager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboardManager == null) return null;
+        if (clipboardManager == null) {
+            return null;
+        }
 
         ClipData clipData = clipboardManager.getPrimaryClip();
-        if (clipData == null) return null;
+        if (clipData == null) {
+            return null;
+        }
 
         ClipData.Item clipItem = clipData.getItemAt(0);
-        if (clipItem == null) return null;
+        if (clipItem == null) {
+            return null;
+        }
 
         return coerceToText ? clipItem.coerceToText(context) : clipItem.getText();
     }
@@ -149,7 +169,9 @@ public class ShareUtils {
      * @param url the url to open.
      */
     public static void openUrl(final Context context, final String url) {
-        if (context == null || url == null || url.isEmpty()) return;
+        if (context == null || url == null || url.isEmpty()) {
+            return;
+        }
         Uri uri = Uri.parse(url);
         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
         try {
@@ -177,7 +199,9 @@ public class ShareUtils {
      * @param storagePermissionRequestCode The request code to use while asking for permission.
      */
     public static void saveTextToFile(final Context context, final String label, final String filePath, final String text, final boolean showToast, final int storagePermissionRequestCode) {
-        if (context == null || filePath == null || filePath.isEmpty() || text == null) return;
+        if (context == null || filePath == null || filePath.isEmpty() || text == null) {
+            return;
+        }
 
         // If path is under primary external storage directory, then check for missing permissions.
         if ((FileUtils.isPathInDirPath(filePath, Environment.getExternalStorageDirectory().getAbsolutePath(), true) ||
@@ -187,9 +211,13 @@ public class ShareUtils {
 
             if (storagePermissionRequestCode >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 if (context instanceof AppCompatActivity)
-                    PermissionUtils.requestPermission(((AppCompatActivity) context), Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
+                {
+                    PermissionUtils.requestPermission((AppCompatActivity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
+                }
                 else if (context instanceof Activity)
-                    PermissionUtils.requestPermission(((Activity) context), Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
+                {
+                    PermissionUtils.requestPermission((Activity) context, Manifest.permission.WRITE_EXTERNAL_STORAGE, storagePermissionRequestCode);
+                }
             }
 
             return;
@@ -202,7 +230,9 @@ public class ShareUtils {
             Logger.showToast(context, Error.getMinimalErrorString(error), true);
         } else {
             if (showToast)
+            {
                 Logger.showToast(context, context.getString(R.string.msg_file_saved_successfully, label, filePath), true);
+            }
         }
     }
 
@@ -210,4 +240,5 @@ public class ShareUtils {
         return DataUtils.getTruncatedCommandOutput(text, DataUtils.TRANSACTION_SIZE_LIMIT_IN_BYTES, true, false, false);
     }
 
+    private ShareUtils() {}
 }

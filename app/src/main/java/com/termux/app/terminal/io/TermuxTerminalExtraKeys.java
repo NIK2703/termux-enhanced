@@ -161,10 +161,14 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         mActivity.onTerminalInteraction();
         if ("KEYBOARD".equals(key)) {
             if(mTermuxTerminalViewClient != null)
+            {
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
+            }
         } else if ("PASTE".equals(key)) {
             if(mTermuxTerminalSessionActivityClient != null)
+            {
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
+            }
         } else if ("SEND_INPUT".equals(key)) {
             mActivity.sendTextInputPanelWithoutEnter();
         } else if ("TOGGLE_INPUT_PANEL".equals(key)) {
@@ -172,7 +176,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         } else if ("SCROLL".equals(key)) {
             TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getActiveTerminalView();
             if (terminalView != null && terminalView.mEmulator != null)
+            {
                 terminalView.mEmulator.toggleAutoScrollDisabled();
+            }
         } else if ("AUTOFILL_USERNAME".equals(key) || "AUTOFILL_PASSWORD".equals(key)) {
             requestAutoFill(key);
         } else {
@@ -193,7 +199,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      */
     private void requestAutoFill(@NonNull String key) {
         TerminalView terminalView = getTerminalViewForInput();
-        if (terminalView == null) return;
+        if (terminalView == null) {
+            return;
+        }
 
         if (!terminalView.isAutoFillEnabled()) {
             Logger.showToast(mActivity,
@@ -223,9 +231,13 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         try {
             Object raw = mActivity.getProperties().getInternalPropertyValue(
                     TermuxPropertyConstants.KEY_EXTRA_KEYS_SESSION, true);
-            if (raw == null) return;
+            if (raw == null) {
+                return;
+            }
             String rawStr = raw.toString();
-            if (rawStr.isEmpty()) return;
+            if (rawStr.isEmpty()) {
+                return;
+            }
 
             JSONObject json = new JSONObject(rawStr);
             Iterator<String> keys = json.keys();
@@ -239,7 +251,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                     JSONObject profile = (JSONObject) value;
                     String layout = profile.optString("layout", null);
                     JSONArray prefixes = profile.optJSONArray("prefixes");
-                    if (layout == null || layout.isEmpty() || prefixes == null) continue;
+                    if (layout == null || layout.isEmpty() || prefixes == null) {
+                        continue;
+                    }
                     for (int i = 0; i < prefixes.length(); i++) {
                         String prefix = prefixes.optString(i, "");
                         if (!prefix.isEmpty()) {
@@ -269,7 +283,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      */
     public void onSessionNameChanged(@Nullable String sessionName) {
         mLastSessionName = sessionName;
-        if (!isSessionSwitchingEnabled()) return;
+        if (!isSessionSwitchingEnabled()) {
+            return;
+        }
 
         String sessionContext = resolveSessionForPrefix(sessionName);
 
@@ -295,7 +311,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      */
     @Nullable
     private String resolveSessionForPrefix(@Nullable String sessionName) {
-        if (sessionName == null || sessionName.isEmpty() || mSessionLayouts.isEmpty()) return null;
+        if (sessionName == null || sessionName.isEmpty() || mSessionLayouts.isEmpty()) {
+            return null;
+        }
         String lower = sessionName.toLowerCase();
         String bestMatch = null;
         for (String prefix : mSessionLayouts.keySet()) {
@@ -314,7 +332,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      */
     private void applySessionLayout(@NonNull String profileName, @Nullable String sessionName) {
         String sessionLayoutJson = mSessionLayouts.get(profileName);
-        if (sessionLayoutJson == null) return;
+        if (sessionLayoutJson == null) {
+            return;
+        }
 
         String extraKeysStyle = (String) mActivity.getProperties().getInternalPropertyValue(
                 TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE, true);

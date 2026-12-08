@@ -16,10 +16,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
-import com.termux.app.TermuxService;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.overview.OverviewAddTabGhostView;
-import com.termux.app.terminal.overview.flight.SessionOverviewAddButtonTerminalMath;
 import com.termux.app.terminal.overview.OverviewGhostStyle;
 import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
 import com.termux.app.terminal.overview.SessionOverviewCardView;
@@ -122,7 +120,9 @@ public final class OverviewTerminalAddFlightController {
     }
 
     public void setCard(@NonNull SessionOverviewCardView.Card card) {
-        if (mFlight != null) mFlight.card = card;
+        if (mFlight != null) {
+            mFlight.card = card;
+        }
     }
 
     @Nullable
@@ -136,7 +136,9 @@ public final class OverviewTerminalAddFlightController {
     }
 
     public void setHandedOff(boolean handedOff) {
-        if (mFlight != null) mFlight.handedOff = handedOff;
+        if (mFlight != null) {
+            mFlight.handedOff = handedOff;
+        }
     }
 
     public void postTimeout() {
@@ -151,7 +153,9 @@ public final class OverviewTerminalAddFlightController {
 
     public void removeTimeout() {
         final View overlay = mHost.overlay();
-        if (overlay != null) overlay.removeCallbacks(mTimeout);
+        if (overlay != null) {
+            overlay.removeCallbacks(mTimeout);
+        }
     }
 
     /** The closing expansion has taken the source ghost; drop the pending-flight bookkeeping. */
@@ -207,7 +211,9 @@ public final class OverviewTerminalAddFlightController {
     /** Called after the synchronous session-creation call. */
     public void finishRequest() {
         final TerminalAddFlight flight = mFlight;
-        if (flight == null || flight.handedOff) return;
+        if (flight == null || flight.handedOff) {
+            return;
+        }
         if (mAddTabFlight.card() != null) {
             postTimeout();
             return;
@@ -252,7 +258,9 @@ public final class OverviewTerminalAddFlightController {
             mHost.releaseGridHold(animateRestore && mHost.isShowing());
         }
         final ImageButton addButton = mHost.addButton();
-        if (!restoreButton || !mHost.isShowing() || addButton == null) return;
+        if (!restoreButton || !mHost.isShowing() || addButton == null) {
+            return;
+        }
         if (mHost.isAtSessionLimit()) {
             mHost.resetAddButtonHover();
             mHost.hideAddButton();
@@ -274,9 +282,13 @@ public final class OverviewTerminalAddFlightController {
     @Nullable
     private Source captureSource() {
         final ImageButton addButton = mHost.addButton();
-        if (addButton == null) return null;
+        if (addButton == null) {
+            return null;
+        }
         final int[] origin = mHost.contentOrigin(mScratchOrigin);
-        if (origin == null) return null;
+        if (origin == null) {
+            return null;
+        }
         addButton.getLocationInWindow(mSourceLocation);
         final float scaleX = addButton.getScaleX();
         final float scaleY = addButton.getScaleY();
@@ -287,7 +299,9 @@ public final class OverviewTerminalAddFlightController {
                 addButton.getWidth(), addButton.getHeight(),
                 addButton.getPivotX(), addButton.getPivotY(), scaleX, scaleY);
         mSourceVisual.set(sourceBounds[0], sourceBounds[1], sourceBounds[2], sourceBounds[3]);
-        if (mSourceVisual.isEmpty()) return null;
+        if (mSourceVisual.isEmpty()) {
+            return null;
+        }
 
         final Resources res = mHost.resources();
         final float scale = (Math.abs(scaleX) + Math.abs(scaleY)) / 2f;
@@ -297,7 +311,9 @@ public final class OverviewTerminalAddFlightController {
         final float iconSize = SessionOverviewAddButtonTerminalMath.scaledContentSize(
                 addButton.getWidth(), addButton.getHeight(), padding, scale);
         final Drawable plus = OverviewGhostStyle.cloneDrawable(addButton.getDrawable(), addButton.getImageTintList());
-        if (plus != null) plus.setColorFilter(addButton.getColorFilter());
+        if (plus != null) {
+            plus.setColorFilter(addButton.getColorFilter());
+        }
 
         final int elevation = Math.max(0, Math.round(addButton.getZ()));
         final int fallbackElevation = FloatingShadow.elevationPx(res);
@@ -316,7 +332,9 @@ public final class OverviewTerminalAddFlightController {
                 Math.round(mSourceVisual.top),
                 Math.round(mSourceVisual.right),
                 Math.round(mSourceVisual.bottom));
-        if (visual.isEmpty()) return null;
+        if (visual.isEmpty()) {
+            return null;
+        }
         return new Source(visual, scaleX, scaleY,
                 addButton.getAlpha(), addButton.getImageAlpha() / 255f,
                 SessionOverviewTransitionMath.sourceRadius(
@@ -331,7 +349,9 @@ public final class OverviewTerminalAddFlightController {
     @Nullable
     private OverviewAddTabGhostView installSourceGhost(@NonNull Source source) {
         final FrameLayout overlay = mHost.overlay();
-        if (overlay == null) return null;
+        if (overlay == null) {
+            return null;
+        }
         final OverviewAddTabGhostView ghost = new OverviewAddTabGhostView(mHost.context());
         ghost.setStroke(source.strokeWidth, source.strokeColor);
         ghost.setFlightShadow(source.elevationPx, source.shadowColor);
@@ -348,7 +368,9 @@ public final class OverviewTerminalAddFlightController {
 
     private void cancelAfterTimeout() {
         final TerminalAddFlight flight = mFlight;
-        if (flight == null || flight.handedOff) return;
+        if (flight == null || flight.handedOff) {
+            return;
+        }
         cancel(true, true);
     }
 

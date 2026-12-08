@@ -91,7 +91,9 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
             MimeTypeMap mimeTypes = MimeTypeMap.getSingleton();
             // Lower casing makes it work with e.g. "JPG":
             contentTypeToUse = mimeTypes.getMimeTypeFromExtension(fileExtension);
-            if (contentTypeToUse == null) contentTypeToUse = "application/octet-stream";
+            if (contentTypeToUse == null) {
+                contentTypeToUse = "application/octet-stream";
+            }
         } else {
             contentTypeToUse = contentTypeExtra;
         }
@@ -228,6 +230,8 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
 
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
         }
+        public ContentProvider() {}
     }
 
+    public TermuxOpenReceiver() {}
 }

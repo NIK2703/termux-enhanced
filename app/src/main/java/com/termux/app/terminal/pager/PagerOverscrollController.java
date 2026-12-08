@@ -85,12 +85,16 @@ public final class PagerOverscrollController {
         mScrollListener = new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                if (dx != 0) bleedIntoScroll(dx);
+                if (dx != 0) {
+                    bleedIntoScroll(dx);
+                }
             }
 
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) ensureSettled();
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    ensureSettled();
+                }
             }
         };
         recyclerView.addOnScrollListener(mScrollListener);
@@ -118,7 +122,9 @@ public final class PagerOverscrollController {
     @Nullable
     public static PagerOverscrollController install(@NonNull ViewPager2 pager) {
         View child = pager.getChildCount() > 0 ? pager.getChildAt(0) : null;
-        if (!(child instanceof RecyclerView)) return null;
+        if (!(child instanceof RecyclerView)) {
+            return null;
+        }
         return new PagerOverscrollController((RecyclerView) child);
     }
 
@@ -149,7 +155,9 @@ public final class PagerOverscrollController {
      * @param deltaPx   always positive вЂ” an increasing pull.
      */
     private void onEdgePull(int direction, float deltaPx) {
-        if (!mEnabled) return;
+        if (!mEnabled) {
+            return;
+        }
         mOverscroll.pull(direction == DIRECTION_LEFT, deltaPx);
     }
 
@@ -169,7 +177,9 @@ public final class PagerOverscrollController {
      * @param velocity  always positive вЂ” RecyclerView negates it for the left edge.
      */
     private void onEdgeAbsorb(int direction, int velocity) {
-        if (!mEnabled) return;
+        if (!mEnabled) {
+            return;
+        }
         mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
     }
 
@@ -196,7 +206,9 @@ public final class PagerOverscrollController {
         px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // Same guard TerminalView.setOverdragRaw() has always had: an unchanged displacement must
         // not dirty the RenderNode (most settles here write a 0 that is already there).
-        if (px == mTranslationPx) return;
+        if (px == mTranslationPx) {
+            return;
+        }
         mTranslationPx = px;
         mRecyclerView.setTranslationX(px);
     }
@@ -240,7 +252,9 @@ public final class PagerOverscrollController {
     }
 
     private void settleNow() {
-        if (!mEnabled) return;
+        if (!mEnabled) {
+            return;
+        }
         mOverscroll.settleNow();
     }
 
@@ -265,6 +279,7 @@ public final class PagerOverscrollController {
         public void setTranslation(float px, float extentPx) {
             PagerOverscrollController.this.setTranslation(px, extentPx);
         }
+        private Surface() {}
     }
 
     // ---- the edge-effect spy ----
@@ -304,12 +319,16 @@ public final class PagerOverscrollController {
 
         @Override
         public void onPull(float deltaDistance, float displacement) {
-            if (!isHorizontal()) return;
+            if (!isHorizontal()) {
+                return;
+            }
             // RecyclerView normalises the unconsumed delta by the view width; both edges get a
             // POSITIVE deltaDistance for an increasing pull. De-normalise with that width вЂ” and
             // bail on a zero-width view, where the framework's own division yields Infinity/NaN.
             int width = mRecyclerView.getWidth();
-            if (width <= 0) return;
+            if (width <= 0) {
+                return;
+            }
             onEdgePull(mDirection, deltaDistance * width);
         }
 
@@ -323,12 +342,16 @@ public final class PagerOverscrollController {
 
         @Override
         public void onRelease() {
-            if (isHorizontal()) onEdgeRelease();
+            if (isHorizontal()) {
+                onEdgeRelease();
+            }
         }
 
         @Override
         public void onAbsorb(int velocity) {
-            if (isHorizontal()) onEdgeAbsorb(mDirection, velocity);
+            if (isHorizontal()) {
+                onEdgeAbsorb(mDirection, velocity);
+            }
         }
 
         /** Zero distance = no stretch, ever (API 31+ keys every stretch path off this). */

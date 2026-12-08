@@ -50,15 +50,21 @@ public final class ToastUtils {
      */
     public static void showToast(@NonNull final Context context, final CharSequence text,
                                  final boolean longDuration) {
-        if (text == null || text.length() == 0) return;
+        if (text == null || text.length() == 0) {
+            return;
+        }
 
         if (Looper.myLooper() == Looper.getMainLooper()) {
             Toast toast = makeStyledToast(context, text, longDuration);
-            if (toast != null) toast.show();
+            if (toast != null) {
+                toast.show();
+            }
         } else {
             MAIN_HANDLER.post(() -> {
                 Toast toast = makeStyledToast(context, text, longDuration);
-                if (toast != null) toast.show();
+                if (toast != null) {
+                    toast.show();
+                }
             });
         }
     }
@@ -72,7 +78,9 @@ public final class ToastUtils {
     @Nullable
     public static Toast makeStyledToast(@NonNull final Context context, final CharSequence text,
                                         final boolean longDuration) {
-        if (text == null || text.length() == 0) return null;
+        if (text == null || text.length() == 0) {
+            return null;
+        }
 
         Toast toast = Toast.makeText(context, text,
                 longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
@@ -87,7 +95,9 @@ public final class ToastUtils {
     @SuppressWarnings("deprecation") // Toast.getView() is the only way to recolor a system toast
     public static void styleToast(@NonNull final Toast toast) {
         View view = toast.getView();
-        if (view == null) return; // Nothing to recolor — leave the system toast alone.
+        if (view == null) {
+            return;
+        } // Nothing to recolor — leave the system toast alone.
 
         final Context context = view.getContext();
 
@@ -116,13 +126,19 @@ public final class ToastUtils {
     @Nullable
     private static TextView findMessageTextView(@NonNull View root) {
         View message = root.findViewById(android.R.id.message);
-        if (message instanceof TextView) return (TextView) message;
-        if (root instanceof TextView) return (TextView) root;
+        if (message instanceof TextView) {
+            return (TextView) message;
+        }
+        if (root instanceof TextView) {
+            return (TextView) root;
+        }
         if (root instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) root;
             for (int i = 0; i < group.getChildCount(); i++) {
                 TextView found = findMessageTextView(group.getChildAt(i));
-                if (found != null) return found;
+                if (found != null) {
+                    return found;
+                }
             }
         }
         return null;

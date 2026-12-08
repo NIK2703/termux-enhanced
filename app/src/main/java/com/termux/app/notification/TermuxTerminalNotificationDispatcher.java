@@ -57,7 +57,7 @@ public final class TermuxTerminalNotificationDispatcher {
      */
     public static final long DUPLICATE_WINDOW_MS = 200;
 
-    private static final Object sDuplicateWindowLock = new Object();
+    private static final Object DUPLICATE_WINDOW_LOCK = new Object();
     /** When a notification was last actually posted, or 0 if none has been. */
     private static long sLastPostedMs = 0;
 
@@ -75,13 +75,13 @@ public final class TermuxTerminalNotificationDispatcher {
     };
 
     private static boolean insideDuplicateWindow() {
-        synchronized (sDuplicateWindowLock) {
+        synchronized (DUPLICATE_WINDOW_LOCK) {
             return sLastPostedMs != 0 && System.currentTimeMillis() - sLastPostedMs < DUPLICATE_WINDOW_MS;
         }
     }
 
     private static void markPosted() {
-        synchronized (sDuplicateWindowLock) {
+        synchronized (DUPLICATE_WINDOW_LOCK) {
             sLastPostedMs = System.currentTimeMillis();
         }
     }
@@ -92,7 +92,7 @@ public final class TermuxTerminalNotificationDispatcher {
     private static volatile boolean sWindowVisible = false;
 
     /** Posted ids, keyed by session handle and the program's own {@code i=}. */
-    private static final Map<String, Integer> sLiveIds = new LinkedHashMap<>();
+    private static final Map<String, Integer> LIVE_IDS = new LinkedHashMap<>();
 
     private TermuxTerminalNotificationDispatcher() {
     }
@@ -112,16 +112,22 @@ public final class TermuxTerminalNotificationDispatcher {
      */
     @RequiresApi(Build.VERSION_CODES.O)
     private static void createChannel(@NonNull Context context) {
-        if (sChannelCreated) return;
+        if (sChannelCreated) {
+            return;
+        }
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) return;
+        if (notificationManager == null) {
+            return;
+        }
 
         // The protocol's channel was reissued twice, each time for a reason the platform would not
         // undo on a channel that already exists, so the old ids still sit in the settings list
         // carrying this channel's name. Nothing posts to them and no app can: delete them, or
         // "one channel" is a claim the user cannot check.
         for (String staleId : STALE_CHANNEL_IDS) {
-            if (notificationManager.getNotificationChannel(staleId) == null) continue;
+            if (notificationManager.getNotificationChannel(staleId) == null) {
+                continue;
+            }
             notificationManager.deleteNotificationChannel(staleId);
             Logger.logDebug(LOG_TAG, "Deleted stale notification channel " + staleId);
         }
@@ -136,7 +142,9 @@ public final class TermuxTerminalNotificationDispatcher {
     }
 
     public static void ensureChannel(@NonNull Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
         createChannel(context);
     }
 
@@ -154,8 +162,12 @@ public final class TermuxTerminalNotificationDispatcher {
         }
 
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) return -1;
-        if (!areNotificationsEnabled(manager)) return -1;
+        if (manager == null) {
+            return -1;
+        }
+        if (!areNotificationsEnabled(manager)) {
+            return -1;
+        }
 
         // One object for this post: building it opens both preference files, on the terminal's input
         // thread.
@@ -184,7 +196,9 @@ public final class TermuxTerminalNotificationDispatcher {
         ensureChannel(context);
 
         int id = acquireId(context, manager, session.mHandle, notification.getId());
-        if (id < 0) return -1;
+        if (id < 0) {
+            return -1;
+        }
 
         // bigText is the body only when a title exists, so a one-field notification is not printed
         // twice.
@@ -214,7 +228,9 @@ public final class TermuxTerminalNotificationDispatcher {
             silent ? Notification.PRIORITY_LOW : Notification.PRIORITY_HIGH,
             summary, body, bigText, contentIntent, reportIntent,
             silent ? NotificationUtils.NOTIFICATION_MODE_SILENT : NotificationUtils.NOTIFICATION_MODE_ALL);
-        if (builder == null) return -1;
+        if (builder == null) {
+            return -1;
+        }
 
         builder.setSmallIcon(R.drawable.ic_service_notification);
         builder.setColor(0xFF607D8B);
@@ -225,7 +241,9 @@ public final class TermuxTerminalNotificationDispatcher {
         builder.setOnlyAlertOnce(true);
         // No setShortcutId and no setGroup: either would make the platform collect these together.
         CharSequence subText = sessionSubText(session);
-        if (subText != null) builder.setSubText(subText);
+        if (subText != null) {
+            builder.setSubText(subText);
+        }
 
         // From the multi-process preferences, since the service posts and must see the value as it is
         // on disk now.
@@ -235,7 +253,9 @@ public final class TermuxTerminalNotificationDispatcher {
 
         manager.notify(id, builder.build());
         // Stamped only after a real post, so a dropped notification never extends the window.
-        if (deduplicate) markPosted();
+        if (deduplicate) {
+            markPosted();
+        }
         Logger.logDebug(LOG_TAG, "Posted notification " + id + " (" + notification.getId()
             + ") for session " + session.mHandle);
 
@@ -269,7 +289,9 @@ public final class TermuxTerminalNotificationDispatcher {
         // API 24+. Below it the platform has no such suggestion and ignores the flag, so the reply
         // works without it — while the call itself is a NoSuchMethodError, and this runs on the
         // terminal's thread, i.e. a crash rather than a missing nicety.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) action.setAllowGeneratedReplies(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            action.setAllowGeneratedReplies(true);
+        }
         return action.build();
     }
 
@@ -281,15 +303,19 @@ public final class TermuxTerminalNotificationDispatcher {
     private static synchronized int acquireId(@NonNull Context context, @NonNull NotificationManager manager,
                                               @NonNull String sessionHandle, @NonNull String protocolId) {
         String key = sessionHandle + ' ' + protocolId;
-        Integer existing = sLiveIds.get(key);
-        if (existing != null) return existing;
+        Integer existing = LIVE_IDS.get(key);
+        if (existing != null) {
+            return existing;
+        }
 
         String oldestKey = null;
         int oldestId = 0;
         int liveForSession = 0;
         String prefix = sessionHandle + ' ';
-        for (Map.Entry<String, Integer> entry : sLiveIds.entrySet()) {
-            if (!entry.getKey().startsWith(prefix)) continue;
+        for (Map.Entry<String, Integer> entry : LIVE_IDS.entrySet()) {
+            if (!entry.getKey().startsWith(prefix)) {
+                continue;
+            }
             if (liveForSession == 0) {
                 oldestKey = entry.getKey();
                 oldestId = entry.getValue();
@@ -297,7 +323,7 @@ public final class TermuxTerminalNotificationDispatcher {
             liveForSession++;
         }
         if (liveForSession >= MAX_LIVE_NOTIFICATIONS_PER_SESSION && oldestKey != null) {
-            sLiveIds.remove(oldestKey);
+            LIVE_IDS.remove(oldestKey);
             try {
                 manager.cancel(oldestId);
             } catch (Exception e) {
@@ -309,7 +335,7 @@ public final class TermuxTerminalNotificationDispatcher {
         }
 
         int id = TermuxNotificationUtils.getNextNotificationId(context);
-        sLiveIds.put(key, id);
+        LIVE_IDS.put(key, id);
         return id;
     }
 
@@ -317,32 +343,52 @@ public final class TermuxTerminalNotificationDispatcher {
     @Nullable
     private static CharSequence sessionSubText(@NonNull TerminalSession session) {
         String title = session.getTitle();
-        if (title != null && !title.trim().isEmpty()) return title;
+        if (title != null && !title.trim().isEmpty()) {
+            return title;
+        }
         String cwd = session.getCwd();
-        if (cwd == null || cwd.trim().isEmpty()) return null;
+        if (cwd == null || cwd.trim().isEmpty()) {
+            return null;
+        }
         String path = cwd.endsWith("/") ? cwd.substring(0, cwd.length() - 1) : cwd;
         int lastSlash = path.lastIndexOf('/');
-        if (lastSlash < 0 || lastSlash + 1 >= path.length()) return null;
+        if (lastSlash < 0 || lastSlash + 1 >= path.length()) {
+            return null;
+        }
         return path.substring(lastSlash + 1);
     }
 
     /** The {@code o} key is a disjunction: shown if any requested occasion holds. */
     private static boolean shouldShow(int occasions) {
-        if ((occasions & TerminalNotification.OCCASION_ALWAYS) != 0) return true;
-        if ((occasions & TerminalNotification.OCCASION_FOCUSED) != 0 && sWindowFocused) return true;
-        if ((occasions & TerminalNotification.OCCASION_UNFOCUSED) != 0 && !sWindowFocused) return true;
-        if ((occasions & TerminalNotification.OCCASION_INVISIBLE) != 0 && !sWindowFocused && !sWindowVisible) return true;
+        if ((occasions & TerminalNotification.OCCASION_ALWAYS) != 0) {
+            return true;
+        }
+        if ((occasions & TerminalNotification.OCCASION_FOCUSED) != 0 && sWindowFocused) {
+            return true;
+        }
+        if ((occasions & TerminalNotification.OCCASION_UNFOCUSED) != 0 && !sWindowFocused) {
+            return true;
+        }
+        if ((occasions & TerminalNotification.OCCASION_INVISIBLE) != 0 && !sWindowFocused && !sWindowVisible) {
+            return true;
+        }
         return false;
     }
 
     /** Also how a reply that never got through ends: left alone, the progress indicator spins forever. */
     static synchronized void dismiss(@NonNull Context context, @NonNull String sessionHandle,
                                      @Nullable String protocolId) {
-        if (protocolId == null) return;
-        Integer id = sLiveIds.remove(sessionHandle + ' ' + protocolId);
-        if (id == null) return;
+        if (protocolId == null) {
+            return;
+        }
+        Integer id = LIVE_IDS.remove(sessionHandle + ' ' + protocolId);
+        if (id == null) {
+            return;
+        }
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) return;
+        if (manager == null) {
+            return;
+        }
         try {
             manager.cancel(id);
         } catch (Exception e) {
@@ -353,8 +399,10 @@ public final class TermuxTerminalNotificationDispatcher {
     /** Cancel one notification by its number, for callers carrying that rather than a protocol id. */
     static synchronized void cancel(@NonNull Context context, int notificationId) {
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) return;
-        sLiveIds.values().removeIf(id -> id == notificationId);
+        if (manager == null) {
+            return;
+        }
+        LIVE_IDS.values().removeIf(id -> id == notificationId);
         try {
             manager.cancel(notificationId);
         } catch (Exception e) {
@@ -366,16 +414,22 @@ public final class TermuxTerminalNotificationDispatcher {
     public static synchronized void forgetSession(@NonNull Context context, @NonNull String sessionHandle) {
         String prefix = sessionHandle + ' ';
         List<Integer> ids = new ArrayList<>();
-        Iterator<Map.Entry<String, Integer>> entries = sLiveIds.entrySet().iterator();
+        Iterator<Map.Entry<String, Integer>> entries = LIVE_IDS.entrySet().iterator();
         while (entries.hasNext()) {
             Map.Entry<String, Integer> entry = entries.next();
-            if (!entry.getKey().startsWith(prefix)) continue;
+            if (!entry.getKey().startsWith(prefix)) {
+                continue;
+            }
             ids.add(entry.getValue());
             entries.remove();
         }
-        if (ids.isEmpty()) return;
+        if (ids.isEmpty()) {
+            return;
+        }
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) return;
+        if (manager == null) {
+            return;
+        }
         for (Integer id : ids) {
             try {
                 manager.cancel(id);
@@ -414,7 +468,9 @@ public final class TermuxTerminalNotificationDispatcher {
      * app whose notifications are off is a silent no-op there, not a crash.
      */
     private static boolean areNotificationsEnabled(@NonNull NotificationManager manager) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return true;
+        }
         return manager.areNotificationsEnabled();
     }
 
@@ -425,10 +481,14 @@ public final class TermuxTerminalNotificationDispatcher {
     @Nullable
     static TerminalSession findSession(@NonNull String sessionHandle) {
         final TermuxShellManager shellManager = TermuxShellManager.getShellManager();
-        if (shellManager == null) return null;
+        if (shellManager == null) {
+            return null;
+        }
         for (TermuxSession termuxSession : shellManager.mTermuxSessions) {
             final TerminalSession session = termuxSession.getTerminalSession();
-            if (session != null && session.mHandle.equals(sessionHandle)) return session;
+            if (session != null && session.mHandle.equals(sessionHandle)) {
+                return session;
+            }
         }
         return null;
     }

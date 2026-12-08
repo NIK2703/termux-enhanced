@@ -176,10 +176,16 @@ public class ExtraKeysInfo {
     private static ExtraKeyButton parseSwipe(@NonNull JSONObject parent, @NonNull String key,
                                               @NonNull ExtraKeysConstants.ExtraKeyDisplayMap displayMap,
                                               @NonNull ExtraKeysConstants.ExtraKeyDisplayMap aliasMap) throws JSONException {
-        if (!parent.has(key)) return null;
+        if (!parent.has(key)) {
+            return null;
+        }
         Object value = parent.get(key);
-        if (value == null || value == JSONObject.NULL) return null;
-        if (value instanceof String && ((String) value).isEmpty()) return null;
+        if (value == null || value == JSONObject.NULL) {
+            return null;
+        }
+        if (value instanceof String && ((String) value).isEmpty()) {
+            return null;
+        }
         JSONObject config = normalizeKeyConfig(value);
         return new ExtraKeyButton(config, displayMap, aliasMap);
     }
@@ -215,31 +221,51 @@ public class ExtraKeysInfo {
     public static boolean isSameLayout(@NonNull ExtraKeysInfo a, @NonNull ExtraKeysInfo b) {
         ExtraKeyButton[][] ma = a.getMatrix();
         ExtraKeyButton[][] mb = b.getMatrix();
-        if (ma.length != mb.length) return false;
+        if (ma.length != mb.length) {
+            return false;
+        }
         for (int row = 0; row < ma.length; row++) {
-            if (ma[row].length != mb[row].length) return false;
+            if (ma[row].length != mb[row].length) {
+                return false;
+            }
             for (int col = 0; col < ma[row].length; col++) {
-                if (!buttonsEqual(ma[row][col], mb[row][col])) return false;
+                if (!buttonsEqual(ma[row][col], mb[row][col])) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
     private static boolean buttonsEqual(@NonNull ExtraKeyButton a, @NonNull ExtraKeyButton b) {
-        if (!eq(a.getKey(), b.getKey())) return false;
-        if (!eq(a.getDisplay(), b.getDisplay())) return false;
-        if (a.isMacro() != b.isMacro()) return false;
+        if (!eq(a.getKey(), b.getKey())) {
+            return false;
+        }
+        if (!eq(a.getDisplay(), b.getDisplay())) {
+            return false;
+        }
+        if (a.isMacro() != b.isMacro()) {
+            return false;
+        }
         // Compare popup (swipe-up) button
         ExtraKeyButton ap = a.getPopup();
         ExtraKeyButton bp = b.getPopup();
-        if (ap == null && bp == null) return true;
-        if (ap == null || bp == null) return false;
+        if (ap == null && bp == null) {
+            return true;
+        }
+        if (ap == null || bp == null) {
+            return false;
+        }
         return buttonsEqual(ap, bp);
     }
 
     private static boolean eq(@Nullable String a, @Nullable String b) {
-        if (a == b) return true;
-        if (a == null || b == null) return false;
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
         return a.equals(b);
     }
 }

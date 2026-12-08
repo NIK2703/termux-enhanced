@@ -31,7 +31,7 @@ public final class SessionOverviewRasterizer {
         void onRasterComplete(int generation);
     }
 
-    private static final AtomicInteger sThreadIds = new AtomicInteger();
+    private static final AtomicInteger THREAD_IDS = new AtomicInteger();
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService mPreviewExecutor;
@@ -69,7 +69,9 @@ public final class SessionOverviewRasterizer {
                         int backgroundTransparencyPercent, boolean flight,
                         boolean stretchToFill, int generation,
                         @NonNull Completion completion) {
-        if (mReleased) return;
+        if (mReleased) {
+            return;
+        }
         try {
             executor.execute(() -> {
                 try {
@@ -86,13 +88,15 @@ public final class SessionOverviewRasterizer {
                                 density, typeface, snapshot.getTopRow(),
                                 backgroundTransparencyPercent);
                     }
-                } catch (Throwable ignored) {
+                } catch (Exception | Error ignored) {
                     // Keep the previous surface; the completion still releases the in-flight
                     // flag.
                 }
                 if (!mReleased) {
                     mMainHandler.post(() -> {
-                        if (!mReleased) completion.onRasterComplete(generation);
+                        if (!mReleased) {
+                            completion.onRasterComplete(generation);
+                        }
                     });
                 }
             });
@@ -122,7 +126,7 @@ public final class SessionOverviewRasterizer {
             final Thread thread = new Thread(() -> {
                 Process.setThreadPriority(mPriority);
                 runnable.run();
-            }, mName + "-" + sThreadIds.incrementAndGet());
+            }, mName + "-" + THREAD_IDS.incrementAndGet());
             thread.setDaemon(true);
             thread.setUncaughtExceptionHandler((t, e) -> {
                 // A raster failure must never take down the UI process. The surface simply keeps

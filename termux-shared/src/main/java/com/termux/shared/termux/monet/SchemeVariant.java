@@ -121,18 +121,26 @@ public enum SchemeVariant {
      */
     @NonNull
     public static SchemeVariant parse(@Nullable String value) {
-        if (value == null) return DEFAULT;
+        if (value == null) {
+            return DEFAULT;
+        }
         String v = ColorMath.stripSurroundingQuotes(value);
-        if (v.isEmpty()) return DEFAULT;
+        if (v.isEmpty()) {
+            return DEFAULT;
+        }
 
         for (SchemeVariant variant : values()) {
-            if (variant.key.equalsIgnoreCase(v) || variant.name().equalsIgnoreCase(v)) return variant;
+            if (variant.key.equalsIgnoreCase(v) || variant.name().equalsIgnoreCase(v)) {
+                return variant;
+            }
         }
         // kde index (0..8), and -1 for system.
         try {
             int index = Integer.parseInt(v);
             for (SchemeVariant variant : values()) {
-                if (variant.kdeIndex == index) return variant;
+                if (variant.kdeIndex == index) {
+                    return variant;
+                }
             }
         } catch (NumberFormatException ignored) {
             // not a number and not a name - fall through to the default

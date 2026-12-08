@@ -138,7 +138,9 @@ final class HistoryStore {
     private void pruneEmptyCurrentDirectory() {
         if (mCurrentKind == CurrentKind.DIRECTORY && mCurrent.isEmpty()) {
             ArrayList<HistoryEntry> list = mDirectories.get(mCurrentCwd);
-            if (list == mCurrent) mDirectories.remove(mCurrentCwd);
+            if (list == mCurrent) {
+                mDirectories.remove(mCurrentCwd);
+            }
         }
     }
 
@@ -151,7 +153,9 @@ final class HistoryStore {
 
     /** Insert only when absent; an existing text keeps its position. */
     boolean addNewOnTopCurrent(@NonNull String text) {
-        if (indexOf(mCurrent, text) >= 0) return false;
+        if (indexOf(mCurrent, text) >= 0) {
+            return false;
+        }
         mCurrent.add(0, new HistoryEntry(mNextId++, text));
         return true;
     }
@@ -193,9 +197,13 @@ final class HistoryStore {
     @NonNull
     List<HistoryEntry> trimDirectory(@Nullable String cwd, int max) {
         ArrayList<HistoryEntry> list = cwd == null ? null : mDirectories.get(cwd);
-        if (list == null) return new ArrayList<>();
+        if (list == null) {
+            return new ArrayList<>();
+        }
         List<HistoryEntry> removed = trim(list, max);
-        if (list.isEmpty() && !isCurrentDirectory(cwd)) mDirectories.remove(cwd);
+        if (list.isEmpty() && !isCurrentDirectory(cwd)) {
+            mDirectories.remove(cwd);
+        }
         return removed;
     }
 
@@ -235,7 +243,9 @@ final class HistoryStore {
     @NonNull
     List<HistoryEntry> clearDirectory(@Nullable String cwd) {
         ArrayList<HistoryEntry> list = cwd == null ? null : mDirectories.get(cwd);
-        if (list == null) return new ArrayList<>();
+        if (list == null) {
+            return new ArrayList<>();
+        }
         ArrayList<HistoryEntry> removed = new ArrayList<>(list);
         if (isCurrentDirectory(cwd)) {
             list.clear();
@@ -261,7 +271,9 @@ final class HistoryStore {
     List<HistoryEntry> clearAll() {
         ArrayList<HistoryEntry> removed = new ArrayList<>(mGlobal);
         removed.addAll(mPending);
-        for (ArrayList<HistoryEntry> list : mDirectories.values()) removed.addAll(list);
+        for (ArrayList<HistoryEntry> list : mDirectories.values()) {
+            removed.addAll(list);
+        }
         mGlobal.clear();
         mPending.clear();
         mDirectories.clear();
@@ -294,9 +306,13 @@ final class HistoryStore {
      */
     @NonNull
     MergeResult mergeGlobalIntoPending() {
-        if (mGlobal.isEmpty()) return MergeResult.EMPTY;
+        if (mGlobal.isEmpty()) {
+            return MergeResult.EMPTY;
+        }
         HashMap<String, HistoryEntry> pendingByText = new HashMap<>();
-        for (HistoryEntry entry : mPending) pendingByText.put(entry.text, entry);
+        for (HistoryEntry entry : mPending) {
+            pendingByText.put(entry.text, entry);
+        }
         HashMap<Long, Long> remap = new HashMap<>();
         for (HistoryEntry entry : mGlobal) {
             HistoryEntry kept = pendingByText.get(entry.text);
@@ -318,10 +334,14 @@ final class HistoryStore {
      */
     @NonNull
     MergeResult mergePendingIntoDirectory(@NonNull String cwd) {
-        if (mPending.isEmpty()) return MergeResult.EMPTY;
+        if (mPending.isEmpty()) {
+            return MergeResult.EMPTY;
+        }
         ArrayList<HistoryEntry> target = directoriesOrCreate(cwd);
         HashMap<String, HistoryEntry> pendingByText = new HashMap<>();
-        for (HistoryEntry entry : mPending) pendingByText.put(entry.text, entry);
+        for (HistoryEntry entry : mPending) {
+            pendingByText.put(entry.text, entry);
+        }
         HashMap<Long, Long> remap = new HashMap<>();
         ArrayList<HistoryEntry> merged = new ArrayList<>(mPending);
         for (HistoryEntry entry : target) {
@@ -352,10 +372,16 @@ final class HistoryStore {
             }
         }
         long maxId = 0;
-        for (HistoryEntry entry : mGlobal) maxId = Math.max(maxId, entry.id);
-        for (HistoryEntry entry : mPending) maxId = Math.max(maxId, entry.id);
+        for (HistoryEntry entry : mGlobal) {
+            maxId = Math.max(maxId, entry.id);
+        }
+        for (HistoryEntry entry : mPending) {
+            maxId = Math.max(maxId, entry.id);
+        }
         for (ArrayList<HistoryEntry> list : mDirectories.values()) {
-            for (HistoryEntry entry : list) maxId = Math.max(maxId, entry.id);
+            for (HistoryEntry entry : list) {
+                maxId = Math.max(maxId, entry.id);
+            }
         }
         mNextId = Math.max(Math.max(1, document.nextId), maxId + 1);
         mEpoch = document.epoch;
@@ -374,10 +400,16 @@ final class HistoryStore {
     @NonNull
     Set<Long> allIds() {
         HashSet<Long> ids = new HashSet<>();
-        for (HistoryEntry entry : mGlobal) ids.add(entry.id);
-        for (HistoryEntry entry : mPending) ids.add(entry.id);
+        for (HistoryEntry entry : mGlobal) {
+            ids.add(entry.id);
+        }
+        for (HistoryEntry entry : mPending) {
+            ids.add(entry.id);
+        }
         for (ArrayList<HistoryEntry> list : mDirectories.values()) {
-            for (HistoryEntry entry : list) ids.add(entry.id);
+            for (HistoryEntry entry : list) {
+                ids.add(entry.id);
+            }
         }
         return ids;
     }
@@ -400,7 +432,9 @@ final class HistoryStore {
 
     private boolean add(@NonNull ArrayList<HistoryEntry> list, @NonNull String text) {
         int index = indexOf(list, text);
-        if (index == 0) return false;
+        if (index == 0) {
+            return false;
+        }
         if (index > 0) {
             HistoryEntry existing = list.remove(index);
             list.add(0, existing);
@@ -415,8 +449,12 @@ final class HistoryStore {
             @NonNull String text) {
         ArrayList<HistoryEntry> removed = null;
         for (int i = list.size() - 1; i >= 0; i--) {
-            if (!HistoryText.isAbsorbablePrefix(list.get(i).text, text)) continue;
-            if (removed == null) removed = new ArrayList<>();
+            if (!HistoryText.isAbsorbablePrefix(list.get(i).text, text)) {
+                continue;
+            }
+            if (removed == null) {
+                removed = new ArrayList<>();
+            }
             removed.add(list.remove(i));
         }
         return removed != null ? removed : Collections.<HistoryEntry>emptyList();
@@ -425,13 +463,17 @@ final class HistoryStore {
     @NonNull
     private static List<HistoryEntry> trim(@NonNull ArrayList<HistoryEntry> list, int max) {
         ArrayList<HistoryEntry> removed = new ArrayList<>();
-        while (list.size() > max) removed.add(list.remove(list.size() - 1));
+        while (list.size() > max) {
+            removed.add(list.remove(list.size() - 1));
+        }
         return removed;
     }
 
     private static int indexOf(@NonNull List<HistoryEntry> list, @NonNull String text) {
         for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).text.equals(text)) return i;
+            if (list.get(i).text.equals(text)) {
+                return i;
+            }
         }
         return -1;
     }
@@ -454,4 +496,5 @@ final class HistoryStore {
             }
         };
     }
+    HistoryStore() {}
 }

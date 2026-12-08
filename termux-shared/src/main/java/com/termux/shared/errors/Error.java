@@ -26,40 +26,50 @@ public class Error implements Serializable {
 
 
     public Error() {
-        InitError(null, null, null, null);
+        initError(null, null, null, null);
     }
 
     public Error(String type, Integer code, String message, List<Throwable> throwablesList) {
-        InitError(type, code, message, throwablesList);
+        initError(type, code, message, throwablesList);
     }
 
     public Error(String type, Integer code, String message) {
-        InitError(type, code, message, null);
+        initError(type, code, message, null);
     }
 
     public Error(String message, Throwable throwable) {
-        InitError(null, null, message, Collections.singletonList(throwable));
+        initError(null, null, message, Collections.singletonList(throwable));
     }
 
     public Error(String message) {
-        InitError(null, null, message, null);
+        initError(null, null, message, null);
     }
 
-    private void InitError(String type, Integer code, String message, List<Throwable> throwablesList) {
+    private void initError(String type, Integer code, String message, List<Throwable> throwablesList) {
         if (type != null && !type.isEmpty())
+        {
             this.type = type;
+        }
         else
+        {
             this.type = Errno.TYPE;
+        }
 
         if (code != null && code > Errno.ERRNO_SUCCESS.getCode())
+        {
             this.code = code;
+        }
         else
+        {
             this.code = Errno.ERRNO_SUCCESS.getCode();
+        }
 
         this.message = message;
 
         if (throwablesList != null)
+        {
             this.throwablesList = throwablesList;
+        }
     }
 
     public Error setLabel(String label) {
@@ -81,7 +91,9 @@ public class Error implements Serializable {
 
     public void appendMessage(String message) {
         if (message != null && isStateFailed())
+        {
             this.message = this.message + message;
+        }
     }
 
     public List<Throwable> getThrowablesList() {
@@ -117,7 +129,9 @@ public class Error implements Serializable {
         this.throwablesList = throwablesList;
 
         if (type != null && !type.isEmpty())
+        {
             this.type = type;
+        }
 
         if (code > Errno.ERRNO_SUCCESS.getCode()) {
             this.code = code;
@@ -150,7 +164,9 @@ public class Error implements Serializable {
      * @param error The {@link Error} to convert.
      */
     public static void logErrorAndShowToast(Context context, String logTag, Error error) {
-        if (error == null) return;
+        if (error == null) {
+            return;
+        }
         error.logErrorAndShowToast(context, logTag);
     }
 
@@ -167,7 +183,9 @@ public class Error implements Serializable {
      * @return Returns the log friendly {@link String}.
      */
     public static String getErrorLogString(final Error error) {
-        if (error == null) return CommonValues.NULL_STRING;
+        if (error == null) {
+            return CommonValues.NULL_STRING;
+        }
         return error.getErrorLogString();
     }
 
@@ -177,7 +195,9 @@ public class Error implements Serializable {
         logString.append(getCodeString());
         logString.append("\n").append(getTypeAndMessageLogString());
         if (throwablesList != null && throwablesList.size() > 0)
+        {
             logString.append("\n").append(geStackTracesLogString());
+        }
 
         return logString.toString();
     }
@@ -198,7 +218,9 @@ public class Error implements Serializable {
      * @return Returns the {@link String}.
      */
     public static String getMinimalErrorString(final Error error) {
-        if (error == null) return CommonValues.NULL_STRING;
+        if (error == null) {
+            return CommonValues.NULL_STRING;
+        }
         return error.getMinimalErrorString();
     }
 
@@ -218,7 +240,9 @@ public class Error implements Serializable {
      * @return Returns the markdown {@link String}.
      */
     public static String getErrorMarkdownString(final Error error) {
-        if (error == null) return CommonValues.NULL_STRING;
+        if (error == null) {
+            return CommonValues.NULL_STRING;
+        }
         return error.getErrorMarkdownString();
     }
 
@@ -227,9 +251,11 @@ public class Error implements Serializable {
 
         markdownString.append(MarkdownUtils.getSingleLineMarkdownStringEntry("Error Code", getCode(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
         markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry(
-            (Errno.TYPE.equals(getType()) ? "Error Message" : "Error Message (" + getType() + ")"), message, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            Errno.TYPE.equals(getType()) ? "Error Message" : "Error Message (" + getType() + ")", message, CommonValues.EMPTY_VALUE_PLACEHOLDER));
         if (throwablesList != null && throwablesList.size() > 0)
+        {
             markdownString.append(MarkdownUtils.SECTION_SEPARATOR).append(geStackTracesMarkdownString());
+        }
 
         return markdownString.toString();
     }

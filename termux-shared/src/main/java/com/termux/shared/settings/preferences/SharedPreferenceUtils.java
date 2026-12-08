@@ -17,7 +17,9 @@ public class SharedPreferenceUtils {
      */
     public static boolean isKeyPresent(SharedPreferences sharedPreferences, String key) {
         if (sharedPreferences == null)
+        {
             return false;
+        }
         return sharedPreferences.contains(key);
     }
 
@@ -48,7 +50,9 @@ public class SharedPreferenceUtils {
      */
     public static boolean getBoolean(SharedPreferences sharedPreferences, String key, boolean def) {
         if (sharedPreferences == null)
+        {
             return getDefaultOnNullPreferences(key, def, "boolean");
+        }
 
         try {
             return sharedPreferences.getBoolean(key, def);
@@ -81,7 +85,9 @@ public class SharedPreferenceUtils {
      */
     public static float getFloat(SharedPreferences sharedPreferences, String key, float def) {
         if (sharedPreferences == null)
+        {
             return getDefaultOnNullPreferences(key, def, "float");
+        }
 
         try {
             return sharedPreferences.getFloat(key, def);
@@ -114,7 +120,9 @@ public class SharedPreferenceUtils {
      */
     public static int getInt(SharedPreferences sharedPreferences, String key, int def) {
         if (sharedPreferences == null)
+        {
             return getDefaultOnNullPreferences(key, def, "int");
+        }
 
         try {
             return sharedPreferences.getInt(key, def);
@@ -156,10 +164,14 @@ public class SharedPreferenceUtils {
         }
 
         int curValue = getInt(sharedPreferences, key, def);
-        if (resetValue != null && (curValue < 0)) curValue = resetValue;
+        if (resetValue != null && curValue < 0) {
+            curValue = resetValue;
+        }
 
         int newValue = curValue + 1;
-        if (resetValue != null && newValue < 0) newValue = resetValue;
+        if (resetValue != null && newValue < 0) {
+            newValue = resetValue;
+        }
 
         setInt(sharedPreferences, key, newValue, commitToFile);
         return curValue;
@@ -174,14 +186,20 @@ public class SharedPreferenceUtils {
      */
     public static String getString(SharedPreferences sharedPreferences, String key, String def, boolean defIfEmpty) {
         if (sharedPreferences == null)
+        {
             return getDefaultOnNullPreferences(key, def, "String");
+        }
 
         try {
             String value = sharedPreferences.getString(key, def);
             if (defIfEmpty && (value == null || value.isEmpty()))
+            {
                 return def;
+            }
             else
+            {
                 return value;
+            }
         }
         catch (ClassCastException e) {
             return getDefaultOnClassCastException(key, def, "String", e);
@@ -211,7 +229,9 @@ public class SharedPreferenceUtils {
      */
     public static int getIntStoredAsString(SharedPreferences sharedPreferences, String key, int def) {
         if (sharedPreferences == null)
+        {
             return getDefaultOnNullPreferences(key, def, "int");
+        }
 
         String stringValue;
         int intValue;
@@ -219,9 +239,13 @@ public class SharedPreferenceUtils {
         try {
             stringValue = sharedPreferences.getString(key, Integer.toString(def));
             if (stringValue != null)
+            {
                 intValue =  Integer.parseInt(stringValue);
+            }
             else
+            {
                 intValue = def;
+            }
         } catch (NumberFormatException | ClassCastException e) {
             intValue = def;
         }
@@ -261,9 +285,14 @@ public class SharedPreferenceUtils {
     @SuppressLint("ApplySharedPref")
     private static void commitOrApply(SharedPreferences.Editor editor, boolean commitToFile) {
         if (commitToFile)
+        {
             editor.commit();
+        }
         else
+        {
             editor.apply();
+        }
     }
 
+    private SharedPreferenceUtils() {}
 }

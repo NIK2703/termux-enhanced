@@ -52,7 +52,7 @@ android {
 
     compileOptions {
         // Flag to enable support for the new language APIs
-        coreLibraryDesugaringEnabled true
+        coreLibraryDesugaringEnabled = true
 
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
@@ -119,5 +119,9 @@ tasks.register('checkstyle', Checkstyle) {
     source android.sourceSets.main.java.srcDirs
     include '**/*.java'
     classpath = files()
+    configDirectory = rootProject.file('config/checkstyle')
     showViolations = true
+    if (rootProject.hasProperty('strictCheckstyle')) {
+        maxWarnings = 0
+    }
 }

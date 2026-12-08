@@ -56,7 +56,9 @@ public final class OverviewGhostStyle {
     /** Rebase a close rect from window/content coordinates into a tab's local coordinates. */
     @Nullable
     public static Rect closeLocalRect(@NonNull Rect tabBounds, @Nullable Rect closeBounds) {
-        if (closeBounds == null) return null;
+        if (closeBounds == null) {
+            return null;
+        }
         final Rect local = new Rect(closeBounds);
         local.offset(-tabBounds.left, -tabBounds.top);
         return local;
@@ -65,10 +67,16 @@ public final class OverviewGhostStyle {
     /** Borrow the already-rendered title so line breaks cannot drift at the same pill width. */
     public static void copyRenderedTitle(@NonNull SessionOverviewTabTitleView ghost,
                                   @Nullable TextView source) {
-        if (source == null) return;
-        if (source.getText() != null) ghost.setPreRenderedTitle(source.getText());
+        if (source == null) {
+            return;
+        }
+        if (source.getText() != null) {
+            ghost.setPreRenderedTitle(source.getText());
+        }
         ghost.setLineSpacing(source.getLineSpacingExtra(), source.getLineSpacingMultiplier());
-        if (source.getTypeface() != null) ghost.setTypeface(source.getTypeface());
+        if (source.getTypeface() != null) {
+            ghost.setTypeface(source.getTypeface());
+        }
     }
 
     /** Strip a flight ghost back to the overview card pill's chrome-free surface. */
@@ -81,7 +89,9 @@ public final class OverviewGhostStyle {
                                 @Nullable GradientDrawable background,
                                 int strokeWidth, int strokeColor,
                                 int elevationPx, int shadowColor) {
-        if (background != null) background.setStroke(strokeWidth, strokeColor);
+        if (background != null) {
+            background.setStroke(strokeWidth, strokeColor);
+        }
         // The ghost root owns the tab surface. SessionOverviewCardView.Card titles suppress their own background
         // outline, so a strip-style root needs the normal background outline for elevation to
         // paint the tab shadow.
@@ -142,7 +152,9 @@ public final class OverviewGhostStyle {
     /** Copy a drawable so a ghost can tint or recolour it without touching the live view. */
     @Nullable
     public static Drawable cloneDrawable(@Nullable Drawable source, @Nullable ColorStateList tint) {
-        if (source == null) return null;
+        if (source == null) {
+            return null;
+        }
         Drawable result = source;
         if (source.getConstantState() != null) {
             result = source.getConstantState().newDrawable();
@@ -156,9 +168,13 @@ public final class OverviewGhostStyle {
     public static int viewShadowColor(@NonNull View view, int fallback) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             final int ambient = view.getOutlineAmbientShadowColor();
-            if (Color.alpha(ambient) > 0) return ambient;
+            if (Color.alpha(ambient) > 0) {
+                return ambient;
+            }
             final int spot = view.getOutlineSpotShadowColor();
-            if (Color.alpha(spot) > 0) return spot;
+            if (Color.alpha(spot) > 0) {
+                return spot;
+            }
         }
         return fallback;
     }
@@ -172,7 +188,9 @@ public final class OverviewGhostStyle {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                 && background instanceof GradientDrawable) {
             final ColorStateList color = ((GradientDrawable) background).getColor();
-            if (color != null) return color.getDefaultColor();
+            if (color != null) {
+                return color.getDefaultColor();
+            }
         }
         return fallback;
     }
@@ -190,7 +208,9 @@ public final class OverviewGhostStyle {
         ghost.setImageDrawable(cloneDrawable(source.getDrawable(), source.getImageTintList()));
         ghost.setImageAlpha(source.getImageAlpha());
         final ColorFilter filter = source.getColorFilter();
-        if (filter != null) ghost.setColorFilter(filter);
+        if (filter != null) {
+            ghost.setColorFilter(filter);
+        }
         final Drawable background = source.getBackground();
         if (background != null) {
             final Drawable backgroundClone = cloneDrawable(background, null);

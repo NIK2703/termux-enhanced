@@ -624,6 +624,7 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_VOLUME_KEYS_BEHAVIOUR = "volume-keys";
         public static final String DEFAULT_VALUE_VOLUME_KEYS_BEHAVIOUR = TermuxPropertyConstants.DEFAULT_IVALUE_VOLUME_KEYS_BEHAVIOUR;
 
+        public TERMUX_APP() {}
     }
 
     /**
@@ -642,6 +643,7 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_LAST_PENDING_INTENT_REQUEST_CODE = "last_pending_intent_request_code";
         public static final int DEFAULT_VALUE_KEY_LAST_PENDING_INTENT_REQUEST_CODE = 0;
 
+        public TERMUX_API_APP() {}
     }
 
     /**
@@ -677,6 +679,7 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_TERMINAL_VIEW_KEY_LOGGING_ENABLED = "terminal_view_key_logging_enabled";
         public static final boolean DEFAULT_VALUE_TERMINAL_VIEW_KEY_LOGGING_ENABLED = false;
 
+        public TERMUX_FLOAT_APP() {}
     }
 
     /**
@@ -695,6 +698,7 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_LAST_PENDING_INTENT_REQUEST_CODE = "last_pending_intent_request_code";
         public static final int DEFAULT_VALUE_KEY_LAST_PENDING_INTENT_REQUEST_CODE = 0;
 
+        public TERMUX_TASKER_APP() {}
     }
 
     /**
@@ -712,6 +716,8 @@ public final class TermuxPreferenceConstants {
          */
         public static final String KEY_TOKEN = "token";
 
+        public TERMUX_WIDGET_APP() {}
     }
 
+    public TermuxPreferenceConstants() {}
 }

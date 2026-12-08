@@ -38,11 +38,15 @@ public final class DisplayCutoutUtils {
      * <p>No-op below API 28, where cutouts do not exist, and on a null window.
      */
     public static void allowWindowIntoCutout(@Nullable Window window) {
-        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return;
+        }
 
         final WindowManager.LayoutParams lp = window.getAttributes();
         if (lp.layoutInDisplayCutoutMode == WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS)
-            return;   // setAttributes() relayouts the window
+        {
+            return;
+        }   // setAttributes() relayouts the window
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         window.setAttributes(lp);
     }
@@ -82,21 +86,29 @@ public final class DisplayCutoutUtils {
         }
 
         public void setExtend(boolean extend) {
-            if (mExtend == extend) return;
+            if (mExtend == extend) {
+                return;
+            }
             mExtend = extend;
             // Only a dispatch recomputes the padding, and none may arrive after a settings change.
-            if (mLastInsets != null) mView.dispatchApplyWindowInsets(mLastInsets);
+            if (mLastInsets != null) {
+                mView.dispatchApplyWindowInsets(mLastInsets);
+            }
         }
 
         @Override
         public WindowInsets onApplyWindowInsets(@NonNull View v, @NonNull WindowInsets insets) {
             mLastInsets = insets;
             WindowInsets result = v.onApplyWindowInsets(insets);
-            if (!mExtend) return result;
+            if (!mExtend) {
+                return result;
+            }
 
             WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
             Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) return result;
+            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
+                return result;
+            }
 
             Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(

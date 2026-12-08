@@ -158,7 +158,7 @@ public abstract class ArgumentTokenizer {
         // Format each argument if we've been told to stringify them
         if (stringify) {
             for (int i = 0; i < argList.size(); i++) {
-                argList.set(i, "\"" + _escapeQuotesAndBackslashes(argList.get(i)) + "\"");
+                argList.set(i, "\"" + escapeQuotesAndBackslashes(argList.get(i)) + "\"");
             }
         }
         return argList;
@@ -168,7 +168,7 @@ public abstract class ArgumentTokenizer {
      * quote in the given string.  Also converts any special characters
      * appropriately.
      */
-    protected static String _escapeQuotesAndBackslashes(String s) {
+    protected static String escapeQuotesAndBackslashes(String s) {
         final StringBuilder buf = new StringBuilder(s);
 
         // Walk backwards, looking for quotes or backslashes.
@@ -177,7 +177,7 @@ public abstract class ArgumentTokenizer {
         //  will remain correct as we change the buffer.)
         for (int i = s.length()-1; i >= 0; i--) {
             char c = s.charAt(i);
-            if ((c == '\\') || (c == '"')) {
+            if (c == '\\' || c == '"') {
                 buf.insert(i, '\\');
             }
             // Replace any special characters with escaped versions

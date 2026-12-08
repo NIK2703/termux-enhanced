@@ -218,7 +218,9 @@ public final class TermuxColorSchemeManager {
      * @return {@code true} when the cached colours changed, i.e. the caller has to re-apply them.
      */
     public boolean refreshFloatingColorsForBackground(int background) {
-        if (background == mFloatingBackground) return false;
+        if (background == mFloatingBackground) {
+            return false;
+        }
         final int fill = mFloatingButtonFill;
         final int stroke = mFloatingButtonStroke;
         final int panelFill = mFloatingPanelFill;
@@ -284,8 +286,12 @@ public final class TermuxColorSchemeManager {
      */
     public static int compositeColors(int background, int overlay) {
         int alpha = Color.alpha(overlay);
-        if (alpha == 0) return background;
-        if (alpha == 255) return overlay;
+        if (alpha == 0) {
+            return background;
+        }
+        if (alpha == 255) {
+            return overlay;
+        }
         int invAlpha = 255 - alpha;
         int r = (Color.red(background) * invAlpha + Color.red(overlay) * alpha) / 255;
         int g = (Color.green(background) * invAlpha + Color.green(overlay) * alpha) / 255;

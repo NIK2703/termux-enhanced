@@ -66,47 +66,47 @@ public class FileUtilsTests {
          * - dir4 (moved from dir3)
          */
 
-        String dir1_label = "dir1";
-        String dir1_path = testRootDirectoryPath + "/dir1";
+        String dir1Label = "dir1";
+        String dir1Path = testRootDirectoryPath + "/dir1";
 
-        String dir1__sub_dir1_label = "dir1/sub_dir1";
-        String dir1__sub_dir1_path = dir1_path + "/sub_dir1";
+        String dir1SubDir1Label = "dir1/sub_dir1";
+        String dir1SubDir1Path = dir1Path + "/sub_dir1";
 
-        String dir1__sub_dir2_label = "dir1/sub_dir2";
-        String dir1__sub_dir2_path = dir1_path + "/sub_dir2";
+        String dir1SubDir2Label = "dir1/sub_dir2";
+        String dir1SubDir2Path = dir1Path + "/sub_dir2";
 
-        String dir1__sub_dir3_label = "dir1/sub_dir3";
-        String dir1__sub_dir3_path = dir1_path + "/sub_dir3";
+        String dir1SubDir3Label = "dir1/sub_dir3";
+        String dir1SubDir3Path = dir1Path + "/sub_dir3";
 
-        String dir1__sub_dir3__sub_reg1_label = "dir1/sub_dir3/sub_reg1";
-        String dir1__sub_dir3__sub_reg1_path = dir1__sub_dir3_path + "/sub_reg1";
+        String dir1SubDir3SubReg1Label = "dir1/sub_dir3/sub_reg1";
+        String dir1SubDir3SubReg1Path = dir1SubDir3Path + "/sub_reg1";
 
-        String dir1__sub_reg1_label = "dir1/sub_reg1";
-        String dir1__sub_reg1_path = dir1_path + "/sub_reg1";
+        String dir1SubReg1Label = "dir1/sub_reg1";
+        String dir1SubReg1Path = dir1Path + "/sub_reg1";
 
-        String dir1__sub_sym1_label = "dir1/sub_sym1";
-        String dir1__sub_sym1_path = dir1_path + "/sub_sym1";
+        String dir1SubSym1Label = "dir1/sub_sym1";
+        String dir1SubSym1Path = dir1Path + "/sub_sym1";
 
-        String dir1__sub_sym2_label = "dir1/sub_sym2";
-        String dir1__sub_sym2_path = dir1_path + "/sub_sym2";
+        String dir1SubSym2Label = "dir1/sub_sym2";
+        String dir1SubSym2Path = dir1Path + "/sub_sym2";
 
-        String dir1__sub_sym3_label = "dir1/sub_sym3";
-        String dir1__sub_sym3_path = dir1_path + "/sub_sym3";
+        String dir1SubSym3Label = "dir1/sub_sym3";
+        String dir1SubSym3Path = dir1Path + "/sub_sym3";
 
-        String dir2_label = "dir2";
-        String dir2_path = testRootDirectoryPath + "/dir2";
+        String dir2Label = "dir2";
+        String dir2Path = testRootDirectoryPath + "/dir2";
 
-        String dir2__sub_reg1_label = "dir2/sub_reg1";
-        String dir2__sub_reg1_path = dir2_path + "/sub_reg1";
+        String dir2SubReg1Label = "dir2/sub_reg1";
+        String dir2SubReg1Path = dir2Path + "/sub_reg1";
 
-        String dir2__sub_reg2_label = "dir2/sub_reg2";
-        String dir2__sub_reg2_path = dir2_path + "/sub_reg2";
+        String dir2SubReg2Label = "dir2/sub_reg2";
+        String dir2SubReg2Path = dir2Path + "/sub_reg2";
 
-        String dir3_label = "dir3";
-        String dir3_path = testRootDirectoryPath + "/dir3";
+        String dir3Label = "dir3";
+        String dir3Path = testRootDirectoryPath + "/dir3";
 
-        String dir4_label = "dir4";
-        String dir4_path = testRootDirectoryPath + "/dir4";
+        String dir4Label = "dir4";
+        String dir4Path = testRootDirectoryPath + "/dir4";
 
         // Create or clear test root directory file
         label = "testRootDirectoryPath";
@@ -114,52 +114,71 @@ public class FileUtilsTests {
         assertEqual("Failed to create " + label + " directory file", null, error);
 
         if (!FileUtils.directoryFileExists(testRootDirectoryPath, false))
+        {
             throwException("The " + label + " directory file does not exist as expected after creation");
+        }
 
         // Create dir1 directory file
-        error = FileUtils.createDirectoryFile(dir1_label, dir1_path);
-        assertEqual("Failed to create " + dir1_label + " directory file", null, error);
+        error = FileUtils.createDirectoryFile(dir1Label, dir1Path);
+        assertEqual("Failed to create " + dir1Label + " directory file", null, error);
 
         // Create dir2 directory file
-        error = FileUtils.createDirectoryFile(dir2_label, dir2_path);
-        assertEqual("Failed to create " + dir2_label + " directory file", null, error);
+        error = FileUtils.createDirectoryFile(dir2Label, dir2Path);
+        assertEqual("Failed to create " + dir2Label + " directory file", null, error);
 
         // Create dir1/sub_dir1 directory file
-        label = dir1__sub_dir1_label; path = dir1__sub_dir1_path;
+        label = dir1SubDir1Label;
+        path = dir1SubDir1Path;
         error = FileUtils.createDirectoryFile(label, path);
         assertEqual("Failed to create " + label + " directory file", null, error);
         if (!FileUtils.directoryFileExists(path, false))
+        {
             throwException("The " + label + " directory file does not exist as expected after creation");
+        }
 
         // Create dir1/sub_reg1 regular file
-        label = dir1__sub_reg1_label; path = dir1__sub_reg1_path;
+        label = dir1SubReg1Label;
+        path = dir1SubReg1Path;
         error = FileUtils.createRegularFile(label, path);
         assertEqual("Failed to create " + label + " regular file", null, error);
         if (!FileUtils.regularFileExists(path, false))
+        {
             throwException("The " + label + " regular file does not exist as expected after creation");
+        }
 
         // Create dir1/sub_sym1 -> dir2 absolute symlink file
-        label = dir1__sub_sym1_label; path = dir1__sub_sym1_path;
-        error = FileUtils.createSymlinkFile(label, dir2_path, path);
+        label = dir1SubSym1Label;
+        path = dir1SubSym1Path;
+        error = FileUtils.createSymlinkFile(label, dir2Path, path);
         assertEqual("Failed to create " + label + " symlink file", null, error);
         if (!FileUtils.symlinkFileExists(path))
+        {
             throwException("The " + label + " symlink file does not exist as expected after creation");
+        }
 
         // Copy dir1/sub_sym1 symlink file to dir1/sub_sym2
-        label = dir1__sub_sym2_label; path = dir1__sub_sym2_path;
-        error = FileUtils.copySymlinkFile(label, dir1__sub_sym1_path, path, false);
-        assertEqual("Failed to copy " + dir1__sub_sym1_label + " symlink file to " + label, null, error);
+        label = dir1SubSym2Label;
+        path = dir1SubSym2Path;
+        error = FileUtils.copySymlinkFile(label, dir1SubSym1Path, path, false);
+        assertEqual("Failed to copy " + dir1SubSym1Label + " symlink file to " + label, null, error);
         if (!FileUtils.symlinkFileExists(path))
-            throwException("The " + label + " symlink file does not exist as expected after copying it from " + dir1__sub_sym1_label);
-        if (!new File(path).getCanonicalPath().equals(dir2_path))
-            throwException("The " + label + " symlink file does not point to " + dir2_label);
+        {
+            throwException("The " + label + " symlink file does not exist as expected after copying it from " + dir1SubSym1Label);
+        }
+        if (!new File(path).getCanonicalPath().equals(dir2Path))
+        {
+            throwException("The " + label + " symlink file does not point to " + dir2Label);
+        }
 
         // Write "line1" to dir2/sub_reg1 regular file
-        label = dir2__sub_reg1_label; path = dir2__sub_reg1_path;
+        label = dir2SubReg1Label;
+        path = dir2SubReg1Path;
         error = FileUtils.writeTextToFile(label, path, Charset.defaultCharset(), "line1", false);
         assertEqual("Failed to write string to " + label + " file with append mode false", null, error);
         if (!FileUtils.regularFileExists(path, false))
+        {
             throwException("The " + label + " file does not exist as expected after writing to it with append mode false");
+        }
 
         // Write "line2" to dir2/sub_reg1 regular file
         error = FileUtils.writeTextToFile(label, path, Charset.defaultCharset(), "\nline2", true);
@@ -172,141 +191,190 @@ public class FileUtilsTests {
         assertEqual("The data read from " + label + " file in not as expected", "line1\nline2", dataStringBuilder.toString());
 
         // Copy dir2/sub_reg1 regular file to dir2/sub_reg2 file
-        label = dir2__sub_reg2_label; path = dir2__sub_reg2_path;
-        error = FileUtils.copyRegularFile(label, dir2__sub_reg1_path, path, false);
-        assertEqual("Failed to copy " + dir2__sub_reg1_label + " regular file to " + label, null, error);
+        label = dir2SubReg2Label;
+        path = dir2SubReg2Path;
+        error = FileUtils.copyRegularFile(label, dir2SubReg1Path, path, false);
+        assertEqual("Failed to copy " + dir2SubReg1Label + " regular file to " + label, null, error);
         if (!FileUtils.regularFileExists(path, false))
-            throwException("The " + label + " regular file does not exist as expected after copying it from " + dir2__sub_reg1_label);
+        {
+            throwException("The " + label + " regular file does not exist as expected after copying it from " + dir2SubReg1Label);
+        }
 
         // Copy dir1 directory file to dir3
-        label = dir3_label; path = dir3_path;
-        error = FileUtils.copyDirectoryFile(label, dir2_path, path, false);
-        assertEqual("Failed to copy " + dir2_label + " directory file to " + label, null, error);
+        label = dir3Label;
+        path = dir3Path;
+        error = FileUtils.copyDirectoryFile(label, dir2Path, path, false);
+        assertEqual("Failed to copy " + dir2Label + " directory file to " + label, null, error);
         if (!FileUtils.directoryFileExists(path, false))
-            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir2_label);
+        {
+            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir2Label);
+        }
 
         // Copy dir1 directory file to dir3 again to test overwrite
-        label = dir3_label; path = dir3_path;
-        error = FileUtils.copyDirectoryFile(label, dir2_path, path, false);
-        assertEqual("Failed to copy " + dir2_label + " directory file to " + label, null, error);
+        label = dir3Label;
+        path = dir3Path;
+        error = FileUtils.copyDirectoryFile(label, dir2Path, path, false);
+        assertEqual("Failed to copy " + dir2Label + " directory file to " + label, null, error);
         if (!FileUtils.directoryFileExists(path, false))
-            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir2_label);
+        {
+            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir2Label);
+        }
 
         // Move dir3 directory file to dir4
-        label = dir4_label; path = dir4_path;
-        error = FileUtils.moveDirectoryFile(label, dir3_path, path, false);
-        assertEqual("Failed to move " + dir3_label + " directory file to " + label, null, error);
+        label = dir4Label;
+        path = dir4Path;
+        error = FileUtils.moveDirectoryFile(label, dir3Path, path, false);
+        assertEqual("Failed to move " + dir3Label + " directory file to " + label, null, error);
         if (!FileUtils.directoryFileExists(path, false))
-            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir3_label);
+        {
+            throwException("The " + label + " directory file does not exist as expected after copying it from " + dir3Label);
+        }
 
         // Create dir1/sub_sym3 -> dir4 relative symlink file
-        label = dir1__sub_sym3_label; path = dir1__sub_sym3_path;
+        label = dir1SubSym3Label;
+        path = dir1SubSym3Path;
         error = FileUtils.createSymlinkFile(label, "../dir4", path);
         assertEqual("Failed to create " + label + " symlink file", null, error);
         if (!FileUtils.symlinkFileExists(path))
+        {
             throwException("The " + label + " symlink file does not exist as expected after creation");
+        }
 
         // Create dir1/sub_sym3 -> dirX relative dangling symlink file
         // This is to ensure that symlinkFileExists returns true if a symlink file exists but is dangling
-        label = dir1__sub_sym3_label; path = dir1__sub_sym3_path;
+        label = dir1SubSym3Label;
+        path = dir1SubSym3Path;
         error = FileUtils.createSymlinkFile(label, "../dirX", path);
         assertEqual("Failed to create " + label + " symlink file", null, error);
         if (!FileUtils.symlinkFileExists(path))
+        {
             throwException("The " + label + " dangling symlink file does not exist as expected after creation");
+        }
 
         // Delete dir1/sub_sym2 symlink file
-        label = dir1__sub_sym2_label; path = dir1__sub_sym2_path;
+        label = dir1SubSym2Label;
+        path = dir1SubSym2Path;
         error = FileUtils.deleteSymlinkFile(label, path, false);
         assertEqual("Failed to delete " + label + " symlink file", null, error);
         if (FileUtils.fileExists(path, false))
+        {
             throwException("The " + label + " symlink file still exist after deletion");
+        }
 
         // Check if dir2 directory file still exists after deletion of dir1/sub_sym2 since it was a symlink to dir2
         // When deleting a symlink file, its target must not be deleted
-        label = dir2_label; path = dir2_path;
+        label = dir2Label;
+        path = dir2Path;
         if (!FileUtils.directoryFileExists(path, false))
-            throwException("The " + label + " directory file has unexpectedly been deleted after deletion of " + dir1__sub_sym2_label);
+        {
+            throwException("The " + label + " directory file has unexpectedly been deleted after deletion of " + dir1SubSym2Label);
+        }
 
         // Delete dir1 directory file
-        label = dir1_label; path = dir1_path;
+        label = dir1Label;
+        path = dir1Path;
         error = FileUtils.deleteDirectoryFile(label, path, false);
         assertEqual("Failed to delete " + label + " directory file", null, error);
         if (FileUtils.fileExists(path, false))
+        {
             throwException("The " + label + " directory file still exist after deletion");
+        }
 
         // Check if dir2 directory file and dir2/sub_reg1 regular file still exist after deletion of
         // dir1 since there was a dir1/sub_sym1 symlink to dir2 in it
         // When deleting a directory, any targets of symlinks must not be deleted when deleting symlink files
-        label = dir2_label; path = dir2_path;
+        label = dir2Label;
+        path = dir2Path;
         if (!FileUtils.directoryFileExists(path, false))
-            throwException("The " + label + " directory file has unexpectedly been deleted after deletion of " + dir1_label);
-        label = dir2__sub_reg1_label; path = dir2__sub_reg1_path;
+        {
+            throwException("The " + label + " directory file has unexpectedly been deleted after deletion of " + dir1Label);
+        }
+        label = dir2SubReg1Label;
+        path = dir2SubReg1Path;
         if (!FileUtils.fileExists(path, false))
-            throwException("The " + label + " regular file has unexpectedly been deleted after deletion of " + dir1_label);
+        {
+            throwException("The " + label + " regular file has unexpectedly been deleted after deletion of " + dir1Label);
+        }
 
         // Delete dir2/sub_reg1 regular file
-        label = dir2__sub_reg1_label; path = dir2__sub_reg1_path;
+        label = dir2SubReg1Label;
+        path = dir2SubReg1Path;
         error = FileUtils.deleteRegularFile(label, path, false);
         assertEqual("Failed to delete " + label + " regular file", null, error);
         if (FileUtils.fileExists(path, false))
+        {
             throwException("The " + label + " regular file still exist after deletion");
+        }
 
-        List<String> ignoredSubFilePaths = Arrays.asList(dir1__sub_dir2_path, dir1__sub_dir3__sub_reg1_path);
+        List<String> ignoredSubFilePaths = Arrays.asList(dir1SubDir2Path, dir1SubDir3SubReg1Path);
 
         // Create dir1 directory file
-        error = FileUtils.createDirectoryFile(dir1_label, dir1_path);
-        assertEqual("Failed to create " + dir1_label + " directory file", null, error);
+        error = FileUtils.createDirectoryFile(dir1Label, dir1Path);
+        assertEqual("Failed to create " + dir1Label + " directory file", null, error);
 
         // Test empty dir
-        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1_label, dir1_path, ignoredSubFilePaths, false);
-        assertEqual("Failed to validate if " + dir1_label + " directory file is empty", null, error);
+        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
+        assertEqual("Failed to validate if " + dir1Label + " directory file is empty", null, error);
 
         // Create dir1/sub_dir3 directory file
-        label = dir1__sub_dir3_label; path = dir1__sub_dir3_path;
+        label = dir1SubDir3Label;
+        path = dir1SubDir3Path;
         error = FileUtils.createDirectoryFile(label, path);
         assertEqual("Failed to create " + label + " directory file", null, error);
         if (!FileUtils.directoryFileExists(path, false))
+        {
             throwException("The " + label + " directory file does not exist as expected after creation");
+        }
 
         // Test parent dir existing of non existing ignored regular file
-        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1_label, dir1_path, ignoredSubFilePaths, false);
-        assertErrnoEqual("Failed to validate if " + dir1_label + " directory file is empty with parent dir existing of non existing ignored regular file", FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE, error);
+        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
+        assertErrnoEqual("Failed to validate if " + dir1Label + " directory file is empty with parent dir existing of non existing ignored regular file", FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE, error);
 
         // Write "line1" to dir1/sub_dir3/sub_reg1 regular file
-        label = dir1__sub_dir3__sub_reg1_label; path = dir1__sub_dir3__sub_reg1_path;
+        label = dir1SubDir3SubReg1Label;
+        path = dir1SubDir3SubReg1Path;
         error = FileUtils.writeTextToFile(label, path, Charset.defaultCharset(), "line1", false);
         assertEqual("Failed to write string to " + label + " file with append mode false", null, error);
         if (!FileUtils.regularFileExists(path, false))
+        {
             throwException("The " + label + " file does not exist as expected after writing to it with append mode false");
+        }
 
         // Test ignored regular file existing
-        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1_label, dir1_path, ignoredSubFilePaths, false);
-        assertEqual("Failed to validate if " + dir1_label + " directory file is empty with ignored regular file existing", null, error);
+        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
+        assertEqual("Failed to validate if " + dir1Label + " directory file is empty with ignored regular file existing", null, error);
 
         // Create dir1/sub_dir2 directory file
-        label = dir1__sub_dir2_label; path = dir1__sub_dir2_path;
+        label = dir1SubDir2Label;
+        path = dir1SubDir2Path;
         error = FileUtils.createDirectoryFile(label, path);
         assertEqual("Failed to create " + label + " directory file", null, error);
         if (!FileUtils.directoryFileExists(path, false))
+        {
             throwException("The " + label + " directory file does not exist as expected after creation");
+        }
 
         // Test ignored dir file existing
-        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1_label, dir1_path, ignoredSubFilePaths, false);
-        assertEqual("Failed to validate if " + dir1_label + " directory file is empty with ignored dir file existing", null, error);
+        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
+        assertEqual("Failed to validate if " + dir1Label + " directory file is empty with ignored dir file existing", null, error);
 
         // Create dir1/sub_dir1 directory file
-        label = dir1__sub_dir1_label; path = dir1__sub_dir1_path;
+        label = dir1SubDir1Label;
+        path = dir1SubDir1Path;
         error = FileUtils.createDirectoryFile(label, path);
         assertEqual("Failed to create " + label + " directory file", null, error);
         if (!FileUtils.directoryFileExists(path, false))
+        {
             throwException("The " + label + " directory file does not exist as expected after creation");
+        }
 
         // Test non ignored dir file existing
-        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1_label, dir1_path, ignoredSubFilePaths, false);
-        assertErrnoEqual("Failed to validate if " + dir1_label + " directory file is empty with non ignored dir file existing", FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE, error);
+        error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
+        assertErrnoEqual("Failed to validate if " + dir1Label + " directory file is empty with non ignored dir file existing", FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE, error);
 
         // Delete dir1 directory file
-        label = dir1_label; path = dir1_path;
+        label = dir1Label;
+        path = dir1Path;
         error = FileUtils.deleteDirectoryFile(label, path, false);
         assertEqual("Failed to delete " + label + " directory file", null, error);
 
@@ -317,12 +385,16 @@ public class FileUtilsTests {
     public static void assertEqual(@NonNull final String message, final String expected, final Error actual) throws Exception {
         String actualString = actual != null ? actual.getMessage() : null;
         if (!equalsRegardingNull(expected, actualString))
+        {
             throwException(message + "\nexpected: \"" + expected + "\"\nactual: \"" + actualString + "\"\nFull Error:\n" + (actual != null ? actual.toString() : ""));
+        }
     }
 
     public static void assertEqual(@NonNull final String message, final String expected, final String actual) throws Exception {
         if (!equalsRegardingNull(expected, actual))
+        {
             throwException(message + "\nexpected: \"" + expected + "\"\nactual: \"" + actual + "\"");
+        }
     }
 
     private static boolean equalsRegardingNull(final String expected, final String actual) {
@@ -334,8 +406,10 @@ public class FileUtilsTests {
     }
 
     public static void assertErrnoEqual(@NonNull final String message, final Errno expected, final Error actual) throws Exception {
-        if ((expected == null && actual != null) || (expected != null && !expected.equalsErrorTypeAndCode(actual)))
+        if (expected == null && actual != null || expected != null && !expected.equalsErrorTypeAndCode(actual))
+        {
             throwException(message + "\nexpected: \"" + expected + "\"\nactual: \"" + actual + "\"\nFull Error:\n" + (actual != null ? actual.toString() : ""));
+        }
     }
 
     private static boolean isEquals(String expected, String actual) {
@@ -346,4 +420,5 @@ public class FileUtilsTests {
             throw new Exception(message);
     }
 
+    private FileUtilsTests() {}
 }

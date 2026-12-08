@@ -47,7 +47,9 @@ public class MacroRunner {
      */
     public void start(@NonNull List<String> newTokens) {
         cancel();
-        if (newTokens.isEmpty()) return;
+        if (newTokens.isEmpty()) {
+            return;
+        }
 
         // If the binding contains only delays and no real keys, do nothing
         boolean hasAction = false;
@@ -57,7 +59,9 @@ public class MacroRunner {
                 break;
             }
         }
-        if (!hasAction) return;
+        if (!hasAction) {
+            return;
+        }
 
         mTokens = newTokens;
         mIndex = 0;

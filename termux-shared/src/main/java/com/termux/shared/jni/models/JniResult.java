@@ -60,15 +60,17 @@ public class JniResult {
         this(-1, 0, Logger.getMessageAndStackTraceString(message, throwable));
     }
 
+    public static boolean isFailure(final JniResult result) {
+        return result == null || result.retval != 0;
+    }
+
     /** Null-safe {@link #getErrorString()}; {@code "null"} when {@code result} is null. */
     @NonNull
     public static String getErrorString(final JniResult result) {
-        if (result == null) return CommonValues.NULL_STRING;
+        if (result == null) {
+            return CommonValues.NULL_STRING;
+        }
         return result.getErrorString();
-    }
-
-    public static boolean isFailure(final JniResult result) {
-        return result == null || result.retval != 0;
     }
 
     /** Get error {@link String} for {@link JniResult}. */
@@ -79,10 +81,14 @@ public class JniResult {
         logString.append(Logger.getSingleLineLogStringEntry("Retval", retval, CommonValues.EMPTY_VALUE_PLACEHOLDER));
 
         if (errno != 0)
+        {
             logString.append("\n").append(Logger.getSingleLineLogStringEntry("Errno", errno, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
 
         if (errmsg != null && !errmsg.isEmpty())
+        {
             logString.append("\n").append(Logger.getMultiLineLogStringEntry("Errmsg", errmsg, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        }
 
         return logString.toString();
     }

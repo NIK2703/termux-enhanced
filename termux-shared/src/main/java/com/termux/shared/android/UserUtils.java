@@ -27,7 +27,9 @@ public class UserUtils {
     public static String getNameForUid(@NonNull Context context, int uid) {
         String name = getNameForUidFromPackageManager(context, uid);
         if (name == null)
+        {
             name = getNameForUidFromLibcore(uid);
+        }
         return name;
     }
 
@@ -47,12 +49,16 @@ public class UserUtils {
      */
     @Nullable
     public static String getNameForUidFromPackageManager(@NonNull Context context, int uid) {
-        if (uid < 0) return null;
+        if (uid < 0) {
+            return null;
+        }
 
         try {
             String name = context.getPackageManager().getNameForUid(uid);
             if (name != null && name.endsWith(":" + uid))
-                name = name.replaceAll(":" + uid + "$", ""); // Remove ":<uid>" suffix
+            {
+                name = name.replaceAll(":" + uid + "$", "");
+            } // Remove ":<uid>" suffix
             return name;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get name for uid \"" + uid + "\" from package manager", e);
@@ -82,7 +88,9 @@ public class UserUtils {
      */
     @Nullable
     public static String getNameForUidFromLibcore(int uid) {
-        if (uid < 0) return null;
+        if (uid < 0) {
+            return null;
+        }
 
         ReflectionUtils.bypassHiddenAPIReflectionRestrictions();
         try {
@@ -111,7 +119,9 @@ public class UserUtils {
             Object structPasswd; // android.system.StructPasswd
             try {
                 Method getpwuidMethod = ReflectionUtils.getDeclaredMethod(clazz, "getpwuid", int.class);
-                if (getpwuidMethod == null) return null;
+                if (getpwuidMethod == null) {
+                    return null;
+                }
                 structPasswd = ReflectionUtils.invokeMethod(getpwuidMethod, os, uid).value;
             } catch (Exception e) {
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to invoke getpwuid() method of " + clazz.getName() + " class", e);
@@ -137,4 +147,5 @@ public class UserUtils {
         }
     }
 
+    private UserUtils() {}
 }

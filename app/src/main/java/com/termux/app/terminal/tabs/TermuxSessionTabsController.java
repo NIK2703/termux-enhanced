@@ -20,23 +20,12 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
-import com.termux.app.terminal.tabs.TabClosePolicy;
-import com.termux.app.terminal.tabs.TabWidthPolicy;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 
 import java.util.ArrayList;
 import java.util.List;
 import com.termux.app.terminal.shared.FloatingShadow;
-import com.termux.app.terminal.tabs.TabBackgroundRenderer;
-import com.termux.app.terminal.tabs.TabTitleLayoutRenderer;
-import com.termux.app.terminal.tabs.TabSwipeGhosts;
-import com.termux.app.terminal.tabs.TabStripRenderer;
-import com.termux.app.terminal.tabs.TabOpenAnimation;
-import com.termux.app.terminal.tabs.TabStripScroller;
-import com.termux.app.terminal.tabs.TabStripDragController;
-import com.termux.app.terminal.tabs.TabCloseTransaction;
-import com.termux.app.terminal.tabs.TabStripOverviewBridge;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
@@ -119,7 +108,9 @@ public class TermuxSessionTabsController {
             mExpectedSelectionIndex = newCount - 1;
             mAwaitingNewTab = false;
         }
-        if (mExpectedSelectionIndex >= newCount) resetSelectionExpectation();
+        if (mExpectedSelectionIndex >= newCount) {
+            resetSelectionExpectation();
+        }
         return mExpectedSelectionIndex;
     }
 
@@ -149,7 +140,7 @@ public class TermuxSessionTabsController {
      * later in updateTabs() are coloured from the same state, so a new tab cannot fall back to
      * the layout defaults after a scheme change.
      */
-    private final Palette mPalette = new Palette();
+    private final TabStripPalette mPalette = new TabStripPalette();
 
     /** Whether the trailing placeholder page is currently present (for tab-strip blending). */
     private boolean mPlaceholderActive = false;
@@ -369,7 +360,9 @@ public class TermuxSessionTabsController {
 
             @Override
             public void requestTabsLayout() {
-                if (mTabsContainer != null) mTabsContainer.requestLayout();
+                if (mTabsContainer != null) {
+                    mTabsContainer.requestLayout();
+                }
             }
         });
 
@@ -639,7 +632,9 @@ public class TermuxSessionTabsController {
 
             @Override
             public void schedulePinRelease() {
-                if (mTabsContainer == null) return;
+                if (mTabsContainer == null) {
+                    return;
+                }
                 mTabsContainer.removeCallbacks(mReleaseInactivePin);
                 mTabsContainer.postDelayed(mReleaseInactivePin, PIN_RELEASE_CHECK_DELAY_MS);
             }
@@ -820,14 +815,24 @@ public class TermuxSessionTabsController {
 
                     @Override
                     public boolean canStartDrag(@Nullable View tab) {
-                        if (tab == null || tab.getParent() != mTabsContainer) return false;
+                        if (tab == null || tab.getParent() != mTabsContainer) {
+                            return false;
+                        }
                         // An open or close owns the row's width and child translations. One tab
                         // cannot be reordered, but long-press rename still must work.
-                        if (TermuxSessionTabsController.this.isGeometryAnimationRunning()) return false;
-                        if (mActivity.isTerminalPageSwitchInProgress()) return false;
-                        if (Boolean.TRUE.equals(tab.getTag(R.id.session_tab_closing_tag))) return false;
+                        if (TermuxSessionTabsController.this.isGeometryAnimationRunning()) {
+                            return false;
+                        }
+                        if (mActivity.isTerminalPageSwitchInProgress()) {
+                            return false;
+                        }
+                        if (Boolean.TRUE.equals(tab.getTag(R.id.session_tab_closing_tag))) {
+                            return false;
+                        }
                         Object sessionTag = tab.getTag(R.id.session_tab_session_tag);
-                        if (!(sessionTag instanceof TerminalSession)) return false;
+                        if (!(sessionTag instanceof TerminalSession)) {
+                            return false;
+                        }
                         TermuxService service = mActivity.getTermuxService();
                         return service != null
                                 && service.getIndexOfSession((TerminalSession) sessionTag) >= 0;
@@ -844,13 +849,17 @@ public class TermuxSessionTabsController {
                         mScroller.cancelPending();
                         mTabsContainer.removeCallbacks(mReleaseInactivePin);
                         SessionPagerManager pager = mActivity.getSessionPagerManager();
-                        if (pager != null) pager.prepareTabReorder();
+                        if (pager != null) {
+                            pager.prepareTabReorder();
+                        }
                     }
 
                     @Override
                     public void onDragEnded() {
                         SessionPagerManager pager = mActivity.getSessionPagerManager();
-                        if (pager != null) pager.finishTabReorder();
+                        if (pager != null) {
+                            pager.finishTabReorder();
+                        }
                         // Runs before the controller clears its state, so post the title diff.
                         if (mTitleRefreshDeferred) {
                             mTabsContainer.post(TermuxSessionTabsController.this::flushDeferredTitleRefresh);
@@ -859,7 +868,9 @@ public class TermuxSessionTabsController {
 
                     @Override
                     public void onRenameTab(@Nullable View tab) {
-                        if (tab == null) return;
+                        if (tab == null) {
+                            return;
+                        }
                         Object sessionTag = tab.getTag(R.id.session_tab_session_tag);
                         if (sessionTag instanceof TerminalSession) {
                             mActivity.getTermuxTerminalSessionClient()
@@ -871,8 +882,12 @@ public class TermuxSessionTabsController {
                     public void onTabReordered(int fromIndex, int toIndex) {
                         TermuxService service = mActivity.getTermuxService();
                         SessionPagerManager pager = mActivity.getSessionPagerManager();
-                        if (pager != null) pager.moveSession(fromIndex, toIndex);
-                        if (service != null) updateTabs(service.getTermuxSessions());
+                        if (pager != null) {
+                            pager.moveSession(fromIndex, toIndex);
+                        }
+                        if (service != null) {
+                            updateTabs(service.getTermuxSessions());
+                        }
                         mActivity.saveSessionSnapshot();
                     }
                 });
@@ -920,7 +935,9 @@ public class TermuxSessionTabsController {
      *                      the activity's own configuration.
      */
     public void applyTabHeightMode(@Nullable Configuration changedConfig) {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         // A geometry change under a drag would invalidate the slots the finger is using.
         mDragController.cancel();
         // The tab-height preference or the orientation just changed — the cached metrics are stale.
@@ -944,7 +961,9 @@ public class TermuxSessionTabsController {
      */
     public void updateTabs(List<TermuxSession> sessions,
                            @Nullable TerminalSession preferredActiveSession) {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         if (mOverviewBridge.isFrozen()) {
             // Keep the last model for one reconciliation after the overlay is gone. The strip
             // itself is already in the final state the closing snapshot captured.
@@ -958,7 +977,9 @@ public class TermuxSessionTabsController {
         // Defer cosmetic updates for the same session order. A structural change aborts the drag;
         // the pager sync that follows owns re-enabling it.
         if (mDragController.isActive()) {
-            if (mReconciler.tabsMatchSessions(sessions)) return;
+            if (mReconciler.tabsMatchSessions(sessions)) {
+                return;
+            }
             mDragController.cancelForModelChange();
         }
         mTitleRefreshDeferred = false;
@@ -1041,7 +1062,9 @@ public class TermuxSessionTabsController {
      * and the pager/session snapshot are untouched.
      */
     void refreshTabAppearance(List<TermuxSession> sessions) {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         if (mOverviewBridge.isFrozen()) {
             mOverviewBridge.deferSessions(sessions);
             return;
@@ -1051,7 +1074,9 @@ public class TermuxSessionTabsController {
             mTitleRefreshDeferred = true;
             return;
         }
-        if (sessions.size() != getTabCount()) return;
+        if (sessions.size() != getTabCount()) {
+            return;
+        }
         mTitleRefreshDeferred = false;
         TerminalSession currentSession = mActivity.getCurrentSession();
         int currentSessionIndex = indexOfCurrentSession(sessions, currentSession);
@@ -1059,23 +1084,33 @@ public class TermuxSessionTabsController {
         if (expectedIndex >= 0 && expectedIndex < sessions.size()) {
             currentSessionIndex = expectedIndex;
         }
-        if (currentSessionIndex >= 0) mCurrentIndex = currentSessionIndex;
+        if (currentSessionIndex >= 0) {
+            mCurrentIndex = currentSessionIndex;
+        }
         mReconciler.populateAllTabs(sessions, currentSessionIndex);
         mScroller.clampActiveTabVisibleWhenLive();
     }
 
     /** Replay a title refresh that arrived while a drag owned the strip. */
     private void flushDeferredTitleRefresh() {
-        if (!mTitleRefreshDeferred || mDragController.isActive()) return;
+        if (!mTitleRefreshDeferred || mDragController.isActive()) {
+            return;
+        }
         mTitleRefreshDeferred = false;
         TermuxService service = mActivity.getTermuxService();
-        if (service != null) refreshTabAppearance(service.getTermuxSessions());
+        if (service != null) {
+            refreshTabAppearance(service.getTermuxSessions());
+        }
     }
 
     /** True when the strip's measured and laid-out geometry agree and no row transition is live. */
     private boolean isTabLayoutLive() {
-        if (mLayoutTransition.isRunning()) return false;
-        if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) return true;
+        if (mLayoutTransition.isRunning()) {
+            return false;
+        }
+        if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) {
+            return true;
+        }
         return ((ElasticHorizontalScrollView) mTabsScroll).isLayoutLive();
     }
 
@@ -1105,20 +1140,32 @@ public class TermuxSessionTabsController {
                 new ViewTreeObserver.OnPreDrawListener() {
                     @Override
                     public boolean onPreDraw() {
-                        if (ran[0]) return true;
-                        if (!isTabLayoutLive()) return true;
+                        if (ran[0]) {
+                            return true;
+                        }
+                        if (!isTabLayoutLive()) {
+                            return true;
+                        }
                         ran[0] = true;
-                        if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+                        if (observer.isAlive()) {
+                            observer.removeOnPreDrawListener(this);
+                        }
                         action.run();
                         return true;
                     }
                 };
         observer.addOnPreDrawListener(listener);
         mTabsContainer.postDelayed(() -> {
-            if (ran[0]) return;
+            if (ran[0]) {
+                return;
+            }
             ran[0] = true;
-            if (observer.isAlive()) observer.removeOnPreDrawListener(listener);
-            if (onTimeout != null) onTimeout.run();
+            if (observer.isAlive()) {
+                observer.removeOnPreDrawListener(listener);
+            }
+            if (onTimeout != null) {
+                onTimeout.run();
+            }
         }, TermuxAppConstants.TabStrip.REFLOW_DURATION_MS + 100L);
     }
 
@@ -1128,13 +1175,17 @@ public class TermuxSessionTabsController {
      * nothing left to add, so the button is hidden; it reappears as soon as a slot frees up.
      */
     void updateAddButtonVisibility(int sessionCount) {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         if (mOverviewBridge.isFrozen()) {
             mOverviewBridge.deferAddButton(sessionCount);
             return;
         }
         View addBtn = mTabsContainer.findViewById(R.id.new_session_tab_button);
-        if (addBtn == null) return;
+        if (addBtn == null) {
+            return;
+        }
         // GONE releases the button's width and margin. If it hides while pinned, the layout
         // listener re-anchors scrollX on the next pass.
         addBtn.setVisibility(sessionCount >= TermuxAppConstants.MAX_SESSIONS
@@ -1178,6 +1229,7 @@ public class TermuxSessionTabsController {
             case ENABLE:
                 mLayoutTransition.setChangingEnabled(true);
                 break;
+            default: break;
         }
         updateCenterTracking();
     }
@@ -1206,9 +1258,13 @@ public class TermuxSessionTabsController {
      */
     private void releasePinIfPinnedTabInactive() {
         if (!mPinned || mOpenAnimation.running()
-                || mPinnedIndex < 0 || mCurrentIndex == mPinnedIndex) return;
+                || mPinnedIndex < 0 || mCurrentIndex == mPinnedIndex) {
+            return;
+        }
         // The pager may still be settling towards the new tab.
-        if (mActivity.isTerminalPageSwitchInProgress()) return;
+        if (mActivity.isTerminalPageSwitchInProgress()) {
+            return;
+        }
         clearPin();
         mScroller.clampActiveTabVisibleWhenLive();
     }
@@ -1223,7 +1279,9 @@ public class TermuxSessionTabsController {
      * @param eligible caller-specific preconditions (fresh tab, line-count change, closing tag)
      */
     private boolean canAnimateSelection(boolean eligible) {
-        if (!eligible) return false;
+        if (!eligible) {
+            return false;
+        }
         if (mAllowCloseHeirSelectionAnimation) {
             // The close that triggered this switch owns the row and is already in the transaction.
             // Ignore that one owner, but not a second close or a tab still opening: those would
@@ -1246,14 +1304,24 @@ public class TermuxSessionTabsController {
      * first switch succeeded; the post-removal sync then only reconciles the numeric page index.
      */
     private void switchToHeirForClose(@androidx.annotation.NonNull TerminalSession session) {
-        if (mOverviewBridge.isFrozen()) return;
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null) {
+            return;
+        }
         final int closingIndex = service.getIndexOfSession(session);
-        if (closingIndex < 0) return;
-        if (mActivity.getCurrentSession() != session) return;
+        if (closingIndex < 0) {
+            return;
+        }
+        if (mActivity.getCurrentSession() != session) {
+            return;
+        }
         TerminalSession heir = TermuxTerminalSessionActivityClient.pickHeir(service, session);
-        if (heir == null) return;
+        if (heir == null) {
+            return;
+        }
 
         if (selectionExpectationMatches(closingIndex)) {
             resetSelectionExpectation();
@@ -1273,10 +1341,16 @@ public class TermuxSessionTabsController {
      * button never leaves the viewport.
      */
     void scrollStripToEnd() {
-        if (mOverviewBridge.isFrozen()) return;
-        if (!isStripReady()) return;
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
+        if (!isStripReady()) {
+            return;
+        }
         // A late title callback must not re-pin after the user took over.
-        if (!mEndScrollActive && !mPinned) return;
+        if (!mEndScrollActive && !mPinned) {
+            return;
+        }
         mEndScrollActive = true;
         setPinRightEdge(true);
         // A queued or running centre scroll would fight the pin.
@@ -1293,8 +1367,12 @@ public class TermuxSessionTabsController {
      * only after the terminal had already expanded.</p>
      */
     private void scrollToTabIndexImmediately(int index) {
-        if (mOverviewBridge.isFrozen()) return;
-        if (!isStripReady()) return;
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
+        if (!isStripReady()) {
+            return;
+        }
         clearPin();
         mScroller.cancelPending();
         mScroller.applyImmediateCentreScroll(index);
@@ -1309,7 +1387,9 @@ public class TermuxSessionTabsController {
      * final width. This is not a timed wait: the caller still waits only for that layout.</p>
      */
     void finishOpenAnimationsForOverview() {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         mTabsContainer.removeCallbacks(mReleaseInactivePin);
         clearPin();
         mScroller.cancelPending();
@@ -1354,7 +1434,9 @@ public class TermuxSessionTabsController {
                 new ViewTreeObserver.OnGlobalLayoutListener() {
                     @Override
                     public void onGlobalLayout() {
-                        if (ran[0]) return;
+                        if (ran[0]) {
+                            return;
+                        }
                         ran[0] = true;
                         if (observer.isAlive()) {
                             observer.removeOnGlobalLayoutListener(this);
@@ -1364,9 +1446,13 @@ public class TermuxSessionTabsController {
                 };
         observer.addOnGlobalLayoutListener(listener);
         mTabsContainer.postDelayed(() -> {
-            if (ran[0]) return;
+            if (ran[0]) {
+                return;
+            }
             ran[0] = true;
-            if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
+            if (observer.isAlive()) {
+                observer.removeOnGlobalLayoutListener(listener);
+            }
             action.run();
         }, 32L);
     }
@@ -1383,10 +1469,16 @@ public class TermuxSessionTabsController {
         int index = fallbackIndex;
         if (tabView != null && mTabsContainer != null) {
             final int resolved = mTabsContainer.indexOfChild(tabView);
-            if (resolved >= 0 && resolved < getTabCount()) index = resolved;
+            if (resolved >= 0 && resolved < getTabCount()) {
+                index = resolved;
+            }
         }
-        if (immediate) scrollToTabIndexImmediately(index);
-        else scrollToTabIndex(index);
+        if (immediate) {
+            scrollToTabIndexImmediately(index);
+        }
+        else {
+            scrollToTabIndex(index);
+        }
     }
 
     /**
@@ -1394,8 +1486,12 @@ public class TermuxSessionTabsController {
      * fully settled before measuring. Used for normal tab switches (not tab addition).
      */
     private void scrollToTabIndex(int index) {
-        if (mOverviewBridge.isFrozen()) return;
-        if (!isStripReady()) return;
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
+        if (!isStripReady()) {
+            return;
+        }
         // A tab switch takes ownership: drop the add pin and any pending scroll.
         clearPin();
         mScroller.requestCentreScroll(index);
@@ -1440,7 +1536,9 @@ public class TermuxSessionTabsController {
      * centre requests leave the strip alone. Cleared on touch, pager drag, tab switch, or close.
      */
     public void setEndScrollReserved(boolean reserved) {
-        if (mOverviewBridge.isFrozen()) return;
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
         mEndScrollActive = reserved;
         // A reservation change cancels queued and running centre scrolls.
         mScroller.cancelPending();
@@ -1456,7 +1554,9 @@ public class TermuxSessionTabsController {
     }
 
     private void applyTabSelectionState(int index) {
-        if (mTabsContainer == null) return;
+        if (mTabsContainer == null) {
+            return;
+        }
         // A real swipe commits onPageSelected at its START. The pager still owns the tab
         // visuals there, so leave title/close interpolation to onPageScrolled() and do not mark
         // the selection as committed until IDLE. A tap or close runs without a drag and commits
@@ -1481,7 +1581,9 @@ public class TermuxSessionTabsController {
     @Nullable
     TerminalSession getSelectedSession() {
         final int currentIndex = mCurrentIndex;
-        if (currentIndex < 0) return null;
+        if (currentIndex < 0) {
+            return null;
+        }
         return mReconciler.sessionAt(currentIndex);
     }
 
@@ -1533,8 +1635,12 @@ public class TermuxSessionTabsController {
 
     /** Drop the highlight from every tab. Used when there is no active session to highlight. */
     public void clearSelection() {
-        if (mTabsContainer == null) return;
-        if (mOverviewBridge.isFrozen()) return;
+        if (mTabsContainer == null) {
+            return;
+        }
+        if (mOverviewBridge.isFrozen()) {
+            return;
+        }
         applyTabSelectionState(-1);
         mCurrentIndex = -1;
     }
@@ -1562,8 +1668,12 @@ public class TermuxSessionTabsController {
     }
 
     void setCurrentSession(int index) {
-        if (mTabsContainer == null) return;
-        if (index < 0 || index >= mTabsContainer.getChildCount() - 1) return;
+        if (mTabsContainer == null) {
+            return;
+        }
+        if (index < 0 || index >= mTabsContainer.getChildCount() - 1) {
+            return;
+        }
         if (mOverviewBridge.isFrozen()) {
             // The closing hand-off has already applied the target selection. The pager landing
             // reports that same index; only a genuinely different selection is deferred.
@@ -1592,11 +1702,15 @@ public class TermuxSessionTabsController {
         // Keep the pin while the just-added tab is active. A real switch releases it so the
         // strip can follow the pager again.
         if (mPinned) {
-            if (mPinnedIndex == index) return;
+            if (mPinnedIndex == index) {
+                return;
+            }
             clearPin();
             // onPageScrolled() already centres the landing tab during a settle; an extra
             // animation here would fight it.
-            if (!mActivity.isTerminalPageSwitchInProgress()) mScroller.requestCentreScroll(index);
+            if (!mActivity.isTerminalPageSwitchInProgress()) {
+                mScroller.requestCentreScroll(index);
+            }
             return;
         }
     }
@@ -1722,12 +1836,13 @@ public class TermuxSessionTabsController {
         public int getTabBackgroundColor(@Nullable View tabView) {
             return TermuxSessionTabsController.this.getTabBackgroundColor(tabView);
         }
+        public Ops() {}
     }
 
     /**
      * Repaints the strip when the scheme or the over-terminal appearance changes.
      *
-     * <p>Both palettes live in {@link Palette}; this class is the one place that walks the
+     * <p>Both palettes live in {@link TabStripPalette}; this class is the one place that walks the
      * existing tabs and the trailing add button to push a new palette into them. A later tab is
      * coloured by {@link TabStripRenderer} from the same palette, so a new tab and a repainted tab
      * cannot disagree.</p>
@@ -1752,7 +1867,7 @@ public class TermuxSessionTabsController {
         }
 
         private final Host mHost;
-        private final Palette mPalette;
+        private final TabStripPalette mPalette;
 
         /** Cached (+) button drawable: rebuilt only when the scheme colours actually change. */
         private StateListDrawable mAddButtonDrawable;
@@ -1760,7 +1875,7 @@ public class TermuxSessionTabsController {
         private int mAddButtonBgActive;
         private boolean mAddButtonBgValid;
 
-        Appearance(Host host, Palette palette) {
+        Appearance(Host host, TabStripPalette palette) {
             mHost = host;
             mPalette = palette;
         }
@@ -1781,20 +1896,26 @@ public class TermuxSessionTabsController {
             // A short strip floats centered in overlay mode; with enough tabs to scroll, the normal
             // leading-edge layout comes back on its own.
             mHost.setCenterContentWhenFits(overlay);
-            if (!changed) return;
+            if (!changed) {
+                return;
+            }
 
             // Rebuild next time even if the palette object itself is unchanged, because the shape
             // (stroke/no stroke, elevation/no elevation) may have changed.
             mAddButtonBgValid = false;
 
-            if (!mPalette.schemeApplied() || mHost.tabsContainer() == null) return;
+            if (!mPalette.schemeApplied() || mHost.tabsContainer() == null) {
+                return;
+            }
             if (mHost.overviewFrozen()) {
                 mHost.deferSchemeColors();
                 return;
             }
             for (int i = 0, n = mHost.tabCount(); i < n; i++) {
                 View tabView = mHost.tabAt(i);
-                if (tabView == null) continue;
+                if (tabView == null) {
+                    continue;
+                }
                 TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
                 TabBackgroundRenderer.cancel(state);
                 state.bgValid = false;
@@ -1818,7 +1939,9 @@ public class TermuxSessionTabsController {
             // Remember the scheme colors so tabs created later are colored too.
             mPalette.setScheme(textColor, bg, bgActive);
 
-            if (mHost.tabsContainer() == null) return;
+            if (mHost.tabsContainer() == null) {
+                return;
+            }
             if (mHost.overviewFrozen()) {
                 mHost.deferSchemeColors();
                 return;
@@ -1826,7 +1949,9 @@ public class TermuxSessionTabsController {
             Boolean errorTag = Boolean.TRUE;
             for (int i = 0, n = mHost.tabCount(); i < n; i++) {
                 View tabView = mHost.tabAt(i);
-                if (tabView == null) continue;
+                if (tabView == null) {
+                    continue;
+                }
                 TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
                 // Error (finished-with-exit) tabs keep their red color; normal tabs use the scheme fg.
                 if (state.titleView != null && !errorTag.equals(tabView.getTag(R.id.session_tab_error_tag))) {
@@ -1855,9 +1980,13 @@ public class TermuxSessionTabsController {
         /** Repaint the trailing (+) add button from the current palette, if it is present. */
         void applyAddButtonSchemeBackground() {
             final ViewGroup tabsContainer = mHost.tabsContainer();
-            if (tabsContainer == null || !mPalette.schemeApplied()) return;
+            if (tabsContainer == null || !mPalette.schemeApplied()) {
+                return;
+            }
             View addBtn = tabsContainer.getChildAt(tabsContainer.getChildCount() - 1);
-            if (addBtn != null) setAddButtonBackground(addBtn);
+            if (addBtn != null) {
+                setAddButtonBackground(addBtn);
+            }
         }
 
         /**
@@ -1876,7 +2005,9 @@ public class TermuxSessionTabsController {
                 mAddButtonBgActive = mPalette.schemeBgActive();
                 mAddButtonBgValid = true;
             }
-            if (view.getBackground() != mAddButtonDrawable) view.setBackground(mAddButtonDrawable);
+            if (view.getBackground() != mAddButtonDrawable) {
+                view.setBackground(mAddButtonDrawable);
+            }
             FloatingShadow.apply(view,
                     mPalette.overlay() ? mPalette.overlayElevationPx() : 0,
                     mPalette.overlay() ? mPalette.overlayShadowColor() : Color.TRANSPARENT);
@@ -1936,7 +2067,9 @@ public class TermuxSessionTabsController {
         @Nullable
         TerminalSession sessionAt(int index) {
             final View tab = tabAt(index);
-            if (tab == null) return null;
+            if (tab == null) {
+                return null;
+            }
             final Object tag = tab.getTag(R.id.session_tab_session_tag);
             return tag instanceof TerminalSession ? (TerminalSession) tag : null;
         }
@@ -1944,7 +2077,9 @@ public class TermuxSessionTabsController {
         /** Find the strip view currently bound to {@code session}, or {@code null} when it has none. */
         @Nullable
         View findTabForSession(@Nullable TerminalSession session) {
-            if (session == null) return null;
+            if (session == null) {
+                return null;
+            }
             for (int i = 0, n = sessionCount(); i < n; i++) {
                 final View child = tabAt(i);
                 if (child != null && child.getTag(R.id.session_tab_session_tag) == session) {
@@ -1956,10 +2091,14 @@ public class TermuxSessionTabsController {
 
         /** True when the current tab views are bound to exactly this session sequence. */
         boolean tabsMatchSessions(List<TermuxSession> sessions) {
-            if (mTabsContainer == null || sessions.size() != sessionCount()) return false;
+            if (mTabsContainer == null || sessions.size() != sessionCount()) {
+                return false;
+            }
             for (int i = 0; i < sessions.size(); i++) {
                 final View tabView = mTabsContainer.getChildAt(i);
-                if (tabView == null || sessions.get(i) == null) return false;
+                if (tabView == null || sessions.get(i) == null) {
+                    return false;
+                }
                 if (tabView.getTag(R.id.session_tab_session_tag)
                         != sessions.get(i).getTerminalSession()) {
                     return false;
@@ -1975,7 +2114,9 @@ public class TermuxSessionTabsController {
         @Nullable
         List<View> addTabs(List<TermuxSession> sessions, int from, int to,
                            int selectedIndexForLayout, boolean animateOpen) {
-            if (mTabsContainer == null || to <= from) return null;
+            if (mTabsContainer == null || to <= from) {
+                return null;
+            }
             final List<View> openingTabs = animateOpen ? new ArrayList<>(to - from) : null;
             for (int i = from; i < to; i++) {
                 final TermuxSession termuxSession = sessions.get(i);
@@ -1994,7 +2135,9 @@ public class TermuxSessionTabsController {
 
         /** Cancel any open animation on the removed tabs, then drop them from the row. */
         void removeTabs(int from, int to) {
-            if (mTabsContainer == null || to <= from) return;
+            if (mTabsContainer == null || to <= from) {
+                return;
+            }
             for (int i = from; i < to; i++) {
                 mOpenAnimation.cancel(mTabsContainer.getChildAt(i));
             }
@@ -2003,22 +2146,32 @@ public class TermuxSessionTabsController {
 
         /** Populate/refresh every existing tab in place (skips the add button and closing tabs). */
         void populateAllTabs(List<TermuxSession> sessions, int currentSessionIndex) {
-            if (mTabsContainer == null) return;
+            if (mTabsContainer == null) {
+                return;
+            }
             final int tabCount = mTabsContainer.getChildCount() - 1;
             final int sessionCount = sessions.size();
             for (int i = 0; i < tabCount && i < sessionCount; i++) {
                 final View tabView = mTabsContainer.getChildAt(i);
-                if (tabView == null) continue;
+                if (tabView == null) {
+                    continue;
+                }
                 // Never disturb a tab playing its close animation.
-                if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) continue;
+                if (Boolean.TRUE.equals(tabView.getTag(R.id.session_tab_closing_tag))) {
+                    continue;
+                }
                 mRenderer.populateTabView(tabView, sessions.get(i), i, i == currentSessionIndex);
             }
         }
 
         /** Start the width animation for tabs created by {@link #addTabs}. */
         void startOpeningAnimations(@Nullable List<View> openingTabs) {
-            if (openingTabs == null) return;
-            for (int i = 0; i < openingTabs.size(); i++) mOpenAnimation.start(openingTabs.get(i));
+            if (openingTabs == null) {
+                return;
+            }
+            for (int i = 0; i < openingTabs.size(); i++) {
+                mOpenAnimation.start(openingTabs.get(i));
+            }
         }
     }
 
@@ -2088,7 +2241,9 @@ public class TermuxSessionTabsController {
             // the ratio, so stop every tab-local animator before the first scroll frame.
             for (int i = 0, n = tabCount(); i < n; i++) {
                 final View child = childAt(i);
-                if (child != null) TabBackgroundRenderer.cancel(TabStripRenderer.State.forView(child));
+                if (child != null) {
+                    TabBackgroundRenderer.cancel(TabStripRenderer.State.forView(child));
+                }
             }
         }
 
@@ -2103,12 +2258,22 @@ public class TermuxSessionTabsController {
          *                       page fully visible)
          */
         void onPageScrolled(int position, float positionOffset) {
-            if (mHost.overviewFrozen()) return;
-            if (!mHost.stripReady()) return;
-            if (!mHost.schemeApplied()) return;
+            if (mHost.overviewFrozen()) {
+                return;
+            }
+            if (!mHost.stripReady()) {
+                return;
+            }
+            if (!mHost.schemeApplied()) {
+                return;
+            }
             // The right-edge pin owns the strip during an add.
-            if (mHost.pinActive()) return;
-            if (mTabsContainer == null) return;
+            if (mHost.pinActive()) {
+                return;
+            }
+            if (mTabsContainer == null) {
+                return;
+            }
 
             int leftIdx = position;
             int rightIdx = position + 1;
@@ -2117,19 +2282,27 @@ public class TermuxSessionTabsController {
             // swipe the blend would be a no-op anyway (ratio ≈ 0). Guard to stay
             // efficient, but allow offset up to 1.0 so the final frame of a
             // cancelled gesture is full-strength.
-            if (positionOffset <= 0f) return;
-            if (leftIdx < 0) return;
+            if (positionOffset <= 0f) {
+                return;
+            }
+            if (leftIdx < 0) {
+                return;
+            }
             // Normally the (+) add button (last child) is excluded from blending. While the trailing
             // placeholder page is present, allow the last real tab (leftIdx == childCount-2) to blend
             // into the (+) button (rightIdx == childCount-1) so the strip follows the swipe exactly like
             // a normal tab-to-tab transition.
             final int childCount = mTabsContainer.getChildCount();
             if (rightIdx >= childCount - 1
-                    && !(mHost.placeholderActive() && leftIdx == childCount - 2)) return;
+                    && !(mHost.placeholderActive() && leftIdx == childCount - 2)) {
+                return;
+            }
 
             final View leftTab = mTabsContainer.getChildAt(leftIdx);
             final View rightTab = mTabsContainer.getChildAt(rightIdx);
-            if (leftTab == null || rightTab == null) return;
+            if (leftTab == null || rightTab == null) {
+                return;
+            }
             mHost.setPagerOwnsVisuals(true);
 
             // 1. The strip follows the finger; a fitted row keeps its centring translation.
@@ -2143,7 +2316,9 @@ public class TermuxSessionTabsController {
             // A tap/close landing has committed its selection animation; a late settle frame must not
             // cancel it and snap the label through an intermediate position. A user drag leaves this
             // false until IDLE, so the finger interpolation below runs for the whole gesture.
-            if (mHost.isSwipeCommitted()) return;
+            if (mHost.isSwipeCommitted()) {
+                return;
+            }
 
             // 3. Interpolate the close icon and the label position. The degree is the pager's
             //    positionOffset: at 0 the left tab is selected, at 1 the right tab is selected.
@@ -2171,7 +2346,9 @@ public class TermuxSessionTabsController {
          * without scrolling, which would fight the already-correct scroll position.</p>
          */
         void resetPageSelection(int currentIndex) {
-            if (mTabsContainer == null) return;
+            if (mTabsContainer == null) {
+                return;
+            }
             // The pager no longer owns the visuals. The selection renderer can now apply the exact
             // selected/inactive targets and finish any leftover swipe ghost hand-off.
             mHost.setPagerOwnsVisuals(false);
@@ -2224,7 +2401,9 @@ public class TermuxSessionTabsController {
 
         /** True while a row transition is running. */
         boolean isRunning() {
-            if (mTabsContainer == null) return false;
+            if (mTabsContainer == null) {
+                return false;
+            }
             final LayoutTransition transition = mTabsContainer.getLayoutTransition();
             return transition != null && transition.isRunning();
         }
@@ -2240,8 +2419,12 @@ public class TermuxSessionTabsController {
          * CHANGING disabled is installed immediately so the next width frame is laid out live.</p>
          */
         void setChangingEnabled(boolean enabled) {
-            if (mTabsContainer == null) return;
-            if (enabled && (mHost.frozen() || mHost.geometryAnimationRunning())) return;
+            if (mTabsContainer == null) {
+                return;
+            }
+            if (enabled && (mHost.frozen() || mHost.geometryAnimationRunning())) {
+                return;
+            }
             final LayoutTransition transition = mTabsContainer.getLayoutTransition();
             if (transition == null) {
                 mTabsContainer.setLayoutTransition(create(enabled));
@@ -2252,7 +2435,9 @@ public class TermuxSessionTabsController {
                 return;
             }
             transition.disableTransitionType(LayoutTransition.CHANGING);
-            if (!transition.isChangingLayout()) return;
+            if (!transition.isChangingLayout()) {
+                return;
+            }
             mTabsContainer.setLayoutTransition(null);
             mTabsContainer.setLayoutTransition(create(false));
             // cancel() leaves the children at their mid-transition bounds. The fresh transition has
@@ -2263,7 +2448,9 @@ public class TermuxSessionTabsController {
 
         /** Disable CHANGING without cancelling an in-flight selection animation. */
         void disableChangingTypeOnly() {
-            if (mTabsContainer == null) return;
+            if (mTabsContainer == null) {
+                return;
+            }
             final LayoutTransition transition = mTabsContainer.getLayoutTransition();
             if (transition == null) {
                 mTabsContainer.setLayoutTransition(create(false));
@@ -2288,105 +2475,4 @@ public class TermuxSessionTabsController {
             return transition;
         }
     }
-
-    /**
-     * Colour state shared by every tab and by the add-tab button.
-     *
-     * <p>The normal scheme tint and the over-terminal floating appearance are mutually exclusive
-     * palettes for the same strip. Keeping both here means the per-tab renderer, the background
-     * renderer and the appearance pass all read one source instead of mirroring controller fields.
-     */
-    private static final class Palette {
-
-        private int mSchemeTextColor = 0xFF000000;
-        private int mSchemeBg = 0x4D000000;
-        private int mSchemeBgActive = 0x80000000;
-        private boolean mSchemeApplied = false;
-
-        private boolean mOverlay = false;
-        private int mOverlayFill = 0;
-        private int mOverlayActiveFill = 0;
-        private int mOverlayStroke = 0;
-        private int mOverlayStrokePx = 0;
-        private int mOverlayElevationPx = 0;
-        private int mOverlayShadowColor = 0;
-
-        int schemeTextColor() {
-            return mSchemeTextColor;
-        }
-
-        int schemeBg() {
-            return mSchemeBg;
-        }
-
-        int schemeBgActive() {
-            return mSchemeBgActive;
-        }
-
-        boolean schemeApplied() {
-            return mSchemeApplied;
-        }
-
-        void setScheme(int textColor, int bg, int bgActive) {
-            mSchemeTextColor = textColor;
-            mSchemeBg = bg;
-            mSchemeBgActive = bgActive;
-            mSchemeApplied = true;
-        }
-
-        boolean overlay() {
-            return mOverlay;
-        }
-
-        int overlayFill() {
-            return mOverlayFill;
-        }
-
-        int overlayActiveFill() {
-            return mOverlayActiveFill;
-        }
-
-        int overlayStroke() {
-            return mOverlayStroke;
-        }
-
-        int overlayStrokePx() {
-            return mOverlayStrokePx;
-        }
-
-        int overlayElevationPx() {
-            return mOverlayElevationPx;
-        }
-
-        int overlayShadowColor() {
-            return mOverlayShadowColor;
-        }
-
-        /**
-         * Store the overlay palette.
-         *
-         * @return true when either the mode or one of the overlay colours changed
-         */
-        boolean setOverlay(boolean overlay, int fill, int activeFill, int stroke, int strokePx,
-                           int elevationPx, int shadowColor) {
-            final boolean changed = mOverlay != overlay
-                    || (overlay && (mOverlayFill != fill || mOverlayActiveFill != activeFill
-                        || mOverlayStroke != stroke || mOverlayStrokePx != strokePx
-                        || mOverlayElevationPx != elevationPx || mOverlayShadowColor != shadowColor));
-            mOverlay = overlay;
-            mOverlayFill = fill;
-            mOverlayActiveFill = activeFill;
-            mOverlayStroke = stroke;
-            mOverlayStrokePx = strokePx;
-            mOverlayElevationPx = elevationPx;
-            mOverlayShadowColor = shadowColor;
-            return changed;
-        }
-
-        /** Background a tab should use when no render cache is available. */
-        int tabBackground(boolean selected) {
-            return selected ? mSchemeBgActive : mSchemeBg;
-        }
-    }
-
 }

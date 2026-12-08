@@ -22,13 +22,17 @@ import com.termux.view.TerminalView;
 public class TextSelectionCursorController implements CursorController {
 
     private final TerminalView terminalView;
-    private final TextSelectionHandleView mStartHandle, mEndHandle;
+    private final TextSelectionHandleView mStartHandle;
+    private final TextSelectionHandleView mEndHandle;
     private String mStoredSelectedText;
     private boolean mIsSelectingText = false;
     private long mShowStartTime = System.currentTimeMillis();
 
     private final int mHandleHeight;
-    private int mSelX1 = -1, mSelX2 = -1, mSelY1 = -1, mSelY2 = -1;
+    private int mSelX1 = -1;
+    private int mSelX2 = -1;
+    private int mSelY1 = -1;
+    private int mSelY2 = -1;
 
     /**
      * B1 optimization: cache of the last selection geometry that {@link #render()} actually
@@ -39,7 +43,10 @@ public class TextSelectionCursorController implements CursorController {
      * full repaint, so this happened on every frame while output streamed under an active
      * selection). When nothing changed we skip all of that work.
      */
-    private int mLastRenderX1 = -2, mLastRenderY1 = -2, mLastRenderX2 = -2, mLastRenderY2 = -2;
+    private int mLastRenderX1 = -2;
+    private int mLastRenderY1 = -2;
+    private int mLastRenderX2 = -2;
+    private int mLastRenderY2 = -2;
     private int mLastRenderTopRow = -2;
 
     // Scheme colours for the ActionMode (text-selection CAB) bar, pushed in from the host app
@@ -48,10 +55,10 @@ public class TextSelectionCursorController implements CursorController {
     private int mActionModeTextColor = 0;
 
     private ActionMode mActionMode;
-    public final int ACTION_COPY = 1;
-    public final int ACTION_PASTE = 2;
-    public final int ACTION_MORE = 3;
-    public final int ACTION_COPY_ONE_LINE = 4;
+    public static final int ACTION_COPY = 1;
+    public static final int ACTION_PASTE = 2;
+    public static final int ACTION_MORE = 3;
+    public static final int ACTION_COPY_ONE_LINE = 4;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -74,7 +81,9 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public boolean hide() {
-        if (!isActive()) return false;
+        if (!isActive()) {
+            return false;
+        }
 
         // prevent hide calls right after a show call, like long pressing the down key
         // 300ms seems long enough that it wouldn't cause hide problems if action button
@@ -91,7 +100,10 @@ public class TextSelectionCursorController implements CursorController {
             mActionMode.finish();
         }
 
-        mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
+        mSelX1 = -1;
+        mSelY1 = -1;
+        mSelX2 = -1;
+        mSelY2 = -1;
         mIsSelectingText = false;
 
         return true;
@@ -99,7 +111,9 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void render() {
-        if (!isActive()) return;
+        if (!isActive()) {
+            return;
+        }
 
         // B1: short-circuit when neither the selection nor the scroll offset moved.
         final int topRow = terminalView.getTopRow();
@@ -124,8 +138,10 @@ public class TextSelectionCursorController implements CursorController {
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
-        mSelY1 = mSelY2 = columnAndRow[1];
+        mSelX1 = columnAndRow[0];
+        mSelX2 = columnAndRow[0];
+        mSelY1 = columnAndRow[1];
+        mSelY2 = columnAndRow[1];
 
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
         if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
@@ -138,7 +154,7 @@ public class TextSelectionCursorController implements CursorController {
             }
         }
     }
-    
+
     /** Tint both selection drag handles to the given colour to follow the active colour scheme. */
     public void setHandleColor(int color) {
         mStartHandle.setHandleColor(color);
@@ -167,9 +183,13 @@ public class TextSelectionCursorController implements CursorController {
                 // Tint the ActionMode CAB bar + title to follow the active Termux:Style scheme.
                 android.view.View cab = mode.getCustomView();
                 if (cab != null) {
-                    if (mActionModeBgColor != 0) cab.setBackgroundColor(mActionModeBgColor);
+                    if (mActionModeBgColor != 0) {
+                        cab.setBackgroundColor(mActionModeBgColor);
+                    }
                     TextView tv = cab.findViewById(android.R.id.title);
-                    if (tv != null && mActionModeTextColor != 0) tv.setTextColor(mActionModeTextColor);
+                    if (tv != null && mActionModeTextColor != 0) {
+                        tv.setTextColor(mActionModeTextColor);
+                    }
                 }
                 return true;
             }
@@ -207,6 +227,7 @@ public class TextSelectionCursorController implements CursorController {
                         terminalView.stopTextSelectionMode();
                         terminalView.showContextMenu();
                         break;
+                    default: break;
                 }
 
                 return true;
@@ -264,8 +285,12 @@ public class TextSelectionCursorController implements CursorController {
                 int terminalBottom = terminalView.getBottom();
                 int top = y1 + mHandleHeight;
                 int bottom = y2 + mHandleHeight;
-                if (top > terminalBottom) top = terminalBottom;
-                if (bottom > terminalBottom) bottom = terminalBottom;
+                if (top > terminalBottom) {
+                    top = terminalBottom;
+                }
+                if (bottom > terminalBottom) {
+                    bottom = terminalBottom;
+                }
 
                 outRect.set(x1, top, x2, bottom);
             }
@@ -328,7 +353,9 @@ public class TextSelectionCursorController implements CursorController {
     }
 
     private void autoScrollForHandle(int selY, int scrollRows) {
-        if (terminalView.mEmulator.isAlternateBufferActive()) return;
+        if (terminalView.mEmulator.isAlternateBufferActive()) {
+            return;
+        }
 
         int topRow = terminalView.getTopRow();
 
@@ -359,21 +386,31 @@ public class TextSelectionCursorController implements CursorController {
 
         final int x1Index = lineObject.findStartOfColumn(0);
         int x2 = cx + 1;
-        if (x2 > columns) x2 = columns;
+        if (x2 > columns) {
+            x2 = columns;
+        }
         int x2Index = (x2 < columns) ? lineObject.findStartOfColumn(x2) : charsUsed;
-        if (x2Index == x1Index) x2Index = lineObject.findStartOfColumn(x2 + 1);
+        if (x2Index == x1Index) {
+            x2Index = lineObject.findStartOfColumn(x2 + 1);
+        }
 
         int lastPrinting = -1;
         for (int i = x1Index; i < x2Index; i++) {
-            if (line[i] != ' ') lastPrinting = i;
+            if (line[i] != ' ') {
+                lastPrinting = i;
+            }
         }
-        if (lastPrinting == -1) return cx;
+        if (lastPrinting == -1) {
+            return cx;
+        }
         final int end = lastPrinting + 1;
 
         int col = 0;
         for (int i = x1Index; i < end; ) {
             char ch1 = line[i];
-            if (ch1 == 0) break;
+            if (ch1 == 0) {
+                break;
+            }
 
             int wc;
             int step;
@@ -432,7 +469,9 @@ public class TextSelectionCursorController implements CursorController {
 
     private void copySelectedText(boolean oneLine) {
         String selectedText = getSelectedText();
-        if (oneLine) selectedText = joinLinesIntoOneLine(selectedText);
+        if (oneLine) {
+            selectedText = joinLinesIntoOneLine(selectedText);
+        }
         terminalView.mTermSession.onCopyTextToClipboard(selectedText);
         terminalView.stopTextSelectionMode();
     }
@@ -445,7 +484,9 @@ public class TextSelectionCursorController implements CursorController {
      * inserted space. Ordinary runs of spaces elsewhere are left as they were.</p>
      */
     static String joinLinesIntoOneLine(@Nullable String text) {
-        if (text == null || text.isEmpty()) return "";
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
         final int length = text.length();
         final StringBuilder out = new StringBuilder(length);
         int i = 0;
@@ -470,7 +511,9 @@ public class TextSelectionCursorController implements CursorController {
             }
             if (hasLineBreak) {
                 // Only keep a space when the selection actually had one around the break.
-                if (hasSpace && out.length() > 0 && i < length) out.append(' ');
+                if (hasSpace && out.length() > 0 && i < length) {
+                    out.append(' ');
+                }
             } else {
                 out.append(text, start, i);
             }

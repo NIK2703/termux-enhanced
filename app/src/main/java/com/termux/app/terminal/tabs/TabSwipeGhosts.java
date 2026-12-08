@@ -50,7 +50,9 @@ public final class TabSwipeGhosts {
      * the attached ghosts belong to a gesture that is no longer active.
      */
     public void beginTransition(int position) {
-        if (mTransitionPosition == position) return;
+        if (mTransitionPosition == position) {
+            return;
+        }
         discardAll();
         mTransitionPosition = position;
     }
@@ -63,12 +65,18 @@ public final class TabSwipeGhosts {
     /** Draws the incoming close as an overlay so the inactive layout is not disturbed. */
     public void show(TabStripRenderer.State state, float alpha) {
         final ImageButton close = state.closeButton;
-        if (close == null) return;
+        if (close == null) {
+            return;
+        }
         ensure(state);
         final Drawable ghost = state.swipeCloseGhost;
-        if (ghost == null) return;
+        if (ghost == null) {
+            return;
+        }
         final int size = mHost.closeWidthPx();
-        if (size <= 0) return;
+        if (size <= 0) {
+            return;
+        }
         final int rootWidth = state.stableWidthPx > 0
                 ? state.stableWidthPx : state.root.getWidth();
         final int rootHeight = state.root.getHeight() > 0
@@ -93,11 +101,17 @@ public final class TabSwipeGhosts {
      * its current drawing state.
      */
     private void ensure(TabStripRenderer.State state) {
-        if (state.swipeCloseGhost != null) return;
+        if (state.swipeCloseGhost != null) {
+            return;
+        }
         final ImageButton close = state.closeButton;
-        if (close == null) return;
+        if (close == null) {
+            return;
+        }
         final int size = mHost.closeWidthPx();
-        if (size <= 0) return;
+        if (size <= 0) {
+            return;
+        }
         final Bitmap bitmap = Bitmap.createBitmap(mHost.resources().getDisplayMetrics(),
                 size, size, Bitmap.Config.ARGB_8888);
         final Canvas canvas = new Canvas(bitmap);
@@ -134,7 +148,9 @@ public final class TabSwipeGhosts {
     public void discardAll() {
         for (int i = 0, n = mHost.tabCount(); i < n; i++) {
             final View child = mHost.tabAt(i);
-            if (child == null) continue;
+            if (child == null) {
+                continue;
+            }
             remove(TabStripRenderer.State.forView(child));
         }
     }
@@ -147,9 +163,13 @@ public final class TabSwipeGhosts {
     public void finish() {
         for (int i = 0, n = mHost.tabCount(); i < n; i++) {
             final View child = mHost.tabAt(i);
-            if (child == null) continue;
+            if (child == null) {
+                continue;
+            }
             final TabStripRenderer.State state = TabStripRenderer.State.forView(child);
-            if (state.swipeCloseGhost == null) continue;
+            if (state.swipeCloseGhost == null) {
+                continue;
+            }
             if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
                 remove(state);
                 continue;
@@ -157,7 +177,9 @@ public final class TabSwipeGhosts {
             final float alpha = state.swipeCloseAlpha;
             remove(state);
             final ImageButton close = state.closeButton;
-            if (close == null) continue;
+            if (close == null) {
+                continue;
+            }
             if (alpha > 0.001f) {
                 close.setVisibility(View.VISIBLE);
                 close.setAlpha(alpha);

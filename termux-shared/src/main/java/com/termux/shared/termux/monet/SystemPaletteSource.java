@@ -141,7 +141,9 @@ public final class SystemPaletteSource {
                         @NonNull MonetOptions options) {
         if (colors != null) {
             android.graphics.Color primary = colors.getPrimaryColor();
-            if (primary != null) return primary.toArgb();
+            if (primary != null) {
+                return primary.toArgb();
+            }
         }
         // No wallpaper colors (common on OEM ROMs and on a fresh profile): fall back to the
         // system primary palette so the derived variants still get a sensible seed.
@@ -188,16 +190,24 @@ public final class SystemPaletteSource {
             addIfUsable(best, colors.getTertiaryColor());
         }
         int[] out = new int[best.size()];
-        for (int i = 0; i < best.size(); i++) out[i] = best.get(i);
+        for (int i = 0; i < best.size(); i++) {
+            out[i] = best.get(i);
+        }
         return out;
     }
 
     private static void addIfUsable(@NonNull List<Integer> out, @Nullable android.graphics.Color color) {
-        if (color == null) return;
+        if (color == null) {
+            return;
+        }
         int argb = color.toArgb();
-        if (((argb >>> 24) & 0xFF) != 0xFF) return;           // translucent -> not a real wallpaper color
+        if (((argb >>> 24) & 0xFF) != 0xFF) {
+            return;
+        }           // translucent -> not a real wallpaper color
         try {
-            if (DislikeAnalyzer.isDisliked(Hct.fromInt(argb))) return;
+            if (DislikeAnalyzer.isDisliked(Hct.fromInt(argb))) {
+                return;
+            }
         } catch (Exception ignored) {
             // DislikeAnalyzer is internal API; if it ever blows up, just accept the color.
         }
@@ -212,18 +222,30 @@ public final class SystemPaletteSource {
     static int[] fillFromPalettes(@NonNull int[] best, @NonNull Palettes p) {
         int[] acc = new int[ACCENT_COUNT];
         int n = 0;
-        for (int i = 0; i < best.length && n < ACCENT_COUNT; i++) acc[n++] = best[i];
+        for (int i = 0; i < best.length && n < ACCENT_COUNT; i++) {
+            acc[n++] = best[i];
+        }
 
         int tone = 50;
         for (int x = 0; x < ACCENT_COUNT && n < ACCENT_COUNT; x++) {
-            if (x < best.length) continue;                      // already consumed from the wallpaper
-            if (n < ACCENT_COUNT) acc[n++] = ColorMath.tone(p.primary, tone);
-            if (n < ACCENT_COUNT) acc[n++] = ColorMath.tone(p.tertiary, tone);
-            if (tone < 91) tone += 8;                           // 50, 58, 66, 74, 82, 90, 90
+            if (x < best.length) {
+                continue;
+            }                      // already consumed from the wallpaper
+            if (n < ACCENT_COUNT) {
+                acc[n++] = ColorMath.tone(p.primary, tone);
+            }
+            if (n < ACCENT_COUNT) {
+                acc[n++] = ColorMath.tone(p.tertiary, tone);
+            }
+            if (tone < 91) {
+                tone += 8;
+            }                           // 50, 58, 66, 74, 82, 90, 90
         }
         // Last-resort pad: primary and tertiary can coincide, and a null/empty wallpaper set plus
         // a pathological palette must still yield seven distinct-ish slots.
-        while (n < ACCENT_COUNT) acc[n++] = ColorMath.tone(p.primary, 50 + 5 * n);
+        while (n < ACCENT_COUNT) {
+            acc[n++] = ColorMath.tone(p.primary, 50 + 5 * n);
+        }
         return acc;
     }
 
@@ -241,15 +263,22 @@ public final class SystemPaletteSource {
         double[] chosen = new double[ACCENT_COUNT];
         int n = 0;
         for (double rotation : rotations) {
-            if (n >= ACCENT_COUNT) break;
+            if (n >= ACCENT_COUNT) {
+                break;
+            }
             double hue = ((baseHue + rotation) % 360.0 + 360.0) % 360.0;
             boolean tooClose = false;
             for (int i = 0; i < n; i++) {
                 double d = Math.abs(chosen[i] - hue);
-                if (d > 180) d = 360 - d;
-                if (d < 15) { tooClose = true; break; }         // drop hues within 15 degrees
+                if (d > 180) {
+                    d = 360 - d;
+                }
+                if (d < 15) { tooClose = true;
+                    break; }         // drop hues within 15 degrees
             }
-            if (tooClose) continue;
+            if (tooClose) {
+                continue;
+            }
             chosen[n] = hue;
             out[n++] = TonalPalette.fromHueAndChroma(hue, chroma).getHct(tone).toInt();
         }

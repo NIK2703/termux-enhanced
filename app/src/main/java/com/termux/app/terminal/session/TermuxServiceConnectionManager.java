@@ -67,7 +67,9 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
             mActivity.startService(serviceIntent);
 
             if (!mActivity.bindService(serviceIntent, this, 0))
+            {
                 throw new RuntimeException(mActivity.getString(com.termux.R.string.error_bind_service));
+            }
             return true;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "TermuxActivity failed to start TermuxService", e);
@@ -132,7 +134,9 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
             }
             if (mActivity.isVisible()) {
                 TermuxInstaller.setupBootstrapIfNeeded(mActivity, () -> {
-                    if (mTermuxService == null) return; // Activity might have been destroyed.
+                    if (mTermuxService == null) {
+                        return;
+                    } // Activity might have been destroyed.
                     try {
                         boolean launchFailsafe = false;
                         if (intent != null && intent.getExtras() != null) {
@@ -141,37 +145,7 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
                         // Reopen the tabs from the last session if the feature is on and a
                         // snapshot exists; otherwise fall back to a single fresh session.
                         if (!launchFailsafe && mActivity.restoreSessionSnapshot()) {
-                            // Re-key persisted per-session UI state onto the freshly
-                            // restored sessions (process-death restore path). Must run
-                            // AFTER the sessions exist and BEFORE the pager sync.
-                            mActivity.restorePersistedUiState();
-                            // Restored sessions have no emulator yet (no JNI.createSubprocess /
-                            // fork has run); an immediate syncTerminalPagerToService() below would
-                            // fork() them all on the UI thread during the first layout pass and
-                            // stutter. Initialize on a background thread, then defer the sync.
-                            if (!mActivity.isColdStartSessionPending()) {
-                                List<TermuxSession> restoredSessions = mTermuxService.getTermuxSessions();
-                                if (!restoredSessions.isEmpty()) {
-                                    mActivity.setColdStartSessionPending(true);
-                                    final TermuxActivity activity = mActivity;
-                                    new Thread(() -> {
-                                        android.os.Process.setThreadPriority(
-                                            android.os.Process.THREAD_PRIORITY_DEFAULT);
-                                        for (int i = 0; i < restoredSessions.size(); i++) {
-                                            TerminalSession ts = restoredSessions.get(i)
-                                                .getTerminalSession();
-                                            if (ts != null && ts.getEmulator() == null) {
-                                                ts.updateSize(80, 24, 10, 10);
-                                            }
-                                        }
-                                        activity.runOnUiThread(() -> {
-                                            if (activity.isFinishing()) return;
-                                            mActivity.setColdStartSessionPending(false);
-                                            mActivity.syncTerminalPagerToService();
-                                        });
-                                    }).start();
-                                }
-                            }
+                            restoreSessionSnapshotAndScheduleSync();
                             return;
                         }
                         mActivity.getTermuxTerminalSessionClient().addNewSession(launchFailsafe, null);
@@ -202,7 +176,9 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         // activity was recreated (e.g. on a system day/night theme change) while the session was
         // not yet attached, so checkForFontAndColors() called earlier had no session to repaint.
         if (mActivity.getTermuxTerminalSessionClient() != null)
+        {
             mActivity.getTermuxTerminalSessionClient().checkForFontAndColors();
+        }
 
         // Populate the pager with the now-available sessions, honouring a pending session
         // requested before the adapter had items (otherwise the stored/last session). Safe even
@@ -216,6 +192,41 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         if (mTermuxService != null && !mTermuxService.isTermuxSessionsEmpty()) {
             mActivity.termuxSessionListNotifyUpdated();
         }
+    }
+
+    private void restoreSessionSnapshotAndScheduleSync() {
+        // Re-key persisted per-session UI state onto the freshly restored sessions (process-death
+        // restore path). Must run AFTER the sessions exist and BEFORE the pager sync.
+        mActivity.restorePersistedUiState();
+        if (mActivity.isColdStartSessionPending()) {
+            return;
+        }
+        List<TermuxSession> restoredSessions = mTermuxService.getTermuxSessions();
+        if (restoredSessions.isEmpty()) {
+            return;
+        }
+        // Restored sessions have no emulator yet (no JNI.createSubprocess / fork has run); an
+        // immediate syncTerminalPagerToService() below would fork() them all on the UI thread
+        // during the first layout pass and stutter. Initialize on a background thread, then defer
+        // the sync.
+        mActivity.setColdStartSessionPending(true);
+        final TermuxActivity activity = mActivity;
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+            for (int i = 0; i < restoredSessions.size(); i++) {
+                TerminalSession ts = restoredSessions.get(i).getTerminalSession();
+                if (ts != null && ts.getEmulator() == null) {
+                    ts.updateSize(80, 24, 10, 10);
+                }
+            }
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing()) {
+                    return;
+                }
+                mActivity.setColdStartSessionPending(false);
+                mActivity.syncTerminalPagerToService();
+            });
+        }).start();
     }
 
     @Override

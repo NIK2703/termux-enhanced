@@ -15,30 +15,33 @@ public class TermuxAPIPreferencesFragment extends TermuxPreferenceFragmentBase {
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setupPreferences(TermuxAPIPreferencesDataStore.getInstance(context), R.xml.termux_api_preferences, rootKey);
     }
 
-}
+    public TermuxAPIPreferencesFragment() {}
 
-class TermuxAPIPreferencesDataStore extends PreferenceDataStore {
+    private static class TermuxAPIPreferencesDataStore extends PreferenceDataStore {
 
-    private final Context mContext;
-    private final TermuxAPIAppSharedPreferences mPreferences;
+        private final Context mContext;
+        private final TermuxAPIAppSharedPreferences mPreferences;
 
-    private static TermuxAPIPreferencesDataStore mInstance;
+        private static TermuxAPIPreferencesDataStore mInstance;
 
-    private TermuxAPIPreferencesDataStore(Context context) {
-        mContext = context;
-        mPreferences = TermuxAPIAppSharedPreferences.build(context, true);
-    }
-
-    public static synchronized TermuxAPIPreferencesDataStore getInstance(Context context) {
-        if (mInstance == null) {
-            mInstance = new TermuxAPIPreferencesDataStore(context);
+        private TermuxAPIPreferencesDataStore(Context context) {
+            mContext = context;
+            mPreferences = TermuxAPIAppSharedPreferences.build(context, true);
         }
-        return mInstance;
-    }
 
+        public static synchronized TermuxAPIPreferencesDataStore getInstance(Context context) {
+            if (mInstance == null) {
+                mInstance = new TermuxAPIPreferencesDataStore(context);
+            }
+            return mInstance;
+        }
+
+    }
 }

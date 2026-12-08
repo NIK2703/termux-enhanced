@@ -42,7 +42,9 @@ public enum TermuxBootstrapType {
      */
     @NonNull
     public static TermuxBootstrapType fromZipEntries(@Nullable Set<String> entryNames) {
-        if (entryNames == null) return TERMUX;
+        if (entryNames == null) {
+            return TERMUX;
+        }
 
         boolean hasNixStore = false;
         boolean hasProotStatic = false;
@@ -52,10 +54,10 @@ public enum TermuxBootstrapType {
             if (name.startsWith("nix/store/") || name.contains("/nix/store/")) {
                 hasNixStore = true;
             }
-            if (name.equals("bin/proot-static") || name.endsWith("/proot-static")) {
+            if ("bin/proot-static".equals(name) || name.endsWith("/proot-static")) {
                 hasProotStatic = true;
             }
-            if (name.startsWith("usr/") || name.equals("usr")) {
+            if (name.startsWith("usr/") || "usr".equals(name)) {
                 hasUsrDir = true;
             }
         }
@@ -81,7 +83,9 @@ public enum TermuxBootstrapType {
     public static TermuxBootstrapType getInstalledType(@NonNull java.io.File filesDir) {
         java.io.File marker = new java.io.File(filesDir, ".termux-bootstrap-type");
         long mtime = marker.exists() ? marker.lastModified() : Long.MIN_VALUE + 1;
-        if (mtime == sTypeMarkerMtime && sCachedType != null) return sCachedType;
+        if (mtime == sTypeMarkerMtime && sCachedType != null) {
+            return sCachedType;
+        }
         TermuxBootstrapType type = readInstalledType(filesDir, marker);
         sTypeMarkerMtime = mtime;
         sCachedType = type;
@@ -90,17 +94,23 @@ public enum TermuxBootstrapType {
 
     @NonNull
     private static TermuxBootstrapType readInstalledType(@NonNull java.io.File filesDir, @NonNull java.io.File marker) {
-        if (!marker.exists()) return TERMUX;
+        if (!marker.exists()) {
+            return TERMUX;
+        }
         try {
             byte[] buf = new byte[64];
             int n;
             try (java.io.FileInputStream in = new java.io.FileInputStream(marker)) {
                 n = in.read(buf);
             }
-            if (n <= 0) return TERMUX;
+            if (n <= 0) {
+                return TERMUX;
+            }
             String value = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
-            if ("nix".equals(value)) return NIX;
-        } catch (Exception ignored) {}
+            if ("nix".equals(value)) {
+                return NIX;
+            }
+        } catch (Exception ignored) { /* Ignored. */ }
         return TERMUX;
     }
 

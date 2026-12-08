@@ -61,7 +61,9 @@ public class LocalClientSocket implements Closeable {
         } catch (IOException e) {
             Error error = LocalSocketErrno.ERRNO_CLOSE_CLIENT_SOCKET_FAILED_WITH_EXCEPTION.getError(e, mLocalSocketRunConfig.getTitle(), e.getMessage());
             if (logErrorMessage)
+            {
                 Logger.logErrorExtended(LOG_TAG, error.getErrorLogString());
+            }
             return error;
         }
 
@@ -99,7 +101,9 @@ public class LocalClientSocket implements Closeable {
     public Error read(@NonNull byte[] data, MutableInt bytesRead) {
         bytesRead.value = 0;
 
-        if (mFD < 0) return getInvalidFDError();
+        if (mFD < 0) {
+            return getInvalidFDError();
+        }
 
         JniResult result = LocalSocketManager.read(getClientLogTitle(), mFD, data, getNativeDeadline());
         if (JniResult.isFailure(result)) {
@@ -118,7 +122,9 @@ public class LocalClientSocket implements Closeable {
      * @return an error on failure, otherwise {@code null}.
      */
     public Error send(@NonNull byte[] data) {
-        if (mFD < 0) return getInvalidFDError();
+        if (mFD < 0) {
+            return getInvalidFDError();
+        }
 
         JniResult result = LocalSocketManager.send(getClientLogTitle(), mFD, data, getNativeDeadline());
         if (JniResult.isFailure(result)) {
@@ -213,7 +219,9 @@ public class LocalClientSocket implements Closeable {
     public Error available(MutableInt available, boolean checkDeadline) {
         available.value = 0;
 
-        if (mFD < 0) return getInvalidFDError();
+        if (mFD < 0) {
+            return getInvalidFDError();
+        }
 
         if (checkDeadline && mLocalSocketRunConfig.getDeadline() > 0 && System.currentTimeMillis() > (mCreationTime + mLocalSocketRunConfig.getDeadline())) {
             return null;
@@ -386,6 +394,7 @@ public class LocalClientSocket implements Closeable {
             }
             return available.value;
         }
+        protected SocketInputStream() {}
     }
 
     /** The {@link OutputStream} implementation for the {@link LocalClientSocket}. */
@@ -409,6 +418,7 @@ public class LocalClientSocket implements Closeable {
                 throw new IOException(error.getErrorMarkdownString());
             }
         }
+        protected SocketOutputStream() {}
     }
 
 }

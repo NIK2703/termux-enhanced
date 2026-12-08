@@ -37,7 +37,8 @@ public final class TerminalColors {
      */
     static int parse(String c) {
         try {
-            int skipInitial, skipBetween;
+            int skipInitial;
+            int skipBetween;
             if (c.charAt(0) == '#') {
                 // #RGB, #RRGGBB, #RRRGGGBBB or #RRRRGGGGBBBB. Most significant bits.
                 skipInitial = 1;
@@ -50,7 +51,9 @@ public final class TerminalColors {
                 return 0;
             }
             int charsForColors = c.length() - skipInitial - 2 * skipBetween;
-            if (charsForColors % 3 != 0) return 0; // Unequal lengths.
+            if (charsForColors % 3 != 0) {
+                return 0;
+            } // Unequal lengths.
             int componentLength = charsForColors / 3;
             double mult = 255 / (Math.pow(2, componentLength * 4) - 1);
 
@@ -73,7 +76,9 @@ public final class TerminalColors {
     /** Try parse a color from a text parameter and into a specified index. */
     public void tryParseColor(int intoIndex, String textParameter) {
         int c = parse(textParameter);
-        if (c != 0) mCurrentColors[intoIndex] = c;
+        if (c != 0) {
+            mCurrentColors[intoIndex] = c;
+        }
     }
 
     /**

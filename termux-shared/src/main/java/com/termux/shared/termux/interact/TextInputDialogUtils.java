@@ -76,11 +76,14 @@ public final class TextInputDialogUtils {
         }
 
         if (onDismiss != null)
+        {
             builder.setOnDismissListener(onDismiss);
+        }
 
         dialogHolder[0] = builder.create();
         dialogHolder[0].setCanceledOnTouchOutside(false);
         dialogHolder[0].show();
     }
 
+    private TextInputDialogUtils() {}
 }

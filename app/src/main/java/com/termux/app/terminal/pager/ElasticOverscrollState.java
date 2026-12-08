@@ -60,7 +60,9 @@ public final class ElasticOverscrollState {
      */
     public void pull(boolean firstEdge, float deltaPx) {
         // Rejects NaN as well: NaN > 0f is false.
-        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) return;
+        if (!(deltaPx > 0f) || !FiniteMath.isFinite(deltaPx)) {
+            return;
+        }
         mAnimator.cancelAnimators();
         // One extent read for the whole pull: every clamp and the write share it.
         final float extent = mSurface.extentPx();
@@ -80,7 +82,9 @@ public final class ElasticOverscrollState {
     public void release() {
         final float translation = mSurface.translationPx();
         clearRaw();
-        if (translation != 0f) mAnimator.startSpring(translation);
+        if (translation != 0f) {
+            mAnimator.startSpring(translation);
+        }
     }
 
     /**
@@ -115,12 +119,18 @@ public final class ElasticOverscrollState {
      */
     public void bleed(float giveBackPx) {
         final float translation = mSurface.translationPx();
-        if (translation == 0f) return;
+        if (translation == 0f) {
+            return;
+        }
         mAnimator.cancelAnimators();
         // One extent read for the whole frame: the clamp and the write share it.
         final float extent = mSurface.extentPx();
-        if (translation > 0f) mFirstRawPx = clampRaw(mFirstRawPx - giveBackPx, extent);
-        else mSecondRawPx = clampRaw(mSecondRawPx - giveBackPx, extent);
+        if (translation > 0f) {
+            mFirstRawPx = clampRaw(mFirstRawPx - giveBackPx, extent);
+        }
+        else {
+            mSecondRawPx = clampRaw(mSecondRawPx - giveBackPx, extent);
+        }
         apply(extent);
     }
 
@@ -148,7 +158,9 @@ public final class ElasticOverscrollState {
      * <em>animated</em>, not zeroed: writing a clean 0 would snap up to the full cap.
      */
     public void settleNow() {
-        if (mAnimator.isAnimating()) return;
+        if (mAnimator.isAnimating()) {
+            return;
+        }
         final float translation = mSurface.translationPx();
         if (translation != 0f) {
             // Displaced with no animator: the return was cancelled mid-flight. Hand the leftover
@@ -158,7 +170,9 @@ public final class ElasticOverscrollState {
             return;
         }
         // A raw accumulator alone can never be on screen (non-zero raw always damps non-zero).
-        if (hasRaw()) reset();
+        if (hasRaw()) {
+            reset();
+        }
     }
 
     /** Drop any held displacement right now, without animating. */
@@ -229,8 +243,12 @@ public final class ElasticOverscrollState {
 
         @Override
         public void setRaw(boolean firstEdge, float rawPx) {
-            if (firstEdge) mFirstRawPx = rawPx;
-            else mSecondRawPx = rawPx;
+            if (firstEdge) {
+                mFirstRawPx = rawPx;
+            }
+            else {
+                mSecondRawPx = rawPx;
+            }
         }
 
         @Override
@@ -247,5 +265,6 @@ public final class ElasticOverscrollState {
         public void onImpactFinished() {
             release();
         }
+        private AnimatorHost() {}
     }
 }

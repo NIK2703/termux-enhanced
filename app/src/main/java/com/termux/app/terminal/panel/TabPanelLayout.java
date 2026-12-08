@@ -120,10 +120,14 @@ public class TabPanelLayout extends LinearLayout {
      * release selection. Only a gesture that has not opened the overview is discarded here.</p>
      */
     public void setTouchPassthrough(boolean passthrough) {
-        if (mTouchPassthrough == passthrough) return;
+        if (mTouchPassthrough == passthrough) {
+            return;
+        }
         mTouchPassthrough = passthrough;
         if (passthrough) {
-            if (!mOverviewOpened) resetOverviewGesture();
+            if (!mOverviewOpened) {
+                resetOverviewGesture();
+            }
             endInteraction();
         }
     }
@@ -139,11 +143,15 @@ public class TabPanelLayout extends LinearLayout {
                 endInteraction();
                 return false;
             }
-            if (!mOverviewOpened) return false;
+            if (!mOverviewOpened) {
+                return false;
+            }
         }
         if (action == MotionEvent.ACTION_DOWN) {
             mInteractionActive = true;
-            if (mInteractionListener != null) mInteractionListener.onInteractionStart();
+            if (mInteractionListener != null) {
+                mInteractionListener.onInteractionStart();
+            }
         }
         final boolean handled = super.dispatchTouchEvent(event);
         if (action == MotionEvent.ACTION_DOWN && !handled) {
@@ -157,9 +165,13 @@ public class TabPanelLayout extends LinearLayout {
     }
 
     private void endInteraction() {
-        if (!mInteractionActive) return;
+        if (!mInteractionActive) {
+            return;
+        }
         mInteractionActive = false;
-        if (mInteractionListener != null) mInteractionListener.onInteractionEnd();
+        if (mInteractionListener != null) {
+            mInteractionListener.onInteractionEnd();
+        }
     }
 
     @Override
@@ -175,15 +187,23 @@ public class TabPanelLayout extends LinearLayout {
                 mTracking = true;
                 break;
             case MotionEvent.ACTION_MOVE: {
-                if (!mTracking || mGestureConsumed) break;
+                if (!mTracking || mGestureConsumed) {
+                    break;
+                }
                 final float dx = event.getX() - mDownX;
                 final float dy = event.getY() - mDownY;
-                if (Math.abs(dy) <= mTouchSlop || Math.abs(dy) <= Math.abs(dx)) break;
+                if (Math.abs(dy) <= mTouchSlop || Math.abs(dy) <= Math.abs(dx)) {
+                    break;
+                }
 
                 final Listener listener = mListener;
-                if (listener == null || !listener.canOpenOverview()) break;
+                if (listener == null || !listener.canOpenOverview()) {
+                    break;
+                }
                 final boolean towardTerminal = listener.opensOnSwipeDown() ? dy > 0 : dy < 0;
-                if (!towardTerminal) break;
+                if (!towardTerminal) {
+                    break;
+                }
 
                 mGestureConsumed = true;
                 mOverviewOpened = true;
@@ -196,7 +216,9 @@ public class TabPanelLayout extends LinearLayout {
                 resetOverviewGesture();
                 break;
             case MotionEvent.ACTION_CANCEL:
-                if (mOverviewOpened && mListener != null) mListener.onOverviewGestureCancelled();
+                if (mOverviewOpened && mListener != null) {
+                    mListener.onOverviewGestureCancelled();
+                }
                 resetOverviewGesture();
                 break;
             default:
@@ -232,7 +254,9 @@ public class TabPanelLayout extends LinearLayout {
                 }
                 resetOverviewGesture();
             } else if (action == MotionEvent.ACTION_CANCEL) {
-                if (mOverviewOpened && mListener != null) mListener.onOverviewGestureCancelled();
+                if (mOverviewOpened && mListener != null) {
+                    mListener.onOverviewGestureCancelled();
+                }
                 resetOverviewGesture();
             }
             return true;

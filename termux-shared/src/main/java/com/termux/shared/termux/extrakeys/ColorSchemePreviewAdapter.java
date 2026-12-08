@@ -62,7 +62,9 @@ public final class ColorSchemePreviewAdapter extends BaseAdapter {
 
     /** Mark a different entry as the applied one. */
     public void setCheckedPosition(int position) {
-        if (mCheckedPosition == position) return;
+        if (mCheckedPosition == position) {
+            return;
+        }
         mCheckedPosition = position;
         notifyDataSetChanged();
     }

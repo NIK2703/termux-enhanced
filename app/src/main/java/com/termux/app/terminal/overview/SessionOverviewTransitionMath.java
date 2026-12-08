@@ -74,9 +74,15 @@ public final class SessionOverviewTransitionMath {
     public static final float CLOSING_SHADOW_FADE_END = 0.5f;
 
     public static float clamp01(float value) {
-        if (Float.isNaN(value)) return 0f;
-        if (value <= 0f) return 0f;
-        if (value >= 1f) return 1f;
+        if (Float.isNaN(value)) {
+            return 0f;
+        }
+        if (value <= 0f) {
+            return 0f;
+        }
+        if (value >= 1f) {
+            return 1f;
+        }
         return value;
     }
 
@@ -85,9 +91,15 @@ public final class SessionOverviewTransitionMath {
      * matching the behaviour the structural-transition code relied on.
      */
     public static int clamp(int value, int min, int max) {
-        if (max < min) return min;
-        if (value < min) return min;
-        if (value > max) return max;
+        if (max < min) {
+            return min;
+        }
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
         return value;
     }
 
@@ -121,9 +133,15 @@ public final class SessionOverviewTransitionMath {
     public static float fadeIn(float progress, float start) {
         final float p = clamp01(progress);
         final float from = clamp01(start);
-        if (p >= 1f) return 1f;
-        if (p <= from) return 0f;
-        if (from >= 1f) return 0f;
+        if (p >= 1f) {
+            return 1f;
+        }
+        if (p <= from) {
+            return 0f;
+        }
+        if (from >= 1f) {
+            return 0f;
+        }
         return clamp01((p - from) / (1f - from));
     }
 
@@ -136,7 +154,9 @@ public final class SessionOverviewTransitionMath {
      */
     public static float tabSourceAlpha(float progress) {
         final float p = clamp01(progress);
-        if (p >= TAB_FADE_OUT_END) return 0f;
+        if (p >= TAB_FADE_OUT_END) {
+            return 0f;
+        }
         return 1f - p / TAB_FADE_OUT_END;
     }
 
@@ -170,7 +190,9 @@ public final class SessionOverviewTransitionMath {
      * the source half — is traversed invisibly before the hand-off.
      */
     public static float tabSourcePathFraction(float progress) {
-        if (TAB_MOTION_SPLIT <= 0f) return TAB_MOTION_SPLIT;
+        if (TAB_MOTION_SPLIT <= 0f) {
+            return TAB_MOTION_SPLIT;
+        }
         return Math.min(clamp01(progress), TAB_MOTION_SPLIT);
     }
 
@@ -182,8 +204,12 @@ public final class SessionOverviewTransitionMath {
      */
     public static float tabTargetPathFraction(float progress) {
         final float p = clamp01(progress);
-        if (TAB_MOTION_SPLIT <= 0f) return p;
-        if (TAB_MOTION_SPLIT >= 1f) return 1f;
+        if (TAB_MOTION_SPLIT <= 0f) {
+            return p;
+        }
+        if (TAB_MOTION_SPLIT >= 1f) {
+            return 1f;
+        }
         return Math.max(p, TAB_MOTION_SPLIT);
     }
 
@@ -356,7 +382,9 @@ public final class SessionOverviewTransitionMath {
     /** Progress through the opening fade, which ends at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
     private static float scrollbarThumbFadeOutFraction(float progress) {
         final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);
-        if (split <= 0f) return 1f;
+        if (split <= 0f) {
+            return 1f;
+        }
         return clamp01(clamp01(progress) / split);
     }
 
@@ -366,8 +394,12 @@ public final class SessionOverviewTransitionMath {
         final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);
         // The endpoint stays fully opaque even if the split is configured at 1: without this
         // check the generic "before the split" branch would also swallow progress == 1.
-        if (p >= 1f) return 1f;
-        if (p <= split) return 0f;
+        if (p >= 1f) {
+            return 1f;
+        }
+        if (p <= split) {
+            return 0f;
+        }
         return clamp01((p - split) / (1f - split));
     }
 
@@ -388,7 +420,9 @@ public final class SessionOverviewTransitionMath {
 
     /** Radius of a circle inscribed in a {@code width x height} box. */
     public static float sourceRadius(float width, float height) {
-        if (width <= 0f || height <= 0f) return 0f;
+        if (width <= 0f || height <= 0f) {
+            return 0f;
+        }
         return Math.min(width, height) / 2f;
     }
 

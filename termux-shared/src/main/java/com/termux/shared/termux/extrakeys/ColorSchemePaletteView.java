@@ -99,11 +99,15 @@ public class ColorSchemePaletteView extends View {
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
-        if (!mHasColors) return;
+        if (!mHasColors) {
+            return;
+        }
 
         final int width = getWidth();
         final int height = getHeight();
-        if (width <= 0 || height <= 0) return;
+        if (width <= 0 || height <= 0) {
+            return;
+        }
 
         final float cellWidth = (float) width / COLUMNS;
         final float cellHeight = (float) height / ROWS;

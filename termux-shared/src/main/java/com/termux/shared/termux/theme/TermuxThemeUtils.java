@@ -11,4 +11,5 @@ public class TermuxThemeUtils {
         NightMode.setAppNightMode(name);
     }
 
+    private TermuxThemeUtils() {}
 }

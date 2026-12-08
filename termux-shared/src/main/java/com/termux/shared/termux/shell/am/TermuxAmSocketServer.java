@@ -67,7 +67,7 @@ public class TermuxAmSocketServer {
 
     /** Whether the server is enabled and running. */
     @Keep
-    protected static Boolean TERMUX_APP_AM_SOCKET_SERVER_ENABLED;
+    protected static Boolean termuxAppAmSocketServerEnabled;
 
     /**
      * Set up the {@link AmSocketServer} and start listening if enabled by
@@ -89,7 +89,7 @@ public class TermuxAmSocketServer {
         // Once termux-app has started, the server state must not be changed since the variable is
         // exported in shell sessions and tasks and if state is changed, then env of older shells will
         // retain invalid value. User should force stop the app to update state after changing prop.
-        TERMUX_APP_AM_SOCKET_SERVER_ENABLED = enabled;
+        termuxAppAmSocketServerEnabled = enabled;
         TermuxAppShellEnvironment.updateTermuxAppAMSocketServerEnabled(context);
     }
 
@@ -117,7 +117,7 @@ public class TermuxAmSocketServer {
             termuxAmSocketServer = null;
         }
     }
-    
+
     /**
      * Show a plugin error notification for a socket server error.
      *
@@ -134,7 +134,7 @@ public class TermuxAmSocketServer {
     public static Boolean getTermuxAppAMSocketServerEnabled(@NonNull Context currentPackageContext) {
         boolean isTermuxApp = TermuxConstants.TERMUX_PACKAGE_NAME.equals(currentPackageContext.getPackageName());
         if (isTermuxApp) {
-            return TERMUX_APP_AM_SOCKET_SERVER_ENABLED;
+            return termuxAppAmSocketServerEnabled;
         } else {
             // Unsupported for plugin processes: they cannot see this process's static field.
             // A binder API or an actual "is it running" probe would be needed; long checks
@@ -185,6 +185,8 @@ public class TermuxAmSocketServer {
             return LOG_TAG;
         }
 
+        public TermuxAmSocketServerClient() {}
     }
 
+    private TermuxAmSocketServer() {}
 }

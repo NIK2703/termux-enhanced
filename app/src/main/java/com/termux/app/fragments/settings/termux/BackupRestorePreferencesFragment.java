@@ -55,7 +55,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null) {
+            return;
+        }
 
         setPreferencesFromResource(R.xml.termux_backup_restore_preferences, rootKey);
 
@@ -69,10 +71,14 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void configureBackupPreference() {
         final Preference pref = findPreference("backup_container");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setOnPreferenceClickListener(preference -> {
             FragmentActivity activity = getActivity();
-            if (activity == null) return true;
+            if (activity == null) {
+                return true;
+            }
 
             android.widget.CheckBox checkBox = new android.widget.CheckBox(activity);
             checkBox.setText(R.string.backup_include_tmp_checkbox);
@@ -114,7 +120,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void configureRestorePreference() {
         final Preference pref = findPreference("restore_container");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setOnPreferenceClickListener(preference ->
             showConfirmWarningDialog(R.string.backup_restore_warning_restore,
                 this::startRestoreFileChooser));
@@ -122,7 +130,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startBackupFileChooser() {
         FragmentActivity activity = getActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/gzip");
@@ -136,7 +146,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startRestoreFileChooser() {
         FragmentActivity activity = getActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(TermuxAppConstants.MimeTypes.ALL);
@@ -147,7 +159,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void configureBackupSettingsPreference() {
         final Preference pref = findPreference("backup_settings_container");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setOnPreferenceClickListener(preference ->
             showConfirmWarningDialog(R.string.settings_backup_warning,
                 this::startBackupSettingsFileChooser));
@@ -155,7 +169,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void configureRestoreSettingsPreference() {
         final Preference pref = findPreference("restore_settings_container");
-        if (pref == null) return;
+        if (pref == null) {
+            return;
+        }
         pref.setOnPreferenceClickListener(preference ->
             showConfirmWarningDialog(R.string.settings_restore_warning,
                 this::startRestoreSettingsFileChooser));
@@ -163,7 +179,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private boolean showConfirmWarningDialog(int messageRes, Runnable onConfirm) {
         FragmentActivity activity = getActivity();
-        if (activity == null) return true;
+        if (activity == null) {
+            return true;
+        }
         new AlertDialog.Builder(activity)
             .setTitle(R.string.backup_restore_dialog_title)
             .setMessage(messageRes)
@@ -175,7 +193,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startBackupSettingsFileChooser() {
         FragmentActivity activity = getActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(TermuxAppConstants.MimeTypes.ZIP);
@@ -185,7 +205,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startRestoreSettingsFileChooser() {
         FragmentActivity activity = getActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(TermuxAppConstants.MimeTypes.ALL);
@@ -209,11 +231,15 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != AppCompatActivity.RESULT_OK || data == null || data.getData() == null)
+        {
             return;
+        }
 
         Uri uri = data.getData();
         FragmentActivity activity = getActivity();
-        if (activity == null) return;
+        if (activity == null) {
+            return;
+        }
 
         if (requestCode == REQUEST_CODE_BACKUP) {
             mBackupController = new BackupProgressController(activity, false, null);
@@ -234,7 +260,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     // ---- Settings export / import (lightweight, no foreground service) ----
 
     private void runSettingsExport(FragmentActivity activity, Uri uri) {
-        if (mSettingsRunning) return;
+        if (mSettingsRunning) {
+            return;
+        }
         mSettingsRunning = true;
         showSettingsProgressDialog(activity, R.string.settings_backup_progress);
 
@@ -257,7 +285,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             new Handler(Looper.getMainLooper()).post(() -> {
                 mSettingsRunning = false;
                 FragmentActivity a = getActivity();
-                if (a == null || a.isFinishing()) return;
+                if (a == null || a.isFinishing()) {
+                    return;
+                }
                 if (result[0] == null) {
                     showToast(a, R.string.settings_backup_success);
                 } else if (result[0] == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
@@ -271,7 +301,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     }
 
     private void runSettingsImport(FragmentActivity activity, Uri uri) {
-        if (mSettingsRunning) return;
+        if (mSettingsRunning) {
+            return;
+        }
         mSettingsRunning = true;
         showSettingsProgressDialog(activity, R.string.settings_restore_progress);
 
@@ -293,7 +325,9 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             new Handler(Looper.getMainLooper()).post(() -> {
                 mSettingsRunning = false;
                 FragmentActivity a = getActivity();
-                if (a == null || a.isFinishing()) return;
+                if (a == null || a.isFinishing()) {
+                    return;
+                }
                 if (result[0] == null) {
                     showToast(a, R.string.settings_restore_success);
                     showToast(a, R.string.settings_restart_required);
@@ -348,13 +382,17 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     @Override
     public void onPause() {
         super.onPause();
-        if (mBackupController != null) mBackupController.detach();
+        if (mBackupController != null) {
+            mBackupController.detach();
+        }
         dismissSettingsDialog();
     }
 
     @Override
     public void onDestroy() {
-        if (mBackupController != null) mBackupController.detach();
+        if (mBackupController != null) {
+            mBackupController.detach();
+        }
         dismissSettingsDialog();
         super.onDestroy();
     }
@@ -364,10 +402,13 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "r")) {
             if (pfd != null) {
                 long size = pfd.getStatSize();
-                if (size > 0) return size;
+                if (size > 0) {
+                    return size;
+                }
             }
-        } catch (IOException ignored) { }
+        } catch (IOException ignored) { /* Ignored. */ }
         return -1;
     }
 
+    public BackupRestorePreferencesFragment() {}
 }

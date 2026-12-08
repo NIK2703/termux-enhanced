@@ -172,7 +172,9 @@ public final class TermuxBackupService extends Service {
 
     private void cancelBackupNotification() {
         NotificationManager nm = NotificationUtils.getNotificationManager(this);
-        if (nm != null) nm.cancel(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID);
+        if (nm != null) {
+            nm.cancel(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID);
+        }
     }
 
     private void showBottomToast(CharSequence text, int duration) {
@@ -182,11 +184,13 @@ public final class TermuxBackupService extends Service {
     }
 
     public void returnToDialog() {
-        if (!mInForeground) return;
+        if (!mInForeground) {
+            return;
+        }
         mInForeground = false;
         mStartedForeground = false;
         // Cancel any pending auto-dismiss so it cannot stopSelf() under the reopened dialog.
-        final int epoch = mEpoch.incrementAndGet();
+        mEpoch.incrementAndGet();
         if (mMainHandler != null) {
             mMainHandler.removeCallbacks(mAutoDismissRunnable);
         }
@@ -206,7 +210,9 @@ public final class TermuxBackupService extends Service {
      * Typically invoked from the dialog's "Background" button or when the app is minimized.
      */
     public void enterBackground() {
-        if (mInForeground) return;
+        if (mInForeground) {
+            return;
+        }
         // If the operation already finished (e.g. user minimized at the very end, or pressed
         // Back while the dialog was still up), we still enter foreground mode so the result
         // notification can pop heads-up AND auto-dismiss (the timer stops the service) — exactly
@@ -336,7 +342,9 @@ public final class TermuxBackupService extends Service {
                 // Publish the result BEFORE flipping the finished flag so any reader that sees
                 // mFinished == true also sees the correctly published result (safe-publication).
                 TermuxBackupUtils.Result finalResult = result.get();
-                if (finalResult == null) finalResult = TermuxBackupUtils.Result.success();
+                if (finalResult == null) {
+                    finalResult = TermuxBackupUtils.Result.success();
+                }
                 mResult.set(finalResult);
                 sLastResult = finalResult;
                 mFinished = true;
@@ -358,7 +366,7 @@ public final class TermuxBackupService extends Service {
         try {
             mWorker.start();
             acquireWakeLock(); // acquire only after a successful start (avoid a leak on start() failure)
-        } catch (Throwable t) {
+        } catch (Exception | java.lang.Error t) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to start backup worker", t);
             releaseWakeLock();
             stopSelf();
@@ -378,7 +386,7 @@ public final class TermuxBackupService extends Service {
         if (mStartedForeground) {
             try {
                 stopForegroundRemove();
-            } catch (Exception ignored) { }
+            } catch (Exception ignored) { /* Ignored. */ }
             mStartedForeground = false;
             mInForeground = false;
         }
@@ -437,14 +445,16 @@ public final class TermuxBackupService extends Service {
             // Prevent the finally block from closing it again.
             os = null;
             TermuxBackupUtils.Result result = holder[0];
-            if (result == null) result = TermuxBackupUtils.Result.success();
+            if (result == null) {
+                result = TermuxBackupUtils.Result.success();
+            }
             if (!result.isSuccess()) {
                 // A cancelled or failed backup must not leave a partial destination file behind.
-                try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { }
+                try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { /* Ignored. */ }
             }
             out.set(result);
         } catch (IOException | RuntimeException e) {
-            try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { }
+            try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { /* Ignored. */ }
             // Don't overwrite a successful backup result with a close error:
             // the data pump may have already closed 'os', and an IOException on
             // double-close must not be reported as a backup failure.
@@ -455,7 +465,7 @@ public final class TermuxBackupService extends Service {
             // Close if backup() never started the data pump (e.g. checkTarHealth failed),
             // or if an exception occurred before os was handed to the data pump.
             if (os != null) {
-                try { os.close(); } catch (IOException ignored) { }
+                try { os.close(); } catch (IOException ignored) { /* Ignored. */ }
             }
         }
     }
@@ -560,30 +570,42 @@ public final class TermuxBackupService extends Service {
             return PROGRESS_KEY_INDETERMINATE;
         }
         long pct = (copied * 100L) / total;
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
+        if (pct < 0) {
+            pct = 0;
+        }
+        if (pct > 100) {
+            pct = 100;
+        }
         return (int) pct;
     }
 
     private void publishProgress(boolean isRestore, long copied, long total) {
-        if (mFinished) return;
+        if (mFinished) {
+            return;
+        }
 
         // Progress fields are updated on EVERY tick: the progress dialog polls these
         // directly and must stay smooth even when the notification is throttled.
         mProgressCopied = copied;
         mProgressTotal = total;
 
-        if (!mInForeground) return; // dialog observes these fields directly
+        if (!mInForeground) {
+            return;
+        } // dialog observes these fields directly
 
         // Re-post the notification only when the visible state actually changed
         // (indeterminate -> determinate, or a whole new percent). Posting on every
         // 1MB tick makes MIUI/HyperOS re-render the whole notification row (including
         // the app icon) hundreds of times per operation — the observed flicker.
         int key = calculateProgressKey(copied, total);
-        if (key == mLastPostedProgressKey) return;
+        if (key == mLastPostedProgressKey) {
+            return;
+        }
 
         NotificationManager nm = NotificationUtils.getNotificationManager(this);
-        if (nm == null) return;
+        if (nm == null) {
+            return;
+        }
 
         nm.notify(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID,
             buildProgressNotification(isRestore, copied, total));
@@ -616,8 +638,12 @@ public final class TermuxBackupService extends Service {
         }
         CharSequence text = null;
         if (!cancelled) {
-            if (warned) text = warning;
-            else if (!success) text = Error.getMinimalErrorString(error);
+            if (warned) {
+                text = warning;
+            }
+            else if (!success) {
+                text = Error.getMinimalErrorString(error);
+            }
         }
 
         // Result notification: HIGH priority + sound so it pops heads-up. Progress bar cleared.
@@ -640,10 +666,14 @@ public final class TermuxBackupService extends Service {
 
     private void showResult(boolean isRestore, @Nullable TermuxBackupUtils.Result result) {
         // Run at most once (worker and enterBackground() can both race to call this).
-        if (!mResultShown.compareAndSet(false, true)) return;
+        if (!mResultShown.compareAndSet(false, true)) {
+            return;
+        }
 
         NotificationManager nm = NotificationUtils.getNotificationManager(this);
-        if (nm == null) return;
+        if (nm == null) {
+            return;
+        }
 
         // For a restore we intentionally do NOT pop a heads-up completion notification — the
         // bottom Toast (posted below) is the only user-facing result. Just drop the live progress
@@ -676,9 +706,13 @@ public final class TermuxBackupService extends Service {
         final int epoch = mEpoch.get();
         final Context appCtx = getApplicationContext();
         mAutoDismissRunnable = () -> {
-            if (mEpoch.get() != epoch) return; // a newer operation started; leave its notification alone
+            if (mEpoch.get() != epoch) {
+                return;
+            } // a newer operation started; leave its notification alone
             NotificationManager later = NotificationUtils.getNotificationManager(appCtx);
-            if (later != null) later.cancel(id);
+            if (later != null) {
+                later.cancel(id);
+            }
             stopSelf();
         };
         if (mMainHandler != null) {
@@ -733,8 +767,9 @@ public final class TermuxBackupService extends Service {
 
     private void releaseWakeLock() {
         if (mWakeLock != null && mWakeLock.isHeld()) {
-            try { mWakeLock.release(); } catch (Exception ignored) { }
+            try { mWakeLock.release(); } catch (Exception ignored) { /* Ignored. */ }
             mWakeLock = null;
         }
     }
+    public TermuxBackupService() {}
 }

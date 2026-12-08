@@ -49,22 +49,31 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private static volatile byte[] sBmpTypeCache;
 
     private static boolean isUnassignedCodePoint(int codePoint) {
-        if (codePoint >= 0xD800 && codePoint <= 0xDFFF) return true; // surrogate (shouldn't occur post-UTF8-decode)
+        if (codePoint >= 0xD800 && codePoint <= 0xDFFF) {
+            return true;
+        } // surrogate (shouldn't occur post-UTF8-decode)
         if (codePoint >= TerminalConstants.Unicode.BMP_LIMIT) {
-            if (Character.getType(codePoint) != Character.UNASSIGNED) return false;
+            if (Character.getType(codePoint) != Character.UNASSIGNED) {
+                return false;
+            }
             return EmojiWidthData.width(codePoint) < 0;
         }
         byte[] cache = sBmpTypeCache;
         if (cache == null) {
             synchronized (TerminalEmulator.class) {
                 cache = sBmpTypeCache;
-                if (cache == null) sBmpTypeCache = cache = new byte[TerminalConstants.Unicode.BMP_LIMIT];
+                if (cache == null) {
+                    cache = new byte[TerminalConstants.Unicode.BMP_LIMIT];
+                    sBmpTypeCache = cache;
+                }
             }
         }
         int v = cache[codePoint];
         if (v == BMP_TYPE_UNKNOWN) {
             boolean unassigned = Character.getType(codePoint) == Character.UNASSIGNED;
-            if (unassigned && EmojiWidthData.width(codePoint) >= 0) unassigned = false;
+            if (unassigned && EmojiWidthData.width(codePoint) >= 0) {
+                unassigned = false;
+            }
             v = unassigned ? BMP_TYPE_UNASSIGNED : BMP_TYPE_ASSIGNED;
             cache[codePoint] = (byte) v;
         }
@@ -180,7 +189,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private final LinkedList<String> mTitleStack = new LinkedList<>();
 
     /** The cursor position. Between (0,0) and (mRows-1, mColumns-1). */
-    private int mCursorRow, mCursorCol;
+    private int mCursorRow;
+    private int mCursorCol;
 
     /**
      * Start column of the grapheme cluster currently being built on
@@ -196,10 +206,12 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private char[] mClusterTrial = new char[8];
 
     /** The number of character rows and columns in the terminal screen. */
-    public int mRows, mColumns;
+    public int mRows;
+    public int mColumns;
 
     /** Size of a terminal cell in pixels. */
-    private int mCellWidthPixels, mCellHeightPixels;
+    private int mCellWidthPixels;
+    private int mCellHeightPixels;
 
     /** The number of terminal transcript rows that can be scrolled back to. */
     public static final int TERMINAL_TRANSCRIPT_ROWS_MIN = 100;
@@ -260,12 +272,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private final SavedScreenState mSavedStateAlt = new SavedScreenState();
 
     /** http://www.vt100.net/docs/vt102-ug/table5-15.html */
-    private boolean mUseLineDrawingG0, mUseLineDrawingG1, mUseLineDrawingUsesG0 = true;
+    private boolean mUseLineDrawingG0;
+    private boolean mUseLineDrawingG1;
+    private boolean mUseLineDrawingUsesG0 = true;
 
     /**
      * @see TerminalEmulator#mapDecSetBitToInternalBit(int)
      */
-    private int mCurrentDecSetFlags, mSavedDecSetFlags;
+    private int mCurrentDecSetFlags;
+    private int mSavedDecSetFlags;
 
     /**
      * Whether the window has keyboard focus, as reported by the app. Kept up to date even while
@@ -287,7 +302,10 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * Top margin of screen for scrolling ranges from 0 to mRows-2. Bottom margin ranges from mTopMargin + 2 to mRows
      * (Defines the first row after the scrolling region). Left/right margin in [0, mColumns].
      */
-    private int mTopMargin, mBottomMargin, mLeftMargin, mRightMargin;
+    private int mTopMargin;
+    private int mBottomMargin;
+    private int mLeftMargin;
+    private int mRightMargin;
 
     /**
      * If the next character to be emitted will be automatically wrapped to the next line. Used to disambiguate the case
@@ -317,7 +335,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
      *
      * @see TextStyle
      */
-    int mForeColor, mBackColor;
+    int mForeColor;
+    int mBackColor;
 
     /** Current {@link TextStyle} effect. */
     int mEffect;
@@ -391,7 +410,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     public TerminalEmulator(TerminalOutput session, int columns, int rows, int cellWidthPixels, int cellHeightPixels, Integer transcriptRows, TerminalSessionClient client) {
         mSession = session;
-        mScreen = mMainBuffer = new TerminalBuffer(columns, getTerminalTranscriptRows(transcriptRows), rows);
+        mMainBuffer = new TerminalBuffer(columns, getTerminalTranscriptRows(transcriptRows), rows);
+        mScreen = mMainBuffer;
         mAltBuffer = new TerminalBuffer(columns, rows, rows);
         mClient = client;
         mRows = rows;
@@ -409,9 +429,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * Android's window lifecycle; idempotent, so redundant lifecycle callbacks cannot flood the pty.
      */
     public void setTerminalFocused(boolean focused) {
-        if (mTerminalFocused == focused) return;
+        if (mTerminalFocused == focused) {
+            return;
+        }
         mTerminalFocused = focused;
-        if (!isDecsetInternalBitSet(DECSET_BIT_SEND_FOCUS_EVENTS)) return;
+        if (!isDecsetInternalBitSet(DECSET_BIT_SEND_FOCUS_EVENTS)) {
+            return;
+        }
         mSession.write(focused ? FOCUS_IN : FOCUS_OUT);
     }
 
@@ -466,19 +490,31 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     private int getTerminalTranscriptRows(Integer transcriptRows) {
         if (transcriptRows == null || transcriptRows < TERMINAL_TRANSCRIPT_ROWS_MIN || transcriptRows > TERMINAL_TRANSCRIPT_ROWS_MAX)
+        {
             return DEFAULT_TERMINAL_TRANSCRIPT_ROWS;
+        }
         else
+        {
             return transcriptRows;
+        }
     }
 
     /**
      * @param mouseButton one of the MOUSE_* constants of this class.
      */
     public void sendMouseEvent(int mouseButton, int column, int row, boolean pressed) {
-        if (column < 1) column = 1;
-        if (column > mColumns) column = mColumns;
-        if (row < 1) row = 1;
-        if (row > mRows) row = mRows;
+        if (column < 1) {
+            column = 1;
+        }
+        if (column > mColumns) {
+            column = mColumns;
+        }
+        if (row < 1) {
+            row = 1;
+        }
+        if (row > mRows) {
+            row = mRows;
+        }
 
         if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
             // Do not send tracking.
@@ -487,8 +523,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
         } else {
             mouseButton = pressed ? mouseButton : 3; // 3 for release of all buttons.
             // Clip to screen, and clip to the limits of 8-bit data.
-            boolean out_of_bounds = column > 255 - 32 || row > 255 - 32;
-            if (!out_of_bounds) {
+            boolean outOfBounds = column > 255 - 32 || row > 255 - 32;
+            if (!outOfBounds) {
                 byte[] data = {'\033', '[', 'M', (byte) (32 + mouseButton), (byte) (32 + column), (byte) (32 + row)};
                 mSession.write(data, 0, data.length);
             }
@@ -574,7 +610,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
         Integer cursorStyle = null;
 
         if (mClient != null)
+        {
             cursorStyle = mClient.getTerminalCursorStyle();
+        }
 
         if (cursorStyle == null) {
             mCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
@@ -600,9 +638,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
     public boolean shouldCursorBeVisible() {
         if (!isCursorEnabled())
+        {
             return false;
+        }
         else
+        {
             return mCursorBlinkingEnabled ? mCursorBlinkState : true;
+        }
     }
 
     public void setCursorBlinkingEnabled(boolean cursorBlinkingEnabled) {
@@ -632,7 +674,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     private void setDefaultTabStops() {
         for (int i = 0; i < mColumns; i++)
+        {
             mTabStop[i] = (i & 7) == 0 && i != 0;
+        }
     }
 
     /**
@@ -657,7 +701,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     int end = i + 1;
                     while (end < length) {
                         final int next = buffer[end] & 0xFF;
-                        if (next < 32 || next >= 0x7F) break;
+                        if (next < 32 || next >= 0x7F) {
+                            break;
+                        }
                         end++;
                     }
                     if (end - i >= 2) {
@@ -736,9 +782,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 break;
             case 7: // Bell (BEL, ^G, \a). If in an OSC sequence, BEL may terminate a string; otherwise signal bell.
                 if (mEscapeState == ESC_OSC)
+                {
                     doOsc(b);
+                }
                 else
+                {
                     mSession.onBell();
+                }
                 break;
             case 8: // Backspace (BS, ^H).
                 if (mLeftMargin == mCursorCol) {
@@ -800,7 +850,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mContinueSequence = false;
                 switch (mEscapeState) {
                     case ESC_NONE:
-                        if (b >= 32) emitCodePoint(b);
+                        if (b >= 32) {
+                            emitCodePoint(b);
+                        }
                         break;
                     case ESC:
                         doEsc(b);
@@ -809,10 +861,10 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         doEscPound(b);
                         break;
                     case ESC_SELECT_LEFT_PAREN: // Designate G0 Character Set (ISO 2022, VT100).
-                        mUseLineDrawingG0 = (b == '0');
+                        mUseLineDrawingG0 = b == '0';
                         break;
                     case ESC_SELECT_RIGHT_PAREN: // Designate G1 Character Set (ISO 2022, VT100).
-                        mUseLineDrawingG1 = (b == '0');
+                        mUseLineDrawingG1 = b == '0';
                         break;
                     case ESC_CSI:
                         doCsi(b);
@@ -876,7 +928,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                 int fillChar = erase ? ' ' : getArg(argIndex++, -1, true);
                                 // "Pch can be any value from 32 to 126 or from 160 to 255. If Pch is not in this range, then the
                                 // terminal ignores the DECFRA command":
-                                if ((fillChar >= 32 && fillChar <= 126) || (fillChar >= 160 && fillChar <= 255)) {
+                                if (fillChar >= 32 && fillChar <= 126 || fillChar >= 160 && fillChar <= 255) {
                                     // "If the value of Pt, Pl, Pb, or Pr exceeds the width or height of the active page, the value
                                     // is treated as the width or height of that page."
                                     int top = Math.min(getArg(argIndex++, 1, true) + effectiveTopMargin, effectiveBottomMargin + 1);
@@ -897,15 +949,19 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                 int bottom = Math.min(getArg(2, mRows, true) + 1, effectiveBottomMargin - 1) + effectiveTopMargin;
                                 int right = Math.min(getArg(3, mColumns, true) + 1, effectiveRightMargin - 1) + effectiveLeftMargin;
                                 if (mArgIndex >= 4) {
-                                    if (mArgIndex >= mArgs.length) mArgIndex = mArgs.length - 1;
+                                    if (mArgIndex >= mArgs.length) {
+                                        mArgIndex = mArgs.length - 1;
+                                    }
                                     for (int i = 4; i <= mArgIndex; i++) {
                                         int bits = 0;
                                         boolean setOrClear = true; // True if setting, false if clearing.
                                         switch (getArg(i, 0, false)) {
                                             case 0: // Attributes off (no bold, no underline, no blink, positive image).
-                                                bits = (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_BLINK
-                                                    | TextStyle.CHARACTER_ATTRIBUTE_INVERSE);
-                                                if (!reverse) setOrClear = false;
+                                                bits = TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_BLINK
+                                                    | TextStyle.CHARACTER_ATTRIBUTE_INVERSE;
+                                                if (!reverse) {
+                                                    setOrClear = false;
+                                                }
                                                 break;
                                             case 1: // Bold.
                                                 bits = TextStyle.CHARACTER_ATTRIBUTE_BOLD;
@@ -935,6 +991,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                                 bits = TextStyle.CHARACTER_ATTRIBUTE_INVERSE;
                                                 setOrClear = false;
                                                 break;
+                                            default: break;
                                         }
                                         if (reverse && !setOrClear) {
                                             // Reverse attributes in rectangular area ignores non-(1,4,5,7) bits.
@@ -1032,6 +1089,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                     case 6: // Steady bar (xterm addition).
                                         mCursorStyle = TERMINAL_CURSOR_STYLE_BAR;
                                         break;
+                                    default: break;
                                 }
                                 // The cursor shape changed but no cell did, so dirty-row tracking
                                 // would skip the repaint; mark the cursor row so the new shape is drawn.
@@ -1047,7 +1105,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         break;
                     case ESC_CSI_ARGS_ASTERIX:
                         int attributeChangeExtent = getArg0(0);
-                        if (b == 'x' && (attributeChangeExtent >= 0 && attributeChangeExtent <= 2)) {
+                        if (b == 'x' && attributeChangeExtent >= 0 && attributeChangeExtent <= 2) {
                             // Select attribute change extent (DECSACE - http://www.vt100.net/docs/vt510-rm/DECSACE).
                             setDecsetinternalBit(DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE, attributeChangeExtent == 2);
                         } else {
@@ -1058,7 +1116,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         unknownSequence(b);
                         break;
                 }
-                if (!mContinueSequence) mEscapeState = ESC_NONE;
+                if (!mContinueSequence) {
+                    mEscapeState = ESC_NONE;
+                }
                 break;
         }
     }
@@ -1071,7 +1131,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 String dcs = mOSCOrDeviceControlArgs.toString();
                 // DCS $ q P t ST. Request Status String (DECRQSS)
                 if (dcs.startsWith("$q")) {
-                    if (dcs.equals("$q\"p")) {
+                    if ("$q\"p".equals(dcs)) {
                         // DECSCL, conformance level, http://www.vt100.net/docs/vt510-rm/DECSCL:
                         String csiString = "64;1\"p";
                         mSession.write("\033P1$r" + csiString + "\033\\");
@@ -1169,7 +1229,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     }
                 } else {
                     if (LOG_ESCAPE_SEQUENCES)
+                    {
                         Logger.logError(mClient, LOG_TAG, "Unrecognized device control string: " + dcs);
+                    }
                 }
                 finishSequence();
             }
@@ -1212,7 +1274,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     private int nextTabStop(int numTabs) {
         for (int i = mCursorCol + 1; i < mColumns; i++)
-            if (mTabStop[i] && --numTabs == 0) return Math.min(i, mRightMargin);
+        {
+            if (mTabStop[i] && --numTabs == 0) {
+                return Math.min(i, mRightMargin);
+            }
+        }
         return mRightMargin - 1;
     }
 
@@ -1258,7 +1324,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 int startRow = -1;
                 int endCol = -1;
                 int endRow = -1;
-                boolean justRow = (b == 'K');
+                boolean justRow = b == 'K';
                 switch (getArg0(0)) {
                     case 0: // Erase from the active position to the end, inclusive (default).
                         startCol = mCursorCol;
@@ -1286,9 +1352,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 break;
             case 'h':
             case 'l':
-                if (mArgIndex >= mArgs.length) mArgIndex = mArgs.length - 1;
+                if (mArgIndex >= mArgs.length) {
+                    mArgIndex = mArgs.length - 1;
+                }
                 for (int i = 0; i <= mArgIndex; i++)
+                {
                     doDecSetOrReset(b == 'h', mArgs[i]);
+                }
                 break;
             case 'n': // Device Status Report (DSR, DEC-specific).
                 switch (getArg0(-1)) {
@@ -1303,7 +1373,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 break;
             case 'r':
             case 's':
-                if (mArgIndex >= mArgs.length) mArgIndex = mArgs.length - 1;
+                if (mArgIndex >= mArgs.length) {
+                    mArgIndex = mArgs.length - 1;
+                }
                 for (int i = 0; i <= mArgIndex; i++) {
                     int externalBit = mArgs[i];
                     int internalBit = mapDecSetBitToInternalBit(externalBit);
@@ -1339,7 +1411,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 // (FIXME: Should only do this if the 95 DECSET bit (DECNCSM) is set, and if changing value?):
                 // Sets the left, right, top and bottom scrolling margins to their default positions, which is important for
                 // the "reset" utility to really reset the terminal:
-                mLeftMargin = mTopMargin = 0;
+                mLeftMargin = 0;
+                mTopMargin = 0;
                 mBottomMargin = mRows;
                 mRightMargin = mColumns;
                 // "DECCOLM resets vertical split screen mode (DECLRMM) to unavailable":
@@ -1357,7 +1430,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mScreen.markAllDirty();
                 break;
             case 6: // Set: Origin Mode. Reset: Normal Cursor Mode. Ansi name: DECOM.
-                if (setting) setCursorPosition(0, 0);
+                if (setting) {
+                    setCursorPosition(0, 0);
+                }
                 break;
             case 7: // Wrap-around bit, not specific action.
             case 8: // Auto-repeat Keys (DECARM). Do not implement.
@@ -1365,7 +1440,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             case 12: // Control cursor blinking - ignore.
             case 25: // Hide/show cursor - no action needed, renderer will check with shouldCursorBeVisible().
                 if (mClient != null)
+                {
                     mClient.onTerminalCursorStateChange(setting);
+                }
                 break;
             case 40: // Allow 80 => 132 Mode, ignore.
             case 45: // TODO: Reverse wrap-around. Implement???
@@ -1380,7 +1457,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             case 1004:
                 // A program that just enabled 1004 has no other way to learn the current state, so
                 // report it now; setTerminalFocused suppresses the duplicate.
-                if (setting) mSession.write(mTerminalFocused ? FOCUS_IN : FOCUS_OUT);
+                if (setting) {
+                    mSession.write(mTerminalFocused ? FOCUS_IN : FOCUS_OUT);
+                }
                 break;
             case 1000:
             case 1001:
@@ -1393,9 +1472,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 break;
             case 1048: // Set: Save cursor as in DECSC. Reset: Restore cursor as in DECRC.
                 if (setting)
+                {
                     saveCursor();
+                }
                 else
+                {
                     restoreCursor();
+                }
                 break;
             case 47:
             case 1047:
@@ -1405,7 +1488,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 TerminalBuffer newScreen = setting ? mAltBuffer : mMainBuffer;
                 if (newScreen != mScreen) {
                     boolean resized = !(newScreen.mColumns == mColumns && newScreen.mScreenRows == mRows);
-                    if (setting) saveCursor();
+                    if (setting) {
+                        saveCursor();
+                    }
                     mScreen = newScreen;
                     newScreen.markAllDirty();
                     if (!setting) {
@@ -1419,10 +1504,14 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         }
                     }
                     // Check if buffer size needs to be updated:
-                    if (resized) resizeScreen();
+                    if (resized) {
+                        resizeScreen();
+                    }
                     // Clear new screen if alt buffer:
                     if (newScreen == mAltBuffer)
+                    {
                         newScreen.blockSet(0, 0, mColumns, mRows, ' ', getStyle());
+                    }
                 }
                 break;
             }
@@ -1489,9 +1578,12 @@ public final class TerminalEmulator implements TerminalRenderSource {
     /** Assign an extended SGR color (38/48/58) to the matching color field. */
     private void setExtendedSgrColor(int code, int color) {
         switch (code) {
-            case 38: mForeColor = color; break;
-            case 48: mBackColor = color; break;
+            case 38: mForeColor = color;
+                break;
+            case 48: mBackColor = color;
+                break;
             case 58: break;
+            default: break;
         }
     }
 
@@ -1506,7 +1598,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             for (int col = left; col < right; col++) {
                 long cellStyle = mScreen.getStyleAt(row, col);
                 if (selective && (TextStyle.decodeEffect(cellStyle) & TextStyle.CHARACTER_ATTRIBUTE_PROTECTED) != 0)
+                {
                     continue;
+                }
                 mScreen.setChar(col, row, fillChar, keepVisualAttributes ? cellStyle : style);
             }
         }
@@ -1664,7 +1758,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mEffect = state.mSavedEffect;
         mForeColor = state.mSavedForeColor;
         mBackColor = state.mSavedBackColor;
-        int mask = (DECSET_BIT_AUTOWRAP | DECSET_BIT_ORIGIN_MODE);
+        int mask = DECSET_BIT_AUTOWRAP | DECSET_BIT_ORIGIN_MODE;
         mCurrentDecSetFlags = (mCurrentDecSetFlags & ~mask) | (state.mSavedDecFlags & mask);
         mUseLineDrawingG0 = state.mUseLineDrawingG0;
         mUseLineDrawingG1 = state.mUseLineDrawingG1;
@@ -1812,7 +1906,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             case 'S': { // "${CSI}${N}S" - scroll up ${N} lines (default = 1) (SU).
                 final int linesToScroll = getArg0(1);
                 for (int i = 0; i < linesToScroll; i++)
+                {
                     scrollDownOneLine();
+                }
                 resetGraphemeState();
                 break;
             }
@@ -1842,12 +1938,14 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 int numberOfTabs = getArg0(1);
                 int newCol = mLeftMargin;
                 for (int i = mCursorCol - 1; i >= 0; i--)
+                {
                     if (mTabStop[i]) {
                         if (--numberOfTabs == 0) {
                             newCol = Math.max(i, mLeftMargin);
                             break;
                         }
                     }
+                }
                 setCursorCol(newCol);
                 break;
             case '?': // Esc [ ? -- start of a private parameter byte
@@ -1864,15 +1962,21 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 setCursorColRespectingOriginMode(getArg0(1) - 1);
                 break;
             case 'b': // Repeat the preceding graphic character Ps times (REP).
-                if (mLastEmittedCodePoint == -1) break;
+                if (mLastEmittedCodePoint == -1) {
+                    break;
+                }
                 final int numRepeat = getArg0(1);
-                for (int i = 0; i < numRepeat; i++) emitCodePoint(mLastEmittedCodePoint);
+                for (int i = 0; i < numRepeat; i++) {
+                    emitCodePoint(mLastEmittedCodePoint);
+                }
                 break;
             case 'c': // Primary Device Attributes (http://www.vt100.net/docs/vt510-rm/DA1) if argument is missing or zero.
                 // The important part that may still be used by some (tmux stores this value but does not currently use it)
                 // is the first response parameter identifying the terminal service class, where we send 64 for "vt420".
                 // This is followed by a list of attributes which is probably unused by applications. Send like xterm.
-                if (getArg0(0) == 0) mSession.write("\033[?64;1;2;6;9;15;18;21;22c");
+                if (getArg0(0) == 0) {
+                    mSession.write("\033[?64;1;2;6;9;15;18;21;22c");
+                }
                 break;
             case 'd': // ESC [ Pn d - Vert Position Absolute
                 setCursorRow(Math.min(Math.max(1, getArg0(1)), mRows) - 1);
@@ -1988,7 +2092,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         }
                         break;
                     case 23: // Like 22 above but restore from stack.
-                        if (!mTitleStack.isEmpty()) setTitle(mTitleStack.pop());
+                        if (!mTitleStack.isEmpty()) {
+                            setTitle(mTitleStack.pop());
+                        }
                         break;
                     default:
                         // Ignore window manipulation.
@@ -2009,7 +2115,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     /** Select Graphic Rendition (SGR) - see http://en.wikipedia.org/wiki/ANSI_escape_code#graphics. */
     private void selectGraphicRendition() {
-        if (mArgIndex >= mArgs.length) mArgIndex = mArgs.length - 1;
+        if (mArgIndex >= mArgs.length) {
+            mArgIndex = mArgs.length - 1;
+        }
         for (int i = 0; i <= mArgIndex; i++) {
             // Skip leading sub parameters:
             if ((mArgsSubParamsBitSet & (1 << i)) != 0) {
@@ -2042,7 +2150,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     mEffect |= TextStyle.CHARACTER_ATTRIBUTE_ITALIC;
                     break;
                 case 4:
-                    if (i + 1 <= mArgIndex && ((mArgsSubParamsBitSet & (1 << (i + 1))) != 0)) {
+                    if (i + 1 <= mArgIndex && (mArgsSubParamsBitSet & (1 << (i + 1))) != 0) {
                         // Sub parameter, see https://sw.kovidgoyal.net/kitty/underlines/
                         i++;
                         if (mArgs[i] == 0) {
@@ -2099,7 +2207,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     // Extended set foreground(38)/background(48)/underline(58) color.
                     // This is followed by either "2;$R;$G;$B" to set a 24-bit color or
                     // "5;$INDEX" to set an indexed color.
-                    if (i + 2 > mArgIndex) break;
+                    if (i + 2 > mArgIndex) {
+                        break;
+                    }
                     int firstArg = mArgs[i + 1];
                     if (firstArg == 2) {
                         if (i + 4 > mArgIndex) {
@@ -2123,7 +2233,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         if (color >= 0 && color < TextStyle.NUM_INDEXED_COLORS) {
                             setExtendedSgrColor(code, color);
                         } else {
-                            if (LOG_ESCAPE_SEQUENCES) Logger.logWarn(mClient, LOG_TAG, "Invalid color index: " + color);
+                            if (LOG_ESCAPE_SEQUENCES) {
+                                Logger.logWarn(mClient, LOG_TAG, "Invalid color index: " + color);
+                            }
                         }
                     } else {
                         finishSequenceAndLogError("Invalid ISO-8613-3 SGR first argument: " + firstArg);
@@ -2149,7 +2261,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     break;
                 default:
                     if (LOG_ESCAPE_SEQUENCES)
+                    {
                         Logger.logWarn(mClient, LOG_TAG, String.format("SGR unknown code %d", code));
+                    }
             }
         }
     }
@@ -2236,13 +2350,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         }
                     } else if (parsingPairStart >= 0) {
                         // We have passed a color index and are now going through color spec.
-                    } else if (parsingPairStart < 0 && (b >= '0' && b <= '9')) {
+                    } else if (parsingPairStart < 0 && b >= '0' && b <= '9') {
                         colorIndex = ((colorIndex < 0) ? 0 : colorIndex * 10) + (b - '0');
                     } else {
                         unknownSequence(b);
                         return;
                     }
-                    if (endOfInput) break;
+                    if (endOfInput) {
+                        break;
+                    }
                 }
                 break;
             case 10: // Set foreground color.
@@ -2268,8 +2384,10 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                 mSession.onColorsChanged();
                             }
                             specialIndex++;
-                            if (endOfInput || (specialIndex > TextStyle.COLOR_INDEX_CURSOR) || ++charIndex >= textParameter.length())
+                            if (endOfInput || specialIndex > TextStyle.COLOR_INDEX_CURSOR || ++charIndex >= textParameter.length())
+                            {
                                 break;
+                            }
                             lastSemiIndex = charIndex;
                         } catch (NumberFormatException e) {
                             // Ignore.
@@ -2303,7 +2421,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                                 int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
                                 mColors.reset(colorToReset);
                                 mSession.onColorsChanged();
-                                if (endOfInput) break;
+                                if (endOfInput) {
+                                    break;
+                                }
                                 charIndex++;
                                 lastIndex = charIndex;
                             } catch (NumberFormatException e) {
@@ -2325,7 +2445,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 // textParameter is everything after "99;", so the parser re-splits
                 // "metadata;payload" itself. A support query yields a reply for the program.
                 String reply = mNotificationParser.handle(textParameter);
-                if (reply != null) mSession.write(reply);
+                if (reply != null) {
+                    mSession.write(reply);
+                }
                 break;
             default:
                 unknownParameter(value);
@@ -2421,7 +2543,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                     value = thisDigit;
                 }
                 if (value > 9999)
+                {
                     value = 9999;
+                }
                 mArgs[mArgIndex] = value;
             }
             continueSequence(mEscapeState);
@@ -2448,7 +2572,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     private int getArg(int index, int defaultValue, boolean treatZeroAsDefault) {
         int result = mArgs[index];
-        if (result < 0 || (result == 0 && treatZeroAsDefault)) {
+        if (result < 0 || result == 0 && treatZeroAsDefault) {
             result = defaultValue;
         }
         return result;
@@ -2476,7 +2600,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     private void finishSequenceAndLogError(String error) {
-        if (LOG_ESCAPE_SEQUENCES) Logger.logWarn(mClient, LOG_TAG, error);
+        if (LOG_ESCAPE_SEQUENCES) {
+            Logger.logWarn(mClient, LOG_TAG, error);
+        }
         finishSequence();
     }
 
@@ -2594,6 +2720,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 case '~':
                     codePoint = '·'; // Centered dot.
                     break;
+                default: break;
             }
         }
 
@@ -2620,7 +2747,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
         if (startsNewCell) {
             if (autoWrap) {
-                if (cursorInLastColumn && ((mAboutToAutoWrap && displayWidth == 1) || displayWidth == 2)) {
+                if (cursorInLastColumn && (mAboutToAutoWrap && displayWidth == 1 || displayWidth == 2)) {
                     mScreen.setLineWrap(mCursorRow);
                     mCursorCol = mLeftMargin;
                     if (mCursorRow + 1 < mBottomMargin) {
@@ -2639,7 +2766,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 // Move character to right one space.
                 int destCol = mCursorCol + displayWidth;
                 if (destCol < mRightMargin)
+                {
                     mScreen.blockCopy(mCursorCol, mCursorRow, mRightMargin - destCol, 1, destCol, mCursorRow);
+                }
             }
         }
 
@@ -2677,7 +2806,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             // ZWJ target) would make it two cells wide. Move the whole cluster
             // to the next line instead of letting its second cell fall outside
             // the buffer.
-            if (!autoWrap) return;
+            if (!autoWrap) {
+                return;
+            }
             relocateClusterToNextLine(line, clusterColumn, codePoint);
             return;
         }
@@ -2685,7 +2816,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
         if (startsNewCell) {
             if (autoWrap && displayWidth > 0)
-                mAboutToAutoWrap = (mCursorCol == mRightMargin - displayWidth);
+            {
+                mAboutToAutoWrap = mCursorCol == mRightMargin - displayWidth;
+            }
 
             mCursorCol = Math.min(mCursorCol + displayWidth, mRightMargin - 1);
             mGraphemeStartColumn = safeColumn;
@@ -2701,7 +2834,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             if (newClusterWidth != oldClusterWidth) {
                 if (newClusterWidth > oldClusterWidth) {
                     final int clusterEndColumn = Math.min(clusterColumn + newClusterWidth, mRightMargin - 1);
-                    if (clusterEndColumn > mCursorCol) mCursorCol = clusterEndColumn;
+                    if (clusterEndColumn > mCursorCol) {
+                        mCursorCol = clusterEndColumn;
+                    }
                 } else {
                     final int oldClusterEndColumn = Math.min(clusterColumn + oldClusterWidth,
                         mRightMargin - 1);
@@ -2709,11 +2844,13 @@ public final class TerminalEmulator implements TerminalRenderSource {
                         mCursorCol = Math.min(clusterColumn + newClusterWidth, mRightMargin - 1);
                     }
                 }
-                if (autoWrap) mAboutToAutoWrap = (clusterColumn == mRightMargin - newClusterWidth);
+                if (autoWrap) {
+                    mAboutToAutoWrap = clusterColumn == mRightMargin - newClusterWidth;
+                }
             }
             mGraphemeStartColumn = clusterColumn;
             mGraphemeRow = mCursorRow;
-            mAfterZwj = (codePoint == 0x200D);
+            mAfterZwj = codePoint == 0x200D;
         }
     }
 
@@ -2738,7 +2875,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
         final int column = mCursorCol;
         mScreen.setChar(column, mCursorRow, codePoint, getStyle(), false);
-        if (autoWrap) mAboutToAutoWrap = (mCursorCol == mRightMargin - 1);
+        if (autoWrap) {
+            mAboutToAutoWrap = mCursorCol == mRightMargin - 1;
+        }
         mCursorCol = Math.min(mCursorCol + 1, mRightMargin - 1);
         mGraphemeStartColumn = column;
         mGraphemeRow = mCursorRow;
@@ -2791,7 +2930,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
             mCursorCol = Math.min(mCursorCol + chunk, mRightMargin - 1);
             if (autoWrap) {
                 // The flag describes the cell just written, not the new cursor position.
-                mAboutToAutoWrap = (column + chunk == mRightMargin);
+                mAboutToAutoWrap = column + chunk == mRightMargin;
             }
             mGraphemeStartColumn = column + chunk - 1;
             mGraphemeRow = mCursorRow;
@@ -2873,7 +3012,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mGraphemeStartColumn = mLeftMargin;
         mGraphemeRow = mCursorRow;
         mAfterZwj = codePoint == 0x200D;
-        mAboutToAutoWrap = (mLeftMargin == mRightMargin - width);
+        mAboutToAutoWrap = mLeftMargin == mRightMargin - width;
     }
 
     private void setCursorRow(int row) {
@@ -2935,25 +3074,39 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mContinueSequence = false;
         mEscapeState = ESC_NONE;
         mInsertMode = false;
-        mTopMargin = mLeftMargin = 0;
+        mTopMargin = 0;
+        mLeftMargin = 0;
         mBottomMargin = mRows;
         mRightMargin = mColumns;
         mAboutToAutoWrap = false;
         resetGraphemeState();
-        mForeColor = mSavedStateMain.mSavedForeColor = mSavedStateAlt.mSavedForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
-        mBackColor = mSavedStateMain.mSavedBackColor = mSavedStateAlt.mSavedBackColor = TextStyle.COLOR_INDEX_BACKGROUND;
+        mForeColor = TextStyle.COLOR_INDEX_FOREGROUND;
+        mSavedStateMain.mSavedForeColor = mForeColor;
+        mSavedStateAlt.mSavedForeColor = mForeColor;
+        mBackColor = TextStyle.COLOR_INDEX_BACKGROUND;
+        mSavedStateMain.mSavedBackColor = mBackColor;
+        mSavedStateAlt.mSavedBackColor = mBackColor;
         setDefaultTabStops();
 
-        mUseLineDrawingG0 = mUseLineDrawingG1 = false;
+        mUseLineDrawingG0 = false;
+        mUseLineDrawingG1 = false;
         mUseLineDrawingUsesG0 = true;
 
-        mSavedStateMain.mSavedCursorRow = mSavedStateMain.mSavedCursorCol = mSavedStateMain.mSavedEffect = mSavedStateMain.mSavedDecFlags = 0;
-        mSavedStateAlt.mSavedCursorRow = mSavedStateAlt.mSavedCursorCol = mSavedStateAlt.mSavedEffect = mSavedStateAlt.mSavedDecFlags = 0;
+        mSavedStateMain.mSavedCursorRow = 0;
+        mSavedStateMain.mSavedCursorCol = 0;
+        mSavedStateMain.mSavedEffect = 0;
+        mSavedStateMain.mSavedDecFlags = 0;
+        mSavedStateAlt.mSavedCursorRow = 0;
+        mSavedStateAlt.mSavedCursorCol = 0;
+        mSavedStateAlt.mSavedEffect = 0;
+        mSavedStateAlt.mSavedDecFlags = 0;
         mCurrentDecSetFlags = 0;
         // Initial wrap-around is not accurate but makes terminal more useful, especially on a small screen:
         setDecsetinternalBit(DECSET_BIT_AUTOWRAP, true);
         setDecsetinternalBit(DECSET_BIT_CURSOR_ENABLED, true);
-        mSavedDecSetFlags = mSavedStateMain.mSavedDecFlags = mSavedStateAlt.mSavedDecFlags = mCurrentDecSetFlags;
+        mSavedDecSetFlags = mCurrentDecSetFlags;
+        mSavedStateMain.mSavedDecFlags = mCurrentDecSetFlags;
+        mSavedStateAlt.mSavedDecFlags = mCurrentDecSetFlags;
 
         // XXX: Should we set terminal driver back to IUTF8 with termios?
         mUtf8Decoder.reset();
@@ -2993,18 +3146,28 @@ public final class TerminalEmulator implements TerminalRenderSource {
         text = PASTE_NEWLINE_PATTERN.matcher(text).replaceAll("\r");
 
         boolean bracketed = isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE);
-        if (bracketed) mSession.write("\033[200~");
+        if (bracketed) {
+            mSession.write("\033[200~");
+        }
         mSession.write(text);
-        if (bracketed) mSession.write("\033[201~");
+        if (bracketed) {
+            mSession.write("\033[201~");
+        }
     }
 
     /** http://www.vt100.net/docs/vt510-rm/DECSC */
     static final class SavedScreenState {
         /** Saved state of the cursor position, Used to implement the save/restore cursor position escape sequences. */
-        int mSavedCursorRow, mSavedCursorCol;
-        int mSavedEffect, mSavedForeColor, mSavedBackColor;
+        int mSavedCursorRow;
+        int mSavedCursorCol;
+        int mSavedEffect;
+        int mSavedForeColor;
+        int mSavedBackColor;
         int mSavedDecFlags;
-        boolean mUseLineDrawingG0, mUseLineDrawingG1, mUseLineDrawingUsesG0 = true;
+        boolean mUseLineDrawingG0;
+        boolean mUseLineDrawingG1;
+        boolean mUseLineDrawingUsesG0 = true;
+        SavedScreenState() {}
     }
 
     @Override

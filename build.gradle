@@ -2,36 +2,99 @@ buildscript {
     repositories {
         mavenCentral()
         google()
+        maven { url = "https://plugins.gradle.org/m2/" }
     }
     dependencies {
         classpath "com.android.tools.build:gradle:8.13.2"
+        classpath "de.aaschmid:gradle-cpd-plugin:3.5"
     }
 }
+
+apply plugin: 'de.aaschmid.cpd'
 
 allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url "https://jitpack.io" }
+        maven { url = "https://jitpack.io" }
+    }
+}
+
+cpd {
+    toolVersion = '7.7.0'
+    language = 'java'
+    minimumTokenCount = 50
+    ignoreFailures = true
+    ignoreIdentifiers = true
+    ignoreLiterals = true
+}
+
+tasks.named('cpdCheck') {
+    source = files(
+            fileTree('app/src/main/java') { include '**/*.java' },
+            fileTree('termux-shared/src/main/java') { include '**/*.java' },
+            fileTree('terminal-view/src/main/java') { include '**/*.java' },
+            fileTree('terminal-emulator/src/main/java') { include '**/*.java' })
+    // EmojiWidthData is produced by scripts/generate_emoji_widths.py and is
+    // already excluded from the local duplication guard. The tests package
+    // lives under src/main/java in termux-shared, so exclude it by name too.
+    exclude '**/build/**', '**/generated/**', '**/test/**', '**/tests/**',
+            '**/EmojiWidthData.java'
+    reports {
+        text.required = true
+        xml.required = true
+    }
+}
+
+subprojects {
+    apply plugin: 'pmd'
+
+    pmd {
+        toolVersion = '7.7.0'
+        ignoreFailures = true
+        ruleSets = []
+        ruleSetFiles = files(rootProject.file('config/pmd/ruleset.xml'))
+    }
+
+    tasks.register('pmdCheck', Pmd) {
+        group = 'verification'
+        description = 'Run PMD on Java sources'
+        source = fileTree(projectDir) {
+            include 'src/main/java/**/*.java'
+            exclude '**/build/**', '**/generated/**'
+        }
+        reports {
+            xml.required = true
+            html.required = true
+        }
+        if (rootProject.hasProperty('strictPmd')) {
+            ignoreFailures = false
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Linters: Java (checkstyle, per module), Kotlin (ktlint), C/C++
-// (clang-tidy / clang-format, NDK toolchain).
+// (clang-tidy / clang-format, NDK toolchain), plus the architecture and
+// duplication guards in scripts/.
+//
+// Checkstyle owns formatting, naming and size limits. PMD complements it with
+// likely-bug, unsafe-practice, concurrency and performance rules. CPD catches
+// copy-paste blocks that the local duplication guard does not tokenize.
+//
+// PMD and CPD run as warnings by default (ignoreFailures=true). Use
+// -PstrictPmd to make PMD fail the build. CPD's minimumTokenCount is 50 and
+// identifiers/literals are ignored so renames do not hide copied logic.
+//
+// Existing legacy warnings are recorded line-by-line in
+// config/checkstyle/suppressions.xml. New warnings still fail strict mode.
+// Regenerate that baseline only when deliberately accepting old warnings:
+// python3 scripts/update_checkstyle_baseline.py
+//
 // Run everything with: ./gradlew lintAll
+// Run the full module checks and tests with: ./gradlew check
+// Fail on Checkstyle warnings too with: ./gradlew checkstyleAll -PstrictCheckstyle
 // ---------------------------------------------------------------------------
-
-configurations {
-    ktlintCli
-}
-
-dependencies {
-    // Standalone ktlint CLI (fat jar). The ktlint Gradle plugin is not used
-    // because it only activates when a Kotlin plugin is applied, and this
-    // project's modules are Java-only.
-    ktlintCli "com.pinterest.ktlint:ktlint-cli:1.8.0:all@jar"
-}
 
 def ktlintSources() {
     return fileTree(rootDir) {
@@ -41,26 +104,49 @@ def ktlintSources() {
     }.files.toList()
 }
 
-tasks.register('ktlintCheck', JavaExec) {
-    group = 'verification'
-    description = 'Run ktlint on all Kotlin sources (no-op while the project has no Kotlin files)'
-    def sources = ktlintSources()
-    onlyIf { !sources.isEmpty() }
-    inputs.files(sources)
-    classpath = files(configurations.ktlintCli.singleFile)
-    mainClass = 'com.pinterest.ktlint.Main'
-    args = sources
-}
+def kotlinSources = ktlintSources()
+if (!kotlinSources.isEmpty()) {
+    configurations {
+        ktlintCli
+    }
 
-tasks.register('ktlintFormat', JavaExec) {
-    group = 'verification'
-    description = 'Auto-format all Kotlin sources with ktlint'
-    def sources = ktlintSources()
-    onlyIf { !sources.isEmpty() }
-    inputs.files(sources)
-    classpath = files(configurations.ktlintCli.singleFile)
-    mainClass = 'com.pinterest.ktlint.Main'
-    args = ['-F'] + sources
+    dependencies {
+        // Standalone ktlint CLI (fat jar). The ktlint Gradle plugin is not used
+        // because it only activates when a Kotlin plugin is applied, and this
+        // project's modules are Java-only.
+        ktlintCli "com.pinterest.ktlint:ktlint-cli:1.8.0:all@jar"
+    }
+
+    tasks.register('ktlintCheck', JavaExec) {
+        group = 'verification'
+        description = 'Run ktlint on all Kotlin sources'
+        inputs.files(kotlinSources)
+        classpath = configurations.ktlintCli
+        mainClass = 'com.pinterest.ktlint.Main'
+        args = kotlinSources
+    }
+
+    tasks.register('ktlintFormat', JavaExec) {
+        group = 'verification'
+        description = 'Auto-format all Kotlin sources with ktlint'
+        inputs.files(kotlinSources)
+        classpath = configurations.ktlintCli
+        mainClass = 'com.pinterest.ktlint.Main'
+        args = ['-F'] + kotlinSources
+    }
+} else {
+    // Do not resolve the ktlint CLI when there are no Kotlin sources. This also
+    // keeps `./gradlew lintAll --offline` usable without a cached ktlint jar.
+    tasks.register('ktlintCheck') {
+        group = 'verification'
+        description = 'No Kotlin sources in this project'
+        onlyIf { false }
+    }
+    tasks.register('ktlintFormat') {
+        group = 'verification'
+        description = 'No Kotlin sources in this project'
+        onlyIf { false }
+    }
 }
 
 def ndkPrebuiltDir() {
@@ -142,9 +228,58 @@ tasks.register('cppFormat', Exec) {
     commandLine([file("${ndkPrebuiltDir()}/bin/clang-format").absolutePath, '-i'] + nativeSources)
 }
 
+tasks.register('architectureCheck', Exec) {
+    group = 'verification'
+    description = 'Check module dependencies, package boundaries and controller budgets'
+    workingDir rootProject.projectDir
+    inputs.files('scripts/check-architecture.sh')
+    commandLine 'bash', 'scripts/check-architecture.sh'
+}
+
+tasks.register('duplicationCheck', Exec) {
+    group = 'verification'
+    description = 'Check Java production sources for large copy-paste blocks'
+    workingDir rootProject.projectDir
+    inputs.files('scripts/check_duplication.py')
+    commandLine 'python3', 'scripts/check_duplication.py'
+}
+
+tasks.register('emojiGeneratedCheck', Exec) {
+    group = 'verification'
+    description = 'Check that generated emoji width data matches its generator'
+    workingDir rootProject.projectDir
+    inputs.files('scripts/check-emoji-generated.sh')
+    commandLine 'bash', 'scripts/check-emoji-generated.sh'
+}
+
+tasks.register('checkstyleAll') {
+    group = 'verification'
+    description = 'Run Checkstyle on every Java module'
+    dependsOn ':app:checkstyle', ':termux-shared:checkstyle',
+            ':terminal-view:checkstyle', ':terminal-emulator:checkstyle'
+}
+
+tasks.register('pmdAll') {
+    group = 'verification'
+    description = 'Run PMD on every Java module'
+    dependsOn subprojects.collect { "${it.path}:pmdCheck" }
+}
+
 tasks.register('lintAll') {
     group = 'verification'
-    description = 'Run every configured linter (checkstyle, ktlint, clang-tidy, clang-format)'
-    dependsOn 'ktlintCheck', 'cppLint', 'cppFormatCheck',
-            ':app:checkstyle', ':termux-shared:checkstyle', ':terminal-view:checkstyle', ':terminal-emulator:checkstyle'
+    description = 'Run every configured linter and source guard'
+    dependsOn 'ktlintCheck', 'cppLint', 'cppFormatCheck', 'checkstyleAll',
+            'pmdAll', 'cpdCheck', 'architectureCheck', 'duplicationCheck',
+            'emojiGeneratedCheck'
+}
+
+// `./gradlew check` keeps running the Android module checks and also runs the
+// project-wide guards above. The individual module `check` tasks still own
+// unit tests and Android lint.
+tasks.register('check') {
+    group = 'verification'
+    description = 'Run project-wide static checks and the module check tasks'
+    dependsOn 'lintAll',
+            ':app:check', ':termux-shared:check',
+            ':terminal-view:check', ':terminal-emulator:check'
 }

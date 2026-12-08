@@ -18,7 +18,9 @@ public class ActivityUtils {
 
     private static Error logAndReturnError(Error error, Context context, boolean logErrorMessage, boolean showErrorMessage) {
         if (logErrorMessage)
+        {
             error.logErrorAndShowToast(showErrorMessage ? context : null, LOG_TAG);
+        }
         return error;
     }
 
@@ -103,9 +105,13 @@ public class ActivityUtils {
                 }
 
                 if (context instanceof AppCompatActivity)
+                {
                     ((AppCompatActivity) context).startActivityForResult(intent, requestCode);
+                }
                 else if (context instanceof Activity)
+                {
                     ((Activity) context).startActivityForResult(intent, requestCode);
+                }
                 else {
                     return logAndReturnError(FunctionErrno.ERRNO_PARAMETER_NOT_INSTANCE_OF.getError("context", "startActivityForResult", "Activity or AppCompatActivity"),
                         context, logErrorMessage, showErrorMessage);
@@ -119,4 +125,5 @@ public class ActivityUtils {
         return null;
     }
 
+    private ActivityUtils() {}
 }

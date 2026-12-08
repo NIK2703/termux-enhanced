@@ -41,7 +41,9 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
         // Only the default handler chain kills the app; handlers installed on a worker
         // thread just log, so the thread can die without taking the process with it.
         if (mIsDefaultHandler)
+        {
             mDefaultUEH.uncaughtException(thread, throwable);
+        }
     }
 
     /**
@@ -97,7 +99,9 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
 
         String appInfoMarkdownString = crashHandlerClient.getAppInfoMarkdownString(context);
         if (appInfoMarkdownString != null && !appInfoMarkdownString.isEmpty())
+        {
             reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(appInfoMarkdownString);
+        }
 
         reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(AndroidUtils.getDeviceInfoMarkdownString(context));
 

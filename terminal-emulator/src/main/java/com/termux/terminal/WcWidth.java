@@ -522,7 +522,9 @@ public final class WcWidth {
 
     private static boolean intable(int[][] table, int c) {
         // First quick check for Latin1 etc. characters.
-        if (c < table[0][0]) return false;
+        if (c < table[0][0]) {
+            return false;
+        }
 
         int bot = 0;
         int top = table.length - 1;
@@ -543,7 +545,9 @@ public final class WcWidth {
     public static int width(int ucs) {
         if (ucs >= 0 && ucs < TerminalConstants.Unicode.BMP_LIMIT) {
             byte cached = BMP_WIDTH_CACHE[ucs];
-            if (cached != CACHE_UNINITIALIZED) return cached;
+            if (cached != CACHE_UNINITIALIZED) {
+                return cached;
+            }
             int w = computeWidth(ucs);
             BMP_WIDTH_CACHE[ucs] = (byte) w;
             return w;
@@ -551,21 +555,29 @@ public final class WcWidth {
         return computeWidth(ucs);
     }
 
+    /** The width at an index position in a java char array. */
+    public static int width(char[] chars, int index) {
+        char c = chars[index];
+        return Character.isHighSurrogate(c) ? width(Character.toCodePoint(c, chars[index + 1])) : width(c);
+    }
+
     /** Actual width computation behind {@link #width(int)}. */
     private static int computeWidth(int ucs) {
         if (ucs == 0 ||
             ucs == 0x034F ||
-            (0x200B <= ucs && ucs <= 0x200F) ||
+            0x200B <= ucs && ucs <= 0x200F ||
             ucs == 0x2028 ||
             ucs == 0x2029 ||
-            (0x202A <= ucs && ucs <= 0x202E) ||
-            (0x2060 <= ucs && ucs <= 0x2063)) {
+            0x202A <= ucs && ucs <= 0x202E ||
+            0x2060 <= ucs && ucs <= 0x2063) {
             return 0;
         }
 
         // C0/C1 control characters
         // Termux change: Return 0 instead of -1.
-        if (ucs < 32 || (0x07F <= ucs && ucs < 0x0A0)) return 0;
+        if (ucs < 32 || 0x07F <= ucs && ucs < 0x0A0) {
+            return 0;
+        }
 
         // The generated emoji table is the authority for emoji code points. This
         // keeps new emoji wide even when the hand-maintained jquast tables have
@@ -573,10 +585,16 @@ public final class WcWidth {
         // characters zero-width. It deliberately covers only code points with
         // an emoji property, so the general tables remain in charge elsewhere.
         final int emojiWidth = EmojiWidthData.width(ucs);
-        if (emojiWidth >= 0) return emojiWidth;
+        if (emojiWidth >= 0) {
+            return emojiWidth;
+        }
 
-        if (intable(ZERO_WIDTH, ucs)) return 0;
-        if (intable(ZERO_WIDTH_NOT_MARKS, ucs)) return 0;
+        if (intable(ZERO_WIDTH, ucs)) {
+            return 0;
+        }
+        if (intable(ZERO_WIDTH_NOT_MARKS, ucs)) {
+            return 0;
+        }
 
         // The wide table before the combining-mark rule. The order does not change the answer — the
         // wide table holds no Mn/Mc/Me code point (checked over all 1 114 112: 182 500 wide, none of
@@ -584,7 +602,9 @@ public final class WcWidth {
         // below 0x10000 the order is irrelevant, whereas everything outside the BMP is recomputed on
         // every call and the renderer calls width() once per cell per frame. A binary search over a
         // small sorted table short-circuits that first.
-        if (intable(WIDE_EASTASIAN, ucs)) return 2;
+        if (intable(WIDE_EASTASIAN, ucs)) {
+            return 2;
+        }
 
         // Any Unicode combining mark is zero width, whatever the tables above happen to list. Those
         // tables are a transcription of jquast/wcwidth, which — like the C library original —
@@ -622,19 +642,15 @@ public final class WcWidth {
         }
     }
 
-    /** The width at an index position in a java char array. */
-    public static int width(char[] chars, int index) {
-        char c = chars[index];
-        return Character.isHighSurrogate(c) ? width(Character.toCodePoint(c, chars[index + 1])) : width(c);
-    }
-
     /**
      * The zero width characters count like combining characters in the `chars` array from start
      * index to end index (exclusive).
      */
     public static int zeroWidthCharsCount(char[] chars, int start, int end) {
         if (start < 0 || start >= chars.length)
+        {
             return 0;
+        }
 
         int count = 0;
         for (int i = start; i < end && i < chars.length;) {
@@ -653,4 +669,5 @@ public final class WcWidth {
         return count;
     }
 
+    private WcWidth() {}
 }

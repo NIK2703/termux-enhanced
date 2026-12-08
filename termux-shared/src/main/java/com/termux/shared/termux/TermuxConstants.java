@@ -1,7 +1,6 @@
 package com.termux.shared.termux;
 
 import android.annotation.SuppressLint;
-import android.content.Intent;
 
 import com.termux.shared.shell.command.ExecutionCommand;
 import com.termux.shared.shell.command.ExecutionCommand.Runner;
@@ -854,6 +853,7 @@ public final class TermuxConstants {
 
             /** Intent action to make termux request storage permissions */
             public static final String ACTION_REQUEST_PERMISSIONS = TermuxConstants.TERMUX_PACKAGE_NAME + ".app.request_storage_permissions";
+            public TERMUX_ACTIVITY() {}
         }
 
         /** Termux app settings activity name. */
@@ -992,6 +992,7 @@ public final class TermuxConstants {
             /** Intent {@code String} extra for errmsg value of execute command of the {@link #EXTRA_PLUGIN_RESULT_BUNDLE} */
             public static final String EXTRA_PLUGIN_RESULT_BUNDLE_ERRMSG = "errmsg";
 
+            public TERMUX_SERVICE() {}
         }
 
         /**
@@ -1061,7 +1062,9 @@ public final class TermuxConstants {
              * {@code false} for the RUN_COMMAND_SERVICE.ACTION_RUN_COMMAND intent */
             public static final String EXTRA_RESULT_FILES_SUFFIX = TERMUX_PACKAGE_NAME + ".RUN_COMMAND_RESULT_FILES_SUFFIX";
 
+            public RUN_COMMAND_SERVICE() {}
         }
+        public TERMUX_APP() {}
     }
 
     /**
@@ -1069,6 +1072,7 @@ public final class TermuxConstants {
      */
     public static final class TERMUX_API_APP {
 
+        public TERMUX_API_APP() {}
     }
 
     /**
@@ -1076,6 +1080,7 @@ public final class TermuxConstants {
      */
     public static final class TERMUX_BOOT_APP {
 
+        public TERMUX_BOOT_APP() {}
     }
 
     /**
@@ -1091,8 +1096,10 @@ public final class TermuxConstants {
             /** Intent action to stop TERMUX_FLOAT_SERVICE. */
             public static final String ACTION_STOP_SERVICE = TERMUX_FLOAT_PACKAGE_NAME + ".ACTION_STOP_SERVICE";
 
+            public TERMUX_FLOAT_SERVICE() {}
         }
 
+        public TERMUX_FLOAT_APP() {}
     }
 
     /**
@@ -1100,6 +1107,7 @@ public final class TermuxConstants {
      */
     public static final class TERMUX_STYLING_APP {
 
+        public TERMUX_STYLING_APP() {}
     }
 
     /**
@@ -1107,6 +1115,7 @@ public final class TermuxConstants {
      */
     public static final class TERMUX_TASKER_APP {
 
+        public TERMUX_TASKER_APP() {}
     }
 
     /**
@@ -1122,8 +1131,11 @@ public final class TermuxConstants {
             /** Intent action for if an item is clicked in the widget. */
             public static final String ACTION_WIDGET_ITEM_CLICKED = TERMUX_WIDGET_PACKAGE_NAME + ".ACTION_WIDGET_ITEM_CLICKED";
 
+            public TERMUX_WIDGET_PROVIDER() {}
         }
 
+        public TERMUX_WIDGET_APP() {}
     }
 
+    private TermuxConstants() {}
 }

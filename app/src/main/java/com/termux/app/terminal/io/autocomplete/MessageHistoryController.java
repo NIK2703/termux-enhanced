@@ -180,16 +180,22 @@ public final class MessageHistoryController {
         cancelPersist();
         mPersistence.close();
         synchronized (MessageHistoryController.class) {
-            if (sShared == this) sShared = null;
+            if (sShared == this) {
+                sShared = null;
+            }
         }
     }
 
     private static boolean writeDocument(@NonNull SharedPreferences prefs,
             @NonNull HistoryDocument document, boolean syncCommit) {
         String json = HistoryJsonCodec.encode(document);
-        if (json == null) return false;
+        if (json == null) {
+            return false;
+        }
         SharedPreferences.Editor editor = prefs.edit().putString(PREF_MESSAGE_HISTORY_V2, json);
-        if (syncCommit) return editor.commit();
+        if (syncCommit) {
+            return editor.commit();
+        }
         editor.apply();
         return true;
     }
@@ -197,9 +203,13 @@ public final class MessageHistoryController {
     // ── Feature flags ──
 
     public void setPerDirectoryEnabled(boolean enabled) {
-        if (mPerDirectoryMessageHistory == enabled) return;
+        if (mPerDirectoryMessageHistory == enabled) {
+            return;
+        }
         mPerDirectoryMessageHistory = enabled;
-        if (!mLoaded) return;
+        if (!mLoaded) {
+            return;
+        }
         if (!enabled) {
             mStore.useGlobal();
             mHistoryVersion++;
@@ -220,7 +230,9 @@ public final class MessageHistoryController {
             } else {
                 changed |= beginPerDirectorySelection(".");
             }
-            if (changed) schedulePersist();
+            if (changed) {
+                schedulePersist();
+            }
             mHistoryVersion++;
             rebuildSpansCache();
         }
@@ -249,9 +261,13 @@ public final class MessageHistoryController {
      * unchanged.
      */
     public void setSentenceIndexEnabled(boolean enabled) {
-        if (mSentenceIndexEnabled == enabled) return;
+        if (mSentenceIndexEnabled == enabled) {
+            return;
+        }
         mSentenceIndexEnabled = enabled;
-        if (mLoaded) rebuildSpansCache();
+        if (mLoaded) {
+            rebuildSpansCache();
+        }
     }
 
     public boolean isSentenceIndexEnabled() {
@@ -315,21 +331,27 @@ public final class MessageHistoryController {
         int marked = 0;
 
         // Anchor first: this is the window the user actually swiped.
-        if (mDismissals.mark(candidate.entryId, candidate.dismissalBit())) marked++;
+        if (mDismissals.mark(candidate.entryId, candidate.dismissalBit())) {
+            marked++;
+        }
 
         final String folded = SuggestionEngine.foldedKey(candidate.text);
         final boolean scanSentences =
                 includeSentences || candidate.kind == SuggestionEngine.Kind.SENTENCE;
         for (int e = 0; e < snapshot.entries.length; e++) {
             final long id = snapshot.entryId(e);
-            if (id <= 0) continue;
+            if (id <= 0) {
+                continue;
+            }
             final char[] fold = snapshot.fold(e);
             final int entryLen = snapshot.entries[e].length();
             if (entryLen > 0 && SuggestionEngine.foldedEquals(fold, 0, entryLen, folded)
                     && mDismissals.mark(id, 0)) {
                 marked++;
             }
-            if (!scanSentences) continue;
+            if (!scanSentences) {
+                continue;
+            }
             final HistorySnapshot.SentenceSpans sentences = snapshot.sentences(e);
             for (int s = 0; s < sentences.count; s++) {
                 final int start = sentences.starts[s];
@@ -341,7 +363,9 @@ public final class MessageHistoryController {
                 }
             }
         }
-        if (marked > 0) mDismissals.persist();
+        if (marked > 0) {
+            mDismissals.persist();
+        }
         return marked > 0;
     }
 
@@ -393,7 +417,9 @@ public final class MessageHistoryController {
             spans = HistorySnapshot.parseSpans(entry);
             mSpansCache.put(entry, spans);
         }
-        if (mSentenceIndexEnabled) spans.sentences(entry);
+        if (mSentenceIndexEnabled) {
+            spans.sentences(entry);
+        }
     }
 
     /** Re-parse the current list after a load or directory switch. */
@@ -458,8 +484,12 @@ public final class MessageHistoryController {
      * Called when the current session's working directory has changed.
      */
     public void onHistoryDirectoryChanged(@NonNull String oldCwd, @NonNull String newCwd) {
-        if (!mPerDirectoryMessageHistory) return;
-        if (newCwd.equals(mStore.currentCwd())) return;
+        if (!mPerDirectoryMessageHistory) {
+            return;
+        }
+        if (newCwd.equals(mStore.currentCwd())) {
+            return;
+        }
         selectDirectoryFromUser(newCwd);
     }
 
@@ -470,7 +500,9 @@ public final class MessageHistoryController {
         } else {
             changed = selectDirectory(cwd);
         }
-        if (changed) schedulePersist();
+        if (changed) {
+            schedulePersist();
+        }
         mHistoryVersion++;
         rebuildSpansCache();
     }
@@ -508,7 +540,9 @@ public final class MessageHistoryController {
      * until a real cwd is known.
      */
     private boolean beginPerDirectorySelection(@NonNull String fallbackCwd) {
-        if (!".".equals(fallbackCwd)) return selectDirectory(fallbackCwd);
+        if (!".".equals(fallbackCwd)) {
+            return selectDirectory(fallbackCwd);
+        }
 
         boolean changed = false;
         if (!mStore.isPerDirInitialized()) {
@@ -537,7 +571,9 @@ public final class MessageHistoryController {
      */
     public void addToMessageHistory(@NonNull String message, @Nullable String cwd) {
         String normalized = trimMessage(message);
-        if (normalized.isEmpty()) return;
+        if (normalized.isEmpty()) {
+            return;
+        }
 
         ensureLoaded(cwd);
         snapshotCurrentDirectoryIfChanged(cwd);
@@ -549,7 +585,9 @@ public final class MessageHistoryController {
         dropSpans(absorbed);
         cacheSpans(normalized);
         boolean trimmed = trimCurrent();
-        if (!changed && !trimmed && absorbed.isEmpty()) return;
+        if (!changed && !trimmed && absorbed.isEmpty()) {
+            return;
+        }
 
         if (!absorbed.isEmpty() && !trimmed) {
             mDismissals.retainIds(mStore.allIds());
@@ -565,7 +603,9 @@ public final class MessageHistoryController {
      */
     public void addToMessageHistoryInDirectory(@NonNull String message, @Nullable String cwd) {
         String normalized = trimMessage(message);
-        if (normalized.isEmpty()) return;
+        if (normalized.isEmpty()) {
+            return;
+        }
 
         ensureLoaded(cwd);
         if (!mPerDirectoryMessageHistory || cwd == null || cwd.equals(mStore.currentCwd())) {
@@ -580,7 +620,9 @@ public final class MessageHistoryController {
         dropSpans(absorbed);
         cacheSpans(normalized);
         boolean trimmed = trimDirectory(cwd);
-        if (!changed && !trimmed && absorbed.isEmpty()) return;
+        if (!changed && !trimmed && absorbed.isEmpty()) {
+            return;
+        }
 
         if (!absorbed.isEmpty() && !trimmed) {
             mDismissals.retainIds(mStore.allIds());
@@ -596,7 +638,9 @@ public final class MessageHistoryController {
      */
     public void addNewOnTop(@NonNull String message, @Nullable String cwd) {
         String normalized = trimMessage(message);
-        if (normalized.isEmpty()) return;
+        if (normalized.isEmpty()) {
+            return;
+        }
 
         ensureLoaded(cwd);
         snapshotCurrentDirectoryIfChanged(cwd);
@@ -605,7 +649,9 @@ public final class MessageHistoryController {
                 ? mStore.removeCurrentPrefixes(normalized)
                 : Collections.<HistoryEntry>emptyList();
         boolean added = mStore.addNewOnTopCurrent(normalized);
-        if (!added && absorbed.isEmpty()) return;
+        if (!added && absorbed.isEmpty()) {
+            return;
+        }
 
         dropSpans(absorbed);
         cacheSpans(normalized);
@@ -625,10 +671,14 @@ public final class MessageHistoryController {
      */
     public boolean removeMessage(@Nullable String message) {
         String normalized = trimMessage(message);
-        if (normalized.isEmpty()) return false;
+        if (normalized.isEmpty()) {
+            return false;
+        }
 
         HistoryEntry removed = mStore.removeCurrent(normalized);
-        if (removed == null) return false;
+        if (removed == null) {
+            return false;
+        }
 
         mSpansCache.remove(normalized);
         mDismissals.retainIds(mStore.allIds());
@@ -643,17 +693,25 @@ public final class MessageHistoryController {
      * session — merges into the stored history instead of replacing it.
      */
     private void ensureLoaded(@Nullable String cwd) {
-        if (mLoaded) return;
+        if (mLoaded) {
+            return;
+        }
         String fallback = (cwd == null || cwd.isEmpty()) ? "/" : cwd;
         load(fallback);
     }
 
     /** Select {@code cwd}'s list when the mutation's directory differs from the current one. */
     private void snapshotCurrentDirectoryIfChanged(@Nullable String cwd) {
-        if (!mPerDirectoryMessageHistory || cwd == null || cwd.isEmpty()) return;
-        if (cwd.equals(mStore.currentCwd())) return;
+        if (!mPerDirectoryMessageHistory || cwd == null || cwd.isEmpty()) {
+            return;
+        }
+        if (cwd.equals(mStore.currentCwd())) {
+            return;
+        }
         if (".".equals(cwd)) {
-            if (beginPerDirectorySelection(".")) schedulePersist();
+            if (beginPerDirectorySelection(".")) {
+                schedulePersist();
+            }
         } else if (selectDirectory(cwd)) {
             schedulePersist();
         }
@@ -664,14 +722,18 @@ public final class MessageHistoryController {
     private boolean trimCurrent() {
         List<HistoryEntry> removed = mStore.trimCurrent(mMessageHistoryMax);
         dropSpans(removed);
-        if (!removed.isEmpty()) mDismissals.retainIds(mStore.allIds());
+        if (!removed.isEmpty()) {
+            mDismissals.retainIds(mStore.allIds());
+        }
         return !removed.isEmpty();
     }
 
     private boolean trimDirectory(@NonNull String cwd) {
         List<HistoryEntry> removed = mStore.trimDirectory(cwd, mMessageHistoryMax);
         dropSpans(removed);
-        if (!removed.isEmpty()) mDismissals.retainIds(mStore.allIds());
+        if (!removed.isEmpty()) {
+            mDismissals.retainIds(mStore.allIds());
+        }
         return !removed.isEmpty();
     }
 
@@ -679,20 +741,28 @@ public final class MessageHistoryController {
     private boolean trimAll() {
         List<HistoryEntry> removed = mStore.trimAll(mMessageHistoryMax);
         dropSpans(removed);
-        if (!removed.isEmpty()) mDismissals.retainIds(mStore.allIds());
+        if (!removed.isEmpty()) {
+            mDismissals.retainIds(mStore.allIds());
+        }
         return !removed.isEmpty();
     }
 
     /** Drop cached spans for records that no longer exist. */
     private void dropSpans(@NonNull List<HistoryEntry> removed) {
-        for (HistoryEntry entry : removed) mSpansCache.remove(entry.text);
+        for (HistoryEntry entry : removed) {
+            mSpansCache.remove(entry.text);
+        }
     }
 
     // ── Load ──
 
     /** Load persisted history. Uses the per-directory or the global store. */
     public void load(@NonNull String fallbackCwd) {
-        if (mLoaded) flushPersist(); else cancelPersist();
+        if (mLoaded) {
+            flushPersist();
+        } else {
+            cancelPersist();
+        }
 
         HistoryDocument document = loadDocument();
         mStore.replaceWith(document);
@@ -704,7 +774,9 @@ public final class MessageHistoryController {
             mStore.useGlobal();
         }
 
-        if (trimAll()) saveNow(false);
+        if (trimAll()) {
+            saveNow(false);
+        }
         mDismissals.retainIds(mStore.allIds());
         rebuildSpansCache();
         mHistoryVersion++;
@@ -722,17 +794,23 @@ public final class MessageHistoryController {
         if (json != null) {
             HistoryDocument decoded = HistoryJsonCodec.decode(json);
             if (decoded != null) {
-                if (!decoded.epoch.isEmpty()) return decoded;
+                if (!decoded.epoch.isEmpty()) {
+                    return decoded;
+                }
                 HistoryDocument migrated = withEpoch(decoded, newEpoch(),
                         decoded.perDirInitialized);
-                if (mPersistence.writeNow(migrated, true)) markMigrated();
+                if (mPersistence.writeNow(migrated, true)) {
+                    markMigrated();
+                }
                 return migrated;
             }
 
             // Preserve the raw document for diagnostics, but never resurrect v1 over it.
             mPrefs.edit().putString(PREF_CORRUPT_BACKUP, json).apply();
             HistoryDocument empty = emptyDocument();
-            if (mPersistence.writeNow(empty, true)) markMigrated();
+            if (mPersistence.writeNow(empty, true)) {
+                markMigrated();
+            }
             return empty;
         }
 
@@ -773,7 +851,9 @@ public final class MessageHistoryController {
 
     private void markMigrated() {
         boolean committed = mPrefs.edit().putBoolean(PREF_MIGRATION_MARKER, true).commit();
-        if (committed) removeLegacyKeys();
+        if (committed) {
+            removeLegacyKeys();
+        }
     }
 
     private void removeLegacyKeys() {
