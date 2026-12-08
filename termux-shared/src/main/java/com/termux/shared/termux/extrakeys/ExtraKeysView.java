@@ -28,7 +28,9 @@ import android.text.TextUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import java.util.stream.Collectors;
 
@@ -193,13 +195,12 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private boolean mEditorEdgeIndicatorsEnabled;
     private int mEditorEdgeColor = 0xFF888888;
-    private final Paint mEditorEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private static final float EDITOR_EDGE_THICKNESS_DP = 2f;
 
     // ── Runtime swipe-direction edge indicators ──
     private boolean mRuntimeEdgeIndicatorsEnabled = true;
-    private final Paint mRuntimeEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private static final float RUNTIME_EDGE_THICKNESS_DP = 2f;
+
+    /** Draws the editor and runtime edge indicators around the tagged child buttons. */
+    private final EdgeIndicatorPainter mEdgePainter = new EdgeIndicatorPainter();
 
     private static final class RuntimeEdgeInfo {
         final int flags;                    // bitmask: 1=UP 2=DOWN 4=LEFT 8=RIGHT
@@ -409,11 +410,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     private int mHapticMode = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC;
     private boolean mHapticFeedbackEnabled;
     private boolean mZenModeAllowsSound = true;
-    @Nullable
-    private ContentObserver mHapticObserver;
-
-    private ColorStateList mButtonBgTint;
-    private ColorStateList mButtonActiveBgTint;
 
     private final List<MaterialButton> mButtonPool = new ArrayList<>();
 
@@ -424,11 +420,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      * {@link #reload(ExtraKeysInfo, float)}.
      */
     private float mDensity;
-
-    private final TextPaint mMeasPaint = new TextPaint();
-
-    private final RectF mEditorOval = new RectF();
-    private final Path mEditorPath = new Path();
 
     private final android.graphics.Rect mHitRect = new android.graphics.Rect();
 
@@ -446,7 +437,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         super(context, attrs);
         setUseDefaultMargins(false);
 
-        mDensity = getResources().getDisplayMetrics().density;
+        mDensity = Metrics.density(context);
 
         setRepetitiveKeys(ExtraKeysConstants.primaryRepetitiveKeys);
         setSpecialButtons(getDefaultSpecialButtons(this));
@@ -457,11 +448,10 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_BACKGROUND_COLOR, DEFAULT_BUTTON_BACKGROUND_COLOR),
             ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_ACTIVE_BACKGROUND_COLOR, DEFAULT_BUTTON_ACTIVE_BACKGROUND_COLOR));
 
-        setLongPressTimeout(ViewConfiguration.getLongPressTimeout());
+        setLongPressTimeout(Metrics.longPressTimeout());
         setLongPressRepeatDelay(DEFAULT_LONG_PRESS_REPEAT_DELAY);
 
-        ViewConfiguration vc = ViewConfiguration.get(context);
-        int touchSlop = vc.getScaledTouchSlop();
+        int touchSlop = Metrics.touchSlop(context);
         int minThresholdDp = 16;
         int minThresholdPx = (int) (minThresholdDp * mDensity);
         mSwipeThreshold = Math.max(touchSlop, minThresholdPx);
@@ -496,8 +486,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mButtonActiveTextColor = buttonActiveTextColor;
         mButtonBackgroundColor = buttonBackgroundColor;
         mButtonActiveBackgroundColor = buttonActiveBackgroundColor;
-        mButtonBgTint = ColorStateList.valueOf(mButtonBackgroundColor);
-        mButtonActiveBgTint = ColorStateList.valueOf(mButtonActiveBackgroundColor);
         // Re-tint any buttons already laid out (e.g. when the color scheme changes at runtime,
         // after reload() has built the buttons). New buttons created by a later reload() read
         // these fields directly.
@@ -524,7 +512,8 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private void applyButtonColors(MaterialButton button, boolean active) {
         button.setTextColor(active ? mButtonActiveTextColor : mButtonTextColor);
-        button.setBackgroundTintList(active ? mButtonActiveBgTint : mButtonBgTint);
+        button.setBackgroundTintList(ButtonStyle.tint(
+                active ? mButtonActiveBackgroundColor : mButtonBackgroundColor));
     }
 
     /** Get {@link #mButtonTextColor}. */
@@ -560,8 +549,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 MaterialButton btn = (MaterialButton) child;
                 String original = mOriginalButtonTexts.get(btn);
                 if (original == null) {
-                    CharSequence t = btn.getText();
-                    original = t != null ? t.toString() : "";
+                    original = btn.getText() == null ? "" : btn.getText().toString();
                     mOriginalButtonTexts.put(btn, original);
                 }
                 btn.setText(getDisplayTextForCurrentCapsMode(original));
@@ -648,6 +636,21 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         return mLastReloadedRowCount;
     }
 
+    /** @return true if {@code child} is one of the key buttons rather than another grid child. */
+    public boolean isExtraKeyButton(@NonNull View child) {
+        return child instanceof MaterialButton;
+    }
+
+    /**
+     * Sets the panel height in pixels. The editor uses this to fit the configured number of rows.
+     */
+    public void setPanelHeightPx(int heightPx) {
+        if (getLayoutParams() != null) {
+            getLayoutParams().height = heightPx;
+            setLayoutParams(getLayoutParams());
+        }
+    }
+
     public void setButtonMargins(float dp) {
         mButtonMarginHorizontalDp = dp;
         mButtonMarginVerticalDp = dp;
@@ -672,33 +675,8 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         if (cols <= 0) {
             return;
         }
-        int marginVerticalPx = marginVerticalPx();
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (!(child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) {
-                continue;
-            }
-            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
-            int row = i / cols;
-            lp.topMargin = (mTopMarginEnabled && row == 0) ? marginVerticalPx : 0;
-            child.setLayoutParams(lp);
-        }
+        ButtonStyle.applyTopMargins(this, cols, marginVerticalPx(), mTopMarginEnabled);
         requestLayout();
-    }
-
-    /**
-     * Apply margins for one button. Only the trailing side of each button carries the margin
-     * (symmetric margins would double the gap, since GridLayout adds facing margins of neighbours);
-     * the first row keeps its top margin only when top-margin mode is enabled.
-     */
-    private void applyButtonMargins(GridLayout.LayoutParams param, int row, int col, int rows, int cols) {
-        int marginHorizontalPx = marginHorizontalPx();
-        int marginVerticalPx = marginVerticalPx();
-        int left = 0;
-        int right = (col == cols - 1) ? 0 : marginHorizontalPx;
-        int top = (row == 0 && mTopMarginEnabled) ? marginVerticalPx : 0;
-        int bottom = (row == rows - 1) ? 0 : marginVerticalPx;
-        param.setMargins(left, top, right, bottom);
     }
 
     private int marginHorizontalPx() {
@@ -711,18 +689,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private int computeButtonWidthPx() {
         return getWidth() / getColumnCount() - marginHorizontalPx();
-    }
-
-    private int computeMaxLines(MaterialButton button, int availableHeightPx) {
-        mMeasPaint.setTypeface(button.getPaint().getTypeface());
-        mMeasPaint.setTextSize(button.getTextSize());
-        int lineHeight = mMeasPaint.getFontMetricsInt(null);
-        float lineSpacing = button.getLineSpacingMultiplier();
-        if (lineSpacing > 0f) {
-            lineHeight = (int) (lineHeight * lineSpacing);
-        }
-        lineHeight += (int) button.getLineSpacingExtra();
-        return Math.max(1, availableHeightPx / Math.max(1, lineHeight));
     }
 
     public void requestDynamicFontUpdate() {
@@ -792,9 +758,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         // Re-read the density here as well as in the constructor: a display-size change does not
         // recreate this view (see the field), and both the margins below and the fitted font depend
         // on it.
-        mDensity = getResources().getDisplayMetrics().density;
+        mDensity = Metrics.density(getContext());
 
-        applySharedProperties();
+        ButtonStyle.applySharedProperties(this);
 
         final ExtraKeyButton[][] buttons = resolveMatrix(extraKeysInfo.getMatrix());
         mLastReloadedRowCount = buttons.length;
@@ -836,16 +802,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         }
     }
 
-    private void applySharedProperties() {
-        final TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
-        mButtonCornerRadiusDp = props != null
-                ? props.getExtraKeysCornerRadius() : BUTTON_CORNER_RADIUS_DP;
-        mButtonMarginHorizontalDp = props != null
-                ? props.getExtraKeysButtonMargin() : BUTTON_MARGIN_HORIZONTAL_DP;
-        mButtonMarginVerticalDp = mButtonMarginHorizontalDp;
-        mBaseFontSizeSp = props != null ? props.getExtraKeysFontSize() : 14;
-    }
-
     /**
      * Landscape compaction: fold the stored rows into one or two rows. Purely positional — the
      * cells themselves are the same objects in the same reading order, only the row breaks move.
@@ -884,15 +840,10 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         }
         configureButton(button, buttonInfo, heightPx);
         attachButtonListeners(button, buttonInfo);
-        tagSwipeEdgeInfo(button, buttonInfo);
+        mEdgePainter.tagSwipeEdgeInfo(button, buttonInfo);
 
-        final LayoutParams param = new GridLayout.LayoutParams();
-        param.width = 0;
-        param.height = 0;
-        applyButtonMargins(param, row, col, rowLength, maxCols);
-        param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
-        param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
-        button.setLayoutParams(param);
+        button.setLayoutParams(ButtonStyle.createParams(row, col, rowLength, maxCols,
+                marginHorizontalPx(), marginVerticalPx(), mTopMarginEnabled));
 
         addView(button);
         return true;
@@ -963,7 +914,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
         // Calculate max lines from available height using the actual initial font size
         final int buttonH = (int) (heightPx + 0.5f) - marginVerticalPx();
-        button.setMaxLines(computeMaxLines(button, buttonH));
+        button.setMaxLines(TextLayout.maxLines(button, buttonH));
         button.setEllipsize(TextUtils.TruncateAt.END);
     }
 
@@ -975,33 +926,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
         button.setOnTouchListener((view, event) -> handleButtonTouch(view, event, buttonInfo,
                 button));
-    }
-
-    /**
-     * Store swipe-target info so dispatchDraw can draw direction indicators and check modifier
-     * lock state without re-parsing the ExtraKeyButton tree.
-     */
-    private void tagSwipeEdgeInfo(MaterialButton button, ExtraKeyButton buttonInfo) {
-        final ExtraKeyButton su = buttonInfo.getSwipeUp();
-        final ExtraKeyButton sd = buttonInfo.getSwipeDown();
-        final ExtraKeyButton sl = buttonInfo.getSwipeLeft();
-        final ExtraKeyButton sr = buttonInfo.getSwipeRight();
-        int sf = 0;
-        if (su != null) {
-            sf |= 1;
-        }
-        if (sd != null) {
-            sf |= 2;
-        }
-        if (sl != null) {
-            sf |= 4;
-        }
-        if (sr != null) {
-            sf |= 8;
-        }
-        if (sf != 0) {
-            button.setTag(new RuntimeEdgeInfo(sf, su, sd, sl, sr));
-        }
     }
 
     private boolean handleButtonTouch(View view, MotionEvent event, ExtraKeyButton buttonInfo,
@@ -1027,7 +951,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mTouchDownY = event.getY();
         mRuntimeSwipeDirection = null;
 
-        button.setBackgroundTintList(mButtonActiveBgTint);
+        button.setBackgroundTintList(ButtonStyle.tint(mButtonActiveBackgroundColor));
 
         // In HOLD mode a special button activates immediately on touch and stays active only
         // while held. There is no long-press competition, so we do not start any scheduled
@@ -1071,7 +995,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         mRuntimeSwipeDirection = swipeDir;
         invalidate();
         stopScheduledExecutors();
-        button.setBackgroundTintList(mButtonBgTint);
+        button.setBackgroundTintList(ButtonStyle.tint(mButtonBackgroundColor));
         // If in HOLD mode, end the hold since the swipe takes priority
         if (isHoldModeSpecialButton(buttonInfo)) {
             endSpecialButtonHold(buttonInfo);
@@ -1094,7 +1018,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             MaterialButton button) {
         mRuntimeSwipeDirection = null;
         invalidate();
-        button.setBackgroundTintList(mButtonBgTint);
+        button.setBackgroundTintList(ButtonStyle.tint(mButtonBackgroundColor));
         stopScheduledExecutors();
         // Gesture cleanup on cancel (e.g. parent stole the touch)
         releaseGesture(view, button);
@@ -1107,7 +1031,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private boolean handleButtonUp(View view, MotionEvent event, ExtraKeyButton buttonInfo,
             MaterialButton button) {
-        button.setBackgroundTintList(mButtonBgTint);
+        button.setBackgroundTintList(ButtonStyle.tint(mButtonBackgroundColor));
         stopScheduledExecutors();
 
         // Swipe has priority over HOLD mode: release gesture first,
@@ -1240,44 +1164,72 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
      * per-press {@link #performExtraKeyButtonHapticFeedback} never performs Binder IPC itself.
      */
     public void refreshHapticState() {
-        TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
-        mHapticMode = props != null ? props.getExtraKeysHaptic()
-            : TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC;
-        ContentResolver resolver = getContext().getContentResolver();
-        mHapticFeedbackEnabled = Settings.System.getInt(resolver,
-            Settings.System.HAPTIC_FEEDBACK_ENABLED, 0) != 0;
-        if (Build.VERSION.SDK_INT < 28) {
-            // Use the literal setting name: Settings.Global.ZEN_MODE is not exposed by the SDK stub
-            // this project compiles against, whereas the "zen_mode" key is stable across versions.
-            mZenModeAllowsSound = Settings.Global.getInt(resolver, "zen_mode", 0) != 2;
-        }
+        Haptics.refresh(this);
     }
 
     /** Register a ContentObserver that refreshes the haptic cache when system haptic/zen settings change. */
     private void registerHapticObserver() {
-        if (mHapticObserver != null) {
-            return;
-        }
-        mHapticObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
-            @Override
-            public void onChange(boolean selfChange) {
-                refreshHapticState();
-            }
-        };
-        ContentResolver resolver = getContext().getContentResolver();
-        resolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.HAPTIC_FEEDBACK_ENABLED), false, mHapticObserver);
-        if (Build.VERSION.SDK_INT < 28) {
-            resolver.registerContentObserver(
-                Settings.Global.getUriFor("zen_mode"), false, mHapticObserver);
-        }
+        Haptics.register(this);
     }
 
     /** Unregister the haptic ContentObserver. */
     private void unregisterHapticObserver() {
-        if (mHapticObserver != null) {
-            getContext().getContentResolver().unregisterContentObserver(mHapticObserver);
-            mHapticObserver = null;
+        Haptics.unregister(this);
+    }
+
+    /**
+     * Reads the haptic settings once on attach/restyle and observes the system toggles that change
+     * them. The observer is kept here (not in the view) so the view only has to expose its cached
+     * state to a single owner of the Android settings plumbing.
+     */
+    private static final class Haptics {
+
+        private static final Map<ExtraKeysView, ContentObserver> OBSERVERS = new WeakHashMap<>();
+
+        Haptics() {}
+
+        static void refresh(@NonNull ExtraKeysView view) {
+            TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
+            view.mHapticMode = props != null ? props.getExtraKeysHaptic()
+                : TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC;
+            ContentResolver resolver = view.getContext().getContentResolver();
+            view.mHapticFeedbackEnabled = Settings.System.getInt(resolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED, 0) != 0;
+            if (Build.VERSION.SDK_INT < 28) {
+                // Use the literal setting name: Settings.Global.ZEN_MODE is not exposed by the SDK
+                // stub this project compiles against, whereas the "zen_mode" key is stable across
+                // versions.
+                view.mZenModeAllowsSound = Settings.Global.getInt(resolver, "zen_mode", 0) != 2;
+            }
+        }
+
+        static void register(@NonNull ExtraKeysView view) {
+            if (OBSERVERS.containsKey(view)) {
+                return;
+            }
+            final ContentObserver observer =
+                new ContentObserver(new Handler(Looper.getMainLooper())) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        view.refreshHapticState();
+                    }
+                };
+            final ContentResolver resolver = view.getContext().getContentResolver();
+            resolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.HAPTIC_FEEDBACK_ENABLED), false,
+                observer);
+            if (Build.VERSION.SDK_INT < 28) {
+                resolver.registerContentObserver(
+                    Settings.Global.getUriFor("zen_mode"), false, observer);
+            }
+            OBSERVERS.put(view, observer);
+        }
+
+        static void unregister(@NonNull ExtraKeysView view) {
+            final ContentObserver observer = OBSERVERS.remove(view);
+            if (observer != null) {
+                view.getContext().getContentResolver().unregisterContentObserver(observer);
+            }
         }
     }
 
@@ -1579,40 +1531,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     /**
-     * Binary search to find the largest font size (in sp, rounded to int) where
-     * {@code testString} fits within {@code maxWidthPx}.
-     */
-    static float findFittingFontSizeSp(
-            @NonNull TextPaint paint,
-            @NonNull String testString,
-            float maxWidthPx,
-            float maxSp,
-            float minSp,
-            @NonNull DisplayMetrics metrics
-    ) {
-        if (maxWidthPx <= 0 || minSp >= maxSp) {
-            return minSp;
-        }
-
-        int lo = (int) minSp;
-        int hi = (int) maxSp;
-
-        while (lo < hi) {
-            int mid = (lo + hi + 1) / 2;
-            float midPx = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, mid, metrics);
-            paint.setTextSize(midPx);
-            if (paint.measureText(testString) <= maxWidthPx) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-
-        return lo;
-    }
-
-    /**
      * Called via {@code post()} after a layout pass, after {@link #reload(ExtraKeysInfo, float)},
      * or from a setter that changes an input of the fit. Picks a font size so "WWWW" fits in every
      * multi-character button, then runs macro-text truncation. Only reached from a post-layout
@@ -1637,15 +1555,11 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             return;
         }
 
-        final DisplayMetrics metrics = getResources().getDisplayMetrics();
         final float maxFontSp = mBaseFontSizeSp;
         final float minFontSp = 8f;
 
-        mMeasPaint.setTypeface(firstButtonTypeface());
-
-        final float fittedFontSp = findFittingFontSizeSp(
-                mMeasPaint, "WWWW", buttonW,
-                maxFontSp, minFontSp, metrics);
+        final float fittedFontSp = TextLayout.findFittingFontSizeSp(
+                "WWWW", buttonW, maxFontSp, minFontSp, this);
         mCachedFittedFontSp = fittedFontSp;
         // Record what this pass was computed for — the size and the grid — so that a later change to
         // either is recognised as "this no longer describes what is on screen" and re-measured.
@@ -1663,16 +1577,6 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         applyMacroTruncationAfterLayout();
     }
 
-    private Typeface firstButtonTypeface() {
-        for (int i = 0; i < getChildCount(); i++) {
-            final View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                return ((MaterialButton) child).getPaint().getTypeface();
-            }
-        }
-        return Typeface.DEFAULT;
-    }
-
     private int buttonHeightPx() {
         final int cellH = getRowCount() > 0 ? getHeight() / getRowCount() : 0;
         return Math.max(cellH - marginVerticalPx(), 1);
@@ -1680,12 +1584,11 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private void applyButtonFont(MaterialButton button, int buttonH, float fittedFontSp,
                                  float minFontSp) {
-        final CharSequence text = button.getText();
-        if (text == null || text.length() == 0) {
+        final String display = button.getText() == null ? "" : button.getText().toString();
+        if (display.isEmpty()) {
             return;
         }
 
-        final String display = text.toString();
         final int codePointCount = display.codePointCount(0, display.length());
 
         if (codePointCount <= 1) {
@@ -1700,7 +1603,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         final float actualFontSp = isMacroButton(button)
                 ? Math.max(fittedFontSp - 2f, minFontSp) : fittedFontSp;
         button.setTextSize(TypedValue.COMPLEX_UNIT_SP, actualFontSp);
-        button.setMaxLines(computeMaxLines(button, buttonH));
+        button.setMaxLines(TextLayout.maxLines(button, buttonH));
     }
 
     private static boolean isMacroButton(MaterialButton button) {
@@ -1731,11 +1634,10 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             return;
         }
         final MaterialButton button = (MaterialButton) child;
-        final CharSequence text = button.getText();
-        if (text == null || text.length() == 0) {
+        final String display = button.getText() == null ? "" : button.getText().toString();
+        if (display.isEmpty()) {
             return;
         }
-        final String display = text.toString();
         if (!display.contains(" ")) {
             return;
         }
@@ -1745,10 +1647,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             return;
         }
 
-        mMeasPaint.setTypeface(button.getPaint().getTypeface());
-        mMeasPaint.setTextSize(button.getTextSize());
-
-        final String truncated = truncateMacroText(display, mMeasPaint, buttonW, maxLines);
+        final String truncated = TextLayout.truncateMacroText(display, button, buttonW, maxLines);
         if (truncated != null) {
             button.setText(truncated);
             button.setEllipsize(null);
@@ -1778,292 +1677,342 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     @Override
     public void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
-        if (mEditorEdgeIndicatorsEnabled && mEditorListener != null) {
-            drawEditorEdgeIndicators(canvas);
-        }
-        drawRuntimeEdgeIndicators(canvas);
-    }
-
-    /** Draw the editor-only rounded edge indicators around every tagged child. */
-    private void drawEditorEdgeIndicators(Canvas canvas) {
-        final float thickness = EDITOR_EDGE_THICKNESS_DP * mDensity;
-        final float halfThick = thickness / 2f;
-        final float cornerPx = edgeCornerRadiusPx();
-
-        mEditorEdgePaint.setColor(mEditorEdgeColor);
-        configureEdgePaint(mEditorEdgePaint, thickness);
-
-        mEditorPath.rewind();
-
-        for (int i = 0; i < getChildCount(); i++) {
-            drawEditorEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx);
-        }
-    }
-
-    private void drawEditorEdgeForChild(Canvas canvas, View child, float thickness,
-            float halfThick, float cornerPx) {
-        final int[] arr = editorEdgeTag(child);
-        if (arr == null) {
-            return;
-        }
-        final int flags = arr[2];
-
-        final float l = child.getLeft();
-        final float t = child.getTop();
-        final float r = child.getRight();
-        final float b = child.getBottom();
-
-        final float effectiveCornerPx = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
-        final float effectiveCenterRadius = Math.max(0f, effectiveCornerPx - halfThick);
-        if (effectiveCenterRadius <= 0f) {
-            drawSharpEditorEdges(canvas, flags, l, t, r, b, thickness, halfThick);
-            return;
-        }
-        drawRoundedEditorEdges(canvas, flags, l, t, r, b, effectiveCornerPx,
-                effectiveCenterRadius);
-    }
-
-    /** A child's width, height and edge flags, or {@code null} when it has no edge tag. */
-    private static int[] editorEdgeTag(View child) {
-        final Object tag = child.getTag();
-        if (!(tag instanceof int[])) {
-            return null;
-        }
-        final int[] arr = (int[]) tag;
-        return arr.length < 3 ? null : arr;
-    }
-
-    /** Corners too small for arcs: draw each requested edge as an inset FILL rect. */
-    private void drawSharpEditorEdges(Canvas canvas, int flags, float l, float t, float r,
-            float b, float thickness, float halfThick) {
-        mEditorEdgePaint.setStyle(Paint.Style.FILL);
-        mEditorEdgePaint.setStrokeWidth(0);
-        if ((flags & 1) != 0) { // top
-            canvas.drawRect(l + halfThick, t, r - halfThick, t + thickness, mEditorEdgePaint);
-        }
-        if ((flags & 2) != 0) { // bottom
-            canvas.drawRect(l + halfThick, b - thickness, r - halfThick, b, mEditorEdgePaint);
-        }
-        if ((flags & 4) != 0) { // left
-            canvas.drawRect(l, t + halfThick, l + thickness, b - halfThick, mEditorEdgePaint);
-        }
-        if ((flags & 8) != 0) { // right
-            canvas.drawRect(r - thickness, t + halfThick, r, b - halfThick, mEditorEdgePaint);
-        }
-        mEditorEdgePaint.setStyle(Paint.Style.STROKE);
-        mEditorEdgePaint.setStrokeWidth(thickness);
-    }
-
-    private void drawRoundedEditorEdges(Canvas canvas, int flags, float l, float t, float r,
-            float b, float effectiveCornerPx, float effectiveCenterRadius) {
-        if ((flags & 1) != 0) {
-            drawTopEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
-                    effectiveCenterRadius);
-        }
-        if ((flags & 2) != 0) {
-            drawBottomEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
-                    effectiveCenterRadius);
-        }
-        if ((flags & 4) != 0) {
-            drawLeftEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
-                    effectiveCenterRadius);
-        }
-        if ((flags & 8) != 0) {
-            drawRightEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
-                    effectiveCenterRadius);
-        }
+        mEdgePainter.draw(canvas);
     }
 
     /**
-     * Draw swipe-direction edge indicators in runtime mode: a thin STROKE path inset so the outer
-     * stroke edge aligns with the child boundary (same geometry as the editor {@code dispatchDraw}).
-     * Inactive edges use a luminance-shifted {@link #mButtonBackgroundColor}; active edges use
-     * {@link #mButtonActiveBackgroundColor}. An edge is active when the gesture swiped on this
-     * button in its direction, or the swipe target is a modifier in active/locked state.
+     * Draws the editor-only and runtime swipe-direction edge indicators around the tagged child
+     * buttons. Owns the scratch paint, path and oval so the view itself stays out of drawing
+     * details.
      */
-    private void drawRuntimeEdgeIndicators(Canvas canvas) {
-        if (!mRuntimeEdgeIndicatorsEnabled) {
-            return;
-        }
-        final float thickness = RUNTIME_EDGE_THICKNESS_DP * mDensity;
-        final float halfThick = thickness / 2f;
-        final float cornerPx = edgeCornerRadiusPx();
+    private final class EdgeIndicatorPainter {
 
-        configureEdgePaint(mRuntimeEdgePaint, thickness);
+        private static final float EDITOR_EDGE_THICKNESS_DP = 2f;
+        private static final float RUNTIME_EDGE_THICKNESS_DP = 2f;
 
-        // Whether a swipe is currently happening and which child is the source
-        final boolean swipeActive = mRuntimeSwipeDirection != null && mGestureActiveView != null;
+        private final Paint mEditorEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mRuntimeEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF mEditorOval = new RectF();
+        private final Path mEditorPath = new Path();
 
-        for (int i = 0; i < getChildCount(); i++) {
-            drawRuntimeEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx,
-                    swipeActive);
-        }
-    }
+        EdgeIndicatorPainter() {}
 
-    private void drawRuntimeEdgeForChild(Canvas canvas, View child, float thickness,
-            float halfThick, float cornerPx, boolean swipeActive) {
-        final Object tag = child.getTag();
-        if (!(tag instanceof RuntimeEdgeInfo)) {
-            return;
-        }
-        final RuntimeEdgeInfo info = (RuntimeEdgeInfo) tag;
-        if (info.flags == 0) {
-            return;
+        void draw(Canvas canvas) {
+            if (mEditorEdgeIndicatorsEnabled && mEditorListener != null) {
+                drawEditorEdgeIndicators(canvas);
+            }
+            drawRuntimeEdgeIndicators(canvas);
         }
 
-        final float l = child.getLeft();
-        final float t = child.getTop();
-        final float r = child.getRight();
-        final float b = child.getBottom();
-
-        final float ecp = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
-
-        // INSET: stroke outer edge sits exactly at the child boundary.
-        // Same geometry as the editor's dispatchDraw.
-        final float cr = Math.max(0f, ecp - halfThick);
-
-        // Only the button currently being swiped lights up for the swipe direction
-        final boolean isSwipeSource = swipeActive && child == mGestureActiveView;
-
-        if (cr <= 0f) {
-            drawSharpRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, thickness);
-            return;
-        }
-        drawRoundedRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, ecp, cr);
-    }
-
-    /** Corner too small for arcs — use FILL rects inset from each edge. */
-    private void drawSharpRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
-            boolean isSwipeSource, float l, float t, float r, float b, float thickness) {
-        mRuntimeEdgePaint.setStyle(Paint.Style.FILL);
-        mRuntimeEdgePaint.setStrokeWidth(0);
-
-        if ((info.flags & 1) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
-            canvas.drawRect(l, t, r, t + thickness, mRuntimeEdgePaint);
-        }
-        if ((info.flags & 2) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
-            canvas.drawRect(l, b - thickness, r, b, mRuntimeEdgePaint);
-        }
-        if ((info.flags & 4) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
-            canvas.drawRect(l, t, l + thickness, b, mRuntimeEdgePaint);
-        }
-        if ((info.flags & 8) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
-            canvas.drawRect(r - thickness, t, r, b, mRuntimeEdgePaint);
-        }
-
-        mRuntimeEdgePaint.setStyle(Paint.Style.STROKE);
-        mRuntimeEdgePaint.setStrokeWidth(thickness);
-    }
-
-    private void drawRoundedRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
-            boolean isSwipeSource, float l, float t, float r, float b, float ecp, float cr) {
-        if ((info.flags & 1) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
-            drawTopEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-        }
-        if ((info.flags & 2) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
-            drawBottomEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-        }
-        if ((info.flags & 4) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
-            drawLeftEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-        }
-        if ((info.flags & 8) != 0) {
-            mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
-            drawRightEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
-        }
-    }
-
-    private float edgeCornerRadiusPx() {
-        float cornerPx = mButtonCornerRadiusDp * mDensity;
-        if (cornerPx <= 0) {
-            cornerPx = 1f;
-        }
-        return cornerPx;
-    }
-
-    private float effectiveCornerRadiusPx(float l, float t, float r, float b, float cornerPx) {
-        float maxR = Math.min(r - l, b - t) / 2f;
-        float ecp = Math.min(cornerPx, maxR);
-        if (ecp <= 0) {
-            ecp = 1f;
-        }
-        return ecp;
-    }
-
-    private void configureEdgePaint(Paint paint, float thickness) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(thickness);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setAntiAlias(true);
-    }
-
-    private void drawTopEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
-        mEditorPath.reset();
-        mEditorOval.set(l + ecp - cr, t + ecp - cr, l + ecp + cr, t + ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 230f, 40f, true);
-        mEditorOval.set(r - ecp - cr, t + ecp - cr, r - ecp + cr, t + ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 270f, 40f, false);
-        canvas.drawPath(mEditorPath, paint);
-    }
-
-    private void drawBottomEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
-        mEditorPath.reset();
-        mEditorOval.set(r - ecp - cr, b - ecp - cr, r - ecp + cr, b - ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 50f, 40f, true);
-        mEditorOval.set(l + ecp - cr, b - ecp - cr, l + ecp + cr, b - ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 90f, 40f, false);
-        canvas.drawPath(mEditorPath, paint);
-    }
-
-    private void drawLeftEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
-        mEditorPath.reset();
-        mEditorOval.set(l + ecp - cr, t + ecp - cr, l + ecp + cr, t + ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 220f, -40f, true);
-        mEditorOval.set(l + ecp - cr, b - ecp - cr, l + ecp + cr, b - ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 180f, -40f, false);
-        canvas.drawPath(mEditorPath, paint);
-    }
-
-    private void drawRightEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
-        mEditorPath.reset();
-        mEditorOval.set(r - ecp - cr, b - ecp - cr, r - ecp + cr, b - ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 40f, -40f, true);
-        mEditorOval.set(r - ecp - cr, t + ecp - cr, r - ecp + cr, t + ecp + cr);
-        mEditorPath.arcTo(mEditorOval, 360f, -40f, false);
-        canvas.drawPath(mEditorPath, paint);
-    }
-
-    /**
-     * Resolve the color for a single edge indicator.
-     *
-     * @param isSwipeSource whether {@code info} belongs to the button
-     *                       currently being swiped ({@link #mGestureActiveView}).
-     */
-    private int edgeColor(@NonNull RuntimeEdgeInfo info, @NonNull SwipeDirection dir,
-                          boolean isSwipeSource) {
-        // Active swipe on THIS button in THIS direction
-        if (isSwipeSource && mRuntimeSwipeDirection == dir)
-        {
-            return mButtonActiveBackgroundColor;
-        }
-
-        // Modifier target in active/locked state (applies to all buttons)
-        ExtraKeyButton target = info.target(dir);
-        if (target != null && isSpecialButton(target)) {
-            SpecialButtonState state = getSpecialButtonState(target);
-            if (state != null && state.isActive)
-            {
-                return mButtonActiveBackgroundColor;
+        /**
+         * Store swipe-target info so drawRuntimeEdgeIndicators can draw direction indicators and
+         * check modifier lock state without re-parsing the ExtraKeyButton tree.
+         */
+        void tagSwipeEdgeInfo(MaterialButton button, ExtraKeyButton buttonInfo) {
+            final ExtraKeyButton su = buttonInfo.getSwipeUp();
+            final ExtraKeyButton sd = buttonInfo.getSwipeDown();
+            final ExtraKeyButton sl = buttonInfo.getSwipeLeft();
+            final ExtraKeyButton sr = buttonInfo.getSwipeRight();
+            int sf = 0;
+            if (su != null) {
+                sf |= 1;
+            }
+            if (sd != null) {
+                sf |= 2;
+            }
+            if (sl != null) {
+                sf |= 4;
+            }
+            if (sr != null) {
+                sf |= 8;
+            }
+            if (sf != 0) {
+                button.setTag(new RuntimeEdgeInfo(sf, su, sd, sl, sr));
             }
         }
 
-        return mButtonBackgroundColor;
+        /** Draw the editor-only rounded edge indicators around every tagged child. */
+        private void drawEditorEdgeIndicators(Canvas canvas) {
+            final float thickness = EDITOR_EDGE_THICKNESS_DP * mDensity;
+            final float halfThick = thickness / 2f;
+            final float cornerPx = edgeCornerRadiusPx();
+
+            mEditorEdgePaint.setColor(mEditorEdgeColor);
+            configureEdgePaint(mEditorEdgePaint, thickness);
+
+            mEditorPath.rewind();
+
+            for (int i = 0; i < getChildCount(); i++) {
+                drawEditorEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx);
+            }
+        }
+
+        private void drawEditorEdgeForChild(Canvas canvas, View child, float thickness,
+                float halfThick, float cornerPx) {
+            final int[] arr = editorEdgeTag(child);
+            if (arr == null) {
+                return;
+            }
+            final int flags = arr[2];
+
+            final float l = child.getLeft();
+            final float t = child.getTop();
+            final float r = child.getRight();
+            final float b = child.getBottom();
+
+            final float effectiveCornerPx = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+            final float effectiveCenterRadius = Math.max(0f, effectiveCornerPx - halfThick);
+            if (effectiveCenterRadius <= 0f) {
+                drawSharpEditorEdges(canvas, flags, l, t, r, b, thickness, halfThick);
+                return;
+            }
+            drawRoundedEditorEdges(canvas, flags, l, t, r, b, effectiveCornerPx,
+                    effectiveCenterRadius);
+        }
+
+        /** A child's width, height and edge flags, or {@code null} when it has no edge tag. */
+        private int[] editorEdgeTag(View child) {
+            final Object tag = child.getTag();
+            if (!(tag instanceof int[])) {
+                return null;
+            }
+            final int[] arr = (int[]) tag;
+            return arr.length < 3 ? null : arr;
+        }
+
+        /** Corners too small for arcs: draw each requested edge as an inset FILL rect. */
+        private void drawSharpEditorEdges(Canvas canvas, int flags, float l, float t, float r,
+                float b, float thickness, float halfThick) {
+            mEditorEdgePaint.setStyle(Paint.Style.FILL);
+            mEditorEdgePaint.setStrokeWidth(0);
+            if ((flags & 1) != 0) { // top
+                canvas.drawRect(l + halfThick, t, r - halfThick, t + thickness, mEditorEdgePaint);
+            }
+            if ((flags & 2) != 0) { // bottom
+                canvas.drawRect(l + halfThick, b - thickness, r - halfThick, b, mEditorEdgePaint);
+            }
+            if ((flags & 4) != 0) { // left
+                canvas.drawRect(l, t + halfThick, l + thickness, b - halfThick, mEditorEdgePaint);
+            }
+            if ((flags & 8) != 0) { // right
+                canvas.drawRect(r - thickness, t + halfThick, r, b - halfThick, mEditorEdgePaint);
+            }
+            mEditorEdgePaint.setStyle(Paint.Style.STROKE);
+            mEditorEdgePaint.setStrokeWidth(thickness);
+        }
+
+        private void drawRoundedEditorEdges(Canvas canvas, int flags, float l, float t, float r,
+                float b, float effectiveCornerPx, float effectiveCenterRadius) {
+            if ((flags & 1) != 0) {
+                drawTopEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                        effectiveCenterRadius);
+            }
+            if ((flags & 2) != 0) {
+                drawBottomEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                        effectiveCenterRadius);
+            }
+            if ((flags & 4) != 0) {
+                drawLeftEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                        effectiveCenterRadius);
+            }
+            if ((flags & 8) != 0) {
+                drawRightEdgeArc(canvas, mEditorEdgePaint, l, t, r, b, effectiveCornerPx,
+                        effectiveCenterRadius);
+            }
+        }
+
+        /**
+         * Draw swipe-direction edge indicators in runtime mode: a thin STROKE path inset so the outer
+         * stroke edge aligns with the child boundary (same geometry as the editor {@code dispatchDraw}).
+         * Inactive edges use a luminance-shifted {@link #mButtonBackgroundColor}; active edges use
+         * {@link #mButtonActiveBackgroundColor}. An edge is active when the gesture swiped on this
+         * button in its direction, or the swipe target is a modifier in active/locked state.
+         */
+        private void drawRuntimeEdgeIndicators(Canvas canvas) {
+            if (!mRuntimeEdgeIndicatorsEnabled) {
+                return;
+            }
+            final float thickness = RUNTIME_EDGE_THICKNESS_DP * mDensity;
+            final float halfThick = thickness / 2f;
+            final float cornerPx = edgeCornerRadiusPx();
+
+            configureEdgePaint(mRuntimeEdgePaint, thickness);
+
+            // Whether a swipe is currently happening and which child is the source
+            final boolean swipeActive = mRuntimeSwipeDirection != null && mGestureActiveView != null;
+
+            for (int i = 0; i < getChildCount(); i++) {
+                drawRuntimeEdgeForChild(canvas, getChildAt(i), thickness, halfThick, cornerPx,
+                        swipeActive);
+            }
+        }
+
+        private void drawRuntimeEdgeForChild(Canvas canvas, View child, float thickness,
+                float halfThick, float cornerPx, boolean swipeActive) {
+            final Object tag = child.getTag();
+            if (!(tag instanceof RuntimeEdgeInfo)) {
+                return;
+            }
+            final RuntimeEdgeInfo info = (RuntimeEdgeInfo) tag;
+            if (info.flags == 0) {
+                return;
+            }
+
+            final float l = child.getLeft();
+            final float t = child.getTop();
+            final float r = child.getRight();
+            final float b = child.getBottom();
+
+            final float ecp = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+
+            // INSET: stroke outer edge sits exactly at the child boundary.
+            // Same geometry as the editor's dispatchDraw.
+            final float cr = Math.max(0f, ecp - halfThick);
+
+            // Only the button currently being swiped lights up for the swipe direction
+            final boolean isSwipeSource = swipeActive && child == mGestureActiveView;
+
+            if (cr <= 0f) {
+                drawSharpRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, thickness);
+                return;
+            }
+            drawRoundedRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, ecp, cr);
+        }
+
+        /** Corner too small for arcs — use FILL rects inset from each edge. */
+        private void drawSharpRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
+                boolean isSwipeSource, float l, float t, float r, float b, float thickness) {
+            mRuntimeEdgePaint.setStyle(Paint.Style.FILL);
+            mRuntimeEdgePaint.setStrokeWidth(0);
+
+            if ((info.flags & 1) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
+                canvas.drawRect(l, t, r, t + thickness, mRuntimeEdgePaint);
+            }
+            if ((info.flags & 2) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
+                canvas.drawRect(l, b - thickness, r, b, mRuntimeEdgePaint);
+            }
+            if ((info.flags & 4) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
+                canvas.drawRect(l, t, l + thickness, b, mRuntimeEdgePaint);
+            }
+            if ((info.flags & 8) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
+                canvas.drawRect(r - thickness, t, r, b, mRuntimeEdgePaint);
+            }
+
+            mRuntimeEdgePaint.setStyle(Paint.Style.STROKE);
+            mRuntimeEdgePaint.setStrokeWidth(thickness);
+        }
+
+        private void drawRoundedRuntimeEdges(Canvas canvas, RuntimeEdgeInfo info,
+                boolean isSwipeSource, float l, float t, float r, float b, float ecp, float cr) {
+            if ((info.flags & 1) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.UP, isSwipeSource));
+                drawTopEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+            }
+            if ((info.flags & 2) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.DOWN, isSwipeSource));
+                drawBottomEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+            }
+            if ((info.flags & 4) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.LEFT, isSwipeSource));
+                drawLeftEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+            }
+            if ((info.flags & 8) != 0) {
+                mRuntimeEdgePaint.setColor(edgeColor(info, SwipeDirection.RIGHT, isSwipeSource));
+                drawRightEdgeArc(canvas, mRuntimeEdgePaint, l, t, r, b, ecp, cr);
+            }
+        }
+
+        private float edgeCornerRadiusPx() {
+            float cornerPx = mButtonCornerRadiusDp * mDensity;
+            if (cornerPx <= 0) {
+                cornerPx = 1f;
+            }
+            return cornerPx;
+        }
+
+        private float effectiveCornerRadiusPx(float l, float t, float r, float b, float cornerPx) {
+            float maxR = Math.min(r - l, b - t) / 2f;
+            float ecp = Math.min(cornerPx, maxR);
+            if (ecp <= 0) {
+                ecp = 1f;
+            }
+            return ecp;
+        }
+
+        private void configureEdgePaint(Paint paint, float thickness) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(thickness);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            paint.setAntiAlias(true);
+        }
+
+        private void drawTopEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
+            mEditorPath.reset();
+            mEditorOval.set(l + ecp - cr, t + ecp - cr, l + ecp + cr, t + ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 230f, 40f, true);
+            mEditorOval.set(r - ecp - cr, t + ecp - cr, r - ecp + cr, t + ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 270f, 40f, false);
+            canvas.drawPath(mEditorPath, paint);
+        }
+
+        private void drawBottomEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
+            mEditorPath.reset();
+            mEditorOval.set(r - ecp - cr, b - ecp - cr, r - ecp + cr, b - ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 50f, 40f, true);
+            mEditorOval.set(l + ecp - cr, b - ecp - cr, l + ecp + cr, b - ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 90f, 40f, false);
+            canvas.drawPath(mEditorPath, paint);
+        }
+
+        private void drawLeftEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
+            mEditorPath.reset();
+            mEditorOval.set(l + ecp - cr, t + ecp - cr, l + ecp + cr, t + ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 220f, -40f, true);
+            mEditorOval.set(l + ecp - cr, b - ecp - cr, l + ecp + cr, b - ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 180f, -40f, false);
+            canvas.drawPath(mEditorPath, paint);
+        }
+
+        private void drawRightEdgeArc(Canvas canvas, Paint paint, float l, float t, float r, float b, float ecp, float cr) {
+            mEditorPath.reset();
+            mEditorOval.set(r - ecp - cr, b - ecp - cr, r - ecp + cr, b - ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 40f, -40f, true);
+            mEditorOval.set(r - ecp - cr, t + ecp - cr, r - ecp + cr, t + ecp + cr);
+            mEditorPath.arcTo(mEditorOval, 360f, -40f, false);
+            canvas.drawPath(mEditorPath, paint);
+        }
+
+        /**
+         * Resolve the color for a single edge indicator.
+         *
+         * @param isSwipeSource whether {@code info} belongs to the button
+         *                       currently being swiped ({@link #mGestureActiveView}).
+         */
+        private int edgeColor(@NonNull RuntimeEdgeInfo info, @NonNull SwipeDirection dir,
+                              boolean isSwipeSource) {
+            // Active swipe on THIS button in THIS direction
+            if (isSwipeSource && mRuntimeSwipeDirection == dir)
+            {
+                return mButtonActiveBackgroundColor;
+            }
+
+            // Modifier target in active/locked state (applies to all buttons)
+            ExtraKeyButton target = info.target(dir);
+            if (target != null && isSpecialButton(target)) {
+                SpecialButtonState state = getSpecialButtonState(target);
+                if (state != null && state.isActive)
+                {
+                    return mButtonActiveBackgroundColor;
+                }
+            }
+
+            return mButtonBackgroundColor;
+        }
+
     }
 
     @Nullable
@@ -2414,7 +2363,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             mLpFired = true;
             fireLongPress(fb);
         };
-        postDelayed(mLpRunnable, ViewConfiguration.getLongPressTimeout());
+        postDelayed(mLpRunnable, Metrics.longPressTimeout());
     }
 
     private void cancelEditorLongPress() {
@@ -2429,68 +2378,227 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     /**
-     * Truncate a macro button's display text at bind boundaries.
-     * Returns null if the full text fits (no truncation needed).
-     * Returns a shortened string with "+..." suffix if truncation is needed.
+     * Grid parameters and tint application for the key buttons. Static because the view only needs
+     * a result, not a helper instance of its own.
      */
-    private static String truncateMacroText(String fullText, TextPaint paint, int widthPx, int maxLines) {
-        // Binds are joined with "+" in the composed display, so that is the boundary to cut at.
-        // Splitting on whitespace would be wrong because a single bind may itself contain spaces
-        // (a quoted literal token such as "ls -la").
-        String[] binds = fullText.split("\\+");
-        if (binds.length <= 1) {
-            return null;
+    private static final class ButtonStyle {
+
+        ButtonStyle() {}
+
+        /**
+         * Build the grid parameter block for one button. Only the trailing side of each button
+         * carries the margin (symmetric margins would double the gap, since GridLayout adds facing
+         * margins of neighbours); the first row keeps its top margin only when top-margin mode is
+         * enabled.
+         */
+        static ViewGroup.LayoutParams createParams(int row, int col, int rows, int cols,
+                int marginHorizontalPx, int marginVerticalPx, boolean topMarginEnabled) {
+            final GridLayout.LayoutParams param = new GridLayout.LayoutParams();
+            param.width = 0;
+            param.height = 0;
+            int left = 0;
+            int right = (col == cols - 1) ? 0 : marginHorizontalPx;
+            int top = (row == 0 && topMarginEnabled) ? marginVerticalPx : 0;
+            int bottom = (row == rows - 1) ? 0 : marginVerticalPx;
+            param.setMargins(left, top, right, bottom);
+            param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
+            param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
+            return param;
         }
 
-        // Check if full text already fits
-        if (fitsInLines(fullText, paint, widthPx, maxLines)) {
-            return null;
-        }
-
-        // Linear scan from largest to smallest (optimal for typical 2-10 bind macros)
-        for (int n = binds.length - 1; n >= 1; n--) {
-            String candidate = joinBinds(binds, n) + "+...";
-            if (fitsInLines(candidate, paint, widthPx, maxLines)) {
-                return candidate;
+        /** Re-apply the top margin of the first row to the already laid-out children. */
+        static void applyTopMargins(ViewGroup group, int cols, int marginVerticalPx,
+                boolean topMarginEnabled) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                final View child = group.getChildAt(i);
+                if (!(child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) {
+                    continue;
+                }
+                final ViewGroup.MarginLayoutParams lp =
+                        (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+                final int row = i / cols;
+                lp.topMargin = (topMarginEnabled && row == 0) ? marginVerticalPx : 0;
+                child.setLayoutParams(lp);
             }
         }
 
-        // Even first bind + "+..." doesn't fit — let Android handle truncation
-        return null;
+        static ColorStateList tint(int color) {
+            return ColorStateList.valueOf(color);
+        }
+
+        /** Read the button styling values from the shared app properties. */
+        static void applySharedProperties(@NonNull ExtraKeysView view) {
+            final TermuxAppSharedProperties props = TermuxAppSharedProperties.getProperties();
+            view.mButtonCornerRadiusDp = props != null
+                    ? props.getExtraKeysCornerRadius() : BUTTON_CORNER_RADIUS_DP;
+            view.mButtonMarginHorizontalDp = props != null
+                    ? props.getExtraKeysButtonMargin() : BUTTON_MARGIN_HORIZONTAL_DP;
+            view.mButtonMarginVerticalDp = view.mButtonMarginHorizontalDp;
+            view.mBaseFontSizeSp = props != null ? props.getExtraKeysFontSize() : 14;
+        }
+    }
+
+    /** Platform metrics used to translate dp margins and to time the long-press paths. */
+    private static final class Metrics {
+
+        Metrics() {}
+
+        static float density(@NonNull Context context) {
+            return context.getResources().getDisplayMetrics().density;
+        }
+
+        static int touchSlop(@NonNull Context context) {
+            return ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        static int longPressTimeout() {
+            return ViewConfiguration.getLongPressTimeout();
+        }
     }
 
     /**
-     * Check if text fits within the given width in the given number of lines using StaticLayout.
+     * Text measurement for button labels: line counting, the largest fitting font size, and
+     * macro-text truncation. Holds a shared scratch paint because every call runs on the UI
+     * thread and sets the typeface and text size before measuring.
      */
-    private static boolean fitsInLines(String text, TextPaint paint, int widthPx, int maxLines) {
-        if (widthPx <= 0 || maxLines <= 0 || text == null || text.isEmpty()) {
-            return true;
-        }
-        StaticLayout layout;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, widthPx)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1f)
-                .setIncludePad(false)
-                .build();
-        } else {
-            layout = new StaticLayout(text, paint, widthPx, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
-        }
-        return layout.getLineCount() <= maxLines;
-    }
+    private static final class TextLayout {
 
-    /**
-     * Join the first N binds with "+", matching the composed display format.
-     */
-    private static String joinBinds(String[] binds, int count) {
-        StringBuilder sb = new StringBuilder();
-        int n = Math.min(count, binds.length);
-        for (int i = 0; i < n; i++) {
-            if (i > 0) {
-                sb.append('+');
+        private static final TextPaint MEASURE_PAINT = new TextPaint();
+
+        TextLayout() {}
+
+        static int maxLines(@NonNull MaterialButton button, int availableHeightPx) {
+            MEASURE_PAINT.setTypeface(button.getPaint().getTypeface());
+            MEASURE_PAINT.setTextSize(button.getTextSize());
+            int lineHeight = MEASURE_PAINT.getFontMetricsInt(null);
+            float lineSpacing = button.getLineSpacingMultiplier();
+            if (lineSpacing > 0f) {
+                lineHeight = (int) (lineHeight * lineSpacing);
             }
-            sb.append(binds[i]);
+            lineHeight += (int) button.getLineSpacingExtra();
+            return Math.max(1, availableHeightPx / Math.max(1, lineHeight));
         }
-        return sb.toString();
+
+        /**
+         * Binary search to find the largest font size (in sp, rounded to int) where
+         * {@code testString} fits within {@code maxWidthPx}.
+         */
+        static float findFittingFontSizeSp(
+                @NonNull String testString,
+                float maxWidthPx,
+                float maxSp,
+                float minSp,
+                @NonNull ViewGroup group
+        ) {
+            if (maxWidthPx <= 0 || minSp >= maxSp) {
+                return minSp;
+            }
+
+            final DisplayMetrics metrics = group.getContext().getResources().getDisplayMetrics();
+            MEASURE_PAINT.setTypeface(firstButtonTypeface(group));
+
+            int lo = (int) minSp;
+            int hi = (int) maxSp;
+
+            while (lo < hi) {
+                int mid = (lo + hi + 1) / 2;
+                float midPx = TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_SP, mid, metrics);
+                MEASURE_PAINT.setTextSize(midPx);
+                if (MEASURE_PAINT.measureText(testString) <= maxWidthPx) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+
+            return lo;
+        }
+
+        /**
+         * Typeface of the first laid-out key button, or the default typeface before any button
+         * exists. The measure paint is shared, so the fit must use the same face the buttons use.
+         */
+        private static Typeface firstButtonTypeface(@NonNull ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                final View child = group.getChildAt(i);
+                if (child instanceof MaterialButton) {
+                    return ((MaterialButton) child).getPaint().getTypeface();
+                }
+            }
+            return Typeface.DEFAULT;
+        }
+
+        /**
+         * Truncate a macro button's display text at bind boundaries.
+         * Returns null if the full text fits (no truncation needed).
+         * Returns a shortened string with "+..." suffix if truncation is needed.
+         */
+        private static String truncateMacroText(String fullText, @NonNull MaterialButton button,
+                int widthPx, int maxLines) {
+            MEASURE_PAINT.setTypeface(button.getPaint().getTypeface());
+            MEASURE_PAINT.setTextSize(button.getTextSize());
+
+            // Binds are joined with "+" in the composed display, so that is the boundary to cut at.
+            // Splitting on whitespace would be wrong because a single bind may itself contain spaces
+            // (a quoted literal token such as "ls -la").
+            String[] binds = fullText.split("\\+");
+            if (binds.length <= 1) {
+                return null;
+            }
+
+            // Check if full text already fits
+            if (fitsInLines(fullText, widthPx, maxLines)) {
+                return null;
+            }
+
+            // Linear scan from largest to smallest (optimal for typical 2-10 bind macros)
+            for (int n = binds.length - 1; n >= 1; n--) {
+                String candidate = joinBinds(binds, n) + "+...";
+                if (fitsInLines(candidate, widthPx, maxLines)) {
+                    return candidate;
+                }
+            }
+
+            // Even first bind + "+..." doesn't fit — let Android handle truncation
+            return null;
+        }
+
+        /**
+         * Check if text fits within the given width in the given number of lines using StaticLayout.
+         */
+        private static boolean fitsInLines(String text, int widthPx, int maxLines) {
+            if (widthPx <= 0 || maxLines <= 0 || text == null || text.isEmpty()) {
+                return true;
+            }
+            StaticLayout layout;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                layout = StaticLayout.Builder.obtain(text, 0, text.length(), MEASURE_PAINT,
+                        widthPx)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(0f, 1f)
+                    .setIncludePad(false)
+                    .build();
+            } else {
+                layout = new StaticLayout(text, MEASURE_PAINT, widthPx,
+                    Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
+            }
+            return layout.getLineCount() <= maxLines;
+        }
+
+        /**
+         * Join the first N binds with "+", matching the composed display format.
+         */
+        private static String joinBinds(String[] binds, int count) {
+            StringBuilder sb = new StringBuilder();
+            int n = Math.min(count, binds.length);
+            for (int i = 0; i < n; i++) {
+                if (i > 0) {
+                    sb.append('+');
+                }
+                sb.append(binds[i]);
+            }
+            return sb.toString();
+        }
     }
 }

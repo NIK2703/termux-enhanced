@@ -9,20 +9,14 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
-import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.View;
-import android.widget.EditText;
-import android.widget.ImageButton;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.recyclerview.widget.RecyclerView;
 
 import com.termux.R;
 import com.termux.shared.interact.ShareUtils;
@@ -48,8 +42,8 @@ import com.termux.shared.termux.monet.MonetOptions;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 
 import java.io.File;
-import java.lang.reflect.Method;
-import java.util.Properties;
+import com.termux.app.terminal.pager.PagerViews;
+import com.termux.app.terminal.shared.FloatingControlStyles;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.pager.TerminalPagerAdapter;
@@ -160,9 +154,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private boolean mDeferFocusApplyToResume = false;
 
-    private SoundPool mBellSoundPool;
-
-    private int mBellSoundId;
+    private final BellPlayer mBellPlayer = new BellPlayer();
 
     private static final String LOG_TAG = "TermuxTerminalSessionActivityClient";
 
@@ -255,11 +247,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         setCurrentStoredSession();
 
-        // Release mBellSoundPool resources, specially to prevent exceptions like the following to be thrown
+        // Release the bell SoundPool resources, specially to prevent exceptions like the following to be thrown
         // java.util.concurrent.TimeoutException: android.media.SoundPool.finalize() timed out after 10 seconds
         // Bell is not played in background anyways
         // Related: https://stackoverflow.com/a/28708351/14686958
-        releaseBellSoundPool();
+        mBellPlayer.release();
     }
 
     /**
@@ -466,10 +458,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 break;
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_BEEP:
                 loadBellSoundPool();
-                if (mBellSoundPool != null)
-                {
-                    mBellSoundPool.play(mBellSoundId, 1.f, 1.f, 1, 0, 1.f);
-                }
+                mBellPlayer.play();
                 break;
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_IGNORE:
                 break;
@@ -530,26 +519,51 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return mActivity.getProperties().getTerminalCursorStyle();
     }
 
-    private synchronized void loadBellSoundPool() {
-        if (mBellSoundPool == null) {
-            mBellSoundPool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
+    private void loadBellSoundPool() {
+        mBellPlayer.load(mActivity);
+    }
+
+    /**
+     * The bell's lazily created {@link SoundPool}. The pool is released when the activity stops:
+     * leaving it alive across a stop trips {@code SoundPool.finalize()} timeouts.
+     */
+    private static final class BellPlayer {
+
+        private SoundPool mSoundPool;
+        private int mSoundId;
+
+        private BellPlayer() {
+        }
+
+        synchronized void load(@NonNull Context context) {
+            if (mSoundPool != null) {
+                return;
+            }
+            mSoundPool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
                 new AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build()).build();
 
             try {
-                mBellSoundId = mBellSoundPool.load(mActivity, com.termux.shared.R.raw.bell, 1);
-            } catch (Exception e){
+                mSoundId = mSoundPool.load(context, com.termux.shared.R.raw.bell, 1);
+            } catch (Exception e) {
                 // Catch java.lang.RuntimeException: Unable to resume activity {com.termux/com.termux.app.TermuxActivity}: android.content.res.Resources$NotFoundException: File res/raw/bell.ogg from drawable resource ID
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to load bell sound pool", e);
             }
         }
-    }
 
-    private synchronized void releaseBellSoundPool() {
-        if (mBellSoundPool != null) {
-            mBellSoundPool.release();
-            mBellSoundPool = null;
+        synchronized void play() {
+            if (mSoundPool != null) {
+                mSoundPool.play(mSoundId, 1.f, 1.f, 1, 0, 1.f);
+            }
         }
+
+        synchronized void release() {
+            if (mSoundPool != null) {
+                mSoundPool.release();
+                mSoundPool = null;
+            }
+        }
+
     }
 
     public void setCurrentSession(TerminalSession session) {
@@ -605,8 +619,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // If the pager has not been populated yet (e.g. onStart restored the stored session before
         // onServiceConnected filled the adapter), remember it and bail; syncTerminalPagerToService()
         // will select it once sessions exist.
-        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        if (!isPagerReady(pager)) {
+        if (!PagerViews.isReady(mActivity.getTerminalPager())) {
             mActivity.setPendingInitialSession(session);
             return;
         }
@@ -637,11 +650,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // highlight stays solely with the landing. A close-heir caller passes false because its
         // close animation still owns the row geometry until the tab is removed.
         scrollToLandedTab(session, landed, animate, immediateTabScroll, scrollTabStrip);
-    }
-
-    private static boolean isPagerReady(androidx.viewpager2.widget.ViewPager2 pager) {
-        return pager != null && pager.getAdapter() != null
-                && pager.getAdapter().getItemCount() > 0;
     }
 
     private void scrollToLandedTab(TerminalSession session, int landed, boolean animate,
@@ -1182,9 +1190,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private boolean isColdStartCase(TermuxService service, TerminalSession session,
                                     boolean allowColdStart) {
-        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        final boolean pagerEmpty = pager == null || pager.getAdapter() == null
-                || pager.getAdapter().getItemCount() == 0;
+        final boolean pagerEmpty = !PagerViews.isReady(mActivity.getTerminalPager());
         return allowColdStart && pagerEmpty
                 && service.getTermuxSessionsSize() == 1
                 && session.getEmulator() == null;
@@ -1409,7 +1415,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mActivity.termuxSessionListNotifyUpdated();
     }
 
-    public void termuxSessionListNotifyUpdated(@androidx.annotation.Nullable TerminalSession target) {
+    public void termuxSessionListNotifyUpdated(@Nullable TerminalSession target) {
         mActivity.termuxSessionListNotifyUpdated(target);
     }
 
@@ -1426,9 +1432,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * <p>Package-private so the tab strip can hand the active state to the same session at the
      * start of the close gap, instead of keeping a second copy of the heir policy.</p>
      */
-    @androidx.annotation.Nullable
-    public static TerminalSession pickHeir(@androidx.annotation.NonNull TermuxService service,
-                                    @androidx.annotation.NonNull TerminalSession closingSession) {
+    @Nullable
+    public static TerminalSession pickHeir(@NonNull TermuxService service,
+                                    @NonNull TerminalSession closingSession) {
         final int removedIndex = service.getIndexOfSession(closingSession);
         if (removedIndex < 0) {
             return null;
@@ -1588,7 +1594,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // the Monet scheme, and it keeps every surface (activity, per-page bind, extra-keys
         // editor) in agreement.
         ColorSchemeUtils.applyColorSchemeForTheme(mActivity, isNight,
-                isNight ? null : getLightTerminalColorScheme());
+                isNight ? null : ColorSchemeUtils.getBuiltinLightSchemeProperties(mActivity));
         mLoadedColorSchemeKey = key;
         return true;
     }
@@ -1769,7 +1775,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void invalidateAllTerminalViews(@Nullable Typeface typeface, boolean resyncScreen) {
         final TerminalView active = mActivity.getTerminalView();
-        forEachBoundTerminalView(terminalView -> {
+        PagerViews.forEachBound(mActivity, terminalView -> {
             terminalView.invalidate();
             // Running it on background pages would snap their scroll to the bottom; invalidate()
             // alone is a full repaint.
@@ -1802,41 +1808,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void applyTerminalFontSizeToAllViews() {
         final int fontSizeDp = mActivity.getTerminalFontSizeDp();
-        forEachBoundTerminalView(terminalView -> terminalView.setTextSizeDp(fontSizeDp));
+        PagerViews.forEachBound(mActivity, terminalView -> terminalView.setTextSizeDp(fontSizeDp));
     }
 
-    /**
-     * Run {@code action} for the active terminal view and for every other page the adapter owns a
-     * view for — the one walk both {@link #invalidateAllTerminalViews} and
-     * {@link #applyTerminalFontSizeToAllViews} need. The set comes from the adapter (pages plus
-     * trailing placeholder) via {@link TerminalPagerAdapter#forEachPageTerminalView}, not a walk
-     * over the pager's children: RecyclerView children are page <em>containers</em>, so the old
-     * {@code instanceof TerminalView} loop was dead code and styling changes reached only the
-     * active page until its slot happened to be rebound.
-     */
-    private void forEachBoundTerminalView(@NonNull TerminalViewAction action) {
-        final TerminalView active = mActivity.getTerminalView();
-        if (active != null) {
-            action.apply(active);
-        }
-
-        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
-        if (pager == null) {
-            return;
-        }
-        RecyclerView.Adapter<?> adapter = pager.getAdapter();
-        if (!(adapter instanceof TerminalPagerAdapter)) {
-            return;
-        }
-        ((TerminalPagerAdapter) adapter).forEachPageTerminalView(view -> {
-            if (view == active) {
-                return;
-            } // already handled above
-            action.apply(view);
-        });
-    }
-
-    /** The per-page action {@link #forEachBoundTerminalView} applies. */
+    /** The per-page action a bound terminal view is called with. */
     private interface TerminalViewAction {
         void apply(@NonNull TerminalView terminalView);
     }
@@ -1897,20 +1872,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // (pressed/swiped) background so the press/swipe gesture gives visible feedback.
         // Use the same scheme-derived colours as the extra-keys buttons so the contrast
         // between idle and active states is clearly visible.
-        ImageButton newSessionBtn = mActivity.findViewById(R.id.new_session_tab_button);
-        if (newSessionBtn != null) {
-            // Active background: a clearly visible highlight. The scheme-derived
-            // buttonActiveBg is only a faint (default ~12% alpha) tint, so compose a
-            // stronger overlay of the active colour onto the terminal background and
-            // present it at high opacity so the idle -> active change is unmistakable.
-            int activeFill = TermuxColorSchemeManager.withAlpha(
-                    TermuxColorSchemeManager.compositeColors(
-                            mActivity.getColorSchemeManager().getSchemeBackground(),
-                            ColorSchemeUtils.getButtonActiveBackground(isSchemeLight, 55)),
-                    230);
-            applyCircleButtonStyle(newSessionBtn,
-                    createOvalStateListDrawable(buttonBg, activeFill), buttonText);
-        }
+        // Active background: a clearly visible highlight. The scheme-derived
+        // buttonActiveBg is only a faint (default ~12% alpha) tint, so compose a
+        // stronger overlay of the active colour onto the terminal background and
+        // present it at high opacity so the idle -> active change is unmistakable.
+        int activeFill = TermuxColorSchemeManager.withAlpha(
+                TermuxColorSchemeManager.compositeColors(
+                        mActivity.getColorSchemeManager().getSchemeBackground(),
+                        ColorSchemeUtils.getButtonActiveBackground(isSchemeLight, 55)),
+                230);
+        FloatingControlStyles.applyCircleButtonStyle(mActivity, R.id.new_session_tab_button,
+                buttonBg, activeFill, buttonText);
 
         // Session tabs themselves: translucent background (selected = active tone) + scheme fg.
         TermuxSessionTabsController tabsController = mActivity.getTermuxSessionTabsController();
@@ -1919,14 +1891,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }
 
         // Text input field: foreground from the scheme, translucent container background.
-        EditText textInput = mActivity.findViewById(R.id.terminal_toolbar_text_input);
-        if (textInput != null) {
-            textInput.setTextColor(buttonText);
-            textInput.setHintTextColor((buttonText & 0x00FFFFFF) | 0x80000000);
-            textInput.setHighlightColor(selectionHighlight);
-            // Drag handles for text selection also follow the scheme foreground colour.
-            tintSelectionHandles(textInput, buttonText);
-        }
+        // Drag handles for text selection also follow the scheme foreground colour.
+        FloatingControlStyles.applyTextInputColors(mActivity, buttonText, selectionHighlight);
         // The input panel is an ordinary panel whenever it sits in the extra keys' place, so it gets
         // the plain translucent tints here. While it floats over the terminal it is one of the
         // elements drawn on the terminal itself, so applyFloatingControlColors() paints it with the
@@ -1975,17 +1941,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             R.fraction.floating_panel_shadow_alpha);
         applyOverlayAppearanceToTabs(strokePx, shadowElevationPx, panelShadowColor);
 
-        applyFloatingButtonStyleTo(R.id.toggle_text_input_button,
+        FloatingControlStyles.applyFloatingButtonStyle(mActivity, R.id.toggle_text_input_button,
             fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
         // Quick actions must match the pencil's fill, stroke, icon tint and shadow, not the
         // extra-keys button style. Each needs its own state list, or a press would press all three.
         for (int actionId : INPUT_PANEL_ACTION_IDS) {
-            applyFloatingButtonStyleTo(actionId,
+            FloatingControlStyles.applyFloatingButtonStyle(mActivity, actionId,
                 fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
         }
         // The overview's add-session button is the pencil's twin and must follow the same live
         // terminal colours and shadow while the grid is open.
-        applyFloatingButtonStyleTo(R.id.session_overview_add_button,
+        FloatingControlStyles.applyFloatingButtonStyle(mActivity, R.id.session_overview_add_button,
             fill, stroke, strokePx, textColor, shadowElevationPx, controlShadowColor);
 
         applyFloatingPanelSurface(isSchemeLight, shadowElevationPx);
@@ -1993,7 +1959,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         // Every bound page, not just the active one: a neighbour bound while it was off screen
         // would otherwise keep whatever colours it last saw.
-        forEachBoundTerminalView(view -> applyScrollbarStyleTo(view, isSchemeLight));
+        PagerViews.forEachBound(mActivity, view -> applyScrollbarStyleTo(view, isSchemeLight));
     }
 
     private void applyOverlayAppearanceToTabs(int strokePx, int shadowElevationPx,
@@ -2006,17 +1972,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         tabsController.ops.applyOverlayAppearance(mActivity.isTabPanelOverTerminal(),
             mActivity.getFloatingPanelFill(), mActivity.getFloatingPanelStroke(),
             mActivity.getFloatingPanelStroke(), strokePx, shadowElevationPx, panelShadowColor);
-    }
-
-    private void applyFloatingButtonStyleTo(int viewId, int fill, int stroke, int strokePx,
-                                            int textColor, int shadowElevationPx,
-                                            int controlShadowColor) {
-        final ImageButton button = mActivity.findViewById(viewId);
-        if (button == null) {
-            return;
-        }
-        applyFloatingButtonStyle(button, fill, stroke, strokePx, textColor,
-            shadowElevationPx, controlShadowColor);
     }
 
     private void applyFloatingPanelSurface(boolean isSchemeLight, int shadowElevationPx) {
@@ -2054,16 +2009,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * same control family whichever way it is filled.
      */
     private void applyTextInputPanelContainerColors(int fill, int stroke) {
-        View container = mActivity.findViewById(R.id.terminal_toolbar_text_input_container);
-        if (container == null
-                || !(container.getBackground() instanceof android.graphics.drawable.GradientDrawable)) {
-            return;
-        }
-        android.graphics.drawable.GradientDrawable d =
-            (android.graphics.drawable.GradientDrawable) container.getBackground().mutate();
-        d.setColor(fill);
-        d.setStroke(Math.round(
-            mActivity.getResources().getDimension(R.dimen.terminal_text_input_stroke)), stroke);
+        FloatingControlStyles.applyTextInputPanelColors(
+            mActivity.findViewById(R.id.terminal_toolbar_text_input_container), fill, stroke);
     }
 
     /** Applies the floating-control colours and shadow to one page's thumb View. */
@@ -2074,67 +2021,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 FloatingShadow.elevationPx(mActivity.getResources()),
                 FloatingShadow.color(mActivity.getResources(), isSchemeLight,
                         R.fraction.floating_shadow_alpha));
-    }
-
-    /** A plain oval fill (no stroke). */
-    public static android.graphics.drawable.GradientDrawable createOvalDrawable(int color) {
-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        d.setColor(color);
-        return d;
-    }
-
-    /** An oval fill with a stroke of {@code strokePx} in {@code strokeColor}. */
-    public static android.graphics.drawable.GradientDrawable createOvalDrawable(int color, int strokePx,
-                                                                        int strokeColor) {
-        android.graphics.drawable.GradientDrawable d = createOvalDrawable(color);
-        d.setStroke(strokePx, strokeColor);
-        return d;
-    }
-
-    /** Oval {@code activeFill} on pressed/selected, {@code idleColor} otherwise. */
-    public static android.graphics.drawable.StateListDrawable createOvalStateListDrawable(int idleColor,
-                                                                                  int activeFill) {
-        android.graphics.drawable.GradientDrawable idle = createOvalDrawable(idleColor);
-        android.graphics.drawable.GradientDrawable active = createOvalDrawable(activeFill);
-        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, active);
-        states.addState(new int[]{android.R.attr.state_selected}, active);
-        states.addState(new int[]{}, idle);
-        return states;
-    }
-
-    /** Style a button like the input-panel toggle: fill/stroke, press/focus states, icon tint,
-     * shadow. */
-    private static void applyFloatingButtonStyle(ImageButton button, int fill, int stroke,
-                                                 int strokePx, int textColor, int elevationPx,
-                                                 int shadowColor) {
-        final android.graphics.drawable.GradientDrawable active =
-            createOvalDrawable(stroke, strokePx, stroke);
-        final android.graphics.drawable.StateListDrawable states =
-            new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{ android.R.attr.state_pressed }, active);
-        states.addState(new int[]{ android.R.attr.state_focused }, active);
-        // The add-session buttons hold the active fill with state_selected for the whole swipe,
-        // including the frames after the finger has left the button's bounds.
-        states.addState(new int[]{ android.R.attr.state_selected }, active);
-        states.addState(new int[]{}, createOvalDrawable(fill, strokePx, stroke));
-        applyCircleButtonStyle(button, states, textColor);
-        FloatingShadow.apply(button, elevationPx, shadowColor);
-    }
-
-    /** Install {@code states} on a circle button and tint its icon with the scheme foreground. */
-    private static void applyCircleButtonStyle(ImageButton button,
-                                               android.graphics.drawable.StateListDrawable states,
-                                               int textColor) {
-        button.setBackground(states);
-        button.setColorFilter(textColor, android.graphics.PorterDuff.Mode.SRC_ATOP);
-        // View has no foreground before API 23 — neither the setter nor the android:foreground
-        // attribute — so there is nothing to clear there. Unguarded this throws NoSuchMethodError on
-        // 21-22, on the start-up path (applyPanelColors) and again on every service attach.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            button.setForeground(null);
-        }
     }
 
     public void updateBackgroundColor() {
@@ -2163,70 +2049,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // No emulator to read a colour from, but the overview still needs to re-bake its
             // cards and fall back to the scheme background.
             mActivity.getSessionOverviewController().onTerminalBackgroundChanged();
-        }
-    }
-
-    /**
-     * Returns a {@link Properties} describing a light terminal color scheme (white background,
-     * black foreground, readable 16-color palette) used when the app is in light mode and the
-     * user has not defined a custom {@code ~/.termux/colors.properties}.
-     *
-     * <p>Delegates to {@link ColorSchemeUtils#getBuiltinLightSchemeProperties}, which owns the
-     * values, so the terminal and the color-scheme picker's "Default" preview cannot disagree.
-     */
-    private Properties getLightTerminalColorScheme() {
-        // The cursor color is auto-picked based on background brightness by TerminalColorScheme.
-        return ColorSchemeUtils.getBuiltinLightSchemeProperties(mActivity);
-    }
-
-    /**
-     * Tint the three text-selection drag handles (left, right, paste/cursor) of the text input field
-     * to the given {@code color}, so they match the terminal colour scheme instead of the theme's
-     * static accent colour.
-     * <p>
-     * Uses reflection to call the public {@code getTextSelectHandle*()} / {@code setTextSelectHandle*()}
-     * methods (public API since API 29).  The fields themselves are avoided because on modern Android
-     * the hidden-API blocklist prevents accessing {@code mSelectHandleLeft} etc. via reflection.
-     * <p>
-     * On API < 29 this is a silent no-op (no public API, and fields are blocked on API 28+).
-     * <p>
-     * Silent best-effort: does nothing on API levels or ROM variants that lack these methods.
-     */
-    @SuppressLint("DiscouragedPrivateApi,PrivateApi")
-    private static void tintSelectionHandles(@NonNull EditText editText, int tintColor) {
-        try {
-            Class<?> tvClass = TextView.class;
-            // Public API methods available since API 29 → accessible via reflection even when
-            // compileSdk < 29.  Not blocked by hidden API restrictions because they are public.
-            String[][] apiDefs = {
-                {"getTextSelectHandleLeft",   "setTextSelectHandleLeft"},
-                {"getTextSelectHandleRight",  "setTextSelectHandleRight"},
-                {"getTextSelectHandle",       "setTextSelectHandle"},
-            };
-            for (String[] def : apiDefs) {
-                String getterName = def[0];
-                String setterName = def[1];
-                Method getter;
-                try {
-                    getter = tvClass.getMethod(getterName);
-                } catch (NoSuchMethodException e) {
-                    continue; // API level below 29 → skip
-                }
-                Object obj = getter.invoke(editText);
-                if (obj instanceof Drawable) {
-                    Drawable d = ((Drawable) obj).mutate();
-                    d.setTint(tintColor);
-                    try {
-                        Method setter = tvClass.getMethod(setterName, Drawable.class);
-                        setter.invoke(editText, d);
-                    } catch (NoSuchMethodException ignored) {
-                        // Setter not available on this ROM
-                    }
-                }
-            }
-            editText.invalidate();
-        } catch (Exception e) {
-            // Best-effort — silently ignore.
         }
     }
 

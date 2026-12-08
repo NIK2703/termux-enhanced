@@ -38,6 +38,11 @@ final class RowPictureCache {
         Entry() {}
     }
 
+    /** @return a fresh row picture record for {@link #record}. */
+    Entry createEntry() {
+        return new Entry();
+    }
+
     /** Paints one row into a picture; owned by the renderer, invoked by the cache. */
     @FunctionalInterface
     interface RowRenderer {

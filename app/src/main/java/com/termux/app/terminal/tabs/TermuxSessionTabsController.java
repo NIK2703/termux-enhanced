@@ -25,6 +25,7 @@ import com.termux.terminal.TerminalSession;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.termux.app.terminal.shared.FloatingControlStyles;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
@@ -2054,17 +2055,17 @@ public class TermuxSessionTabsController {
 
         private StateListDrawable buildOvalStateListDrawable() {
             if (!mPalette.overlay()) {
-                return TermuxTerminalSessionActivityClient.createOvalStateListDrawable(
+                return FloatingControlStyles.createOvalStateListDrawable(
                         mPalette.schemeBg(), mPalette.schemeBgActive());
             }
-            final GradientDrawable active = TermuxTerminalSessionActivityClient.createOvalDrawable(
+            final GradientDrawable active = FloatingControlStyles.createOvalDrawable(
                     mPalette.overlayActiveFill(), mPalette.overlayStrokePx(), mPalette.overlayStroke());
             final StateListDrawable states = new StateListDrawable();
             states.addState(new int[]{android.R.attr.state_pressed}, active);
             states.addState(new int[]{android.R.attr.state_focused}, active);
             states.addState(new int[]{android.R.attr.state_selected}, active);
             states.addState(new int[]{},
-                    TermuxTerminalSessionActivityClient.createOvalDrawable(
+                    FloatingControlStyles.createOvalDrawable(
                             mPalette.overlayFill(), mPalette.overlayStrokePx(), mPalette.overlayStroke()));
             return states;
         }

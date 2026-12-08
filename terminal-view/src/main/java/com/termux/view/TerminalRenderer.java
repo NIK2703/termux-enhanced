@@ -128,10 +128,10 @@ public final class TerminalRenderer {
     private final boolean mCellFitted;
 
     /** B3: per-(typeface,textSize) cache of the BMP measure table, bounded via LRU eviction. */
-    private static final java.util.LinkedHashMap<RenderKey, float[]> BMP_MEASURES_CACHE =
-        new java.util.LinkedHashMap<RenderKey, float[]>(4, 0.75f, true) {
+    private static final LinkedHashMap<RenderKey, float[]> BMP_MEASURES_CACHE =
+        new LinkedHashMap<RenderKey, float[]>(4, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(java.util.Map.Entry<RenderKey, float[]> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<RenderKey, float[]> eldest) {
                 return size() > 4;
             }
         };
@@ -185,10 +185,10 @@ public final class TerminalRenderer {
     }
 
     /** B3/B5: per-(typeface,textSize) cache of the three full-screen metrics, bounded by LRU. */
-    private static final java.util.LinkedHashMap<RenderKey, Metrics> METRICS_CACHE =
-        new java.util.LinkedHashMap<RenderKey, Metrics>(4, 0.75f, true) {
+    private static final LinkedHashMap<RenderKey, Metrics> METRICS_CACHE =
+        new LinkedHashMap<RenderKey, Metrics>(4, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(java.util.Map.Entry<RenderKey, Metrics> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<RenderKey, Metrics> eldest) {
                 return size() > 4;
             }
         };
@@ -1408,7 +1408,7 @@ public final class TerminalRenderer {
 
             if (recordThisRow) {
                 if (cached == null) {
-                    cached = new RowPictureCache.Entry();
+                    cached = mRowCache.createEntry();
                 }
                 mRowCache.record(cached, source, lineObject, columns, cursorX,
                         selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor,

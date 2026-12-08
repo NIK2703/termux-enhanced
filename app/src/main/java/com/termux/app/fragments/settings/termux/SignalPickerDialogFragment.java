@@ -37,7 +37,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import com.termux.shared.termux.extrakeys.BindingTokenizer;
 import com.termux.shared.termux.extrakeys.KeyCombination;
@@ -126,6 +129,70 @@ public class SignalPickerDialogFragment extends DialogFragment {
         SignalPickerDialogFragment f = new SignalPickerDialogFragment();
         f.setArguments(args);
         return f;
+    }
+
+    /**
+     * Shows the custom-label editor for one extra-keys button. It lives next to the signal
+     * picker because that is the editor's other per-button dialog and already owns the dialog
+     * styling.
+     *
+     * @param currentLabel current custom label; empty falls back to {@code hintPreview}
+     * @param hintPreview  label the button shows when the custom label is empty
+     * @param onApply      receives the trimmed label on OK
+     */
+    static void showLabelDialog(@NonNull Context context, @NonNull String currentLabel,
+                                @NonNull String hintPreview, @NonNull Consumer<String> onApply) {
+        final EditText input = new EditText(context);
+        input.setMaxLines(1);
+        input.setText(currentLabel);
+        input.setHint(hintPreview);
+        new MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.extra_keys_editor_label_dialog_title)
+            .setView(input)
+            .setPositiveButton(android.R.string.ok,
+                (d, w) -> onApply.accept(input.getText().toString().trim()))
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    /**
+     * Composes the automatic display text for a set of signal tokens: delay tokens become
+     * {@code ⏱<n>ms}, other tokens use {@code displayMap} when present, and the parts are joined
+     * with {@code "+"}. This is the composition the editor writes into old layout files and the
+     * same text the label dialog shows as its hint.
+     */
+    static String computeDisplay(@Nullable List<String> tokens,
+                                 @Nullable Map<String, String> displayMap) {
+        if (tokens == null || tokens.isEmpty()) {
+            return "";
+        }
+        return tokens.stream()
+            .map(key -> {
+                if (BindingTokenizer.isDelay(key)) {
+                    return "⏱" + BindingTokenizer.parseDelayMs(key) + "ms";
+                }
+                if (displayMap == null) {
+                    return key;
+                }
+                String d = displayMap.get(key);
+                return d != null ? d : key;
+            })
+            .collect(Collectors.joining("+"));
+    }
+
+    /**
+     * Joins signal tokens for storage. A single token is returned as-is (spaces preserved);
+     * multiple tokens are joined into a macro string, quoting any token that itself contains
+     * whitespace so the token list survives the round-trip.
+     */
+    static String joinBinding(@Nullable List<String> signals) {
+        if (signals == null || signals.isEmpty()) {
+            return "";
+        }
+        if (signals.size() == 1) {
+            return signals.get(0);
+        }
+        return BindingTokenizer.joinMacro(signals);
     }
 
     private static void collectVisibleSignals(String[] allEntries, String[] allValues,

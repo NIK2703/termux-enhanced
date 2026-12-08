@@ -68,7 +68,7 @@ import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
  * as wanted by the user this service is a foreground service, {@link Service#startForeground(int, Notification)}.
  * <p/>
  * Optionally may hold a wake and a wifi lock, in which case that is shown in the notification - see
- * {@link #buildNotification()}.
+ * {@link ServiceNotifications#build()}.
  */
 public final class TermuxService extends Service implements AppShell.AppShellClient, TermuxSession.TermuxSessionClient {
 
@@ -141,9 +141,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     private TermuxShellManager mShellManager;
 
-    /** The wake lock and wifi lock are always acquired and released together. */
-    private PowerManager.WakeLock mWakeLock;
-    private WifiManager.WifiLock mWifiLock;
+    /** The wake lock and Wi-Fi lock are always acquired and released together. */
+    private final WakeLocks mWakeLocks = new WakeLocks();
+
+    /** Builds and updates the foreground notification. */
+    private final ServiceNotifications mNotifications = new ServiceNotifications();
 
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     boolean mWantsToStop = false;
@@ -301,11 +303,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                     break;
                 case TERMUX_SERVICE.ACTION_WAKE_LOCK:
                     Logger.logDebug(LOG_TAG, "ACTION_WAKE_LOCK intent received");
-                    actionAcquireWakeLock();
+                    mWakeLocks.acquire();
                     break;
                 case TERMUX_SERVICE.ACTION_WAKE_UNLOCK:
                     Logger.logDebug(LOG_TAG, "ACTION_WAKE_UNLOCK intent received");
-                    actionReleaseWakeLock(true);
+                    mWakeLocks.release(true);
                     break;
                 case TERMUX_SERVICE.ACTION_SERVICE_EXECUTE:
                     Logger.logDebug(LOG_TAG, "ACTION_SERVICE_EXECUTE intent received");
@@ -313,11 +315,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                     break;
                 case TERMUX_SERVICE.ACTION_REFRESH_NOTIFICATION:
                     // runStartForeground() above only re-posts the notification; it does not force
-                    // the shade to re-read its contents. republishNotification() is the rebuild the
+                    // the shade to re-read its contents. mNotifications.republish() is the rebuild the
                     // service already uses for every session change and is known to re-render
-                    // (buildNotification() reads the bubble state live, so no parameters needed).
+                    // (build() reads the bubble state live, so no parameters needed).
                     Logger.logDebug(LOG_TAG, "ACTION_REFRESH_NOTIFICATION intent received");
-                    republishNotification();
+                    mNotifications.republish();
                     break;
                 default:
                     Logger.logError(LOG_TAG, "Invalid action: \"" + action + "\"");
@@ -336,7 +338,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
-        actionReleaseWakeLock(false);
+        mWakeLocks.release(false);
         if (!mWantsToStop)
         {
             killAllTermuxExecutionCommands();
@@ -368,8 +370,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     private void runStartForeground() {
-        setupNotificationChannel();
-        startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+        mNotifications.setupChannel();
+        startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, mNotifications.build());
     }
 
     private void runStopForeground() {
@@ -446,60 +448,77 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
     }
 
-    /** Process action to acquire Power and Wi-Fi WakeLocks. */
-    @SuppressLint({"WakelockTimeout", "BatteryLife"})
-    private void actionAcquireWakeLock() {
-        if (mWakeLock != null) {
-            Logger.logDebug(LOG_TAG, "Ignoring acquiring WakeLocks since they are already held");
-            return;
+    /**
+     * Owns the partial power and high-performance Wi-Fi wake locks. They are always acquired and
+     * released together, and the service notification reflects whether they are held.
+     */
+    private final class WakeLocks {
+
+        WakeLocks() {}
+
+        private PowerManager.WakeLock mWakeLock;
+        private WifiManager.WifiLock mWifiLock;
+
+        boolean isHeld() {
+            return mWakeLock != null;
         }
 
-        Logger.logDebug(LOG_TAG, "Acquiring WakeLocks");
+        /** Acquires both locks, then refreshes the notification that reports them. */
+        @SuppressLint({"WakelockTimeout", "BatteryLife"})
+        void acquire() {
+            if (mWakeLock != null) {
+                Logger.logDebug(LOG_TAG, "Ignoring acquiring WakeLocks since they are already held");
+                return;
+            }
 
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":service-wakelock");
-        mWakeLock.acquire();
+            Logger.logDebug(LOG_TAG, "Acquiring WakeLocks");
 
-        // http://tools.android.com/tech-docs/lint-in-studio-2-3#TOC-WifiManager-Leak
-        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
-        mWifiLock.acquire();
+            PowerManager pm = (PowerManager) TermuxService.this.getSystemService(Context.POWER_SERVICE);
+            mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":service-wakelock");
+            mWakeLock.acquire();
 
-        if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
-            PermissionUtils.requestDisableBatteryOptimizations(this);
+            // http://tools.android.com/tech-docs/lint-in-studio-2-3#TOC-WifiManager-Leak
+            WifiManager wm = (WifiManager) TermuxService.this.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+            mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                TermuxConstants.TERMUX_APP_NAME.toLowerCase());
+            mWifiLock.acquire();
+
+            if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(TermuxService.this)) {
+                PermissionUtils.requestDisableBatteryOptimizations(TermuxService.this);
+            }
+
+            mNotifications.update();
+
+            Logger.logDebug(LOG_TAG, "WakeLocks acquired successfully");
         }
 
-        updateNotification();
+        /** Releases both locks, optionally refreshing the notification that reports them. */
+        void release(boolean updateNotification) {
+            if (mWakeLock == null && mWifiLock == null) {
+                Logger.logDebug(LOG_TAG, "Ignoring releasing WakeLocks since none are already held");
+                return;
+            }
 
-        Logger.logDebug(LOG_TAG, "WakeLocks acquired successfully");
+            Logger.logDebug(LOG_TAG, "Releasing WakeLocks");
 
-    }
+            if (mWakeLock != null) {
+                mWakeLock.release();
+                mWakeLock = null;
+            }
 
-    /** Process action to release Power and Wi-Fi WakeLocks. */
-    private void actionReleaseWakeLock(boolean updateNotification) {
-        if (mWakeLock == null && mWifiLock == null) {
-            Logger.logDebug(LOG_TAG, "Ignoring releasing WakeLocks since none are already held");
-            return;
+            if (mWifiLock != null) {
+                mWifiLock.release();
+                mWifiLock = null;
+            }
+
+            if (updateNotification) {
+                mNotifications.update();
+            }
+
+            Logger.logDebug(LOG_TAG, "WakeLocks released successfully");
         }
-
-        Logger.logDebug(LOG_TAG, "Releasing WakeLocks");
-
-        if (mWakeLock != null) {
-            mWakeLock.release();
-            mWakeLock = null;
-        }
-
-        if (mWifiLock != null) {
-            mWifiLock.release();
-            mWifiLock = null;
-        }
-
-        if (updateNotification)
-        {
-            updateNotification();
-        }
-
-        Logger.logDebug(LOG_TAG, "WakeLocks released successfully");
     }
 
     /** Process {@link TERMUX_SERVICE#ACTION_SERVICE_EXECUTE} intent to execute a shell command in
@@ -634,7 +653,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         removePendingPluginExecutionCommand(executionCommand);
 
-        updateNotification();
+        mNotifications.update();
 
         return newTermuxTask;
     }
@@ -655,7 +674,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
                 mShellManager.mTermuxTasks.remove(termuxTask);
             }
-            updateNotification();
+            mNotifications.update();
         });
     }
 
@@ -744,7 +763,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             client.termuxSessionListNotifyUpdated();
         }
 
-        updateNotification();
+        mNotifications.update();
 
         // No need to recreate the activity since it likely just started and theme should already have applied
         TermuxActivity.updateTermuxActivityStyling(this, false);
@@ -814,7 +833,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // tab strip was left with no highlighted tab.
         }
 
-        updateNotification();
+        mNotifications.update();
     }
 
     private ShellCreateMode processShellCreateMode(@NonNull ExecutionCommand executionCommand) {
@@ -957,133 +976,160 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
     }
 
-    private Notification buildNotification() {
-        Resources res = getResources();
-
-        Intent notificationIntent = TermuxActivity.newInstance(this);
-        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, 0);
-
-        int sessionCount = getTermuxSessionsSize();
-        int taskCount = mShellManager.mTermuxTasks.size();
-        String notificationText = getResources().getQuantityString(
-            com.termux.R.plurals.notification_sessions, sessionCount, sessionCount);
-        if (taskCount > 0)
-        {
-            notificationText += getResources().getQuantityString(
-                com.termux.R.plurals.notification_tasks_separator, taskCount, taskCount);
-        }
-        final boolean wakeLockHeld = mWakeLock != null;
-        if (wakeLockHeld) {
-            notificationText += getString(com.termux.R.string.notification_wake_lock_held);
-        }
-
-        // If holding a wake or wifi lock consider the notification of high priority since it's using power,
-        // otherwise use a low priority
-        int priority = notificationPriority(wakeLockHeld);
-
-        Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
-            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
-            TermuxConstants.TERMUX_APP_NAME, notificationText, null,
-            contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
-        if (builder == null)  {
-            return null;
-        }
-
-        // No need to show a timestamp:
-        builder.setShowWhen(false);
-
-        builder.setSmallIcon(R.drawable.ic_service_notification);
-
-        builder.setColor(0xFF607D8B);
-
-        // TermuxSessions are always ongoing
-        builder.setOngoing(true);
-
-        Intent exitIntent = new Intent(this, TermuxService.class).setAction(TERMUX_SERVICE.ACTION_STOP_SERVICE);
-        builder.addAction(android.R.drawable.ic_delete, res.getString(R.string.notification_action_exit), PendingIntent.getService(this, 0, exitIntent, 0));
-
-        addWakeLockAction(builder, res, wakeLockHeld);
-        addBubbleAction(builder, res, notificationText, wakeLockHeld);
-
-        return builder.build();
-    }
-
-    private static int notificationPriority(boolean wakeLockHeld) {
-        return wakeLockHeld ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
-    }
-
-    private void addWakeLockAction(@NonNull Notification.Builder builder, @NonNull Resources res,
-                                   boolean wakeLockHeld) {
-        final String newWakeAction = wakeLockHeld
-                ? TERMUX_SERVICE.ACTION_WAKE_UNLOCK : TERMUX_SERVICE.ACTION_WAKE_LOCK;
-        final Intent toggleWakeLockIntent =
-                new Intent(this, TermuxService.class).setAction(newWakeAction);
-        final String actionTitle = res.getString(wakeLockHeld
-                ? R.string.notification_action_wake_unlock
-                : R.string.notification_action_wake_lock);
-        final int actionIcon = wakeLockHeld
-                ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
-        builder.addAction(actionIcon, actionTitle,
-                PendingIntent.getService(this, 0, toggleWakeLockIntent, 0));
-    }
-
-    private void addBubbleAction(@NonNull Notification.Builder builder, @NonNull Resources res,
-                                 String notificationText, boolean wakeLockHeld) {
-        // "Bubble" action, only when the system will show a bubble and none is posted already:
-        // re-posting would un-collapse a bubble the user collapsed. Note the support test lives
-        // inside areBubblesAvailable() — this call site must not grow an SDK_INT of its own that
-        // could disagree with it. A broadcast, not an activity: the button is tapped from the shade
-        // with the app backgrounded. The notification goes stale on bubble state changes, so every
-        // post/cancel asks the service to rebuild it.
-        if (!TermuxBubbleManager.areBubblesAvailable(this) || TermuxBubbleManager.isBubblePosted(this)) {
-            return;
-        }
-        final Intent openBubbleIntent = new Intent(this, TermuxBubbleReceiver.class)
-            .setAction(TermuxBubbleManager.ACTION_OPEN_BUBBLE)
-            // Carried in the intent because the receiver has no session to ask for a label.
-            .putExtra(TermuxBubbleManager.EXTRA_BUBBLE_TITLE, notificationText);
-        builder.addAction(R.drawable.ic_bubble, res.getString(R.string.action_open_in_bubble),
-            PendingIntent.getBroadcast(this, 0, openBubbleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-    }
-
-    private void setupNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
-
-        NotificationUtils.setupNotificationChannel(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
-            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
-    }
-
-    /** Update the shown foreground service notification after making any changes that affect it. */
-    private synchronized void updateNotification() {
-        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty()) {
-            // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
-            requestStopService();
-        } else {
-            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
-        }
-    }
-
     /**
-     * Re-post the foreground notification with freshly built contents.
-     *
-     * <p>Deliberately not {@link #updateNotification()}: that one also stops the service when there is
-     * nothing left to keep it alive, and a bubble appearing or disappearing is not a reason to end a
-     * session. Used when something outside the service changes what the notification should say — see
-     * {@code TermuxBubbleManager.requestServiceNotificationRefresh()}.
+     * The foreground notification lifecycle: sets up the channel, builds the notification and its
+     * actions, and updates or re-posts it. Kept next to the service because every value it reads
+     * (session and task counts, held wake locks, bubble state) lives here.
      */
-    private void republishNotification() {
-        Notification notification = buildNotification();
-        if (notification == null) {
-            return;
+    private final class ServiceNotifications {
+
+        ServiceNotifications() {}
+
+        void setupChannel() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                return;
+            }
+
+            NotificationUtils.setupNotificationChannel(TermuxService.this,
+                TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
+                TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW);
         }
-        NotificationManager notificationManager = getSystemService(NotificationManager.class);
-        if (notificationManager == null) {
-            return;
+
+        Notification build() {
+            Resources res = getResources();
+
+            Intent notificationIntent = TermuxActivity.newInstance(TermuxService.this);
+            PendingIntent contentIntent = PendingIntent.getActivity(TermuxService.this, 0,
+                notificationIntent, 0);
+
+            int sessionCount = getTermuxSessionsSize();
+            int taskCount = mShellManager.mTermuxTasks.size();
+            String notificationText = getResources().getQuantityString(
+                com.termux.R.plurals.notification_sessions, sessionCount, sessionCount);
+            if (taskCount > 0) {
+                notificationText += getResources().getQuantityString(
+                    com.termux.R.plurals.notification_tasks_separator, taskCount, taskCount);
+            }
+            final boolean wakeLockHeld = mWakeLocks.isHeld();
+            if (wakeLockHeld) {
+                notificationText += getString(
+                    com.termux.R.string.notification_wake_lock_held);
+            }
+
+            // If holding a wake or wifi lock consider the notification of high priority since it's
+            // using power, otherwise use a low priority
+            int priority = priority(wakeLockHeld);
+
+            Notification.Builder builder = NotificationUtils.geNotificationBuilder(
+                TermuxService.this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
+                TermuxConstants.TERMUX_APP_NAME, notificationText, null,
+                contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
+            if (builder == null) {
+                return null;
+            }
+
+            // No need to show a timestamp:
+            builder.setShowWhen(false);
+
+            builder.setSmallIcon(R.drawable.ic_service_notification);
+
+            builder.setColor(0xFF607D8B);
+
+            // TermuxSessions are always ongoing
+            builder.setOngoing(true);
+
+            Intent exitIntent = new Intent(TermuxService.this, TermuxService.class)
+                .setAction(TERMUX_SERVICE.ACTION_STOP_SERVICE);
+            builder.addAction(android.R.drawable.ic_delete,
+                res.getString(R.string.notification_action_exit),
+                PendingIntent.getService(TermuxService.this, 0, exitIntent, 0));
+
+            addWakeLockAction(builder, res, wakeLockHeld);
+            addBubbleAction(builder, res, notificationText, wakeLockHeld);
+
+            return builder.build();
         }
-        notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, notification);
+
+        private int priority(boolean wakeLockHeld) {
+            return wakeLockHeld ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+        }
+
+        private void addWakeLockAction(@NonNull Notification.Builder builder,
+                                       @NonNull Resources res, boolean wakeLockHeld) {
+            final String newWakeAction = wakeLockHeld
+                    ? TERMUX_SERVICE.ACTION_WAKE_UNLOCK : TERMUX_SERVICE.ACTION_WAKE_LOCK;
+            final Intent toggleWakeLockIntent =
+                    new Intent(TermuxService.this, TermuxService.class).setAction(newWakeAction);
+            final String actionTitle = res.getString(wakeLockHeld
+                    ? R.string.notification_action_wake_unlock
+                    : R.string.notification_action_wake_lock);
+            final int actionIcon = wakeLockHeld
+                    ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
+            builder.addAction(actionIcon, actionTitle,
+                    PendingIntent.getService(TermuxService.this, 0, toggleWakeLockIntent, 0));
+        }
+
+        private void addBubbleAction(@NonNull Notification.Builder builder,
+                                     @NonNull Resources res, String notificationText,
+                                     boolean wakeLockHeld) {
+            // "Bubble" action, only when the system will show a bubble and none is posted already:
+            // re-posting would un-collapse a bubble the user collapsed. Note the support test lives
+            // inside areBubblesAvailable() — this call site must not grow an SDK_INT of its own that
+            // could disagree with it. A broadcast, not an activity: the button is tapped from the
+            // shade with the app backgrounded. The notification goes stale on bubble state changes,
+            // so every post/cancel asks the service to rebuild it.
+            if (!TermuxBubbleManager.areBubblesAvailable(TermuxService.this)
+                    || TermuxBubbleManager.isBubblePosted(TermuxService.this)) {
+                return;
+            }
+            final Intent openBubbleIntent =
+                new Intent(TermuxService.this, TermuxBubbleReceiver.class)
+                    .setAction(TermuxBubbleManager.ACTION_OPEN_BUBBLE)
+                    // Carried in the intent because the receiver has no session to ask for a label.
+                    .putExtra(TermuxBubbleManager.EXTRA_BUBBLE_TITLE, notificationText);
+            builder.addAction(R.drawable.ic_bubble,
+                res.getString(R.string.action_open_in_bubble),
+                PendingIntent.getBroadcast(TermuxService.this, 0, openBubbleIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        }
+
+        /** Updates the shown foreground notification after changes that affect it. */
+        void update() {
+            synchronized (TermuxService.this) {
+                if (!mWakeLocks.isHeld() && mShellManager.mTermuxSessions.isEmpty()
+                        && mShellManager.mTermuxTasks.isEmpty()) {
+                    // Exit if we are updating after the user disabled all locks with no sessions
+                    // or tasks running.
+                    requestStopService();
+                } else {
+                    ((NotificationManager) TermuxService.this.getSystemService(
+                        Context.NOTIFICATION_SERVICE)).notify(
+                            TermuxConstants.TERMUX_APP_NOTIFICATION_ID, build());
+                }
+            }
+        }
+
+        /**
+         * Re-posts the foreground notification with freshly built contents.
+         *
+         * <p>Deliberately not {@link #update()}: that one also stops the service when there is
+         * nothing left to keep it alive, and a bubble appearing or disappearing is not a reason
+         * to end a session. Used when something outside the service changes what the notification
+         * should say — see {@code TermuxBubbleManager.requestServiceNotificationRefresh()}.
+         */
+        void republish() {
+            Notification notification = build();
+            if (notification == null) {
+                return;
+            }
+            NotificationManager notificationManager =
+                TermuxService.this.getSystemService(NotificationManager.class);
+            if (notificationManager == null) {
+                return;
+            }
+            notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, notification);
+        }
     }
 
     private void setCurrentStoredTerminalSession(TerminalSession terminalSession) {
