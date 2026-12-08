@@ -42,7 +42,6 @@ import com.termux.shared.termux.monet.MonetOptions;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 
 import java.io.File;
-import com.termux.app.terminal.pager.PagerViews;
 import com.termux.app.terminal.shared.FloatingControlStyles;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.pager.SessionPagerManager;
@@ -619,7 +618,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // If the pager has not been populated yet (e.g. onStart restored the stored session before
         // onServiceConnected filled the adapter), remember it and bail; syncTerminalPagerToService()
         // will select it once sessions exist.
-        if (!PagerViews.isReady(mActivity.getTerminalPager())) {
+        if (!isPagerReady(mActivity.getTerminalPager())) {
             mActivity.setPendingInitialSession(session);
             return;
         }
@@ -661,6 +660,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (tabs != null) {
             tabs.ops.scrollToTabSession(session, landed, immediateTabScroll);
         }
+    }
+
+    private static boolean isPagerReady(androidx.viewpager2.widget.ViewPager2 pager) {
+        return pager != null && pager.getAdapter() != null
+                && pager.getAdapter().getItemCount() > 0;
     }
 
     /**
@@ -1190,7 +1194,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private boolean isColdStartCase(TermuxService service, TerminalSession session,
                                     boolean allowColdStart) {
-        final boolean pagerEmpty = !PagerViews.isReady(mActivity.getTerminalPager());
+        final boolean pagerEmpty = !isPagerReady(mActivity.getTerminalPager());
         return allowColdStart && pagerEmpty
                 && service.getTermuxSessionsSize() == 1
                 && session.getEmulator() == null;
@@ -1775,7 +1779,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     private void invalidateAllTerminalViews(@Nullable Typeface typeface, boolean resyncScreen) {
         final TerminalView active = mActivity.getTerminalView();
-        PagerViews.forEachBound(mActivity, terminalView -> {
+        forEachBoundTerminalView(terminalView -> {
             terminalView.invalidate();
             // Running it on background pages would snap their scroll to the bottom; invalidate()
             // alone is a full repaint.
@@ -1808,7 +1812,37 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void applyTerminalFontSizeToAllViews() {
         final int fontSizeDp = mActivity.getTerminalFontSizeDp();
-        PagerViews.forEachBound(mActivity, terminalView -> terminalView.setTextSizeDp(fontSizeDp));
+        forEachBoundTerminalView(terminalView -> terminalView.setTextSizeDp(fontSizeDp));
+    }
+
+    /**
+     * Run {@code action} for the active terminal view and for every other page the adapter owns a
+     * view for — the one walk both {@link #invalidateAllTerminalViews} and
+     * {@link #applyTerminalFontSizeToAllViews} need. The set comes from the adapter (pages plus
+     * trailing placeholder) via {@link TerminalPagerAdapter#forEachPageTerminalView}, not a walk
+     * over the pager's children: RecyclerView children are page <em>containers</em>, so the old
+     * {@code instanceof TerminalView} loop was dead code and styling changes reached only the
+     * active page until its slot happened to be rebound.
+     */
+    private void forEachBoundTerminalView(@NonNull TerminalViewAction action) {
+        final TerminalView active = mActivity.getTerminalView();
+        if (active != null) {
+            action.apply(active);
+        }
+
+        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
+        if (pager == null) {
+            return;
+        }
+        if (!(pager.getAdapter() instanceof TerminalPagerAdapter)) {
+            return;
+        }
+        ((TerminalPagerAdapter) pager.getAdapter()).forEachPageTerminalView(view -> {
+            if (view == active) {
+                return;
+            } // already handled above
+            action.apply(view);
+        });
     }
 
     /** The per-page action a bound terminal view is called with. */
@@ -1959,7 +1993,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         // Every bound page, not just the active one: a neighbour bound while it was off screen
         // would otherwise keep whatever colours it last saw.
-        PagerViews.forEachBound(mActivity, view -> applyScrollbarStyleTo(view, isSchemeLight));
+        forEachBoundTerminalView(view -> applyScrollbarStyleTo(view, isSchemeLight));
     }
 
     private void applyOverlayAppearanceToTabs(int strokePx, int shadowElevationPx,

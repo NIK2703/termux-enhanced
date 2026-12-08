@@ -1,6 +1,16 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
+def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
+
+// libghostty-vt only builds for the 64-bit ABIs plus 32-bit ARM. Keep the
+// Gradle module filters in sync with what the Zig project can produce.
+def termuxGhosttyAbis = [
+    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', target: 'aarch64-linux-android'],
+    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', target: 'arm-linux-androideabi'],
+    [abi: 'x86_64', taskSuffix: 'X86_64', target: 'x86_64-linux-android'],
+].findAll { termuxSelectedAbis.contains(it.abi) }
+
 android {
     namespace = "com.termux.emulator"
 
@@ -29,12 +39,35 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            buildConfigField "boolean", "TERMUX_GHOSTTY_DEBUG_LOG", "false"
+        }
+        debug {
+            minifyEnabled false
+            buildConfigField "boolean", "TERMUX_GHOSTTY_DEBUG_LOG", "true"
         }
     }
 
     externalNativeBuild {
         ndkBuild {
             path "src/main/jni/Android.mk"
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    sourceSets {
+        debug {
+            jniLibs.srcDir("$buildDir/generated/zigJniLibs/debug/jni")
+        }
+        release {
+            jniLibs.srcDir("$buildDir/generated/zigJniLibs/release/jni")
+        }
+        test {
+            // Reuse the canonical Unicode data from scripts/data instead of
+            // keeping a second byte-for-byte copy under src/test/resources.
+            resources.srcDir rootProject.file("scripts/data")
         }
     }
 
@@ -47,20 +80,151 @@ android {
         unitTests.returnDefaultValues = true
     }
 
-    sourceSets {
-        test {
-            // Reuse the canonical Unicode data from scripts/data instead of
-            // keeping a second byte-for-byte copy under src/test/resources.
-            resources.srcDir rootProject.file("scripts/data")
-        }
-    }
-
     publishing {
         multipleVariants {
             withSourcesJar()
             withJavadocJar()
             allVariants()
         }
+    }
+}
+
+def termuxGhosttyVariants = [
+    [name: 'debug', taskSuffix: 'Debug', optimize: 'Debug', logEnabled: 'true'],
+    [name: 'release', taskSuffix: 'Release', optimize: 'ReleaseSmall', logEnabled: 'false'],
+]
+
+def termuxGhosttyZigProjectDir = file('src/main/zig')
+def termuxGhosttyInputs = fileTree(termuxGhosttyZigProjectDir) {
+    exclude '.zig-cache/**'
+    exclude '.zig-out/**'
+    exclude 'zig-cache/**'
+    exclude 'zig-out/**'
+    // Fetched dependencies are derived from build.zig.zon (an input below),
+    // and would otherwise churn the cache key as they materialise.
+    exclude 'zig-pkg/**'
+    // Machine-local / generated toolchain pointers.
+    exclude 'local.properties'
+    exclude '.android-sdk'
+    exclude '.android-sdk-root'
+}
+
+def resolveTermuxGhosttyZigExecutable = {
+    def configuredExecutable = project.findProperty('termuxGhosttyZigExecutable') ?: System.getenv('ZIG_EXECUTABLE')
+    return configuredExecutable ?: 'zig'
+}
+
+// Resolve to the real binary so toolchain upgrades change the task's cache key
+// instead of silently reusing a stale library.
+def resolveTermuxGhosttyZigExecutablePath = {
+    def executable = resolveTermuxGhosttyZigExecutable()
+    def executableFile = new File(executable)
+    if (!executableFile.isAbsolute()) {
+        def pathDirs = (System.getenv('PATH') ?: '').split(File.pathSeparator)
+        def onPath = pathDirs.findResult { dir ->
+            def candidate = new File(dir, executable)
+            candidate.canExecute() ? candidate : null
+        }
+        if (onPath != null) executableFile = onPath
+    }
+    return executableFile.getCanonicalPath()
+}
+
+def resolveTermuxGhosttyNdkHome = {
+    def envNdkHome = System.getenv('ANDROID_NDK_HOME')
+    if (envNdkHome) return envNdkHome
+
+    def sdkRoot = System.getenv('ANDROID_SDK_ROOT') ?: System.getenv('ANDROID_HOME')
+    if (!sdkRoot) {
+        def props = new Properties()
+        def localProps = rootProject.file('local.properties')
+        if (localProps.exists()) localProps.withInputStream { props.load(it) }
+        sdkRoot = props.getProperty('sdk.dir')
+    }
+    if (sdkRoot) {
+        def ndkFromSdk = new File(sdkRoot, "ndk/${android.ndkVersion}")
+        if (ndkFromSdk.isDirectory()) return ndkFromSdk.absolutePath
+    }
+
+    def ndkDirProperty = project.findProperty('ndk.dir')
+    if (ndkDirProperty && new File(ndkDirProperty).isDirectory()) {
+        return new File(ndkDirProperty).absolutePath
+    }
+
+    throw new GradleException("Android NDK ${android.ndkVersion} not found. Set ANDROID_NDK_HOME or install it under the SDK.")
+}
+
+def resolveTermuxGhosttyOptimize = { variantConfig ->
+    def variantProperty = project.findProperty("termuxGhostty${variantConfig.taskSuffix}Optimize")
+    def sharedProperty = project.findProperty('termuxGhosttyOptimize')
+    return variantProperty ?: sharedProperty ?: variantConfig.optimize
+}
+
+def resolveTermuxGhosttyLogEnabled = { variantConfig ->
+    def variantProperty = project.findProperty("termuxGhostty${variantConfig.taskSuffix}LogEnabled")
+    def sharedProperty = project.findProperty('termuxGhosttyLogEnabled')
+    return variantProperty ?: sharedProperty ?: variantConfig.logEnabled
+}
+
+def buildTermuxGhosttyVariantTasks = [:]
+termuxGhosttyVariants.each { variantConfig ->
+    def abiTasks = termuxGhosttyAbis.collect { abiConfig ->
+        tasks.register("buildTermuxGhostty${variantConfig.taskSuffix}${abiConfig.taskSuffix}", Exec) {
+            def installDir = file("$buildDir/intermediates/zigInstall/${variantConfig.name}/${abiConfig.abi}")
+            def abiJniDir = file("$buildDir/generated/zigJniLibs/${variantConfig.name}/jni/${abiConfig.abi}")
+            def stagedLibrary = new File(abiJniDir, 'libtermux-ghostty.so')
+
+            group = 'build'
+            description = "Build libtermux-ghostty.so for ${variantConfig.name}/${abiConfig.abi}"
+            workingDir termuxGhosttyZigProjectDir
+            executable resolveTermuxGhosttyZigExecutable()
+            args 'build',
+                "-Dtarget=${abiConfig.target}",
+                "-Doptimize=${resolveTermuxGhosttyOptimize(variantConfig)}",
+                "-Dghostty-log=${resolveTermuxGhosttyLogEnabled(variantConfig)}",
+                '--prefix', installDir.absolutePath
+
+            inputs.files(termuxGhosttyInputs)
+            inputs.property('zigExecutable', project.providers.provider { resolveTermuxGhosttyZigExecutablePath() })
+            inputs.property('androidNdkHome', project.providers.provider { resolveTermuxGhosttyNdkHome() })
+            outputs.file(stagedLibrary)
+            outputs.cacheIf('libtermux-ghostty.so is reproducible for identical inputs') { true }
+
+            doFirst {
+                installDir.mkdirs()
+                abiJniDir.mkdirs()
+                environment 'ANDROID_NDK_HOME', resolveTermuxGhosttyNdkHome()
+            }
+
+            doLast {
+                copy {
+                    from new File(installDir, 'lib/libtermux-ghostty.so')
+                    into abiJniDir
+                }
+            }
+        }
+    }
+
+    buildTermuxGhosttyVariantTasks[variantConfig.name] = tasks.register("buildTermuxGhostty${variantConfig.taskSuffix}Jni") {
+        group = 'build'
+        description = "Build libtermux-ghostty.so for the ${variantConfig.name} Android variant"
+        dependsOn(abiTasks)
+    }
+}
+
+tasks.register('buildTermuxGhosttyJni') {
+    group = 'build'
+    description = 'Build libtermux-ghostty.so for debug and release Android variants'
+    dependsOn(buildTermuxGhosttyVariantTasks.values())
+}
+
+afterEvaluate {
+    tasks.named('preDebugBuild').configure {
+        dependsOn(buildTermuxGhosttyVariantTasks.debug)
+    }
+
+    tasks.named('preReleaseBuild').configure {
+        dependsOn(buildTermuxGhosttyVariantTasks.release)
     }
 }
 

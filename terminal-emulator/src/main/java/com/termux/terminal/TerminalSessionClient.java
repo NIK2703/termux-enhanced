@@ -8,6 +8,20 @@ public interface TerminalSessionClient {
 
     void onTextChanged(@NonNull TerminalSession changedSession);
 
+    /**
+     * Called once the terminal backend of {@code readySession} became active. Backend
+     * initialization is lazy: it happens on the first size pass from a host.
+     */
+    default void onTerminalReady(@NonNull TerminalSession readySession) {}
+
+    /**
+     * A new frame is ready. The default keeps legacy clients working by routing through
+     * {@link #onTextChanged(TerminalSession)}.
+     */
+    default void onFrameAvailable(@NonNull TerminalSession changedSession) {
+        onTextChanged(changedSession);
+    }
+
     void onTitleChanged(@NonNull TerminalSession changedSession);
 
     void onSessionFinished(@NonNull TerminalSession finishedSession);
@@ -22,6 +36,17 @@ public interface TerminalSessionClient {
      * several delegates — see {@code TermuxTerminalSessionClientMux}. */
     void onNotification(@NonNull TerminalSession session, @NonNull TerminalNotification notification);
 
+    /** Desktop notification requested by a program through a protocol the backend understands. */
+    default void onTerminalProtocolNotification(@NonNull TerminalSession session,
+                                                @Nullable String title,
+                                                @Nullable String body) {}
+
+    /** OSC 9;4 progress state changed. */
+    default void onTerminalProgressChanged(@NonNull TerminalSession session) {}
+
+    /** OSC 7501 program status records changed. */
+    default void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {}
+
     void onColorsChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);
@@ -34,6 +59,22 @@ public interface TerminalSessionClient {
 
     void logWarn(String tag, String message);
 
+    default void logInfo(String tag, String message) {
+        logWarn(tag, message);
+    }
+
+    default void logDebug(String tag, String message) {
+        logWarn(tag, message);
+    }
+
+    default void logVerbose(String tag, String message) {
+        logWarn(tag, message);
+    }
+
     void logStackTraceWithMessage(String tag, String message, Exception e);
+
+    default void logStackTrace(String tag, Exception e) {
+        logStackTraceWithMessage(tag, null, e);
+    }
 
 }

@@ -16,18 +16,33 @@ public final class TerminalColors {
      */
     public final int[] mCurrentColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
+    /** Notified when the palette is changed outside the backend, so it can be pushed to Ghostty. */
+    private Runnable mChangeListener;
+
     public TerminalColors() {
         reset();
+    }
+
+    void setChangeListener(Runnable listener) {
+        mChangeListener = listener;
     }
 
     /** Reset a particular indexed color with the default color from the color theme. */
     public void reset(int index) {
         mCurrentColors[index] = COLOR_SCHEME.mDefaultColors[index];
+        notifyChanged();
     }
 
     /** Reset all indexed colors with the default color from the color theme. */
     public void reset() {
         System.arraycopy(COLOR_SCHEME.mDefaultColors, 0, mCurrentColors, 0, TextStyle.NUM_INDEXED_COLORS);
+        notifyChanged();
+    }
+
+    private void notifyChanged() {
+        if (mChangeListener != null) {
+            mChangeListener.run();
+        }
     }
 
     /**
@@ -78,6 +93,7 @@ public final class TerminalColors {
         int c = parse(textParameter);
         if (c != 0) {
             mCurrentColors[intoIndex] = c;
+            notifyChanged();
         }
     }
 

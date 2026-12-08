@@ -60,6 +60,7 @@ public final class KeyHandler {
     public static final int KEYMOD_CTRL = 0x40000000;
     public static final int KEYMOD_SHIFT = 0x20000000;
     public static final int KEYMOD_NUM_LOCK = 0x10000000;
+    public static final int KITTY_KEYBOARD_FLAG_DISAMBIGUATE_ESCAPE = 0x1;
 
     private static final Map<String, Integer> TERMCAP_TO_KEYCODE = new HashMap<>();
 
@@ -153,6 +154,63 @@ public final class KeyHandler {
             keyCode &= ~KEYMOD_NUM_LOCK;
         }
         return getCode(keyCode, keyMod, cursorKeysApplication, keypadApplication);
+    }
+
+    /**
+     * The ASCII control code that Ctrl produces for {@code codePoint}, or null when Ctrl has no
+     * mapping for it, so callers choose their own fallback.
+     */
+    public static Integer getControlCode(int codePoint) {
+        if (codePoint >= 'a' && codePoint <= 'z') {
+            return codePoint - 'a' + 1;
+        }
+        if (codePoint >= 'A' && codePoint <= 'Z') {
+            return codePoint - 'A' + 1;
+        }
+        switch (codePoint) {
+            case ' ':
+            case '2':
+                return 0;
+            case '[':
+            case '3':
+                return 27;
+            case '\\':
+            case '4':
+                return 28;
+            case ']':
+            case '5':
+                return 29;
+            case '^':
+            case '6':
+                return 30;
+            case '_':
+            case '7':
+            case '/':
+                return 31;
+            case '8':
+                return 127;
+            default:
+                return null;
+        }
+    }
+
+    /** Encodes Escape with Kitty disambiguation when the terminal enables it. */
+    public static String getCode(int keyCode, int keyMode, boolean cursorApp,
+                                 boolean keypadApplication, int kittyKeyboardFlags) {
+        String code = getCode(keyCode, keyMode, cursorApp, keypadApplication);
+        if (code == null) {
+            return null;
+        }
+        if (keyCode != KEYCODE_ESCAPE
+                || (kittyKeyboardFlags & KITTY_KEYBOARD_FLAG_DISAMBIGUATE_ESCAPE) == 0) {
+            return code;
+        }
+
+        int kittyModifiers = 1
+                + ((keyMode & KEYMOD_SHIFT) != 0 ? 1 : 0)
+                + ((keyMode & KEYMOD_ALT) != 0 ? 2 : 0)
+                + ((keyMode & KEYMOD_CTRL) != 0 ? 4 : 0);
+        return kittyModifiers > 1 ? "\033[27;" + kittyModifiers + "u" : "\033[27u";
     }
 
     public static String getCode(int keyCode, int keyMode, boolean cursorApp, boolean keypadApplication) {

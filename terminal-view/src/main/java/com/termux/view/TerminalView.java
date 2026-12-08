@@ -3320,6 +3320,9 @@ public final class TerminalView extends View {
             if (mTopRow < minTopRow) {
                 mTopRow = minTopRow;
             }
+            // The Ghostty worker owns the visible viewport. Ask it for the rows this frame is
+            // about to read; while a request is in flight the adapter serves the overlap it has.
+            mEmulator.ensureViewportTopRow(mTopRow);
 
             // The renderer works in natural font coordinates; the canvas scale maps its output
             // onto the visual grid. xOffset, yOffset and viewWidth stay natural, while the

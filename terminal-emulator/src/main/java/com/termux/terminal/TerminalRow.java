@@ -78,6 +78,12 @@ public final class TerminalRow {
      */
     private long mContentVersion;
 
+    /**
+     * Generation of the backend snapshot this row was last copied from, or {@code 0} when the
+     * row is owned by the Java emulator. Used by the Ghostty adapter to skip unchanged rows.
+     */
+    long mSourceGeneration;
+
     /** Bumped by every pixel-affecting mutation; see {@link #mContentVersion}. */
     void noteContentChanged() {
         mContentVersion++;
@@ -803,6 +809,83 @@ public final class TerminalRow {
             }
         }
         return true;
+    }
+
+    /**
+     * Replace this row's content with a backend snapshot row.
+     *
+     * <p>The snapshot cell layout is the same packed layout this class keeps in {@link #mText},
+     * so the copy is a pair of array copies plus the derived fast-path flags. The caller owns
+     * row identity; the row is reused across frames so the renderer's row-picture cache keeps
+     * working, and {@link #mContentVersion} invalidates it when the pixels changed.</p>
+     */
+    void copyFromSnapshot(ScreenSnapshot.RowSnapshot source) {
+        final int columns = source.getColumns();
+        if (columns != mColumns) {
+            throw new IllegalArgumentException("Snapshot columns " + columns
+                    + " do not match row columns " + mColumns);
+        }
+
+        final int charsUsed = source.getCharsUsed();
+        final char[] text = ensureTextCapacity(charsUsed);
+        if (charsUsed > 0) {
+            System.arraycopy(source.getText(), 0, text, 0, charsUsed);
+        }
+        if (columns > 0) {
+            System.arraycopy(source.getStyleArray(), 0, mStyle, 0, columns);
+        }
+        mSpaceUsed = (short) charsUsed;
+        mLineWrap = source.isLineWrap();
+        mCachedColumn = -1;
+
+        boolean complex = false;
+        if (source.hasCellLayout()) {
+            for (int column = 0; column < columns; column++) {
+                if (source.getCellTextLength(column) != 1 || source.getCellDisplayWidth(column) != 1) {
+                    complex = true;
+                    break;
+                }
+            }
+        } else {
+            for (int column = 0; column < columns; column++) {
+                final char c = text[column];
+                if (Character.isHighSurrogate(c) || WcWidth.width(c) != 1) {
+                    complex = true;
+                    break;
+                }
+            }
+        }
+        mHasNonOneWidthOrSurrogateChars = complex;
+
+        boolean blankAndUniform = !complex;
+        if (blankAndUniform && columns > 0) {
+            final long uniformStyle = mStyle[0];
+            for (int column = 0; column < columns; column++) {
+                if (text[column] != ' ' || mStyle[column] != uniformStyle) {
+                    blankAndUniform = false;
+                    break;
+                }
+            }
+        }
+        mBlankAndUniform = blankAndUniform;
+
+        int uniformFrom = columns;
+        if (columns > 0) {
+            final long lastStyle = mStyle[columns - 1];
+            int column = columns - 1;
+            while (column >= 0 && mStyle[column] == lastStyle) {
+                column--;
+            }
+            uniformFrom = column + 1;
+        }
+        mStyleUniformFrom = Math.min(mColumns, uniformFrom);
+
+        mContentVersion++;
+        mSourceGeneration = source.getContentGeneration();
+    }
+
+    int getColumns() {
+        return mColumns;
     }
 
     public final long getStyle(int column) {
