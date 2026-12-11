@@ -71,6 +71,22 @@ public final class TerminalEmulator implements TerminalRenderSource {
         return mScreen;
     }
 
+    /** The top external row of the currently published snapshot, or {@link Integer#MIN_VALUE}. */
+    public int getPublishedTopRow() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? Integer.MIN_VALUE : snapshot.getTopRow();
+    }
+
+    /**
+     * Whether the published snapshot starts exactly at {@code topRow}. A renderer must not read
+     * rows outside that snapshot: external rows newly exposed by a scroll are not in the old
+     * frame and would be drawn as blank until the worker publishes the matching viewport.
+     */
+    public boolean hasCurrentPublishedViewport(int topRow) {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.getTopRow() == topRow;
+    }
+
     /**
      * Apply a worker publication on the main thread. A rejected partial publication requests a
      * full native snapshot instead of guessing the missing rows.

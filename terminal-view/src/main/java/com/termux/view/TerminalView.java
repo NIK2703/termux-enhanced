@@ -1993,6 +1993,10 @@ public final class TerminalView extends View {
         // B6: a single invalidate (and a single awakenScrollBars) for the whole batch — previously
         // each of the ~mRows iterations (PageUp/PageDown, wheel macro) called invalidate() separately.
         if (scrolled) {
+            // Start the worker request before the next draw. If the matching viewport is already
+            // published by then, the frame paints in the same vsync instead of holding the old
+            // frame for one callback.
+            mEmulator.ensureViewportTopRow(mTopRow);
             awakenScrollBars();
             updateScrollbarThumbView();
             invalidate();
@@ -2529,6 +2533,9 @@ public final class TerminalView extends View {
         // for held, stationary drags.
         mScrollbarDragStartRawY = fingerY;
         mTopRow = fingerYtoTopRowCentered(fingerY);
+        // Ask the worker for this viewport before the invalidate below, so the drag can draw the
+        // matching frame in the same vsync when the worker is keeping up.
+        mEmulator.ensureViewportTopRow(mTopRow);
         notifyUserInteraction();
         // Same rule as scrollUp(): scrolled away from the bottom disables follow-to-bottom;
         // reaching the bottom again re-enables it. Without this the emulator still thinks
@@ -3323,6 +3330,21 @@ public final class TerminalView extends View {
             // The Ghostty worker owns the visible viewport. Ask it for the rows this frame is
             // about to read; while a request is in flight the adapter serves the overlap it has.
             mEmulator.ensureViewportTopRow(mTopRow);
+            final int publishedTopRow = mEmulator.getPublishedTopRow();
+            final boolean viewportPending = !mEmulator.hasCurrentPublishedViewport(mTopRow);
+            int renderTopRow = mTopRow;
+            if (viewportPending) {
+                if (publishedTopRow == Integer.MIN_VALUE) {
+                    // No screen has been published yet. There are no rows to hold on to.
+                    return;
+                }
+                // Drawing the old snapshot at the new mTopRow would read every newly exposed
+                // edge row as blank, which is the black band that used to sit at the top or
+                // bottom during a scroll. Redraw the snapshot at its own top row instead and
+                // let the frame callback invalidate us when the requested viewport arrives.
+                renderTopRow = publishedTopRow;
+                dirtyRect = null;
+            }
 
             // The renderer works in natural font coordinates; the canvas scale maps its output
             // onto the visual grid. xOffset, yOffset and viewWidth stay natural, while the
@@ -3336,7 +3358,7 @@ public final class TerminalView extends View {
             // view. The extra sub-pixel is clipped by the canvas and keeps the last cell intact.
             final int naturalViewWidth = mGridScaleX == 1f
                 ? getWidth() : (int) Math.ceil(getWidth() / mGridScaleX);
-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3],
+            mRenderer.render(mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3],
                 naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect,
                 mPixelsValid, true, mGridScaleX, mGridScaleY, mUseVisualGrid);
             // A full-clip frame really did paint every visible row — the surface now holds the
