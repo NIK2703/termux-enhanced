@@ -8,8 +8,10 @@ import android.widget.ScrollView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
+import com.termux.view.KittyImageFrame;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.app.terminal.overview.SessionOverviewCardView;
@@ -212,13 +214,17 @@ public final class OverviewPreviewScheduler {
             return;
         }
 
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        card.render.images.update(imageSnapshot);
+        final KittyImageFrame images = card.render.images.snapshotFrame(imageSnapshot);
+
         card.render.previewDirty = false;
         card.render.previewPending = false;
         card.render.previewInFlight = true;
         card.render.previewLastSubmitMs = now;
         final int generation = ++card.render.previewGeneration;
         mRasterizer.submitPreview(snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparency, stretch, generation,
+                backgroundTransparency, stretch, images, generation,
                 completedGeneration -> onRendered(card, target, completedGeneration));
     }
 
@@ -286,16 +292,14 @@ public final class OverviewPreviewScheduler {
         final boolean newBitmap = oldBitmap != card.render.bitmap;
 
         final int topRow = mHost.scrollTopRow(card.model.session);
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        card.render.images.update(imageSnapshot);
+        final KittyImageFrame images = card.render.images.snapshotFrame(imageSnapshot);
         // Off: one uniform scale into the exact natural grid bitmap, which the centred
         // ImageView draws at 1:1. On: the same independent-axis visual mapping as the live
         // stretched terminal, into the card rectangle. Neither path changes the pty grid.
-        if (stretch) {
-            TerminalPreviewRenderer.renderDpStretched(emulator, card.render.bitmap, textSizeDp,
-                    mHost.previewDensity(), typeface, topRow, backgroundTransparency);
-        } else {
-            TerminalPreviewRenderer.renderDp(emulator, card.render.bitmap, textSizeDp,
-                    mHost.previewDensity(), typeface, topRow, backgroundTransparency);
-        }
+        TerminalPreviewRenderer.renderDpPreview(emulator, card.render.bitmap, textSizeDp,
+                mHost.previewDensity(), typeface, topRow, backgroundTransparency, stretch, images);
         // Keep the old preview visible until the replacement has been fully rendered. Clearing
         // the ImageView first would expose a blank card for a frame whenever the grid aspect
         // changes, for example after closing the active session.
@@ -514,6 +518,7 @@ public final class OverviewPreviewScheduler {
         }
         card.render.previewInFlight = false;
         card.render.previewPending = false;
+        card.render.images.clear();
     }
 
     private static void recycle(@Nullable Bitmap bitmap) {

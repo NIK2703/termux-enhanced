@@ -103,6 +103,18 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeGetKittyKeyboardFlags(mNativeHandle);
     }
 
+    /**
+     * True once the running program has pushed, popped or set Kitty flags itself. The
+     * session starts with flags 3 so queries return a useful value, but full key
+     * encoding is only safe after the program opted in.
+     */
+    public synchronized boolean isKittyKeyboardExplicit() {
+        if (mNativeHandle == 0) {
+            return false;
+        }
+        return GhosttyNative.nativeIsKittyKeyboardExplicit(mNativeHandle);
+    }
+
 
     public synchronized void requestFullSnapshotRefresh() {
         if (mNativeHandle == 0) {
@@ -356,6 +368,29 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             return 0;
         }
         return GhosttyNative.nativeGetModeBits(mNativeHandle);
+    }
+
+    /**
+     * Ends a synchronized output hold (DECSET 2026). The host owns the safety
+     * timeout, so this is how a program that never sends DECRST 2026 gets
+     * unblocked. Does nothing when no hold is active.
+     */
+    public synchronized void clearSynchronizedOutput() {
+        if (mNativeHandle == 0) {
+            return;
+        }
+        GhosttyNative.nativeClearSynchronizedOutput(mNativeHandle);
+    }
+
+    /**
+     * Consumes one DECSET 2026 request flag. Repeated `h` while the hold is
+     * already active still returns true, mirroring Ghostty's timer restart.
+     */
+    public synchronized boolean takeSynchronizedOutputSet() {
+        if (mNativeHandle == 0) {
+            return false;
+        }
+        return GhosttyNative.nativeTakeSynchronizedOutputSet(mNativeHandle);
     }
 
     @Override

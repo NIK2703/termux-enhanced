@@ -24,6 +24,7 @@ public final class GhosttyNative {
     static final int MODE_BRACKETED_PASTE = 1 << 3;
     static final int MODE_MOUSE_PROTOCOL_SGR = 1 << 4;
     static final int MODE_ALTERNATE_BUFFER = 1 << 5;
+    static final int MODE_SYNCHRONIZED_OUTPUT = 1 << 6;
 
     static final int PROGRESS_STATE_NONE = 0;
     static final int PROGRESS_STATE_SET = 1;
@@ -150,6 +151,12 @@ public final class GhosttyNative {
 
     static native int nativeGetModeBits(long nativeHandle);
 
+    /** Ends a DECSET 2026 synchronized output hold; no-op when it is not set. */
+    static native void nativeClearSynchronizedOutput(long nativeHandle);
+
+    /** Consumes one DECSET 2026 request flag, including repeats of `h`. */
+    static native boolean nativeTakeSynchronizedOutputSet(long nativeHandle);
+
     static native int nativeGetCursorRow(long nativeHandle);
 
     static native int nativeGetCursorCol(long nativeHandle);
@@ -199,6 +206,19 @@ public final class GhosttyNative {
     public static native void nativeSshResize(long shellHandle, int cols, int rows);
     public static native void nativeSshSetOutputCallback(long shellHandle, Object callback);
     public static native int nativeGetKittyKeyboardFlags(long terminalHandle);
+
+    /** True once the running program has pushed, popped or set Kitty keyboard flags itself. */
+    public static native boolean nativeIsKittyKeyboardExplicit(long terminalHandle);
+
+    /**
+     * Encodes one key event with Ghostty's Kitty/legacy key encoder. The caller passes
+     * {@link KeyHandler#KEYMOD_*} bits and an action from {@link TerminalInputItem}. Returns the bytes to
+     * write, an empty array when the key produces nothing, or null for an invalid event.
+     */
+    public static native byte[] nativeEncodeKey(int keyCode, int keyModifiers, int action,
+                                                int unshiftedCodepoint, byte[] keyText,
+                                                boolean cursorApplication, boolean keypadApplication,
+                                                int kittyFlags);
     public static native boolean nativeSshIsRunning(long shellHandle);
 
     /**

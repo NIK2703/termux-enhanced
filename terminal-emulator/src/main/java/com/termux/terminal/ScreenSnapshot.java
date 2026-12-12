@@ -2,11 +2,22 @@ package com.termux.terminal;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class ScreenSnapshot {
 
     public static final int DEFAULT_CAPACITY_BYTES = 2 * 1024 * 1024;
+
+    /**
+     * Render order for Kitty image placements. Negative z-indexes are the under-image band,
+     * non-negative ones the over-image band; inside each band a higher z paints later (on top).
+     * {@link Arrays#sort(Object[], int, int, Comparator)} is stable, so placements with the same
+     * z keep the order the native snapshot produced.
+     */
+    private static final Comparator<ImagePlacement> IMAGE_PLACEMENT_ORDER =
+        (a, b) -> Integer.compare(a.zIndex, b.zIndex);
 
     private static final int BACKING_NONE = 0;
     private static final int BACKING_JAVA = 1;
@@ -685,6 +696,9 @@ public final class ScreenSnapshot {
                     mImagePlacements[i] = new ImagePlacement(p.imageId, p.placementId, p.imageGeneration, p.viewportCol, p.viewportRow, p.colSpan, p.rowSpan, p.zIndex, p.srcX, p.srcY, p.srcWidth, p.srcHeight, p.destWidthPx, p.destHeightPx, p.imageWidth, p.imageHeight, p.pixelFormat, 0, 0);
                 }
             }
+            // Renderers draw placements in snapshot order. Sorting here keeps that contract in one
+            // place and stops a later placement with a lower z-index from covering a higher one.
+            Arrays.sort(mImagePlacements, 0, imageCount, IMAGE_PLACEMENT_ORDER);
         } else {
             mImageCount = 0;
             mImageStorageGeneration = 0;

@@ -29,6 +29,7 @@ pub const mode_mouse_tracking: u32 = 1 << 2;
 pub const mode_bracketed_paste: u32 = 1 << 3;
 pub const mode_mouse_protocol_sgr: u32 = 1 << 4;
 pub const mode_alternate_buffer: u32 = 1 << 5;
+pub const mode_synchronized_output: u32 = 1 << 6;
 
 const ProgressState = enum(i32) {
     none = 0,
@@ -293,6 +294,10 @@ pub const Session = struct {
     program_changed: bool = false,
     viewport_top_row: i32 = 0,
     render_state_needs_update: bool = true,
+    /// Set by every DECSET 2026 request, even when the mode is already on.
+    /// Ghostty restarts sync_reset_ms on each request, so the host needs to
+    /// see repeated `h` and not only the false -> true edge.
+    synchronized_output_set_pending: bool = false,
     serialized_metadata_valid: bool = false,
     last_serialized_render_metadata: SerializedRenderMetadata = .{
         .cursor_col = 0,
@@ -313,6 +318,10 @@ pub const Session = struct {
     scratch_kitty_placements: std.ArrayListUnmanaged(SnapshotImagePlacement) = .empty,
     scratch_kitty_pixel_data: std.ArrayListUnmanaged(u8) = .empty,
     serialized_kitty_images: std.AutoHashMapUnmanaged(u32, u64) = .empty,
+    /// True after the running program sends CSI > u, CSI < u or CSI = u. The
+    /// default flags pushed at startup intentionally do not set this: they
+    /// only answer CSI ? u, while full Kitty key encoding is opt-in.
+    kitty_keyboard_explicit: bool = false,
 
     fn deinit(self: *Session) void {
         self.render_state.deinit(self.alloc);
@@ -349,6 +358,7 @@ pub const Session = struct {
         self.colors_changed = false;
         self.bell_pending = false;
         self.progress_changed = false;
+        self.synchronized_output_set_pending = false;
         self.mouse_pressed_buttons = 0;
         self.mouse_last_cell = .{ .x = 0, .y = 0 };
         self.mouse_last_cell_valid = false;
@@ -445,6 +455,9 @@ pub const Session = struct {
         }
         if (self.alternateBufferActive()) {
             bits |= mode_alternate_buffer;
+        }
+        if (self.terminal.modes.get(.synchronized_output)) {
+            bits |= mode_synchronized_output;
         }
         return bits;
     }
@@ -601,9 +614,7 @@ pub const Session = struct {
     ) void {
         self.frame_perf.record(self.render_state.dirty, dirty_rows, timing, snapshot_serialize_ns);
 
-        const slow = timing.scroll_sync_ns >= slow_scroll_sync_ns
-            or timing.render_state_update_ns >= slow_render_state_update_ns
-            or snapshot_serialize_ns >= slow_snapshot_serialize_ns;
+        const slow = timing.scroll_sync_ns >= slow_scroll_sync_ns or timing.render_state_update_ns >= slow_render_state_update_ns or snapshot_serialize_ns >= slow_snapshot_serialize_ns;
         const periodic = ghostty_log.enabled() and (self.frame_perf.frames % perf_log_interval_frames) == 0;
         if (!slow and !periodic) {
             return;
@@ -1071,11 +1082,7 @@ pub const Session = struct {
             try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
         }
 
-        if (self.scratch_cell_starts.items.len != self.render_state.cols
-            or self.scratch_cell_lengths.items.len != self.render_state.cols
-            or self.scratch_cell_widths.items.len != self.render_state.cols
-            or self.scratch_cell_styles.items.len != self.render_state.cols)
-        {
+        if (self.scratch_cell_starts.items.len != self.render_state.cols or self.scratch_cell_lengths.items.len != self.render_state.cols or self.scratch_cell_widths.items.len != self.render_state.cols or self.scratch_cell_styles.items.len != self.render_state.cols) {
             ghostty_log.err(
                 "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} starts={} lengths={} widths={} styles={}",
                 .{
@@ -1277,19 +1284,19 @@ pub const Session = struct {
     fn replacePendingTitle(self: *Session, title: []const u8) !void {
         self.pending_title.clearRetainingCapacity();
         try self.pending_title.appendSlice(self.alloc, title);
-        ghostty_log.debug("core queued title bytes={}", .{ title.len });
+        ghostty_log.debug("core queued title bytes={}", .{title.len});
     }
 
     fn replacePendingClipboard(self: *Session, text: []const u8) !void {
         self.pending_clipboard.clearRetainingCapacity();
         try self.pending_clipboard.appendSlice(self.alloc, text);
-        ghostty_log.debug("core queued clipboard bytes={}", .{ text.len });
+        ghostty_log.debug("core queued clipboard bytes={}", .{text.len});
     }
 
     fn replacePendingPwd(self: *Session, url: []const u8) !void {
         self.pending_pwd.clearRetainingCapacity();
         try self.pending_pwd.appendSlice(self.alloc, url);
-        ghostty_log.debug("core queued pwd bytes={}", .{ url.len });
+        ghostty_log.debug("core queued pwd bytes={}", .{url.len});
     }
 
     fn replacePendingNotification(self: *Session, title: []const u8, body: []const u8) !void {
@@ -1304,7 +1311,7 @@ pub const Session = struct {
         self.progress_value = if (progress) |value| value else -1;
         self.progress_generation +%= 1;
         self.progress_changed = true;
-        ghostty_log.debug("core progress state={} value={} generation={}", .{ @intFromEnum(state), self.progress_value, self.progress_generation });
+        ghostty_log.debug("core progress state={} value={} generation={}", .{ @backingInt(state), self.progress_value, self.progress_generation });
     }
 
     fn clearProgress(self: *Session) void {
@@ -1316,7 +1323,7 @@ pub const Session = struct {
         self.progress_value = -1;
         self.progress_generation +%= 1;
         self.progress_changed = true;
-        ghostty_log.debug("core progress cleared generation={}", .{ self.progress_generation });
+        ghostty_log.debug("core progress cleared generation={}", .{self.progress_generation});
     }
 
     fn programStatusReport(self: *Session, report: ghostty.osc.program_status.Report) !void {
@@ -1526,7 +1533,7 @@ pub const Session = struct {
         @memcpy(buffer[0..written], self.pending_output.items[0..written]);
         if (written == self.pending_output.items.len) {
             self.pending_output.clearRetainingCapacity();
-            ghostty_log.debug("core drained pending output wrote={} remaining=0", .{ written });
+            ghostty_log.debug("core drained pending output wrote={} remaining=0", .{written});
             return written;
         }
 
@@ -1551,7 +1558,7 @@ pub const Session = struct {
             return;
         }
 
-        const shift: u4 = @intCast(@intFromEnum(resolved_button));
+        const shift: u4 = @intCast(@backingInt(resolved_button));
         const mask: u16 = @as(u16, 1) << shift;
         switch (action) {
             .press => self.mouse_pressed_buttons |= mask,
@@ -1777,11 +1784,26 @@ const Handler = struct {
             .device_attributes => try self.deviceAttributes(value),
             .device_status => try self.deviceStatus(value.request),
             .kitty_keyboard_query => try self.queryKittyKeyboard(),
-            .kitty_keyboard_push => self.session.terminal.screens.active.kitty_keyboard.push(value.flags),
-            .kitty_keyboard_pop => self.session.terminal.screens.active.kitty_keyboard.pop(@intCast(value)),
-            .kitty_keyboard_set => self.session.terminal.screens.active.kitty_keyboard.set(.set, value.flags),
-            .kitty_keyboard_set_or => self.session.terminal.screens.active.kitty_keyboard.set(.@"or", value.flags),
-            .kitty_keyboard_set_not => self.session.terminal.screens.active.kitty_keyboard.set(.not, value.flags),
+            .kitty_keyboard_push => {
+                self.session.kitty_keyboard_explicit = true;
+                self.session.terminal.screens.active.kitty_keyboard.push(value.flags);
+            },
+            .kitty_keyboard_pop => {
+                self.session.kitty_keyboard_explicit = true;
+                self.session.terminal.screens.active.kitty_keyboard.pop(@intCast(value));
+            },
+            .kitty_keyboard_set => {
+                self.session.kitty_keyboard_explicit = true;
+                self.session.terminal.screens.active.kitty_keyboard.set(.set, value.flags);
+            },
+            .kitty_keyboard_set_or => {
+                self.session.kitty_keyboard_explicit = true;
+                self.session.terminal.screens.active.kitty_keyboard.set(.@"or", value.flags);
+            },
+            .kitty_keyboard_set_not => {
+                self.session.kitty_keyboard_explicit = true;
+                self.session.terminal.screens.active.kitty_keyboard.set(.not, value.flags);
+            },
             .dcs_hook, .dcs_put, .dcs_unhook => {},
             .apc_start => self.apc_handler.start(),
             .apc_put => self.apc_handler.feed(self.session.alloc, value),
@@ -1902,6 +1924,11 @@ const Handler = struct {
     }
 
     fn setMode(self: *Handler, mode: ghostty.Mode, enabled: bool) !void {
+        if (mode == .synchronized_output) {
+            // Ghostty restarts its safety timer on every DECSET 2026, not only
+            // when the bit flips. DECRST clears a request that was never seen.
+            self.session.synchronized_output_set_pending = enabled;
+        }
         self.session.terminal.modes.set(mode, enabled);
         switch (mode) {
             .reverse_colors => {
@@ -1935,7 +1962,7 @@ const Handler = struct {
     }
 
     fn requestMode(self: *Handler, mode: ghostty.Mode) !void {
-        const tag: ghostty.modes.ModeTag = @bitCast(@intFromEnum(mode));
+        const tag: ghostty.modes.ModeTag = @bitCast(@backingInt(mode));
         const code: u8 = if (self.session.terminal.modes.get(mode)) 1 else 2;
         var small: [32]u8 = undefined;
         const response = try std.fmt.bufPrint(
@@ -2163,7 +2190,7 @@ const Handler = struct {
                         ),
                         .dynamic => |dynamic| try writer.writer.print(
                             "\x1B]{d};rgb:{x:0>2}/{x:0>2}/{x:0>2}{s}",
-                            .{ @intFromEnum(dynamic), color.r, color.g, color.b, terminator.string() },
+                            .{ @backingInt(dynamic), color.r, color.g, color.b, terminator.string() },
                         ),
                         .special => {},
                     }
@@ -2186,23 +2213,23 @@ pub export fn termux_ghostty_session_create(
     cell_height_pixels: i32,
 ) ?*Session {
     const parsed_columns = parseCellCount(columns) orelse {
-        ghostty_log.err("core create invalid columns={}", .{ columns });
+        ghostty_log.err("core create invalid columns={}", .{columns});
         return null;
     };
     const parsed_rows = parseCellCount(rows) orelse {
-        ghostty_log.err("core create invalid rows={}", .{ rows });
+        ghostty_log.err("core create invalid rows={}", .{rows});
         return null;
     };
     const parsed_transcript_rows = parseTranscriptRows(transcript_rows) orelse {
-        ghostty_log.err("core create invalid transcriptRows={}", .{ transcript_rows });
+        ghostty_log.err("core create invalid transcriptRows={}", .{transcript_rows});
         return null;
     };
     const parsed_cell_width_pixels = parsePixelCount(cell_width_pixels) orelse {
-        ghostty_log.err("core create invalid cellWidthPixels={}", .{ cell_width_pixels });
+        ghostty_log.err("core create invalid cellWidthPixels={}", .{cell_width_pixels});
         return null;
     };
     const parsed_cell_height_pixels = parsePixelCount(cell_height_pixels) orelse {
-        ghostty_log.err("core create invalid cellHeightPixels={}", .{ cell_height_pixels });
+        ghostty_log.err("core create invalid cellHeightPixels={}", .{cell_height_pixels});
         return null;
     };
 
@@ -2225,7 +2252,7 @@ pub export fn termux_ghostty_session_create(
         // variation selectors, and ZWJ clusters occupy the cells they render in.
         .default_modes = .{ .grapheme_cluster = true },
     }) catch |err| {
-        ghostty_log.err("core create terminal init failed err={any}", .{ err });
+        ghostty_log.err("core create terminal init failed err={any}", .{err});
         return null;
     };
     errdefer session.terminal.deinit(session.alloc);
@@ -2320,14 +2347,14 @@ pub export fn termux_ghostty_session_create(
 
 pub export fn termux_ghostty_session_destroy(session: ?*Session) void {
     const handle = session orelse return;
-    ghostty_log.info("core destroy session=0x{x}", .{ @intFromPtr(handle) });
+    ghostty_log.info("core destroy session=0x{x}", .{@intFromPtr(handle)});
     handle.deinit();
     native_allocator.destroy(handle);
 }
 
 pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     const handle = session orelse return;
-    ghostty_log.debug("core reset session=0x{x}", .{ @intFromPtr(handle) });
+    ghostty_log.debug("core reset session=0x{x}", .{@intFromPtr(handle)});
     handle.terminal.fullReset();
     handle.clearProgramRecords(null);
     handle.viewport_top_row = 0;
@@ -2373,7 +2400,7 @@ pub export fn termux_ghostty_session_set_color_scheme(
     handle.terminal.flags.dirty.palette = true;
     handle.markRenderStateDirty();
     handle.requestFullSnapshotRefresh();
-    ghostty_log.debug("core set_color_scheme session=0x{x}", .{ @intFromPtr(handle) });
+    ghostty_log.debug("core set_color_scheme session=0x{x}", .{@intFromPtr(handle)});
     return 0;
 }
 
@@ -2608,7 +2635,7 @@ pub export fn termux_ghostty_session_append(
                 handle.pending_clipboard.items.len,
                 handle.pending_notification_title.items.len,
                 handle.pending_notification_body.items.len,
-                @intFromEnum(handle.progress_state),
+                @backingInt(handle.progress_state),
                 handle.progress_value,
                 handle.progress_generation,
             },
@@ -2941,6 +2968,26 @@ pub export fn termux_ghostty_session_get_mode_bits(session: ?*const Session) u32
     return handle.modeBits();
 }
 
+/// Ends a synchronized output hold from the host. Ghostty has no clock, so the
+/// caller owns the timeout that protects against a program that never sends
+/// DECRST 2026. Clearing an inactive hold is a no-op.
+pub export fn termux_ghostty_session_clear_synchronized_output(session: ?*Session) void {
+    const handle = session orelse return;
+    if (!handle.terminal.modes.get(.synchronized_output)) return;
+    handle.terminal.modes.set(.synchronized_output, false);
+    handle.markRenderStateDirty();
+}
+
+/// Returns true once for each DECSET 2026 request, including repeated `h`
+/// while the hold is already active. Ghostty restarts its safety timer on
+/// every request, so the host needs the repeats and not only the edge.
+pub export fn termux_ghostty_session_take_synchronized_output_set(session: ?*Session) bool {
+    const handle = session orelse return false;
+    const pending = handle.synchronized_output_set_pending;
+    handle.synchronized_output_set_pending = false;
+    return pending;
+}
+
 pub export fn termux_ghostty_session_get_cursor_row(session: ?*const Session) i32 {
     const handle = session orelse return 0;
     return handle.cursorRow();
@@ -2972,8 +3019,8 @@ pub export fn termux_ghostty_session_is_alternate_buffer_active(session: ?*const
 }
 
 pub export fn termux_ghostty_session_get_progress_state(session: ?*const Session) i32 {
-    const handle = session orelse return @intFromEnum(ProgressState.none);
-    return @intFromEnum(handle.progress_state);
+    const handle = session orelse return @backingInt(ProgressState.none);
+    return @backingInt(handle.progress_state);
 }
 
 pub export fn termux_ghostty_session_get_progress_value(session: ?*const Session) i32 {
@@ -3084,6 +3131,136 @@ fn viewportCellLinkForRowCell(
     return .{
         .id = link_id,
         .uri = uri,
+    };
+}
+
+/// Encodes one Android key event with Ghostty's input encoder. The caller
+/// decides whether to use this path; `kitty_flags` is the OR of the primary
+/// and alternate-screen flags exposed to Java. Returns the number of bytes
+/// written to `out`, or -1 when the event is invalid or does not fit.
+pub fn termux_ghostty_encode_key(
+    key_code: i32,
+    key_modifiers: i32,
+    action_value: i32,
+    unshifted_codepoint: i32,
+    utf8: []const u8,
+    cursor_application: bool,
+    keypad_application: bool,
+    kitty_flags: i32,
+    out: []u8,
+) i32 {
+    if (kitty_flags < 0 or kitty_flags > 31) return -1;
+    if (unshifted_codepoint < 0 or unshifted_codepoint > 0x10FFFF) return -1;
+
+    const action = keyActionFromJava(action_value) catch return -1;
+    const flags: u5 = @intCast(kitty_flags);
+
+    var options: ghostty.input.KeyEncodeOptions = .{
+        .cursor_key_application = cursor_application,
+        .keypad_key_application = keypad_application,
+    };
+    options.kitty_flags = @bitCast(flags);
+
+    const event: ghostty.input.KeyEvent = .{
+        .action = action,
+        .key = keyFromAndroid(key_code),
+        .mods = keyModsFromTerminal(key_modifiers),
+        .utf8 = utf8,
+        .unshifted_codepoint = @intCast(unshifted_codepoint),
+    };
+
+    var writer: std.Io.Writer = .fixed(out);
+    ghostty.input.encodeKey(&writer, event, options) catch return -1;
+    return @intCast(writer.buffered().len);
+}
+
+fn keyActionFromJava(value: i32) error{InvalidKeyAction}!ghostty.input.KeyAction {
+    return switch (value) {
+        0 => .release,
+        1 => .press,
+        2 => .repeat,
+        else => error.InvalidKeyAction,
+    };
+}
+
+fn keyModsFromTerminal(value: i32) ghostty.input.KeyMods {
+    const bits: u32 = @bitCast(value);
+    return .{
+        .shift = (bits & 0x20000000) != 0,
+        .ctrl = (bits & 0x40000000) != 0,
+        .alt = (bits & 0x80000000) != 0,
+        .num_lock = (bits & 0x10000000) != 0,
+    };
+}
+
+/// Maps android.view.KeyEvent key codes to Ghostty's layout-independent key
+/// enum. Printable writing-system keys are mapped too so that Kitty's
+/// alternate-key reporting has the physical base key available.
+fn keyFromAndroid(key_code: i32) ghostty.input.Key {
+    return switch (key_code) {
+        // Writing system keys.
+        29...54 => @fromBackingInt(@intCast(@backingInt(ghostty.input.Key.key_a) + (key_code - 29))),
+        7...16 => @fromBackingInt(@intCast(@backingInt(ghostty.input.Key.digit_0) + (key_code - 7))),
+        55 => .comma,
+        56 => .period,
+        68 => .backquote,
+        69 => .minus,
+        70 => .equal,
+        71 => .bracket_left,
+        72 => .bracket_right,
+        73 => .backslash,
+        74 => .semicolon,
+        75 => .quote,
+        76 => .slash,
+
+        // Functional keys.
+        4, 111 => .escape, // BACK is mapped to Escape by TerminalView.
+        57 => .alt_left,
+        58 => .alt_right,
+        59 => .shift_left,
+        60 => .shift_right,
+        61 => .tab,
+        62 => .space,
+        66, 23 => .enter, // DPAD_CENTER has always emitted CR here.
+        67 => .backspace,
+        82 => .context_menu,
+        113 => .control_left,
+        114 => .control_right,
+        115 => .caps_lock,
+        116 => .scroll_lock,
+        117 => .meta_left,
+        118 => .meta_right,
+
+        // Control pad and arrows.
+        19 => .arrow_up,
+        20 => .arrow_down,
+        21 => .arrow_left,
+        22 => .arrow_right,
+        92 => .page_up,
+        93 => .page_down,
+        112 => .delete,
+        122 => .home,
+        123 => .end,
+        124 => .insert,
+        120 => .print_screen,
+        121 => .pause,
+
+        // Function keys.
+        131...142 => @fromBackingInt(@intCast(@backingInt(ghostty.input.Key.f1) + (key_code - 131))),
+
+        // Numpad.
+        143 => .num_lock,
+        144...153 => @fromBackingInt(@intCast(@backingInt(ghostty.input.Key.numpad_0) + (key_code - 144))),
+        154 => .numpad_divide,
+        155 => .numpad_multiply,
+        156 => .numpad_subtract,
+        157 => .numpad_add,
+        158 => .numpad_decimal,
+        159 => .numpad_comma,
+        160 => .numpad_enter,
+        161 => .numpad_equal,
+
+        else => .unidentified,
     };
 }
 
@@ -3411,8 +3588,7 @@ fn expectViewportLinks(
         try testing.expectEqual(expected.row, row);
         try testing.expectEqual(expected.start_column, start_column);
         try testing.expectEqual(expected.end_column_exclusive, end_column_exclusive);
-        try testing.expectEqualSlices(u8, expected.url,
-            string_table[string_offset .. string_offset + string_length]);
+        try testing.expectEqualSlices(u8, expected.url, string_table[string_offset .. string_offset + string_length]);
     }
 }
 
@@ -3513,7 +3689,7 @@ test "osc 9;4 set stores progress state and value" {
 
     const result = appendTestBytes(session, "\x1B]9;4;1;50\x07");
     try testing.expect((result & append_result_progress) != 0);
-    try testing.expectEqual(@as(i32, @intFromEnum(ProgressState.set)), termux_ghostty_session_get_progress_state(session));
+    try testing.expectEqual(@as(i32, @backingInt(ProgressState.set)), termux_ghostty_session_get_progress_state(session));
     try testing.expectEqual(@as(i32, 50), termux_ghostty_session_get_progress_value(session));
     try testing.expectEqual(@as(u64, 1), termux_ghostty_session_get_progress_generation(session));
 }
@@ -3525,7 +3701,7 @@ test "osc 9;4 remove clears progress state" {
     _ = appendTestBytes(session, "\x1B]9;4;3\x07");
     const result = appendTestBytes(session, "\x1B]9;4;0\x07");
     try testing.expect((result & append_result_progress) != 0);
-    try testing.expectEqual(@as(i32, @intFromEnum(ProgressState.none)), termux_ghostty_session_get_progress_state(session));
+    try testing.expectEqual(@as(i32, @backingInt(ProgressState.none)), termux_ghostty_session_get_progress_state(session));
     try testing.expectEqual(@as(i32, -1), termux_ghostty_session_get_progress_value(session));
     try testing.expect(termux_ghostty_session_get_progress_generation(session) >= 2);
 }
@@ -3541,7 +3717,7 @@ test "reset clears progress and pending notification state" {
 
     try testing.expect(termux_ghostty_session_consume_notification_title(session) == null);
     try testing.expect(termux_ghostty_session_consume_notification_body(session) == null);
-    try testing.expectEqual(@as(i32, @intFromEnum(ProgressState.none)), termux_ghostty_session_get_progress_state(session));
+    try testing.expectEqual(@as(i32, @backingInt(ProgressState.none)), termux_ghostty_session_get_progress_state(session));
     try testing.expectEqual(@as(i32, -1), termux_ghostty_session_get_progress_value(session));
 }
 
@@ -3721,9 +3897,7 @@ test "fill viewport links keeps adjacent osc8 links separate" {
     const session = termux_ghostty_session_create(10, 2, 100, 10, 20) orelse return error.OutOfMemory;
     defer termux_ghostty_session_destroy(session);
 
-    _ = appendTestBytes(session,
-        "\x1B]8;;https://one.example\x07ab\x1B]8;;\x07"
-        ++ "\x1B]8;;https://two.example\x07cd\x1B]8;;\x07");
+    _ = appendTestBytes(session, "\x1B]8;;https://one.example\x07ab\x1B]8;;\x07" ++ "\x1B]8;;https://two.example\x07cd\x1B]8;;\x07");
 
     try expectViewportLinks(session, 0, 2, 10, &.{
         .{
@@ -3745,10 +3919,7 @@ test "fill viewport links tracks scrolled viewport rows" {
     const session = termux_ghostty_session_create(4, 2, 100, 10, 20) orelse return error.OutOfMemory;
     defer termux_ghostty_session_destroy(session);
 
-    _ = appendTestBytes(session,
-        "\x1B]8;;https://one.example\x07a\x1B]8;;\x07\r\n"
-        ++ "\x1B]8;;https://two.example\x07b\x1B]8;;\x07\r\n"
-        ++ "\x1B]8;;https://three.example\x07c\x1B]8;;\x07");
+    _ = appendTestBytes(session, "\x1B]8;;https://one.example\x07a\x1B]8;;\x07\r\n" ++ "\x1B]8;;https://two.example\x07b\x1B]8;;\x07\r\n" ++ "\x1B]8;;https://three.example\x07c\x1B]8;;\x07");
     _ = termux_ghostty_session_set_viewport_top_row(session, -1);
 
     try expectViewportLinks(session, -1, 2, 4, &.{

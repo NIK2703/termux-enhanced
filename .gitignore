@@ -46,6 +46,7 @@ tmp-prootdbg/
 
 # Zig build outputs and package caches
 **/.zig-cache/
+**/zig-out/
 **/zig-pkg/
 **/.ghostty-renderer/
 

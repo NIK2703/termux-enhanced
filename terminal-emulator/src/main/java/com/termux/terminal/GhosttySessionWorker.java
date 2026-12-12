@@ -11,6 +11,7 @@ import android.view.KeyEvent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -53,10 +54,13 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_RESTORE_STATE_SNAPSHOT = 18;
     private static final int MSG_PROGRAM_STATUS_PROCESS_ENDED = 19;
     private static final int MSG_INPUT = 20;
+    private static final int MSG_SYNC_OUTPUT_TIMEOUT = 21;
     static final int SCROLL_ROUTE_VIEWPORT = GhosttyScrollEvent.ROUTE_VIEWPORT;
     static final int SCROLL_ROUTE_KEYS = GhosttyScrollEvent.ROUTE_KEYS;
     static final int SCROLL_ROUTE_MOUSE = GhosttyScrollEvent.ROUTE_MOUSE;
     private static final long SNAPSHOT_INTERVAL_MILLIS = 16; // ~60fps
+    /** Safety timeout for DECSET 2026, same bound as Ghostty's sync_reset_ms. */
+    private static final long SYNC_OUTPUT_TIMEOUT_MILLIS = 1000;
     private static final int MAX_APPEND_BYTES_PER_SLICE = 64 * 1024;
     private static final long MAX_APPEND_TIME_MILLIS = 8;
     private static final int PERF_LOG_INTERVAL_FRAMES = 120;
@@ -295,11 +299,9 @@ final class GhosttySessionWorker extends Thread {
             boolean appendedOutput = appendQueuedOutputBeforeInput();
             try {
                 byte[] bytes = encodeInput(items, mContent.isCursorKeysApplicationMode(),
-                    mContent.isKeypadApplicationMode(), mContent.getKittyKeyboardFlags());
-                if (bytes == null) {
-                    throw new IllegalArgumentException("Input sequence has a key with no encoding");
-                }
-                future.complete(bytes);
+                    mContent.isKeypadApplicationMode(), mContent.getKittyKeyboardFlags(),
+                    mContent.isKittyKeyboardExplicit());
+                future.complete(bytes == null ? new byte[0] : bytes);
             } catch (RuntimeException error) {
                 future.completeExceptionally(error);
             } finally {
@@ -523,16 +525,23 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void updateCachedState() {
+        int previousModeBits = mSession.mGhosttyModeBits;
         mSession.mLastKnownGhosttyTranscriptRows = mContent.getActiveTranscriptRows();
         mSession.mLastKnownActiveRows = mContent.getActiveRows();
-        mSession.mGhosttyModeBits = mContent.getModeBits();
+        int modeBits = mContent.getModeBits();
+        mSession.mGhosttyModeBits = modeBits;
         mSession.mGhosttyKittyKeyboardFlags = mContent.getKittyKeyboardFlags();
+        mSession.mGhosttyKittyKeyboardExplicit = mContent.isKittyKeyboardExplicit();
         mSession.mGhosttyAlternateBufferActive = mContent.isAlternateBufferActive();
         mSession.mGhosttyReverseVideo = mContent.isReverseVideo();
         mSession.mGhosttyCursorVisible = mContent.isCursorEnabled();
         mSession.mGhosttyCursorRow = mContent.getCursorRow();
         mSession.mGhosttyCursorCol = mContent.getCursorCol();
         mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
+        boolean synchronizedOutputSet =
+            (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
+                && mContent.takeSynchronizedOutputSet();
+        updateSynchronizedOutputHold(previousModeBits, modeBits, synchronizedOutputSet);
     }
 
     private void handleResize() {
@@ -684,38 +693,79 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
-     * Parses output queued before this input, then encodes special keys from the live modes of this turn. The whole
-     * sequence is written once, so an unencodable key sends nothing.
+     * Parses output queued before this input, then encodes keys from the live modes of this turn.
+     * A batch that the active protocol suppresses entirely produces no write; a press that cannot
+     * be encoded is reported and sends nothing.
      */
     private void handleInput(TerminalInputItem[] items) {
         boolean appendedOutput = appendQueuedOutputBeforeInput();
-        byte[] bytes = encodeInput(
-            items,
-            mContent.isCursorKeysApplicationMode(),
-            mContent.isKeypadApplicationMode(),
-            mContent.getKittyKeyboardFlags());
-        if (bytes == null) {
-            GhosttyLog.error("Ghostty input sequence has a key with no encoding session=" + mSession.mHandle);
-        } else {
-            mSession.write(bytes, 0, bytes.length);
+        try {
+            byte[] bytes = encodeInput(
+                items,
+                mContent.isCursorKeysApplicationMode(),
+                mContent.isKeypadApplicationMode(),
+                mContent.getKittyKeyboardFlags(),
+                mContent.isKittyKeyboardExplicit());
+            if (bytes != null) {
+                mSession.write(bytes, 0, bytes.length);
+            }
+        } catch (IllegalArgumentException error) {
+            GhosttyLog.error("Ghostty input sequence has a key with no encoding session="
+                + mSession.mHandle + " keyCode=" + error.getMessage());
         }
         publishPredrainedOutput(appendedOutput);
     }
 
-    private static byte[] encodeInput(TerminalInputItem[] items, boolean cursorApp, boolean keypadApp, int kittyFlags) {
-        StringBuilder out = new StringBuilder();
+    /**
+     * Encodes one input batch. Returns null when the active protocol suppresses every item,
+     * for example a release the current Kitty flags do not report.
+     *
+     * @throws IllegalArgumentException when a press or repeat cannot be encoded.
+     */
+    private static byte[] encodeInput(TerminalInputItem[] items, boolean cursorApp, boolean keypadApp,
+                                      int kittyFlags, boolean kittyExplicit) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (TerminalInputItem item : items) {
             if (!item.isKey()) {
-                out.append(item.text);
+                byte[] text = item.text.getBytes(StandardCharsets.UTF_8);
+                out.write(text, 0, text.length);
+                continue;
+            }
+            if (kittyExplicit && kittyFlags != 0) {
+                byte[] keyText = item.keyText == null ? null : item.keyText.getBytes(StandardCharsets.UTF_8);
+                byte[] encoded = GhosttyNative.nativeEncodeKey(
+                        item.keyCode,
+                        item.keyModifiers,
+                        item.action,
+                        item.unshiftedCodepoint,
+                        keyText,
+                        cursorApp,
+                        keypadApp,
+                        kittyFlags);
+                if (encoded == null) {
+                    // A release that the encoder cannot represent must not drop a press in the
+                    // same batch. Presses and repeats still fail loudly for the caller to report.
+                    if (item.action == TerminalInputItem.ACTION_RELEASE) {
+                        continue;
+                    }
+                    throw new IllegalArgumentException(Integer.toString(item.keyCode));
+                }
+                out.write(encoded, 0, encoded.length);
+                continue;
+            }
+            // Legacy encoding has no release events. This also covers a release whose flags
+            // changed to 0 after the matching press.
+            if (item.action == TerminalInputItem.ACTION_RELEASE) {
                 continue;
             }
             String sequence = KeyHandler.getCode(item.keyCode, item.keyModifiers, cursorApp, keypadApp, kittyFlags);
             if (sequence == null) {
-                return null;
+                throw new IllegalArgumentException(Integer.toString(item.keyCode));
             }
-            out.append(sequence);
+            byte[] bytes = sequence.getBytes(StandardCharsets.UTF_8);
+            out.write(bytes, 0, bytes.length);
         }
-        return out.toString().getBytes(StandardCharsets.UTF_8);
+        return out.size() == 0 ? null : out.toByteArray();
     }
 
     private void handleFocusEvent(boolean focused) {
@@ -951,6 +1001,13 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void buildAndPublishSnapshot() {
+        // DECSET 2026: the renderer keeps the last published frame while the
+        // program redraws. Dirty stays set, so `l` (or the safety timeout)
+        // publishes one final frame instead of a series of partial ones.
+        if (isSynchronizedOutputHeld()) {
+            return;
+        }
+
         if (!mFramePublicationGate.tryStartSnapshotBuild()) {
             if (mFramePublicationGate.isUIUpdatePending()
                 && mFramePublicationGate.isSnapshotDirty()) {
@@ -1220,6 +1277,54 @@ final class GhosttySessionWorker extends Thread {
         scheduleSnapshotBuild();
     }
 
+    private boolean isSynchronizedOutputHeld() {
+        return (mSession.mGhosttyModeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0;
+    }
+
+    /**
+     * Tracks the DECSET 2026 hold edges and timer restarts. Ghostty starts a
+     * fresh 1 s timer on every `h`, including repeated `h` while already held;
+     * resize and full reset clear the mode in native and end the hold here.
+     */
+    private void updateSynchronizedOutputHold(
+            int previousModeBits,
+            int modeBits,
+            boolean setRequested) {
+        boolean wasHeld = (previousModeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0;
+        boolean held = (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0;
+        if (!held) {
+            if (wasHeld) {
+                cancelSynchronizedOutputTimeout();
+            }
+            return;
+        }
+        if (!wasHeld || setRequested) {
+            scheduleSynchronizedOutputTimeout();
+        }
+    }
+
+    private void scheduleSynchronizedOutputTimeout() {
+        Handler handler = getWorkerHandler();
+        handler.removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+        handler.sendEmptyMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MILLIS);
+    }
+
+    private void cancelSynchronizedOutputTimeout() {
+        getWorkerHandler().removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+    }
+
+    /** Ghostty's syncResetCallback: release a hold the program never released. */
+    private void handleSynchronizedOutputTimeout() {
+        if (!isSynchronizedOutputHeld()) {
+            return;
+        }
+
+        mContent.clearSynchronizedOutput();
+        updateCachedState();
+        mFramePublicationGate.markSnapshotDirty();
+        buildAndPublishSnapshot();
+    }
+
     private static String formatDurationMillis(long durationNanos) {
         return Double.toString(durationNanos / 1_000_000.0d);
     }
@@ -1279,6 +1384,9 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_PROGRESS_TIMEOUT:
                     handleProgressTimeout((Long) msg.obj);
                     break;
+                case MSG_SYNC_OUTPUT_TIMEOUT:
+                    handleSynchronizedOutputTimeout();
+                    break;
                 case MSG_APPLY_COLOR_SCHEME:
                     handleApplyColorScheme((int[]) msg.obj);
                     break;
@@ -1308,6 +1416,7 @@ final class GhosttySessionWorker extends Thread {
                     break;
                 case MSG_SHUTDOWN:
                     cancelProgressTimeout();
+                    removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
                     removeMessages(MSG_COMPRESS_SCROLLBACK);
                     getLooper().quit();
                     return;

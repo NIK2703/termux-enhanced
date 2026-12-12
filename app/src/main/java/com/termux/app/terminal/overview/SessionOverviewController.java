@@ -3425,9 +3425,12 @@ public final class SessionOverviewController {
         }
         try {
             transition.stretchGlyphGrid = stretchGlyphGridEnabled();
-            transition.frame = new com.termux.app.terminal.overview.preview.TerminalFrameSource(activeSession, this.mRasterizer, terminalContent.width(), terminalContent.height(), terminalTextSizeDp(), previewDensity(), previewTypeface(), previewBackgroundTransparency(), transition.stretchGlyphGrid, () -> {
-                return scrollTopRow(activeSession);
-            });
+            transition.frame = createTerminalFrame(activeSession,
+                    terminalContent.width(), terminalContent.height(),
+                    transition.stretchGlyphGrid);
+            if (transition.frame == null) {
+                return;
+            }
             transition.session = activeSession;
             transition.terminalSource = com.termux.app.terminal.overview.OverviewGhostGeometry.windowRectOf(terminal, terminalContent);
         } catch (java.lang.RuntimeException e) {
@@ -4553,7 +4556,8 @@ public final class SessionOverviewController {
         // keeps the flight geometry stable. The frame starts at the overview pitch and switches
         // to the live terminal pitch halfway through the expansion.
         final boolean stretchGlyphGrid = stretchGlyphGridEnabled();
-        final TerminalFrameSource frame = createClosingFrame(card, terminalTarget, stretchGlyphGrid);
+        final TerminalFrameSource frame = createTerminalFrame(card.model.session,
+                terminalTarget.width(), terminalTarget.height(), stretchGlyphGrid);
         if (frame == null) {
             return null;
         }
@@ -4588,15 +4592,22 @@ public final class SessionOverviewController {
                 origin, target);
     }
 
-    private TerminalFrameSource createClosingFrame(
-            @NonNull SessionOverviewCardView.Card card, @NonNull Rect terminalTarget,
-            boolean stretchGlyphGrid) {
+    /**
+     * Build the one transition-frame source used by both the opening and closing flights.
+     *
+     * <p>The source always paints through {@link TerminalPreviewRenderer}, so the live-side and
+     * card-side endpoints share the renderer, image pass and buffer policy instead of keeping a
+     * separate transition implementation.</p>
+     */
+    @Nullable
+    private TerminalFrameSource createTerminalFrame(@NonNull TerminalSession session,
+                                                    int width, int height,
+                                                    boolean stretchGlyphGrid) {
         try {
-            return new TerminalFrameSource(card.model.session, mRasterizer,
-                    terminalTarget.width(), terminalTarget.height(),
+            return new TerminalFrameSource(session, mRasterizer, width, height,
                     previewTextSizeDp(), previewDensity(), previewTypeface(),
                     previewBackgroundTransparency(), stretchGlyphGrid,
-                    () -> scrollTopRow(card.model.session));
+                    () -> scrollTopRow(session));
         } catch (RuntimeException ignored) {
             return null;
         }

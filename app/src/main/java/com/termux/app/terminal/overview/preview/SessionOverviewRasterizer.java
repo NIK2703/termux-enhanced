@@ -7,8 +7,10 @@ import android.os.Looper;
 import android.os.Process;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalRenderSnapshot;
+import com.termux.view.KittyImageFrame;
 import com.termux.view.TerminalPreviewRenderer;
 
 import java.util.concurrent.ExecutorService;
@@ -49,25 +51,29 @@ public final class SessionOverviewRasterizer {
 
     public void submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                        int textSizeDp, float density, @NonNull Typeface typeface,
-                       int backgroundTransparencyPercent, boolean stretchToFill, int generation,
+                       int backgroundTransparencyPercent, boolean stretchToFill,
+                       @Nullable KittyImageFrame images, int generation,
                        @NonNull Completion completion) {
         submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, false, stretchToFill, generation, completion);
+                backgroundTransparencyPercent, false, stretchToFill, images, generation,
+                completion);
     }
 
     public void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                      int textSizeDp, float density, @NonNull Typeface typeface,
-                     int backgroundTransparencyPercent, boolean stretchToFill, int generation,
+                     int backgroundTransparencyPercent, boolean stretchToFill,
+                     @Nullable KittyImageFrame images, int generation,
                      @NonNull Completion completion) {
         submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, true, stretchToFill, generation, completion);
+                backgroundTransparencyPercent, true, stretchToFill, images, generation,
+                completion);
     }
 
     private void submit(@NonNull ExecutorService executor,
                         @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                         int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, boolean flight,
-                        boolean stretchToFill, int generation,
+                        boolean stretchToFill, @Nullable KittyImageFrame images, int generation,
                         @NonNull Completion completion) {
         if (mReleased) {
             return;
@@ -78,15 +84,11 @@ public final class SessionOverviewRasterizer {
                     if (flight) {
                         TerminalPreviewRenderer.renderDpForFlight(snapshot, target,
                                 textSizeDp, density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent, stretchToFill);
-                    } else if (stretchToFill) {
-                        TerminalPreviewRenderer.renderDpStretched(snapshot, target,
-                                textSizeDp, density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent);
+                                backgroundTransparencyPercent, stretchToFill, images);
                     } else {
-                        TerminalPreviewRenderer.renderDp(snapshot, target, textSizeDp,
+                        TerminalPreviewRenderer.renderDpPreview(snapshot, target, textSizeDp,
                                 density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent);
+                                backgroundTransparencyPercent, stretchToFill, images);
                     }
                 } catch (Exception | Error ignored) {
                     // Keep the previous surface; the completion still releases the in-flight

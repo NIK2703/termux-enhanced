@@ -128,6 +128,21 @@ if [[ "${1:-}" == "--list-flat" ]]; then
     printf '%s\n' "$flat_classes"
 fi
 
+# 6. Terminal display passes stay behind the shared renderer. The app may request a preview or
+# transition frame, but it must not grow a second text/image renderer of its own.
+legacy_image_pass=$(grep -RIn 'drawTerminalImages\|hasNegativeZImages' \
+    app/src/main/java terminal-view/src/main/java 2>/dev/null || true)
+if [ -n "$legacy_image_pass" ]; then
+    fail "legacy live image pass is back"
+    printf '%s\n' "$legacy_image_pass" >&2
+fi
+app_renderers=$(grep -RInE 'new (TerminalRenderer|KittyImageLayer)([^A-Za-z0-9_]|$)' \
+    app/src/main/java 2>/dev/null || true)
+if [ -n "$app_renderers" ]; then
+    fail "app layer instantiates a terminal renderer instead of TerminalPreviewRenderer"
+    printf '%s\n' "$app_renderers" >&2
+fi
+
 if [ "$status" -ne 0 ]; then
     exit 1
 fi

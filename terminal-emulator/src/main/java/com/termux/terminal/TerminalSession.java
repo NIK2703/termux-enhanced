@@ -139,6 +139,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mLastKnownActiveRows;
     volatile int mGhosttyModeBits;
     volatile int mGhosttyKittyKeyboardFlags;
+    volatile boolean mGhosttyKittyKeyboardExplicit;
     volatile boolean mGhosttyAlternateBufferActive;
     volatile boolean mGhosttyReverseVideo;
     volatile boolean mGhosttyCursorVisible;
@@ -463,6 +464,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mLastKnownActiveRows = mGhosttyTerminalContent.getActiveRows();
             mGhosttyModeBits = mGhosttyTerminalContent.getModeBits();
             mGhosttyKittyKeyboardFlags = mGhosttyTerminalContent.getKittyKeyboardFlags();
+            mGhosttyKittyKeyboardExplicit = mGhosttyTerminalContent.isKittyKeyboardExplicit();
             mGhosttyAlternateBufferActive = mGhosttyTerminalContent.isAlternateBufferActive();
             mGhosttyReverseVideo = mGhosttyTerminalContent.isReverseVideo();
             mGhosttyCursorVisible = mGhosttyTerminalContent.isCursorEnabled();
@@ -593,6 +595,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      */
     public int getKittyKeyboardFlags() {
         return mGhosttyKittyKeyboardFlags;
+    }
+
+    /** True once the running program opted into Kitty keyboard flags itself. */
+    public boolean isKittyKeyboardExplicit() {
+        return mGhosttyKittyKeyboardExplicit;
     }
 
     /** Write data to the shell process. */
@@ -814,7 +821,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     /**
      * Encodes input on the native-state owner thread without writing it. Remote transports can reserve an ordered
-     * input slot before awaiting this result, keeping text and structured keys in the same transport queue.
+     * input slot before awaiting this result, keeping text and structured keys in the same transport queue. The
+     * result is empty when the active protocol suppresses the whole sequence.
      */
     public CompletableFuture<byte[]> encodeInputSequence(List<TerminalInputItem> items) {
         GhosttySessionWorker worker = mGhosttySessionWorker;

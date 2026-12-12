@@ -8,9 +8,12 @@ import android.graphics.Typeface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
 import com.termux.terminal.TerminalSession;
+import com.termux.view.KittyImageFrame;
+import com.termux.view.TerminalImageCache;
 import com.termux.view.TerminalPreviewRenderer;
 
 /**
@@ -44,6 +47,10 @@ public final class TerminalFrameSource {
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
+    /** Kitty bitmaps for this session; image ids are session-local. */
+    @NonNull
+    private final TerminalImageCache mImageCache =
+        new TerminalImageCache(TerminalImageCache.OVERVIEW_MAX_BYTES);
     /** True on the live-terminal side of a flight, where the grid fills the whole bitmap. */
     private boolean mStretchToFill;
 
@@ -218,10 +225,13 @@ public final class TerminalFrameSource {
             return;
         }
         final int topRow = mTopRowProvider.getTopRow();
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        mImageCache.update(imageSnapshot);
+        final KittyImageFrame images = mImageCache.snapshotFrame(imageSnapshot);
         try {
             TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
                     mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
-                    mStretchToFill);
+                    mStretchToFill, images);
         } catch (RuntimeException ignored) {
             // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
         }
@@ -252,12 +262,15 @@ public final class TerminalFrameSource {
             // dirty flag; the next output or layout callback requests another snapshot.
             return;
         }
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        mImageCache.update(imageSnapshot);
+        final KittyImageFrame images = mImageCache.snapshotFrame(imageSnapshot);
         recordTransientState(emulator, topRow);
         mDirty = false;
         mInFlight = true;
         final int generation = ++mGeneration;
         mRasterizer.submitFrame(snapshot, target, mTextSizeDp, mDensity, mTypeface,
-                mBackgroundTransparencyPercent, mStretchToFill, generation,
+                mBackgroundTransparencyPercent, mStretchToFill, images, generation,
                 completedGeneration -> onFrameRendered(target, completedGeneration));
     }
 
@@ -351,6 +364,7 @@ public final class TerminalFrameSource {
         }
         mReleased = true;
         mInvalidationCallback = null;
+        mImageCache.clear();
         recycleBitmap(mFront);
         mFront = null;
         if (!mInFlight) {

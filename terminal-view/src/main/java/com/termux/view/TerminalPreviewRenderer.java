@@ -743,8 +743,17 @@ public final class TerminalPreviewRenderer {
     public static void render(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                               int textSizePx, @NonNull Typeface typeface, int topRow,
                               int backgroundTransparencyPercent) {
+        render(source, target, textSizePx, typeface, topRow,
+                backgroundTransparencyPercent, null);
+    }
+
+    /** Render a bitmap with an optional immutable Kitty image frame. */
+    public static void render(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+                              int textSizePx, @NonNull Typeface typeface, int topRow,
+                              int backgroundTransparencyPercent,
+                              @Nullable KittyImageFrame images) {
         renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, false, false);
+                backgroundTransparencyPercent, false, false, images);
     }
 
     /**
@@ -757,8 +766,33 @@ public final class TerminalPreviewRenderer {
     public static void renderDp(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                 int textSizeDp, float density, @NonNull Typeface typeface,
                                 int topRow, int backgroundTransparencyPercent) {
+        renderDp(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, null);
+    }
+
+    /** Density-independent variant with an optional immutable Kitty image frame. */
+    public static void renderDp(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+                                int textSizeDp, float density, @NonNull Typeface typeface,
+                                int topRow, int backgroundTransparencyPercent,
+                                @Nullable KittyImageFrame images) {
+        renderDpPreview(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, false, images);
+    }
+
+    /**
+     * Paint a resting overview card using either width-fit or fill mapping.
+     *
+     * <p>This is the single resting-preview entry point. The card scheduler and the synchronous
+     * transition hand-off both use it, so the option that stretches the glyph grid cannot be
+     * interpreted differently by the two callers.</p>
+     */
+    public static void renderDpPreview(@NonNull TerminalRenderSource source,
+                                       @NonNull Bitmap target, int textSizeDp, float density,
+                                       @NonNull Typeface typeface, int topRow,
+                                       int backgroundTransparencyPercent, boolean stretchToFill,
+                                       @Nullable KittyImageFrame images) {
         renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent, false, false);
+                typeface, topRow, backgroundTransparencyPercent, false, stretchToFill, images);
     }
 
     /**
@@ -775,8 +809,18 @@ public final class TerminalPreviewRenderer {
                                          @NonNull Bitmap target, int textSizeDp, float density,
                                          @NonNull Typeface typeface, int topRow,
                                          int backgroundTransparencyPercent) {
-        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent, false, true);
+        renderDpStretched(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, null);
+    }
+
+    /** Stretched preview with an optional immutable Kitty image frame. */
+    public static void renderDpStretched(@NonNull TerminalRenderSource source,
+                                         @NonNull Bitmap target, int textSizeDp, float density,
+                                         @NonNull Typeface typeface, int topRow,
+                                         int backgroundTransparencyPercent,
+                                         @Nullable KittyImageFrame images) {
+        renderDpPreview(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, true, images);
     }
 
     /**
@@ -795,14 +839,26 @@ public final class TerminalPreviewRenderer {
                                          @NonNull Typeface typeface, int topRow,
                                          int backgroundTransparencyPercent,
                                          boolean stretchToFill) {
+        renderDpForFlight(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, stretchToFill, null);
+    }
+
+    /** Flight raster with an optional immutable Kitty image frame. */
+    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
+                                         @NonNull Bitmap target, int textSizeDp, float density,
+                                         @NonNull Typeface typeface, int topRow,
+                                         int backgroundTransparencyPercent,
+                                         boolean stretchToFill,
+                                         @Nullable KittyImageFrame images) {
         renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent, true, stretchToFill);
+                typeface, topRow, backgroundTransparencyPercent, true, stretchToFill, images);
     }
 
     private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent, boolean flight,
-                                     boolean stretchToFill) {
+                                     boolean stretchToFill,
+                                     @Nullable KittyImageFrame images) {
         if (!isPreviewTargetUsable(target, source)) {
             return;
         }
@@ -847,9 +903,11 @@ public final class TerminalPreviewRenderer {
         // The stretched visual grid is used by the live terminal, the resting stretched preview,
         // and both ends of an option-on flight. The option-off card-side flight keeps the natural
         // grid so it matches the resting preview and the option-off layout.
+        final KittyImageLayer imageLayer = images != null && images.getImageCount() > 0
+            ? new KittyImageLayer(images) : null;
         renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
                 xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
-                null, false, false, scaleX, scaleY, stretchToFill);
+                null, false, false, scaleX, scaleY, stretchToFill, imageLayer);
     }
 
     /**
@@ -860,8 +918,17 @@ public final class TerminalPreviewRenderer {
     public static void renderForFlight(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                        int textSizePx, @NonNull Typeface typeface, int topRow,
                                        int backgroundTransparencyPercent) {
+        renderForFlight(source, target, textSizePx, typeface, topRow,
+                backgroundTransparencyPercent, null);
+    }
+
+    /** Pixel-size flight raster with an optional immutable Kitty image frame. */
+    public static void renderForFlight(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+                                       int textSizePx, @NonNull Typeface typeface, int topRow,
+                                       int backgroundTransparencyPercent,
+                                       @Nullable KittyImageFrame images) {
         renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, true, false);
+                backgroundTransparencyPercent, true, false, images);
     }
 
     private static boolean isPreviewTargetUsable(Bitmap target, TerminalRenderSource source) {

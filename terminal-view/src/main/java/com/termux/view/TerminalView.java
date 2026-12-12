@@ -65,6 +65,8 @@ import com.termux.view.textselection.TextSelectionCursorController;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
 public final class TerminalView extends View {
@@ -488,10 +490,17 @@ public final class TerminalView extends View {
     private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Kitty image bitmaps, decoded lazily from the published snapshot. */
     private final TerminalImageCache mImageCache = new TerminalImageCache();
-    private final Paint mImagePaint =
-        new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Rect mImageSrcRect = new Rect();
-    private final Rect mImageDstRect = new Rect();
+    /**
+     * Image storage generation last accounted for by a repaint.
+     *
+     * <p>Image mutations do not mark text rows dirty: a newly transmitted image can arrive with
+     * every cell unchanged, and deleting one leaves unchanged blank cells behind. The row-dirty
+     * path would then repaint the title line but not the image layer, so slides look empty until
+     * some unrelated full repaint happens. The storage generation is the authoritative signal
+     * that the image layer changed; compare it here and damage the whole view, because a
+     * placement can cover any part of the grid.</p>
+     */
+    private long mLastImageStorageGeneration;
     /** Paint for the draggable thumb. */
     private final Paint mScrollbarThumbPaint;
     /** Paint for the thumb while being dragged (brighter). */
@@ -529,6 +538,8 @@ public final class TerminalView extends View {
 
     /** If non-zero, this is the last unicode code point received if that was a combining character. */
     int mCombiningAccent;
+    /** Key codes whose press went through the Kitty encoder; only these get release events. */
+    private final Set<Integer> mKittyPressedKeys = new HashSet<>();
 
     /** Flipped to {@link #AUTOFILL_TYPE_TEXT} for a request, back by {@link #resetAutoFill()}. */
     @RequiresApi(api = Build.VERSION_CODES.O)
@@ -808,10 +819,12 @@ public final class TerminalView extends View {
         mTermSession = session;
         mEmulator = null;
         mImageCache.clear();
+        mLastImageStorageGeneration = 0;
         if (mRenderer != null) {
             mRenderer.clearRowCache();
         }
         mCombiningAccent = 0;
+        mKittyPressedKeys.clear();
         mLastCursorRow = Integer.MIN_VALUE;
         mLastCursorCol = -1;
         // E1a: the anchor belongs to a specific buffer — a value carried over from the previous
@@ -995,6 +1008,9 @@ public final class TerminalView extends View {
         }
 
         repaintAfterUpdate();
+        if (imageStorageChangedSinceLastRepaint()) {
+            invalidate();
+        }
         // setContentDescription() materializes the whole visible screen as a String on every frame,
         // which is >1 MB/s of garbage during streaming output. Throttle it: TalkBack reading 4 times
         // a second is more than enough.
@@ -1092,6 +1108,24 @@ public final class TerminalView extends View {
         }
         mLastA11yDescriptionMs = now;
         setContentDescription(getText());
+    }
+
+    /**
+     * Consume an image-storage generation change that the row-dirty path cannot see.
+     *
+     * <p>A full repaint is the safe damage here: placements may be under or over text, may span
+     * the whole grid, and the image cache has to decode the new pixels before the layer can draw
+     * them. Image generations change only when the image set or its contents change, not on
+     * ordinary scrolling, which already repaints the affected rows.</p>
+     */
+    private boolean imageStorageChangedSinceLastRepaint() {
+        ScreenSnapshot snapshot = mEmulator.getPublishedSnapshot();
+        final long generation = snapshot != null ? snapshot.getImageStorageGeneration() : 0;
+        if (generation == mLastImageStorageGeneration) {
+            return false;
+        }
+        mLastImageStorageGeneration = generation;
+        return true;
     }
 
     /**
@@ -1397,92 +1431,6 @@ public final class TerminalView extends View {
             float bottom = glyphYOffset() + (screenRow + 1) * rowHeight - halfThickness;
             canvas.drawRect(left, bottom - thickness, right, bottom, mOsc8UnderlinePaint);
         }
-    }
-
-    /**
-     * Draws one z-index band of Kitty image placements from the published snapshot.
-     *
-     * <p>Mirrors the reference renderer's layer order: negative placements are painted between
-     * cell backgrounds and glyphs, while non-negative placements are painted after glyphs and
-     * before decorations. The cache is refreshed once per frame before the renderer starts.</p>
-     */
-    private void drawTerminalImages(Canvas canvas, int renderTopRow, boolean underBand) {
-        if (mEmulator == null) {
-            return;
-        }
-        ScreenSnapshot snapshot = mEmulator.getPublishedSnapshot();
-        if (snapshot == null || snapshot.getImageCount() == 0) {
-            return;
-        }
-
-        final float cellWidth = visualCellWidth();
-        final float rowHeight = visualRowHeight();
-        if (cellWidth <= 0f || rowHeight <= 0f) {
-            return;
-        }
-        final int count = snapshot.getImageCount();
-        final int snapshotTopRow = snapshot.getTopRow();
-        for (int index = 0; index < count; index++) {
-            ScreenSnapshot.ImagePlacement placement = snapshot.getImagePlacement(index);
-            if ((placement.zIndex < 0) != underBand) {
-                continue;
-            }
-            TerminalImageCache.Entry entry = mImageCache.get(placement.imageId);
-            if (entry == null) {
-                continue;
-            }
-            Bitmap bitmap = entry.bitmap;
-            final int bitmapWidth = bitmap.getWidth();
-            final int bitmapHeight = bitmap.getHeight();
-            if (bitmapWidth <= 0 || bitmapHeight <= 0) {
-                continue;
-            }
-
-            final int sourceX = Math.max(0, Math.min(placement.srcX, bitmapWidth));
-            final int sourceY = Math.max(0, Math.min(placement.srcY, bitmapHeight));
-            final int sourceWidth = placement.srcWidth > 0
-                ? Math.min(placement.srcWidth, bitmapWidth - sourceX)
-                : bitmapWidth - sourceX;
-            final int sourceHeight = placement.srcHeight > 0
-                ? Math.min(placement.srcHeight, bitmapHeight - sourceY)
-                : bitmapHeight - sourceY;
-            if (sourceWidth <= 0 || sourceHeight <= 0) {
-                continue;
-            }
-
-            final float width = placement.colSpan > 0
-                ? placement.colSpan * cellWidth
-                : (placement.destWidthPx > 0 ? placement.destWidthPx : bitmapWidth);
-            final float height = placement.rowSpan > 0
-                ? placement.rowSpan * rowHeight
-                : (placement.destHeightPx > 0 ? placement.destHeightPx : bitmapHeight);
-            if (width <= 0f || height <= 0f) {
-                continue;
-            }
-
-            final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
-            final float left = mGridOffsetX + placement.viewportCol * cellWidth;
-            final float top = glyphYOffset() + screenRow * rowHeight;
-            mImageSrcRect.set(sourceX, sourceY, sourceX + sourceWidth,
-                sourceY + sourceHeight);
-            mImageDstRect.set(Math.round(left), Math.round(top),
-                Math.round(left + width), Math.round(top + height));
-            canvas.drawBitmap(bitmap, mImageSrcRect, mImageDstRect, mImagePaint);
-        }
-    }
-
-    /** Whether this frame has any placement that belongs below the glyph layer. */
-    private static boolean hasNegativeZImages(ScreenSnapshot snapshot) {
-        if (snapshot == null) {
-            return false;
-        }
-        final int count = snapshot.getImageCount();
-        for (int index = 0; index < count; index++) {
-            if (snapshot.getImagePlacement(index).zIndex < 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -2836,20 +2784,24 @@ public final class TerminalView extends View {
         if (keyCode == 204) {
             return super.onKeyDown(keyCode, event);
         }
-        return handleKeyDownCharacter(keyCode, event);
+        int action = event.getRepeatCount() > 0
+                ? TerminalInputItem.ACTION_REPEAT
+                : TerminalInputItem.ACTION_PRESS;
+        return handleKeyDownCharacter(keyCode, event, action);
     }
 
-    private boolean handleKeyDownCharacter(int keyCode, KeyEvent event) {
+    private boolean handleKeyDownCharacter(int keyCode, KeyEvent event, int action) {
         int metaState = event.getMetaState();
         boolean controlDown = event.isCtrlPressed() || this.mClient.readControlKey();
         boolean leftAltDown = (metaState & 16) != 0 || this.mClient.readAltKey();
         boolean shiftDown = event.isShiftPressed() || this.mClient.readShiftKey();
-        return sendKeyEventCharacter(keyCode, event, controlDown, leftAltDown, shiftDown);
+        return sendKeyEventCharacter(keyCode, event, controlDown, leftAltDown, shiftDown, action);
     }
 
-    private boolean sendKeyEventCharacter(int keyCode, KeyEvent event, boolean controlDown, boolean leftAltDown, boolean shiftDown) {
+    private boolean sendKeyEventCharacter(int keyCode, KeyEvent event, boolean controlDown,
+                                          boolean leftAltDown, boolean shiftDown, int action) {
         int keyMod = buildKeyMod(event, controlDown, leftAltDown, shiftDown);
-        if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod)) {
+        if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod, action)) {
             return true;
         }
         boolean fnDown = this.mClient.readFnKey();
@@ -2872,7 +2824,12 @@ public final class TerminalView extends View {
                 }
                 this.mCombiningAccent = 0;
             }
-            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown, shiftDown, fnDown);
+            int unshifted = event.getUnicodeChar(0);
+            if (unshifted == 0) {
+                unshifted = result;
+            }
+            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown, shiftDown, fnDown,
+                    keyCode, keyMod, action, unshifted);
         }
         if (this.mCombiningAccent != oldCombiningAccent) {
             invalidate();
@@ -2915,6 +2872,14 @@ public final class TerminalView extends View {
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent, boolean shiftDownFromEvent, boolean fnDownFromEvent) {
+        inputCodePoint(eventSource, codePoint, controlDownFromEvent, leftAltDownFromEvent,
+                shiftDownFromEvent, fnDownFromEvent, 0, 0, TerminalInputItem.ACTION_PRESS, 0);
+    }
+
+    private void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent,
+                                boolean leftAltDownFromEvent, boolean shiftDownFromEvent,
+                                boolean fnDownFromEvent, int keyCode, int keyMod, int action,
+                                int unshiftedCodepoint) {
         String str;
         if (this.mTermSession == null) {
             return;
@@ -2927,6 +2892,19 @@ public final class TerminalView extends View {
         boolean fnDown = fnDownFromEvent || this.mClient.readFnKey();
         if (this.mClient.onCodePoint(codePoint, controlDown, altDown, shiftDown, fnDown, this.mTermSession)) {
             return;
+        }
+        if (keyCode != 0 && this.mTermSession.isKittyKeyboardExplicit()
+                && this.mTermSession.getKittyKeyboardFlags() != 0) {
+            String keyText = null;
+            if (codePoint >= 0 && !controlDown && !altDown && !Character.isISOControl(codePoint)) {
+                keyText = new String(Character.toChars(codePoint));
+            }
+            boolean sent = this.mTermSession.sendInputSequence(Collections.singletonList(
+                    TerminalInputItem.key(keyCode, keyMod, action, unshiftedCodepoint, keyText)));
+            if (sent) {
+                mKittyPressedKeys.add(keyCode);
+                return;
+            }
         }
         if (controlDown) {
             codePoint = mapControlCodePoint(codePoint);
@@ -2998,6 +2976,10 @@ public final class TerminalView extends View {
     }
 
     public boolean handleKeyCode(int keyCode, int keyMod) {
+        return handleKeyCode(keyCode, keyMod, TerminalInputItem.ACTION_PRESS);
+    }
+
+    public boolean handleKeyCode(int keyCode, int keyMod, int action) {
         if (this.mEmulator != null) {
             this.mEmulator.setCursorBlinkState(true);
         }
@@ -3009,9 +2991,17 @@ public final class TerminalView extends View {
         if (code == null) {
             return false;
         }
-        if (!this.mTermSession.sendInputSequence(Collections.singletonList(TerminalInputItem.key(keyCode, keyMod)))) {
+        // Ctrl+Space is encoded by KeyHandler as NUL; the native Kitty encoder still needs the
+        // unshifted codepoint to produce the right key code.
+        int unshifted = keyCode == KeyEvent.KEYCODE_SPACE ? ' ' : 0;
+        if (!this.mTermSession.sendInputSequence(Collections.singletonList(
+                TerminalInputItem.key(keyCode, keyMod, action, unshifted, null)))) {
             this.mTermSession.write(code);
             return true;
+        }
+        if (this.mTermSession.isKittyKeyboardExplicit()
+                && this.mTermSession.getKittyKeyboardFlags() != 0) {
+            mKittyPressedKeys.add(keyCode);
         }
         return true;
     }
@@ -3039,6 +3029,7 @@ public final class TerminalView extends View {
         if (this.mEmulator == null && keyCode != 4) {
             return true;
         }
+        boolean kittyPressed = mKittyPressedKeys.remove(keyCode);
         if (this.mClient.onKeyUp(keyCode, event)) {
             invalidate();
             return true;
@@ -3046,7 +3037,38 @@ public final class TerminalView extends View {
         if (event.isSystem()) {
             return super.onKeyUp(keyCode, event);
         }
+        if (this.mTermSession != null && kittyPressed
+                && this.mTermSession.isKittyKeyboardExplicit()) {
+            int kittyFlags = this.mTermSession.getKittyKeyboardFlags();
+            if (reportsKeyRelease(keyCode, kittyFlags)) {
+                boolean controlDown = event.isCtrlPressed() || this.mClient.readControlKey();
+                boolean leftAltDown = (event.getMetaState() & 16) != 0 || this.mClient.readAltKey();
+                boolean shiftDown = event.isShiftPressed() || this.mClient.readShiftKey();
+                int keyMod = buildKeyMod(event, controlDown, leftAltDown, shiftDown);
+                int unshifted = event.getUnicodeChar(0);
+                this.mTermSession.sendInputSequence(Collections.singletonList(
+                        TerminalInputItem.key(keyCode, keyMod, TerminalInputItem.ACTION_RELEASE,
+                                unshifted, null)));
+            }
+        }
         return true;
+    }
+
+    /**
+     * Kitty only reports releases when event types are enabled, and keeps Enter, Tab and
+     * Backspace out of release reporting until "report all keys as escape" is set.
+     */
+    private static boolean reportsKeyRelease(int keyCode, int kittyFlags) {
+        if ((kittyFlags & KeyHandler.KITTY_KEYBOARD_FLAG_REPORT_EVENT_TYPES) == 0) {
+            return false;
+        }
+        if ((kittyFlags & KeyHandler.KITTY_KEYBOARD_FLAG_REPORT_ALL_KEYS_AS_ESCAPE) != 0) {
+            return true;
+        }
+        return keyCode != KeyEvent.KEYCODE_ENTER
+                && keyCode != KeyEvent.KEYCODE_DPAD_CENTER
+                && keyCode != KeyEvent.KEYCODE_TAB
+                && keyCode != KeyEvent.KEYCODE_DEL;
     }
 
     @Override
@@ -3241,12 +3263,10 @@ public final class TerminalView extends View {
         int naturalViewWidth = this.mGridScaleX == 1.0f ? getWidth() : (int) Math.ceil(getWidth() / this.mGridScaleX);
         ScreenSnapshot imageSnapshot = this.mEmulator.getPublishedSnapshot();
         this.mImageCache.update(imageSnapshot);
-        int imageTopRow = renderTopRow;
-        Runnable imageUnderlay = hasNegativeZImages(imageSnapshot) ? () -> {
-            drawTerminalImages(canvas, imageTopRow, true);
-        } : null;
-        this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageUnderlay);
-        drawTerminalImages(canvas, renderTopRow, false);
+        KittyImageLayer imageLayer = imageSnapshot != null && imageSnapshot.getImageCount() > 0
+            ? new KittyImageLayer(imageSnapshot, mImageCache::bitmapFor)
+            : null;
+        this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer);
         drawOsc8Underlines(canvas, renderTopRow);
         if (isFullClip) {
             this.mPixelsValid = true;

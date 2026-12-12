@@ -1106,25 +1106,32 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Render with an optional image underlay.
+     * Render with an optional Kitty image layer.
      *
      * <p>Follows the reference renderer's layer order: all cell backgrounds, then images with
      * {@code zIndex < 0}, then glyphs/decorations, and finally images with {@code zIndex >= 0}.
-     * The callback runs between the two layers in the caller's view coordinates, so the view can
-     * paint its bitmap placements without duplicating the renderer's transforms.</p>
+     * The layer draws in the caller's view coordinates, so the live view and the overview
+     * rasterizer share one placement pass and one geometry.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
-                             Runnable underlay) {
+                             KittyImageLayer images) {
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
         if (!(contentScaleY > 0f) || !FiniteMath.isFinite(contentScaleY)) {
             contentScaleY = 1f;
         }
+        final boolean hasImageUnderlay = images != null && images.hasUnderlay();
+        final KittyImageGeometry imageGeometry = images != null
+            ? new KittyImageGeometry(xOffset * contentScaleX,
+                (mRenderLineSpacingAndAscent + yOffset) * contentScaleY,
+                mFontWidth * contentScaleX, mRenderLineSpacing * contentScaleY,
+                contentScaleX, contentScaleY)
+            : null;
         mVisualGrid = visualGrid;
         mDrawRowBackgrounds = true;
         canvas.getMatrix(mEntryCanvasMatrix);
@@ -1167,7 +1174,7 @@ public final class TerminalRenderer {
             // reset a row-picture cache that it will not use.
             // A row picture bakes backgrounds and glyphs into one display list, which cannot be
             // replayed on both sides of the underlay. Split frames draw both halves directly.
-            allowRowCache = !visualGrid && underlay == null;
+            allowRowCache = !visualGrid && !hasImageUnderlay;
             if (allowRowCache) {
                 mRowCache.prepare(columns, source.getRows(), reverseVideo, paletteHash(palette),
                         selectionY1, selectionY2, selectionX1, selectionX2);
@@ -1313,7 +1320,7 @@ public final class TerminalRenderer {
             // replayed after its content changed. Drop those entries before the clear happens.
             // Split underlay frames do not replay the cache, but their clear is still global, so
             // stale offscreen entries must be dropped for the next unsplit frame as well.
-            if (allowRowCache || underlay != null) {
+            if (allowRowCache || hasImageUnderlay) {
                 mRowCache.removeDirtyOffscreen(source, topRow, endRow);
             }
         }
@@ -1321,7 +1328,7 @@ public final class TerminalRenderer {
         // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
         // this pre-pass owns the base row bands, explicit cell colours, selection and cursor
         // rectangles; the main loop below then draws only text (and records minifont cells).
-        final boolean splitNatural = underlay != null && !mVisualGrid;
+        final boolean splitNatural = hasImageUnderlay && !mVisualGrid;
         if (mVisualGrid) {
             mVisualLastTextRow = -1;
             prepareVisualColumnBoundaries(columns, visualGridLeft, visualCellWidth);
@@ -1341,8 +1348,8 @@ public final class TerminalRenderer {
                 reverseVideo, palette, rawBgColor, dirtyRect, baseFillPaint, viewLeft, viewRight);
         }
 
-        if (underlay != null) {
-            drawUnderlay(canvas, underlay);
+        if (hasImageUnderlay) {
+            drawUnderlay(canvas, images, imageGeometry, topRow);
         }
 
         // Rows at or below the last vector-text row have no text drawn after their minifont in
@@ -1492,6 +1499,10 @@ public final class TerminalRenderer {
 
         canvas.restore();
 
+        if (images != null) {
+            images.draw(canvas, imageGeometry, topRow, false);
+        }
+
         // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
         // Rows that were dirty but outside the clip keep their bit and are redrawn when they
         // scroll back into view; dropping the whole pending set up-front would lose those bits if
@@ -1543,11 +1554,12 @@ public final class TerminalRenderer {
      * translate are still installed on the canvas at this point; restoring the entry matrix lets
      * the view draw its placements with the same view-pixel metrics it uses for the over band.
      */
-    private void drawUnderlay(Canvas canvas, Runnable underlay) {
+    private void drawUnderlay(Canvas canvas, KittyImageLayer images,
+                              KittyImageGeometry geometry, int renderTopRow) {
         canvas.save();
         canvas.setMatrix(mEntryCanvasMatrix);
         try {
-            underlay.run();
+            images.draw(canvas, geometry, renderTopRow, true);
         } finally {
             canvas.restore();
         }

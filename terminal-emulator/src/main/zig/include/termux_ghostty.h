@@ -25,6 +25,7 @@ extern "C" {
 #define TERMUX_GHOSTTY_MODE_BRACKETED_PASTE (1u << 3)
 #define TERMUX_GHOSTTY_MODE_MOUSE_PROTOCOL_SGR (1u << 4)
 #define TERMUX_GHOSTTY_MODE_ALTERNATE_BUFFER (1u << 5)
+#define TERMUX_GHOSTTY_MODE_SYNCHRONIZED_OUTPUT (1u << 6)
 
 #define TERMUX_GHOSTTY_PROGRESS_STATE_NONE 0
 #define TERMUX_GHOSTTY_PROGRESS_STATE_SET 1
@@ -57,6 +58,8 @@ int32_t termux_ghostty_session_get_rows(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_active_rows(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_active_transcript_rows(const termux_ghostty_session* session);
 uint32_t termux_ghostty_session_get_mode_bits(const termux_ghostty_session* session);
+void termux_ghostty_session_clear_synchronized_output(termux_ghostty_session* session);
+bool termux_ghostty_session_take_synchronized_output_set(termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_cursor_row(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_cursor_col(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_cursor_style(const termux_ghostty_session* session);

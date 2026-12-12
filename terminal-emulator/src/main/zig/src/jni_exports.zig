@@ -603,6 +603,26 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetModeBits(
     return @intCast(core.termux_ghostty_session_get_mode_bits(sessionFromHandleConst(native_handle)));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeClearSynchronizedOutput(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) void {
+    _ = env;
+    _ = clazz;
+    core.termux_ghostty_session_clear_synchronized_output(sessionFromHandle(native_handle));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeTakeSynchronizedOutputSet(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jboolean {
+    _ = env;
+    _ = clazz;
+    return toJBoolean(core.termux_ghostty_session_take_synchronized_output_set(sessionFromHandle(native_handle)));
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorRow(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -904,6 +924,68 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetKittyKeyboardFlags
     return @intCast(flags);
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsKittyKeyboardExplicit(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jboolean {
+    _ = env;
+    _ = clazz;
+    const session = sessionFromHandle(native_handle) orelse return c.JNI_FALSE;
+    return toJBoolean(session.kitty_keyboard_explicit);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeEncodeKey(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    key_code: jint,
+    key_modifiers: jint,
+    action: jint,
+    unshifted_codepoint: jint,
+    key_text: c.jbyteArray,
+    cursor_application: jboolean,
+    keypad_application: jboolean,
+    kitty_flags: jint,
+) c.jbyteArray {
+    _ = clazz;
+    const jni = env orelse return null;
+
+    // Copy the key text out before encoding. The array is at most one
+    // grapheme (Java builds it from a single codepoint), and a critical
+    // section must not span the NewByteArray call below.
+    var text_storage: [64]u8 = undefined;
+    var text: []const u8 = &.{};
+    if (key_text != null) {
+        const length = jni.*.*.GetArrayLength.?(jni, key_text);
+        if (length < 0 or length > text_storage.len) return null;
+        if (length > 0) {
+            jni.*.*.GetByteArrayRegion.?(jni, key_text, 0, length, @ptrCast(&text_storage));
+        }
+        text = text_storage[0..@intCast(length)];
+    }
+
+    var buffer: [512]u8 = undefined;
+    const written = core.termux_ghostty_encode_key(
+        key_code,
+        key_modifiers,
+        action,
+        unshifted_codepoint,
+        text,
+        cursor_application != c.JNI_FALSE,
+        keypad_application != c.JNI_FALSE,
+        kitty_flags,
+        &buffer,
+    );
+    if (written < 0) return null;
+
+    const length: jint = @intCast(written);
+    const result = jni.*.*.NewByteArray.?(jni, length) orelse return null;
+    if (length > 0) {
+        jni.*.*.SetByteArrayRegion.?(jni, result, 0, length, @ptrCast(&buffer));
+    }
+    return result;
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSshSetOutputCallback(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -958,7 +1040,7 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSshShellExitState(
     const shell = shellFromHandle(shell_handle) orelse return -1;
     shell.exit_lock.lock();
     defer shell.exit_lock.unlock();
-    return @intFromEnum(shell.exit.state);
+    return @backingInt(shell.exit.state);
 }
 
 /// The server's exit status. Meaningful only when the state is 1 (exited).

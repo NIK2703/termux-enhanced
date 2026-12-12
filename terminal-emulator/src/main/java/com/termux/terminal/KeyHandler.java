@@ -61,6 +61,10 @@ public final class KeyHandler {
     public static final int KEYMOD_SHIFT = 0x20000000;
     public static final int KEYMOD_NUM_LOCK = 0x10000000;
     public static final int KITTY_KEYBOARD_FLAG_DISAMBIGUATE_ESCAPE = 0x1;
+    public static final int KITTY_KEYBOARD_FLAG_REPORT_EVENT_TYPES = 0x2;
+    public static final int KITTY_KEYBOARD_FLAG_REPORT_ALTERNATE_KEYS = 0x4;
+    public static final int KITTY_KEYBOARD_FLAG_REPORT_ALL_KEYS_AS_ESCAPE = 0x8;
+    public static final int KITTY_KEYBOARD_FLAG_REPORT_ASSOCIATED_TEXT = 0x10;
 
     private static final Map<String, Integer> TERMCAP_TO_KEYCODE = new HashMap<>();
 

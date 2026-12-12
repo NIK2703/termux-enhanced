@@ -21,10 +21,15 @@ import java.util.Set;
  * memory forever, and the cache is bounded in bytes because the native image store can be much
  * larger than the Java heap.</p>
  */
-final class TerminalImageCache {
+public final class TerminalImageCache {
 
     /** Matches the reference Java-side budget: independent of the native 64 MB image store. */
-    private static final int MAX_BYTES = 32 * 1024 * 1024;
+    public static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+    /**
+     * Per-card budget for the overview. Cards keep their own cache because Kitty image ids are
+     * session-local; a single shared cache keyed by id would mix sessions.
+     */
+    public static final int OVERVIEW_MAX_BYTES = 8 * 1024 * 1024;
 
     static final class Entry {
         final long generation;
@@ -36,8 +41,17 @@ final class TerminalImageCache {
         }
     }
 
-    private final LruCache<Integer, Entry> mEntries =
-        new LruCache<Integer, Entry>(MAX_BYTES) {
+    private final LruCache<Integer, Entry> mEntries;
+
+    public TerminalImageCache() {
+        this(DEFAULT_MAX_BYTES);
+    }
+
+    public TerminalImageCache(int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes must be positive");
+        }
+        mEntries = new LruCache<Integer, Entry>(maxBytes) {
             @Override
             protected int sizeOf(Integer key, Entry value) {
                 // getAllocationByteCount() is the memory the bitmap actually holds, which is
@@ -46,14 +60,44 @@ final class TerminalImageCache {
                     value.bitmap.getAllocationByteCount()));
             }
         };
+    }
 
+    /** Bitmap for one placement, or {@code null} while its generation is not cached yet. */
     @Nullable
-    Entry get(int imageId) {
-        return mEntries.get(imageId);
+    Bitmap bitmapFor(ScreenSnapshot.ImagePlacement placement) {
+        Entry entry = mEntries.get(placement.imageId);
+        return entry != null && entry.generation == placement.imageGeneration
+            ? entry.bitmap : null;
+    }
+
+    /**
+     * Copy the visible placements and their decoded bitmaps into an immutable frame.
+     *
+     * <p>Call {@link #update(ScreenSnapshot)} first on the main thread. The returned frame keeps
+     * bitmap references alive while a background raster uses it; cache eviction only drops its
+     * own reference and never recycles a bitmap.</p>
+     */
+    @Nullable
+    public KittyImageFrame snapshotFrame(@Nullable ScreenSnapshot snapshot) {
+        if (snapshot == null || snapshot.getImageCount() == 0) {
+            return null;
+        }
+        final int count = snapshot.getImageCount();
+        ScreenSnapshot.ImagePlacement[] placements = new ScreenSnapshot.ImagePlacement[count];
+        Bitmap[] bitmaps = new Bitmap[count];
+        for (int i = 0; i < count; i++) {
+            ScreenSnapshot.ImagePlacement placement = snapshot.getImagePlacement(i);
+            placements[i] = placement;
+            Entry entry = mEntries.get(placement.imageId);
+            if (entry != null && entry.generation == placement.imageGeneration) {
+                bitmaps[i] = entry.bitmap;
+            }
+        }
+        return new KittyImageFrame(placements, bitmaps, count, snapshot.getTopRow());
     }
 
     /** Rebuild entries for the visible placements, decoding only new image generations. */
-    void update(@Nullable ScreenSnapshot snapshot) {
+    public void update(@Nullable ScreenSnapshot snapshot) {
         if (snapshot == null || snapshot.getImageCount() == 0) {
             clear();
             return;
@@ -83,12 +127,12 @@ final class TerminalImageCache {
         }
     }
 
-    void clear() {
+    public void clear() {
         mEntries.evictAll();
     }
 
     /** Drop least-recently-used bitmaps until the cache is within {@code maxBytes}. */
-    void trimToSize(int maxBytes) {
+    public void trimToSize(int maxBytes) {
         mEntries.trimToSize(Math.max(0, maxBytes));
     }
 
