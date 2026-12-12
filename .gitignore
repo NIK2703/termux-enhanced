@@ -44,6 +44,11 @@ tmp-prootdbg/
 # Perf traces
 *.pftrace
 
+# Zig build outputs and package caches
+**/.zig-cache/
+**/zig-pkg/
+**/.ghostty-renderer/
+
 # Build / artifact downloads
 /downloads/
 

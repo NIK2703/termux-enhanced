@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -469,8 +470,9 @@ public final class OverviewAddTabFlightController {
         final SessionOverviewTabTitleView tab =
                 root.findViewById(R.id.session_overview_tab);
         final ImageButton close = root.findViewById(R.id.session_overview_close);
+        final TextView status = root.findViewById(R.id.session_overview_program_status);
         final SessionOverviewCardView.Card ghostCard =
-                new SessionOverviewCardView.Card(root, preview, tab, close, card.model.session);
+                new SessionOverviewCardView.Card(root, preview, tab, close, status, card.model.session);
         mHost.cardTabMetrics().apply(ghostCard);
         mHost.cardBinder().applyCardAppearance(ghostCard);
         mHost.cardBinder().bindTab(ghostCard, card.model.session == mHost.currentSession());

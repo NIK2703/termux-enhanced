@@ -125,6 +125,29 @@ public final class ViewportLinkSnapshot {
         return mSegments[index];
     }
 
+    /**
+     * Finds the link covering {@code column} on the absolute terminal row {@code absoluteRow}.
+     *
+     * <p>Rows in this snapshot are viewport-relative, so the absolute row is converted with
+     * {@link #getTopRow()}. This mirrors the Compose path's
+     * {@code TerminalLinkLayout.findAt(absoluteRow, column)} and is safe to call from the UI
+     * thread while the snapshot is owned by this session.</p>
+     */
+    public Segment findAt(int absoluteRow, int column) {
+        int rowIndex = absoluteRow - mTopRow;
+        if (rowIndex < 0 || rowIndex >= mRows || column < 0 || column >= mColumns) {
+            return null;
+        }
+        for (Segment segment : mSegments) {
+            if (segment.mRow == rowIndex
+                && column >= segment.mStartColumn
+                && column < segment.mEndColumnExclusive) {
+                return segment;
+            }
+        }
+        return null;
+    }
+
     /** Compares visible link content while deliberately ignoring publication sequence. */
     public boolean hasSameContent(ViewportLinkSnapshot other) {
         if (other == null

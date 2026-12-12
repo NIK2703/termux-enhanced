@@ -118,6 +118,8 @@ public interface OverviewHost {
 
     void updateToggleTextInputButtonIcon();
 
+    void updateAgentStatusButton();
+
     void fadeInOverviewFloatingControls();
 
     void releaseOverviewOpeningLift();

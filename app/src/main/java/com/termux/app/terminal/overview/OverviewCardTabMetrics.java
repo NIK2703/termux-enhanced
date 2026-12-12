@@ -107,6 +107,16 @@ public final class OverviewCardTabMetrics {
         // Keep the same 8dp inner padding on the close side as the title has on the start side.
         closeParams.setMarginEnd(margin + padStart);
         card.views.close.setLayoutParams(closeParams);
+
+        final ViewGroup.MarginLayoutParams statusParams =
+                (ViewGroup.MarginLayoutParams) card.views.status.getLayoutParams();
+        statusParams.topMargin = margin + height
+                + res.getDimensionPixelSize(R.dimen.session_overview_program_status_gap);
+        statusParams.setMarginStart(margin + padStart);
+        statusParams.setMarginEnd(margin + padStart);
+        card.views.status.setLayoutParams(statusParams);
+        card.views.status.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                res.getDimension(R.dimen.session_overview_program_status_text_size));
     }
 
     /**

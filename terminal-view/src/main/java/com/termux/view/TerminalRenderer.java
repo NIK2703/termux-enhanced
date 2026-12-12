@@ -532,6 +532,17 @@ public final class TerminalRenderer {
      */
     private final Matrix mNaturalCanvasMatrix = new Matrix();
     /**
+     * Caller transform captured before this frame's scale/translate. The image-underlay callback
+     * runs between the background and glyph passes but must draw in view coordinates, so the
+     * renderer temporarily restores this matrix around it.
+     */
+    private final Matrix mEntryCanvasMatrix = new Matrix();
+    /**
+     * False only during the text half of a natural-grid image-underlay split. Pass A and the
+     * cursor/mismatch fills belong to the background half and must not repaint over images.
+     */
+    private boolean mDrawRowBackgrounds = true;
+    /**
      * Visual-grid text pass. It uses the same view transform as the cell layer and draws every
      * glyph at its natural outline size; only letter spacing changes the horizontal pitch. A
      * preview whose cells are smaller than the preferred font fits the font size before this
@@ -1089,6 +1100,25 @@ public final class TerminalRenderer {
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid) {
+        render(source, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
+                xOffset, yOffset, viewWidth, dirtyRect, pixelsValid, allowRowCache,
+                contentScaleX, contentScaleY, visualGrid, null);
+    }
+
+    /**
+     * Render with an optional image underlay.
+     *
+     * <p>Follows the reference renderer's layer order: all cell backgrounds, then images with
+     * {@code zIndex < 0}, then glyphs/decorations, and finally images with {@code zIndex >= 0}.
+     * The callback runs between the two layers in the caller's view coordinates, so the view can
+     * paint its bitmap placements without duplicating the renderer's transforms.</p>
+     */
+    public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             float xOffset, float yOffset, int viewWidth,
+                             Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
+                             float contentScaleX, float contentScaleY, boolean visualGrid,
+                             Runnable underlay) {
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -1096,6 +1126,8 @@ public final class TerminalRenderer {
             contentScaleY = 1f;
         }
         mVisualGrid = visualGrid;
+        mDrawRowBackgrounds = true;
+        canvas.getMatrix(mEntryCanvasMatrix);
         // B4: bring the Paint back to the baseline style *and* record that in the cache. The Paint is
         // a field shared by every frame, so a frame whose last drawn run was italic/bold/underline/
         // struck-through leaves the Paint in that state. Only resetting the cache to "clean" here
@@ -1133,7 +1165,9 @@ public final class TerminalRenderer {
             // coordinates are offset-independent, and draw the stretched grid directly. Drop the
             // flag before mRowCache.prepare() so a visual frame does not hash the palette and
             // reset a row-picture cache that it will not use.
-            allowRowCache = !visualGrid;
+            // A row picture bakes backgrounds and glyphs into one display list, which cannot be
+            // replayed on both sides of the underlay. Split frames draw both halves directly.
+            allowRowCache = !visualGrid && underlay == null;
             if (allowRowCache) {
                 mRowCache.prepare(columns, source.getRows(), reverseVideo, paletteHash(palette),
                         selectionY1, selectionY2, selectionX1, selectionX2);
@@ -1277,7 +1311,9 @@ public final class TerminalRenderer {
             // screen rows below the viewport while the user is scrolled into history; those rows
             // were not drawn, so a cached picture for one of them would survive the clear and be
             // replayed after its content changed. Drop those entries before the clear happens.
-            if (allowRowCache) {
+            // Split underlay frames do not replay the cache, but their clear is still global, so
+            // stale offscreen entries must be dropped for the next unsplit frame as well.
+            if (allowRowCache || underlay != null) {
                 mRowCache.removeDirtyOffscreen(source, topRow, endRow);
             }
         }
@@ -1285,6 +1321,7 @@ public final class TerminalRenderer {
         // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
         // this pre-pass owns the base row bands, explicit cell colours, selection and cursor
         // rectangles; the main loop below then draws only text (and records minifont cells).
+        final boolean splitNatural = underlay != null && !mVisualGrid;
         if (mVisualGrid) {
             mVisualLastTextRow = -1;
             prepareVisualColumnBoundaries(columns, visualGridLeft, visualCellWidth);
@@ -1295,6 +1332,17 @@ public final class TerminalRenderer {
                 selectionY1, selectionY2, selectionX1, selectionX2,
                 reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw,
                 baseFillPaint);
+        } else if (splitNatural) {
+            // The natural grid normally interleaves background and glyphs per row. Split it so
+            // negative-z images can sit between the two layers, matching the reference renderer.
+            renderNaturalBackgrounds(source, canvas, topRow, endRow, renderStartRow,
+                renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
+                selectionY1, selectionY2, selectionX1, selectionX2,
+                reverseVideo, palette, rawBgColor, dirtyRect, baseFillPaint, viewLeft, viewRight);
+        }
+
+        if (underlay != null) {
+            drawUnderlay(canvas, underlay);
         }
 
         // Rows at or below the last vector-text row have no text drawn after their minifont in
@@ -1306,6 +1354,9 @@ public final class TerminalRenderer {
             beginVisualMinifontFrame();
         }
 
+        // The split background pass already painted every row band and cell fill; the text half
+        // must not draw them again over the underlay.
+        mDrawRowBackgrounds = !splitNatural;
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
@@ -1356,14 +1407,14 @@ public final class TerminalRenderer {
             // visible row is drawn, and the visual run cache is keyed by content version instead.
             final boolean rowDirty = (allowRowCache || dirtyRect != null)
                 && source.isRowDirty(row);
-            if (dirtyRect != null && pixelsValid && !forceDraw && !rowDirty) {
+            if (!splitNatural && dirtyRect != null && pixelsValid && !forceDraw && !rowDirty) {
                 continue;
             }
 
             final float rowTop = heightOffset - mRenderLineSpacing;
             // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
             // whole view band, margins included, before the glyph grid is clipped.
-            if (dirtyRect != null) {
+            if (dirtyRect != null && !splitNatural) {
                 canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
             }
 
@@ -1429,6 +1480,7 @@ public final class TerminalRenderer {
             }
         }
 
+        mDrawRowBackgrounds = true;
         if (mVisualGrid) {
             flushVisualMinifontBatch(canvas, visualRowHeight);
             endVisualMinifontFrame();
@@ -1446,6 +1498,59 @@ public final class TerminalRenderer {
         // the view forced a full draw into a partial clip while the surface was still "unknown",
         // so the global clearDirtyState() lives in the view, called only after a real
         // full-frame draw.
+    }
+
+    /**
+     * Natural-grid half of the image-underlay split: paints every visible row band, explicit
+     * cell colour, selection and cursor fill, but no glyphs. The main loop then draws only text.
+     */
+    private void renderNaturalBackgrounds(TerminalRenderSource source, Canvas canvas, int topRow,
+                                          int endRow, int renderStartRow, int renderEndRow,
+                                          int columns, int cursorRow, boolean cursorVisible,
+                                          int cursorCol, int cursorShape, int selectionY1,
+                                          int selectionY2, int selectionX1, int selectionX2,
+                                          boolean reverseVideo, int[] palette, int rawBgColor,
+                                          Rect dirtyRect, Paint baseFillPaint, float viewLeft,
+                                          float viewRight) {
+        mDrawRowBackgrounds = true;
+        float heightOffset = mRenderLineSpacingAndAscent;
+        for (int row = topRow; row < endRow; row++) {
+            heightOffset += mRenderLineSpacing;
+            if (row < renderStartRow || row >= renderEndRow) {
+                continue;
+            }
+            final float rowTop = heightOffset - mRenderLineSpacing;
+            if (dirtyRect != null) {
+                canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
+            }
+            final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
+            int selx1 = -1;
+            int selx2 = -1;
+            if (row >= selectionY1 && row <= selectionY2) {
+                if (row == selectionY1) {
+                    selx1 = selectionX1;
+                }
+                selx2 = (row == selectionY2) ? selectionX2 : columns;
+            }
+            final TerminalRow lineObject = source.getLineOrBlank(row);
+            renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2, cursorShape,
+                reverseVideo, palette, rawBgColor, heightOffset, false);
+        }
+    }
+
+    /**
+     * Runs the image underlay in the caller's coordinate system. The renderer's own scale and
+     * translate are still installed on the canvas at this point; restoring the entry matrix lets
+     * the view draw its placements with the same view-pixel metrics it uses for the over band.
+     */
+    private void drawUnderlay(Canvas canvas, Runnable underlay) {
+        canvas.save();
+        canvas.setMatrix(mEntryCanvasMatrix);
+        try {
+            underlay.run();
+        } finally {
+            canvas.restore();
+        }
     }
 
     /**
@@ -1561,9 +1666,11 @@ public final class TerminalRenderer {
                     final int backColor = mColorOut[1];
                     if (backColor != rawBgColor) {
                         if (!mVisualGrid) {
-                            canvas.drawRect(0f,
-                                heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
-                                columns * mFontWidth, heightOffset, bgFillPaint(backColor));
+                            if (mDrawRowBackgrounds) {
+                                canvas.drawRect(0f,
+                                    heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
+                                    columns * mFontWidth, heightOffset, bgFillPaint(backColor));
+                            }
                             return;
                         }
                         // Visual grid: fall through to the run builder. The cached run list must
@@ -1986,6 +2093,7 @@ public final class TerminalRenderer {
         // the path into the display list and replays it after onDraw() returns, which is fragile
         // (e.g. rewinding or reusing the path too early yields garbage primitives on some GPU
         // drivers), so plain drawRect() calls are used.
+        if (mDrawRowBackgrounds) {
         if (mVisualGrid) {
             drawVisualBackgrounds(canvas, rawBgColor);
         } else {
@@ -2032,6 +2140,20 @@ public final class TerminalRenderer {
 
                 i = endRun - 1;
             }
+        }
+
+        // The split background pass owns mismatch fills: they are cell backgrounds and must stay
+        // below negative-z images. The cursor is a separate effect layer in the reference, so it
+        // is painted by the text half, above the underlay and before the glyphs.
+        if (!mVisualGrid && !drawText) {
+            for (int i = 0; i < mRunCount; i++) {
+                final int base = i * RUN_STRIDE;
+                final float left = mRunData[base + RUN_START_COLUMN] * mFontWidth;
+                final float right = left + mRunData[base + RUN_WIDTH_COLUMNS] * mFontWidth;
+                drawMismatchBackground(canvas, mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
+                    mRunData[base + RUN_BACK_COLOR], rawBgColor, left, right, heightOffset);
+            }
+        }
         }
 
         // Pass B: text (and cursor, and any scaled background) drawn on top of the backgrounds.
@@ -2983,8 +3105,10 @@ public final class TerminalRenderer {
         final float left = startColumn * mFontWidth;
         final float right = left + runWidthColumns * mFontWidth;
 
-        drawMismatchBackground(canvas, fontWidthMismatch, backColor, baseBgColor,
-            left, right, y);
+        if (mDrawRowBackgrounds) {
+            drawMismatchBackground(canvas, fontWidthMismatch, backColor, baseBgColor,
+                left, right, y);
+        }
         drawCursorBackground(canvas, cursor, cursorStyle, left, right, y);
 
         // F0: runWidthChars == 0 after trimming means the run holds nothing but trailing blanks —

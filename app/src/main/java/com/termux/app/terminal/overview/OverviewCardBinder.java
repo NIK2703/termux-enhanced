@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat;
 
 import com.termux.R;
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.ProgramStatusSummary;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
@@ -171,6 +172,68 @@ public final class OverviewCardBinder {
             applyCardBorder(card);
         }
         updateStateStyling(card, session, colors.getButtonText());
+        updateProgramStatus(card, session, colors.getButtonText());
+        updateProgress(card, session, colors.getButtonText());
+    }
+
+    /**
+     * OSC 9;4 strip. The card paints it along the bottom edge, matching the live terminal's top
+     * strip. Error and paused states keep their own ink so they stay distinguishable from a
+     * normal fill; everything else uses the scheme foreground.
+     */
+    private void updateProgress(@NonNull SessionOverviewCardView.Card card,
+                                @NonNull TerminalSession session, int textColor) {
+        final int state = session.getGhosttyProgressState();
+        final int color;
+        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR) {
+            color = ContextCompat.getColor(mHost.context(),
+                    com.termux.shared.R.color.terminal_tab_text_error);
+        } else if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE) {
+            color = 0xFF9E9E9E;
+        } else {
+            color = textColor;
+        }
+        card.views.root.setProgress(state, session.getGhosttyProgressValue(), color);
+    }
+
+    /**
+     * OSC 7501 root summary, styled like the reference agent list: blocked and failed records
+     * use the error colour, idle is dimmed, and the rest use the scheme foreground. The status
+     * text is already sanitized and bounded by {@link ProgramStatusSummary}.
+     */
+    private void updateProgramStatus(@NonNull SessionOverviewCardView.Card card,
+                                     @NonNull TerminalSession session, int textColor) {
+        final ProgramStatusSummary.Summary summary =
+                ProgramStatusSummary.root(session.getProgramStatusRecords());
+        final String text = summary == null ? "" : summary.text;
+        final String state = summary == null ? "" : summary.state;
+        final int color = summary == null ? textColor : programStatusColor(state, textColor);
+        final boolean changed = !card.model.programStatusValid
+                || !TextUtils.equals(card.model.programStatusText, text)
+                || !TextUtils.equals(card.model.programStatusState, state)
+                || card.model.programStatusColor != color;
+        if (!changed) {
+            return;
+        }
+        card.model.programStatusValid = true;
+        card.model.programStatusText = text;
+        card.model.programStatusState = state;
+        card.model.programStatusColor = color;
+        card.views.status.setText(text);
+        card.views.status.setTextColor(color);
+        card.views.status.setVisibility(text.isEmpty()
+                ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    private int programStatusColor(@NonNull String state, int textColor) {
+        if ("blocked".equals(state) || "error".equals(state)) {
+            return ContextCompat.getColor(mHost.context(),
+                    com.termux.shared.R.color.terminal_tab_text_error);
+        }
+        if ("idle".equals(state)) {
+            return TermuxColorSchemeManager.withAlpha(textColor, 0xB0);
+        }
+        return textColor;
     }
 
     private void updateContentDescriptions(@NonNull SessionOverviewCardView.Card card,

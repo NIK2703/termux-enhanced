@@ -1336,6 +1336,58 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
 
         @Override
+        public void onTerminalProtocolNotification(@NonNull TerminalSession session,
+                                                   @Nullable String title,
+                                                   @Nullable String body) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalProtocolNotification(session, title, body),
+                    "onTerminalProtocolNotification");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalProtocolNotification(session, title, body),
+                    "onTerminalProtocolNotification");
+            }
+        }
+
+        @Override
+        public void onTerminalProgressChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalProgressChanged(session),
+                    "onTerminalProgressChanged");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalProgressChanged(session),
+                    "onTerminalProgressChanged");
+            }
+        }
+
+        @Override
+        public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalProgramStatusChanged(session),
+                    "onTerminalProgramStatusChanged");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalProgramStatusChanged(session),
+                    "onTerminalProgramStatusChanged");
+            }
+        }
+
+        @Override
+        public void onTerminalCwdChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalCwdChanged(session), "onTerminalCwdChanged");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalCwdChanged(session), "onTerminalCwdChanged");
+            }
+        }
+
+        @Override
         public void onColorsChanged(@NonNull TerminalSession session) {
             TermuxTerminalSessionClientBase primary = mPrimary;
             if (primary != null) {

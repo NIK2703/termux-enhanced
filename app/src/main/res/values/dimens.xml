@@ -46,6 +46,10 @@
     <!-- The strip title has no vertical padding. Keeping the overview title the same gives the
          shared 13sp font the full tab height instead of clipping it in single-line mode. -->
     <dimen name="session_overview_tab_padding_vertical">0dp</dimen>
+    <!-- OSC 7501 root summary below the compact tab pill. The actual top margin is derived from
+         the current tab height in OverviewCardTabMetrics. -->
+    <dimen name="session_overview_program_status_text_size">10sp</dimen>
+    <dimen name="session_overview_program_status_gap">1dp</dimen>
     <!-- Tab margin + the tab's horizontal padding: the close icon sits 8dp inside the pill. -->
     <dimen name="session_overview_tab_close_inset">12dp</dimen>
     <!-- The thumbnail has no shadow. Its outline uses session_overview_card_stroke and the

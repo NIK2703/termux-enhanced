@@ -49,6 +49,12 @@ final class Osc99NotificationParser {
         mListener = listener;
     }
 
+    /** Drop every half-assembled notification, for example when the screen is reset. */
+    void reset() {
+        mPending.clear();
+        mPendingChars = 0;
+    }
+
     /**
      * Handle one {@code OSC 99} escape sequence.
      *

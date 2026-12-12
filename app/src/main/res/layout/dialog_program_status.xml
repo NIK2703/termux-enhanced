@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSC 7501 agent list, mirroring the reference ProgramStatusSheet: a scrolling list of every
+     record for one terminal. The dialog title is omitted like the reference sheet; the tap target
+     that opens it names the list for accessibility. -->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/program_status_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipToPadding="false"
+    android:scrollbars="vertical">
+
+    <LinearLayout
+        android:id="@+id/program_status_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="16dp" />
+
+</androidx.core.widget.NestedScrollView>

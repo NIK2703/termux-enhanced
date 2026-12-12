@@ -53,9 +53,9 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_RESTORE_STATE_SNAPSHOT = 18;
     private static final int MSG_PROGRAM_STATUS_PROCESS_ENDED = 19;
     private static final int MSG_INPUT = 20;
-    static final int SCROLL_ROUTE_VIEWPORT = 0;
-    static final int SCROLL_ROUTE_KEYS = 1;
-    static final int SCROLL_ROUTE_MOUSE = 2;
+    static final int SCROLL_ROUTE_VIEWPORT = GhosttyScrollEvent.ROUTE_VIEWPORT;
+    static final int SCROLL_ROUTE_KEYS = GhosttyScrollEvent.ROUTE_KEYS;
+    static final int SCROLL_ROUTE_MOUSE = GhosttyScrollEvent.ROUTE_MOUSE;
     private static final long SNAPSHOT_INTERVAL_MILLIS = 16; // ~60fps
     private static final int MAX_APPEND_BYTES_PER_SLICE = 64 * 1024;
     private static final long MAX_APPEND_TIME_MILLIS = 8;
@@ -76,6 +76,7 @@ final class GhosttySessionWorker extends Thread {
     private final GhosttyTerminalContent mContent;
     private final ByteQueue mQueue;
     private final Handler mMainThreadHandler;
+    private final Osc99Scanner mOsc99Scanner;
 
     private Handler mWorkerHandler;
     private final byte[] mReadBuffer = new byte[32 * 1024];
@@ -137,6 +138,13 @@ final class GhosttySessionWorker extends Thread {
         mContent = content;
         mQueue = queue;
         mMainThreadHandler = mainThreadHandler;
+        mOsc99Scanner = new Osc99Scanner(
+            notification -> mMainThreadHandler.post(
+                () -> mSession.onTerminalProtocolNotification(notification)),
+            reply -> {
+                byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
+                mSession.write(bytes, 0, bytes.length);
+            });
         mPendingColumns = content.getColumns();
         mPendingRows = content.getRows();
         mPendingCellWidthPixels = cellWidthPixels;
@@ -312,6 +320,27 @@ final class GhosttySessionWorker extends Thread {
         getWorkerHandler().obtainMessage(MSG_SCROLL_EVENT, event).sendToTarget();
     }
 
+    /**
+     * Routes a scroll through the live terminal state and reports which route it chose. The
+     * session does not take the worker's absolute top row here: the view still owns output
+     * compensation, so the result tells it only whether the scroll became mouse input, alternate
+     * buffer keys, or a transcript movement.
+     */
+    CompletableFuture<Integer> sendScrollEventAwaitingRoute(GhosttyScrollEvent event) {
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        boolean queued = getWorkerHandler().post(() -> {
+            try {
+                future.complete(handleScrollEvent(event));
+            } catch (RuntimeException error) {
+                future.completeExceptionally(error);
+            }
+        });
+        if (!queued) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+        }
+        return future;
+    }
+
     void sendTerminalFocus(boolean focused) {
         getWorkerHandler().obtainMessage(MSG_FOCUS_EVENT, focused ? 1 : 0, 0).sendToTarget();
     }
@@ -477,6 +506,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void appendToNative(byte[] buffer, int offset, int length) {
+        mOsc99Scanner.feed(buffer, offset, length);
         int previousTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
         int appendResult = mContent.append(buffer, offset, length);
         updateCachedState();
@@ -537,6 +567,7 @@ final class GhosttySessionWorker extends Thread {
 
     private void handleReset() {
         addPendingFrameReason(FrameDelta.REASON_RESET);
+        mOsc99Scanner.reset();
         mContent.reset();
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
         mContent.requestFullSnapshotRefresh();
@@ -573,7 +604,7 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    private void handleScrollEvent(GhosttyScrollEvent event) {
+    private int handleScrollEvent(GhosttyScrollEvent event) {
         boolean appendedOutput = appendQueuedOutputBeforeInput();
         int modeBits = mContent.getModeBits();
         int route = resolveScrollRoute(modeBits, mContent.isAlternateBufferActive());
@@ -584,8 +615,8 @@ final class GhosttySessionWorker extends Thread {
         } else {
             handleViewportScroll(mCurrentTopRow + event.rowsDown);
         }
-
         publishPredrainedOutput(appendedOutput);
+        return route;
     }
 
     /** Parses PTY bytes that happened-before this input before consulting native input modes. */
@@ -723,6 +754,7 @@ final class GhosttySessionWorker extends Thread {
             String path = ReportedCwd.parse(mContent.consumePendingReportedPwd());
             if (path != null) {
                 mSession.setReportedCwd(path);
+                mMainThreadHandler.post(mSession::dispatchCwdChanged);
             }
         }
         if ((result & GhosttyNative.APPEND_RESULT_DESKTOP_NOTIFICATION) != 0) {
@@ -872,6 +904,7 @@ final class GhosttySessionWorker extends Thread {
     private void handleRestoreStateSnapshot(StateSnapshotRestore request) {
         try {
             appendQueuedOutputBeforeInput();
+            mOsc99Scanner.reset();
             mContent.restoreStateSnapshot(request.snapshot);
             mCurrentTopRow = 0;
             mSession.mScrollCounter.set(0);

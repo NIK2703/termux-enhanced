@@ -47,6 +47,9 @@ public interface TerminalSessionClient {
     /** OSC 7501 program status records changed. */
     default void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {}
 
+    /** OSC 7 reported working directory changed. */
+    default void onTerminalCwdChanged(@NonNull TerminalSession session) {}
+
     void onColorsChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);

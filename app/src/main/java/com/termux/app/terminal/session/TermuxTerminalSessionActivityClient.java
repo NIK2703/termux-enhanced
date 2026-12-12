@@ -480,6 +480,35 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     @Override
+    public void onTerminalProgressChanged(@NonNull TerminalSession session) {
+        // The overview card mirrors the same OSC 9;4 value. refreshTitles() is a no-op while the
+        // overview is closed, so this stays off the hot path for an ordinary terminal session.
+        runIfVisible(mActivity::onSessionOverviewTitlesChanged);
+        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
+        if (pager == null || !(pager.getAdapter() instanceof TerminalPagerAdapter)) {
+            return;
+        }
+        TerminalView view = ((TerminalPagerAdapter) pager.getAdapter()).getViewForSession(session);
+        if (view != null) {
+            view.invalidate();
+        }
+    }
+
+    @Override
+    public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
+        // The key-bar button follows the active session even when the overview is closed; the
+        // overview card and an open agent sheet are refreshed by the same pass.
+        mActivity.onTerminalProgramStatusChanged(session);
+    }
+
+    @Override
+    public void onTerminalCwdChanged(@NonNull TerminalSession session) {
+        // getCwd() already prefers the OSC 7 value; this callback lets any cwd-dependent UI
+        // refresh immediately instead of waiting for a title or selection change.
+        runIfVisible(mActivity::onSessionOverviewTitlesChanged);
+    }
+
+    @Override
     public void onTerminalCursorStateChange(boolean enabled) {
         // Do not start cursor blinking thread if activity is not visible
         if (enabled && !mActivity.isVisible()) {
@@ -736,6 +765,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
         mPendingPostStartRecovery = false;
         applySessionExtraKeys(session, reloadExtraKeysMap);
+
+        // The floating agent button belongs to the session that is now in front.
+        mActivity.updateAgentStatusButton();
     }
 
     public void switchToSession(boolean forward) {

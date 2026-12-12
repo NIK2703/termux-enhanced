@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
@@ -18,6 +19,7 @@ import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -68,6 +70,16 @@ public class SessionOverviewCardView extends FrameLayout {
     private boolean mBorderSuppressed;
     /** Ring reserved around the preview so the stroke never leaves the view bounds. */
     private int mBorderInset;
+
+    /**
+     * OSC 9;4 progress strip state. The card owns the strip instead of a child view so it can be
+     * painted after the preview and tab without adding another measured child to every card.
+     */
+    private final Paint mProgressPaint = new Paint();
+    private final Path mProgressClip = new Path();
+    private int mProgressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+    private int mProgressValue = -1;
+    private int mProgressColor;
 
     @Nullable
     private OnSwipeDismissListener mSwipeDismissListener;
@@ -173,9 +185,28 @@ public class SessionOverviewCardView extends FrameLayout {
         invalidate();
     }
 
+    /**
+     * Set the OSC 9;4 strip. {@code color} is the scheme's progress ink; the card draws the same
+     * muted track and filled portion as the live terminal. A {@code NONE} state hides the strip.
+     */
+    public void setProgress(int state, int value, int color) {
+        if (mProgressState == state && mProgressValue == value && mProgressColor == color) {
+            return;
+        }
+        mProgressState = state;
+        mProgressValue = value;
+        mProgressColor = color;
+        invalidate();
+    }
+
     @Override
     public void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
+        drawBorder(canvas);
+        drawProgress(canvas);
+    }
+
+    private void drawBorder(Canvas canvas) {
         if (mBorderSuppressed || mBorderWidth <= 0f
                 || Color.alpha(mBorderPaint.getColor()) == 0
                 || getWidth() <= mBorderWidth || getHeight() <= mBorderWidth) {
@@ -188,6 +219,54 @@ public class SessionOverviewCardView extends FrameLayout {
         final float radius = mBorderRadius + outset;
         canvas.drawRoundRect(outset, outset, getWidth() - outset, getHeight() - outset,
                 radius, radius, mBorderPaint);
+    }
+
+    /**
+     * Paint the OSC 9;4 strip along the bottom edge. dispatchDraw() runs after the preview and
+     * tab children, so the strip stays visible over the snapshot without another measured child.
+     * The rounded clip keeps it inside the card outline.
+     */
+    private void drawProgress(Canvas canvas) {
+        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE) {
+            return;
+        }
+        final int width = getWidth();
+        final int height = getHeight();
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        final float barHeight = Math.max(2f, 3f * getResources().getDisplayMetrics().density);
+        final float inset = mBorderInset;
+        final float left = inset;
+        final float right = width - inset;
+        final float top = height - inset - barHeight;
+        final float bottom = height - inset;
+        if (right <= left || bottom <= top) {
+            return;
+        }
+
+        mProgressClip.reset();
+        mProgressClip.addRoundRect(inset, inset, width - inset, height - inset,
+                mBorderRadius, mBorderRadius, Path.Direction.CW);
+        canvas.save();
+        canvas.clipPath(mProgressClip);
+
+        mProgressPaint.setColor((mProgressColor & 0x00FFFFFF) | 0x33000000);
+        canvas.drawRect(left, top, right, bottom, mProgressPaint);
+
+        float fillLeft = left;
+        float fillRight = right;
+        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_INDETERMINATE
+                || mProgressValue < 0) {
+            final float span = right - left;
+            fillLeft = left + span * 0.15f;
+            fillRight = left + span * 0.85f;
+        } else {
+            fillRight = left + (right - left) * Math.min(100, mProgressValue) / 100f;
+        }
+        mProgressPaint.setColor(mProgressColor);
+        canvas.drawRect(fillLeft, top, fillRight, bottom, mProgressPaint);
+        canvas.restore();
     }
 
     /**
@@ -678,6 +757,11 @@ public class SessionOverviewCardView extends FrameLayout {
             public boolean running;
             public int exitStatus;
             public int textColor;
+            /** OSC 7501 root summary currently shown under the tab, or empty when there is none. */
+            public String programStatusText = "";
+            public String programStatusState = "";
+            public int programStatusColor;
+            public boolean programStatusValid;
 
             public Model(TerminalSession session) {
                 this.session = session;
@@ -718,19 +802,23 @@ public class SessionOverviewCardView extends FrameLayout {
             public RenderState() {}
         }
 
-        /** The four views one card owns. */
+        /** The five views one card owns. */
         public static final class Views {
             public final SessionOverviewCardView root;
             public final ImageView preview;
             public final SessionOverviewTabTitleView tab;
             public final ImageButton close;
+            /** OSC 7501 root summary under the tab pill; gone when the terminal has no records. */
+            public final TextView status;
 
             public Views(SessionOverviewCardView root, ImageView preview,
-                         SessionOverviewTabTitleView tab, ImageButton close) {
+                         SessionOverviewTabTitleView tab, ImageButton close,
+                         TextView status) {
                 this.root = root;
                 this.preview = preview;
                 this.tab = tab;
                 this.close = close;
+                this.status = status;
             }
         }
 
@@ -740,8 +828,8 @@ public class SessionOverviewCardView extends FrameLayout {
 
         public Card(SessionOverviewCardView root, ImageView preview,
                     SessionOverviewTabTitleView tab, ImageButton close,
-                    TerminalSession session) {
-            this.views = new Views(root, preview, tab, close);
+                    TextView status, TerminalSession session) {
+            this.views = new Views(root, preview, tab, close, status);
             this.model = new Model(session);
         }
     }

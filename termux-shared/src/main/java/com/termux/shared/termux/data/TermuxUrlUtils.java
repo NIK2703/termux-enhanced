@@ -90,6 +90,10 @@ public class TermuxUrlUtils {
 
     public static LinkedHashSet<CharSequence> extractUrls(String text) {
         LinkedHashSet<CharSequence> urlSet = new LinkedHashSet<>();
+        // A tap outside the text rows makes the screen return a null word, and a session
+        // without a transcript returns null text. Pattern.matcher(null) throws, so treat
+        // both as "no URLs" instead of crashing the tap gesture.
+        if (text == null || text.isEmpty()) return urlSet;
         Matcher matcher = getUrlMatchRegex().matcher(text);
 
         while (matcher.find()) {

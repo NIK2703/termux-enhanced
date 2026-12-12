@@ -240,6 +240,19 @@
             android:scaleType="centerInside"
             android:padding="12dp" />
 
+        <!-- OSC 7501 agent entry point for all live sessions. It sits beside the pencil and
+             is hidden while the overview or the floating input panel owns this corner. The
+             activity fills the icon, ring and dot from the most urgent record across sessions. -->
+        <com.termux.app.terminal.shared.ProgramStatusButton
+            android:id="@+id/agent_status_button"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_above="@id/terminal_toolbar_container"
+            android:layout_alignParentEnd="true"
+            android:layout_marginEnd="86dp"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone" />
+
         <!-- All-sessions overview. Last child so it covers the toolbar and every floating
              control. It normally lives inside the content area; while open, the controller
              stretches its top edge into the status-bar padding so grid rows can scroll behind

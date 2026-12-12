@@ -398,6 +398,10 @@
     <string name="session_overview_session_description">%1$s, terminal session</string>
     <string name="session_overview_session_selected_description">%1$s, terminal session, selected</string>
     <string name="session_overview_close_session_description">Close session %1$s</string>
+    <string name="session_overview_program_status_description">Show agent status</string>
+    <string name="session_overview_agents_title">Agents</string>
+    <string name="session_overview_no_agents">No agents reporting</string>
+    <string name="session_overview_program_fallback">Program</string>
     <string name="swipe_rightmost_new_tab_title">Swipe the rightmost tab to create a new session</string>
     <string name="gesture_directory_history_title">Show directory history in the swipe gesture</string>
     <string name="new_tab_in_active_session_directory_title">Open a new tab in the current session\'s directory</string>

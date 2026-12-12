@@ -102,6 +102,9 @@ public final class SessionOverviewController {
     private final List<SessionOverviewCardView.Card> mCards = new ArrayList<>();
     @Nullable
     private final SessionOverviewDragController mDragController;
+    /** OSC 7501 agent list opened from a card's status line; null until first tapped. */
+    @Nullable
+    private ProgramStatusSheet mProgramStatusSheet;
     /** Owns the single card+scroll structural transition for add/remove while the grid is open. */
     @Nullable
     private final SessionOverviewLayoutTransitionController mLayoutTransition;
@@ -1975,6 +1978,7 @@ public final class SessionOverviewController {
         if (!mShowing) {
             return false;
         }
+        dismissProgramStatusSheet();
         final boolean consumedAddButton = mTerminalAddConsumedClose;
         mOpeningBackgroundPending = false;
         cancelAddButtonFlights(animateAddButton, consumedAddButton);
@@ -2450,6 +2454,9 @@ public final class SessionOverviewController {
         }
         if (!closeAnimationFinished && card.render.closing || this.mClosingTransition != null || this.mPendingClosingCard != null || this.mClosingCardAnimation != null) {
             return false;
+        }
+        if (mProgramStatusSheet != null && mProgramStatusSheet.isShowingFor(card.model.session)) {
+            dismissProgramStatusSheet();
         }
         card.render.closing = true;
         if (card.model.session.isRunning()) {
@@ -3280,6 +3287,9 @@ public final class SessionOverviewController {
                 }
                 this.mCardBinder.bindTab(card, card.model.session == current);
             }
+            if (mProgramStatusSheet != null) {
+                mProgramStatusSheet.refresh();
+            }
         }
     }
 
@@ -3288,6 +3298,7 @@ public final class SessionOverviewController {
     }
 
     public void onActivityStopped() {
+        dismissProgramStatusSheet();
         if (this.mOpeningPreparation.isPending()) {
             cancelOpeningPreparation(false);
             return;
@@ -3359,6 +3370,7 @@ public final class SessionOverviewController {
     }
 
     public void onActivityDestroyed() {
+        dismissProgramStatusSheet();
         this.mRasterizer.shutdown();
         this.mTabAddFlight.cancel();
         cancelAddTabFlight(false, false);
@@ -6904,17 +6916,44 @@ public final class SessionOverviewController {
         final SessionOverviewTabTitleView tab =
                 root.findViewById(R.id.session_overview_tab);
         final ImageButton close = root.findViewById(R.id.session_overview_close);
-        final SessionOverviewCardView.Card card = new SessionOverviewCardView.Card(root, preview, tab, close, session);
+        final TextView status = root.findViewById(R.id.session_overview_program_status);
+        final SessionOverviewCardView.Card card = new SessionOverviewCardView.Card(root, preview, tab, close, status, session);
         root.setOnClickListener(v -> selectSession(card.model.session));
         if (mDragController != null) {
             root.setOnTouchListener((view, event) -> mDragController.onTouch(root, event));
         }
         root.setOnSwipeDismissListener((view, direction) -> closeSession(card));
         close.setOnClickListener(v -> closeSessionFromButton(card));
+        // The line is gone when there are no records, so this cannot swallow a tap on an idle
+        // card. Tapping opens the full record tree without selecting the card first.
+        status.setOnClickListener(v -> showProgramStatusSheet(card.model.session));
         mCardTabMetrics.apply(card);
         mCardBinder.applyCardAppearance(card);
         mCardBinder.bindTab(card, session == mHost.getCurrentSession());
         return card;
+    }
+
+    /** Open the shared agent sheet, used by both a card line and the key-bar button. */
+    public void showProgramStatusSheet(@NonNull TerminalSession session) {
+        if (mProgramStatusSheet == null) {
+            mProgramStatusSheet = new ProgramStatusSheet(mHost.getContext());
+        }
+        mProgramStatusSheet.show(session);
+        // Opening the sheet marks the records seen, which can retire the key-bar Done dot.
+        mHost.updateAgentStatusButton();
+    }
+
+    /** Re-read the open sheet even when the overview itself is closed. */
+    public void refreshProgramStatusSheet() {
+        if (mProgramStatusSheet != null) {
+            mProgramStatusSheet.refresh();
+        }
+    }
+
+    private void dismissProgramStatusSheet() {
+        if (mProgramStatusSheet != null) {
+            mProgramStatusSheet.dismiss();
+        }
     }
 
     private void reloadDimensions() {

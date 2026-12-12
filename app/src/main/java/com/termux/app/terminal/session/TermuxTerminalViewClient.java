@@ -361,6 +361,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             if (terminalView == null) {
                 return;
             }
+            String osc8Url = terminalView.getOsc8LinkAt(e);
+            if (osc8Url != null && !osc8Url.isEmpty()) {
+                showOpenUrlDialog(osc8Url);
+                return;
+            }
             int[] columnAndRow = terminalView.getColumnAndRow(e, true);
             String wordAtTap = term.getScreen().getWordAtLocation(columnAndRow[0], columnAndRow[1]);
             LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);

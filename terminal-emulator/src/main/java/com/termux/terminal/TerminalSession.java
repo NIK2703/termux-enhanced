@@ -63,6 +63,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     private volatile GhosttyTerminalContent mGhosttyTerminalContent;
     private volatile GhosttySessionWorker mGhosttySessionWorker;
     private volatile BackendResources mBackendResources;
+    /**
+     * Serializes one-shot backend initialization without holding {@code this}. The UI thread
+     * calls synchronized session methods such as {@link #isRunning()} and write paths while the
+     * forking initializer runs off the main thread, so reusing the instance monitor here would
+     * reintroduce UI stalls.
+     */
+    private final Object mBackendInitLock = new Object();
     private volatile TerminalEmulator mEmulator;
     private long mSshShellHandle = 0L;
 
@@ -142,6 +149,14 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mGhosttyProgressValue = -1;
     volatile long mGhosttyProgressGeneration;
     volatile List<ProgramStatusRecord> mProgramStatusRecords = Collections.emptyList();
+    /** Newest OSC 7501 update the user has opened the agent sheet for. */
+    volatile long mProgramStatusSeenThrough;
+    /**
+     * UI-owned copy of the last published viewport links. Updated on the main thread while the
+     * worker publication gate still holds the transport buffer, then read by the view on the same
+     * thread. The segment array is immutable and cheap to share.
+     */
+    private final ViewportLinkSnapshot mGhosttyViewportLinks = new ViewportLinkSnapshot(1);
     volatile boolean mGhosttyCursorBlinkingEnabled;
     volatile boolean mGhosttyCursorBlinkState = true;
     volatile int mColumns;
@@ -286,16 +301,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
 
         android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+        if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)) {
+            return;
+        }
         if (mIsCustomIO) {
             this.mColumns = columns;
             this.mRows = rows;
             this.mCellWidthPixels = cellWidthPixels;
             this.mCellHeightPixels = cellHeightPixels;
             this.mLastKnownActiveRows = rows;
-            TerminalEmulator emulator = mEmulator;
-            if (emulator != null) {
-                emulator.setSize(columns, rows);
-            }
             if (mGhosttySessionWorker != null) {
                 mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
             }
@@ -310,10 +324,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         this.mCellWidthPixels = cellWidthPixels;
         this.mCellHeightPixels = cellHeightPixels;
         this.mLastKnownActiveRows = rows;
-        TerminalEmulator emulator = mEmulator;
-        if (emulator != null) {
-            emulator.setSize(columns, rows);
-        }
 
         synchronized (this) {
             if (!mProcessResourcesClosed && mTerminalFileDescriptor >= 0) {
@@ -366,6 +376,20 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return mProgramStatusRecords;
     }
 
+    /** Newest OSC 7501 update already shown in the agent sheet. */
+    public long getProgramStatusSeenThrough() {
+        return mProgramStatusSeenThrough;
+    }
+
+    /** Mark every record currently known to the session as seen. */
+    public void markProgramStatusSeen() {
+        long newest = mProgramStatusSeenThrough;
+        for (ProgramStatusRecord record : mProgramStatusRecords) {
+            newest = Math.max(newest, record.updated);
+        }
+        mProgramStatusSeenThrough = newest;
+    }
+
     public int getGhosttyProgressState() {
         return mGhosttyProgressState;
     }
@@ -399,7 +423,21 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * @param rows    The number of rows in the terminal window.
      */
     public void initializeTerminalBackend(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        synchronized (mBackendInitLock) {
+            initializeTerminalBackendLocked(columns, rows, cellWidthPixels, cellHeightPixels);
+        }
+    }
+
+    private void initializeTerminalBackendLocked(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         if (mClosed) {
+            return;
+        }
+        // updateSize() can be reached from both the UI thread and the off-main-thread session
+        // initializer. Without this guard the second caller overwrites mGhosttySessionWorker
+        // between creation and start(), so the first caller starts a worker that is already
+        // running and Thread.start() throws IllegalThreadStateException.
+        if (hasActiveTerminalBackend() && mEmulator != null) {
+            updateSize(columns, rows, cellWidthPixels, cellHeightPixels);
             return;
         }
         if (!GhosttyNative.isLibraryLoaded()) {
@@ -440,7 +478,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             if (mSshShellHandle != 0L) {
                 mGhosttySessionWorker.setSshShell(mSshShellHandle);
             }
-            mGhosttySessionWorker.start();
+            // Start the object just published, not a re-read of the field that another thread
+            // could have replaced. The initialization lock already prevents that race, but the
+            // local keeps the start/assignment obviously paired.
+            final GhosttySessionWorker worker = mGhosttySessionWorker;
+            worker.start();
             if (mGhosttyFocusKnown) {
                 mGhosttySessionWorker.sendTerminalFocus(mGhosttyFocused);
             }
@@ -621,6 +663,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return mColumns;
     }
 
+    /** Whether the session has already been asked for exactly this pty grid. */
+    public boolean hasSize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        return columns == mColumns && rows == mRows
+            && cellWidthPixels == mCellWidthPixels && cellHeightPixels == mCellHeightPixels;
+    }
+
     public int getCellWidthPixels() {
         return mCellWidthPixels;
     }
@@ -683,6 +731,22 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
 
         mGhosttySessionWorker.sendScrollEvent(event);
+    }
+
+    /**
+     * Routes a scroll through the worker and completes with the route it selected. Unlike
+     * {@link #sendGhosttyScrollEvent(GhosttyScrollEvent)} this lets the view reconcile a scroll
+     * that was decided as mouse tracking or alternate-buffer keys instead of assuming every
+     * wheel or drag moved the transcript.
+     */
+    public CompletableFuture<Integer> sendGhosttyScrollEventAwaitingRoute(GhosttyScrollEvent event) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker == null) {
+            CompletableFuture<Integer> future = new CompletableFuture<>();
+            future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
+            return future;
+        }
+        return worker.sendScrollEventAwaitingRoute(event);
     }
 
     public void sendTerminalFocus(boolean focused) {
@@ -827,22 +891,46 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mClient.onTerminalProgramStatusChanged(this);
     }
 
+    void dispatchCwdChanged() {
+        mClient.onTerminalCwdChanged(this);
+    }
+
     void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {
-        mGhosttyProtocolNotificationTitle = title;
-        mGhosttyProtocolNotificationBody = body;
+        onTerminalProtocolNotification(new TerminalNotification(TerminalNotification.DEFAULT_ID,
+            title, body, TerminalNotification.OCCASION_ALWAYS, false, false, true));
+    }
+
+    /**
+     * Deliver a fully assembled terminal notification, keeping the kitty OSC 99 metadata
+     * (identifier, occasions, silence, activation actions) that a title/body pair cannot carry.
+     */
+    void onTerminalProtocolNotification(@NonNull TerminalNotification notification) {
+        CharSequence titleText = notification.getTitle();
+        CharSequence bodyText = notification.getBody();
+        mGhosttyProtocolNotificationTitle = titleText == null ? null : titleText.toString();
+        mGhosttyProtocolNotificationBody = bodyText == null ? null : bodyText.toString();
         mGhosttyProtocolNotificationGeneration++;
-        mClient.onTerminalProtocolNotification(this, title, body);
-        if (mClient != null && (title != null || body != null)) {
-            mClient.onNotification(this, new TerminalNotification(TerminalNotification.DEFAULT_ID,
-                title, body, TerminalNotification.OCCASION_ALWAYS, false, false, true));
+        if (mClient != null) {
+            mClient.onTerminalProtocolNotification(this,
+                mGhosttyProtocolNotificationTitle, mGhosttyProtocolNotificationBody);
+            if (titleText != null || bodyText != null) {
+                mClient.onNotification(this, notification);
+            }
         }
     }
 
     /** Notify the {@link #mClient} that a new frame is ready to draw. */
     protected void notifyFrameAvailable() {
+        FrameDelta delta = getGhosttyPublishedFrameDelta();
         TerminalEmulator emulator = mEmulator;
         if (emulator != null) {
-            emulator.applyFrameDelta(getGhosttyPublishedFrameDelta());
+            emulator.applyFrameDelta(delta);
+        }
+        // Copy links only after the emulator accepted the same publication. A rejected partial
+        // frame requests a full refresh; showing its links against the old grid would misplace
+        // them until that refresh arrives.
+        if (delta != null && emulator != null && emulator.getPublishedTopRow() == delta.getTopRow()) {
+            mGhosttyViewportLinks.copyContentFrom(delta.getViewportLinkSnapshot());
         }
         if (mClient != null) {
             mClient.onFrameAvailable(this);
@@ -1105,6 +1193,18 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     /**
+     * Last published OSC 8 link snapshot, copied out of the worker transport buffer.
+     *
+     * <p>Safe to read from the UI thread after {@link #notifyFrameAvailable()} returns. The
+     * snapshot is replaced wholesale on every successful publication, so callers must not retain
+     * it across frames; use it for the current draw/tap only.</p>
+     */
+    @NonNull
+    public ViewportLinkSnapshot getGhosttyViewportLinks() {
+        return mGhosttyViewportLinks;
+    }
+
+    /**
      * Asks the worker to re-deliver the current publication on the main thread.
      *
      * <p>The published transport snapshot is only safe to read while a publication is in flight,
@@ -1183,6 +1283,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     /** Returns the shell's working directory or null if it was unavailable. */
     public String getCwd() {
+        // The shell's OSC 7 report is the cheapest and most direct source. Ghostty parses it on
+        // the worker, so this avoids a /proc readlink on the UI thread for shells that publish it.
+        // Fall back to /proc for shells that do not.
+        String reportedCwd = mReportedCwd;
+        if (reportedCwd != null && !reportedCwd.isEmpty()) {
+            return reportedCwd;
+        }
         if (mShellPid < 1) {
             return null;
         }

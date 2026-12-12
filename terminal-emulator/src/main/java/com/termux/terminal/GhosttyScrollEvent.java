@@ -3,6 +3,10 @@ package com.termux.terminal;
 /** Raw vertical scroll input routed by the Ghostty worker against live terminal state. */
 public final class GhosttyScrollEvent {
 
+    public static final int ROUTE_VIEWPORT = 0;
+    public static final int ROUTE_KEYS = 1;
+    public static final int ROUTE_MOUSE = 2;
+
     public final int rowsDown;
     public final float surfaceX;
     public final float surfaceY;

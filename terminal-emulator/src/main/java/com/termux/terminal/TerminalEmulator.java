@@ -78,6 +78,15 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     /**
+     * The snapshot the renderer is currently reading, including its image placements and pixel
+     * buffer. Main-thread only: a new publication replaces it in {@link #applyFrameDelta}.
+     */
+    @Nullable
+    public ScreenSnapshot getPublishedSnapshot() {
+        return mSnapshot;
+    }
+
+    /**
      * Whether the published snapshot starts exactly at {@code topRow}. A renderer must not read
      * rows outside that snapshot: external rows newly exposed by a scroll are not in the old
      * frame and would be drawn as blank until the worker publishes the matching viewport.
@@ -144,17 +153,6 @@ public final class TerminalEmulator implements TerminalRenderSource {
                 mDirtyRows[row] = true;
             }
         }
-    }
-
-    /** Make the facade reflect a size the session is about to hand to the worker. */
-    void setSize(int columns, int rows) {
-        if (columns == mColumns && rows == mRows) {
-            return;
-        }
-        mColumns = columns;
-        mRows = rows;
-        allocateRowState(columns, rows);
-        mAllDirty = true;
     }
 
     private void allocateRowState(int columns, int rows) {
