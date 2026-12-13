@@ -1850,11 +1850,9 @@ public final class TerminalView extends View {
         if (mEmulator.isMouseTrackingActive() || !mEmulator.isPromptClickActive()) {
             return false;
         }
-        // Links keep priority over prompt clicks, matching Ghostty's mouse release order.
-        if (getOsc8LinkAt(event) != null) {
-            return false;
-        }
-
+        // The client runs first and consumes a link tap it handled. Do not repeat the OSC 8
+        // hit-test here: a disabled link-click setting returns false from the client, and the
+        // prompt would otherwise ignore taps on any text that happens to be a link.
         getColumnAndRowForRenderedGrid(event, mScratchColumnAndRow);
         int column = mScratchColumnAndRow[0];
         final int row = mScratchColumnAndRow[1];
