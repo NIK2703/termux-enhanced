@@ -571,7 +571,7 @@
     <string name="scroll_on_new_output_title">Scroll on new output</string>
 
     <string name="terminal_onclick_url_open_title">Open links on tap</string>
-    <string name="title_open_url">Open link</string>
+    <string name="title_open_url">Open link?</string>
     <string name="action_open">Open</string>
 
     <string name="fullscreen_title">Fullscreen</string>

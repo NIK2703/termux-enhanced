@@ -2,6 +2,8 @@ package com.termux.terminal;
 
 import android.graphics.Color;
 
+import androidx.annotation.Nullable;
+
 /** Current terminal colors (if different from default). */
 public final class TerminalColors {
 
@@ -9,6 +11,11 @@ public final class TerminalColors {
     public static final int LIGHT_BACKGROUND_BRIGHTNESS_THRESHOLD = 130;
 
     public static final TerminalColorScheme COLOR_SCHEME = new TerminalColorScheme();
+
+    /** Standard palette slot used for the OSC 9;4 error ink. */
+    private static final int COLOR_INDEX_PROGRESS_ERROR = 1;
+    /** Standard palette slot used for the OSC 9;4 paused/warning ink. */
+    private static final int COLOR_INDEX_PROGRESS_PAUSE = 8;
 
     /**
      * The current terminal colors, which are normally set from the color theme, but may be set dynamically with the OSC
@@ -113,6 +120,24 @@ public final class TerminalColors {
                     Math.pow(Color.green(color), 2) * 0.691 +
                     Math.pow(Color.blue(color), 2) * 0.068
             ));
+    }
+
+    /**
+     * Resolve the OSC 9;4 progress ink from the palette that is currently in use.
+     *
+     * <p>Error uses the palette's dim red and pause uses its neutral grey, so both follow custom
+     * colour schemes and OSC 4 overrides. Every other state uses the palette foreground. Pass the
+     * session's palette for a live terminal, or {@code null} for the active scheme.</p>
+     */
+    public static int getProgressColor(int state, @Nullable TerminalColors colors) {
+        final int[] palette = colors == null ? COLOR_SCHEME.mDefaultColors : colors.mCurrentColors;
+        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR) {
+            return palette[COLOR_INDEX_PROGRESS_ERROR];
+        }
+        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE) {
+            return palette[COLOR_INDEX_PROGRESS_PAUSE];
+        }
+        return palette[TextStyle.COLOR_INDEX_FOREGROUND];
     }
 
 }

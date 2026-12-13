@@ -488,7 +488,7 @@
     <string name="scroll_on_new_output_title">Автопрокрутка при новом выводе</string>
 
     <string name="terminal_onclick_url_open_title">Открывать ссылки по нажатию</string>
-    <string name="title_open_url">Открыть ссылку</string>
+    <string name="title_open_url">Открыть ссылку?</string>
     <string name="action_open">Открыть</string>
 
     <string name="fullscreen_title">Полноэкранный режим</string>

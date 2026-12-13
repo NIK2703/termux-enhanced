@@ -484,6 +484,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // The overview card mirrors the same OSC 9;4 value. refreshTitles() is a no-op while the
         // overview is closed, so this stays off the hot path for an ordinary terminal session.
         runIfVisible(mActivity::onSessionOverviewTitlesChanged);
+        // The window surface owns the band while the status bar is visible; the terminal page
+        // owns it in fullscreen. Both are refreshed from the active session only.
+        mActivity.refreshWindowProgress();
         androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
         if (pager == null || !(pager.getAdapter() instanceof TerminalPagerAdapter)) {
             return;

@@ -2,7 +2,6 @@ package com.termux.terminal;
 
 import android.annotation.SuppressLint;
 import android.os.Handler;
-import android.os.Looper;
 import android.os.Message;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -354,15 +353,16 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * wrong-size frame. Resizing the synchronized native content and adopting one complete frame
      * here keeps content and geometry in the same layout pass.</p>
      *
-     * <p>Only the UI thread may touch the emulator frame cache. The worker still receives the
-     * resize, and the trailing full-refresh flag makes its next publication a full rebuild, so its
-     * partial-delta history stays anchored to the frame adopted here.</p>
+     * <p>Only the UI thread may touch the emulator frame cache. The worker is still told about the
+     * resize and then asked for a full rebuild, so its publication sequence and partial-delta
+     * history stay aligned with the frame adopted here.</p>
      */
     private void applySynchronousGhosttyResize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         GhosttyTerminalContent content = mGhosttyTerminalContent;
         GhosttySessionWorker worker = mGhosttySessionWorker;
         TerminalEmulator emulator = mEmulator;
-        if (!canApplySynchronousGhosttyResize(content, worker, emulator)) {
+        if (content == null || worker == null || emulator == null
+            || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             return;
         }
 
@@ -404,16 +404,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 // a partial delta built against its older published grid cannot safely patch it.
                 content.requestFullSnapshotRefresh();
             }
+            worker.requestFullSnapshotRefresh();
         } catch (RuntimeException error) {
             GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
         }
-    }
-
-    private static boolean canApplySynchronousGhosttyResize(@Nullable GhosttyTerminalContent content,
-                                                            @Nullable GhosttySessionWorker worker,
-                                                            @Nullable TerminalEmulator emulator) {
-        return content != null && worker != null && emulator != null
-            && Looper.myLooper() == Looper.getMainLooper();
     }
 
     /** Compatibility alias for the legacy Java emulator entry point. */

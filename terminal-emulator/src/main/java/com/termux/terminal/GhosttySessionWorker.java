@@ -109,7 +109,7 @@ final class GhosttySessionWorker extends Thread {
     private int mCurrentCellHeightPixels;
     private int mCurrentTopRow;
     private long mLastSnapshotTime;
-    private long mPublishedFrameCount;
+    private volatile long mPublishedFrameCount;
     private final Object mContentRevisionLock = new Object();
     private long mContentRevision;
     private long mSnapshotBuildTotalNanos;
@@ -1059,9 +1059,7 @@ final class GhosttySessionWorker extends Thread {
 
         long buildStartNanos = SystemClock.elapsedRealtimeNanos();
         mContent.fillSnapshot(stagingSnapshot);
-        if (publishedFrame != null
-            && pendingReasonFlags == FrameDelta.REASON_CURSOR_BLINK
-            && !stagingSnapshot.isFullRebuild()) {
+        if (publishedFrame != null && pendingReasonFlags == FrameDelta.REASON_CURSOR_BLINK) {
             stagingViewportLinks.copyContentFrom(publishedFrame.getViewportLinkSnapshot());
         } else {
             mContent.fillViewportLinks(stagingViewportLinks);
@@ -1080,10 +1078,6 @@ final class GhosttySessionWorker extends Thread {
                 // A synchronous UI mutation replaced the backend content while this snapshot was
                 // being built. Publishing it now would overwrite the newer frame with the old
                 // grid; keep the pending reasons and rebuild from the current content instead.
-                // The discarded fill consumed the native full-refresh flag, so re-arm it: the UI
-                // cache adopted the synchronous frame and the next publication must rebuild from
-                // it instead of patching rows the cache never applied.
-                mContent.requestFullSnapshotRefresh();
                 mFramePublicationGate.markSnapshotDirty();
                 scheduleSnapshotBuild();
                 return;

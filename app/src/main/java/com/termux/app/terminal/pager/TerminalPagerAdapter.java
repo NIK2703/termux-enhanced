@@ -373,6 +373,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     private int mBackgroundTransparencyPercent = 0;
 
     /**
+     * Whether each page paints the OSC 9;4 strip along its own top edge. The activity turns this
+     * off while the system status bar is visible and paints the progress into the status bar
+     * instead. Owned here so a page created later starts in the right mode.
+     */
+    private boolean mDrawProgressStrip = true;
+
+    /**
      * Whether the glyph grid is stretched over the whole terminal view. Owned here for the same
      * reason as the margins and transparency: a page created later must pick up the current
      * setting before its first frame.
@@ -525,6 +532,21 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     }
 
     /**
+     * Enable the per-page top-edge progress strip. Disabled while the activity paints progress in
+     * the visible system status bar. The value is owned here so pages bound later inherit it.
+     */
+    public void setDrawProgressStrip(boolean draw) {
+        mDrawProgressStrip = draw;
+        forEachPageTerminalView(this::applyTerminalProgressStrip);
+    }
+
+    private void applyTerminalProgressStrip(@androidx.annotation.Nullable TerminalView terminalView) {
+        if (terminalView != null) {
+            terminalView.setDrawProgressStrip(mDrawProgressStrip);
+        }
+    }
+
+    /**
      * Push the stretched-glyph-grid setting to every page. The value is owned here so a page
      * created later starts with the current mode instead of flashing the natural layout first.
      */
@@ -539,10 +561,11 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         }
     }
 
-    /** Push every per-page setting (margins, transparency, grid stretch) to one TerminalView. */
+    /** Push every per-page setting (margins, transparency, progress strip, grid stretch). */
     private void applyPerPageConfig(@androidx.annotation.Nullable TerminalView terminalView) {
         applyTerminalMargins(terminalView);
         applyTerminalTransparency(terminalView);
+        applyTerminalProgressStrip(terminalView);
         applyTerminalStretchGlyphGrid(terminalView);
     }
 

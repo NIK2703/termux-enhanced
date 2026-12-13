@@ -486,8 +486,18 @@ public final class TerminalView extends View {
     private final Paint mScrollbarTrackPaint;
     /** OSC 8 link underline, tinted with the cell foreground like the Compose renderer. */
     private final Paint mOsc8UnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * Alpha for the top-edge progress fill. This strip is drawn over the terminal grid, so keep
+     * it half transparent; the status-bar version in the window background stays opaque.
+     */
+    private static final int PROGRESS_STRIP_FILL_ALPHA = 0x80;
     /** OSC 9;4 progress strip painted along the top edge, like the Compose terminal pane. */
     private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * Whether the top-edge progress strip is drawn. The activity disables it when the system
+     * status bar is visible and paints the same progress into the window background instead.
+     */
+    private boolean mDrawProgressStrip = true;
     /** Kitty image bitmaps, decoded lazily from the published snapshot. */
     private final TerminalImageCache mImageCache = new TerminalImageCache();
     /**
@@ -1440,7 +1450,7 @@ public final class TerminalView extends View {
      * matching the Compose fallback.
      */
     private void drawTerminalProgress(Canvas canvas) {
-        if (mTermSession == null) {
+        if (!mDrawProgressStrip || mTermSession == null) {
             return;
         }
         final int state = mTermSession.getGhosttyProgressState();
@@ -1450,14 +1460,9 @@ public final class TerminalView extends View {
         final int value = mTermSession.getGhosttyProgressValue();
         final float width = getWidth();
         final float height = Math.max(2f, dpToPx(3f, getResources().getDisplayMetrics().density));
-        final int color;
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR) {
-            color = 0xFFFF5252;
-        } else if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE) {
-            color = 0xFF9E9E9E;
-        } else {
-            color = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND];
-        }
+        final TerminalColors colors = mTermSession.getEmulator() == null
+            ? null : mTermSession.getEmulator().mColors;
+        final int color = TerminalColors.getProgressColor(state, colors);
 
         float left = 0f;
         float right = width;
@@ -1470,7 +1475,7 @@ public final class TerminalView extends View {
 
         mProgressPaint.setColor((color & 0x00FFFFFF) | 0x33000000);
         canvas.drawRect(0f, 0f, width, height, mProgressPaint);
-        mProgressPaint.setColor(color);
+        mProgressPaint.setColor((color & 0x00FFFFFF) | (PROGRESS_STRIP_FILL_ALPHA << 24));
         canvas.drawRect(left, 0f, right, height, mProgressPaint);
     }
 
@@ -1683,6 +1688,21 @@ public final class TerminalView extends View {
         invalidate();
     }
 
+    /**
+     * Enable or disable the OSC 9;4 strip painted at the top edge of this view.
+     *
+     * <p>The activity disables it while the system status bar is visible, because the progress is
+     * then painted into the status bar as part of the window background. In fullscreen the status
+     * bar is gone, so the strip is the only surface left and stays enabled.</p>
+     */
+    public void setDrawProgressStrip(boolean draw) {
+        if (mDrawProgressStrip == draw) {
+            return;
+        }
+        mDrawProgressStrip = draw;
+        invalidate();
+    }
+
     @Override
     public boolean onCheckIsTextEditor() {
         return true;
@@ -1737,6 +1757,20 @@ public final class TerminalView extends View {
      */
     @Nullable
     public String getOsc8LinkAt(@NonNull MotionEvent event) {
+        return getOsc8LinkAt(event, null);
+    }
+
+    /**
+     * Variant of {@link #getOsc8LinkAt(MotionEvent)} that also reports the tapped link's absolute
+     * terminal row. Rows below zero are transcript rows (scrollback); rows at or above zero are
+     * on the live screen. The caller uses this to distinguish a scrollback link from a link on
+     * the visible screen without repeating the snapshot lookup.
+     *
+     * @param outAbsoluteRow optional one-element array receiving the absolute row when a link is
+     *                       found. Left untouched when the tap misses a link.
+     */
+    @Nullable
+    public String getOsc8LinkAt(@NonNull MotionEvent event, @Nullable int[] outAbsoluteRow) {
         if (mTermSession == null || mEmulator == null) {
             return null;
         }
@@ -1749,9 +1783,16 @@ public final class TerminalView extends View {
         if (publishedTopRow == Integer.MIN_VALUE) {
             publishedTopRow = mTopRow;
         }
+        int absoluteRow = publishedTopRow + mScratchColumnAndRow[1];
         ViewportLinkSnapshot.Segment segment =
-            links.findAt(publishedTopRow + mScratchColumnAndRow[1], mScratchColumnAndRow[0]);
-        return segment == null ? null : segment.getUrl();
+            links.findAt(absoluteRow, mScratchColumnAndRow[0]);
+        if (segment == null) {
+            return null;
+        }
+        if (outAbsoluteRow != null && outAbsoluteRow.length > 0) {
+            outAbsoluteRow[0] = absoluteRow;
+        }
+        return segment.getUrl();
     }
 
     /** Send a single mouse event code to the terminal. */

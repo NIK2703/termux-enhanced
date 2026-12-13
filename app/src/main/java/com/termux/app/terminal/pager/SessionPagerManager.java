@@ -229,6 +229,31 @@ public final class SessionPagerManager {
         return mActiveIndex;
     }
 
+    /** Pager position at the left edge from the latest scroll callback. */
+    public int getPagerScrollPosition() {
+        return mLastScrollPos;
+    }
+
+    /** Fraction, 0..1, by which the page after {@link #getPagerScrollPosition()} has entered. */
+    public float getPagerScrollOffset() {
+        return mLastScrollOffset;
+    }
+
+    /** True while the pager is being dragged or is settling onto a page. */
+    public boolean isPagerScrollInProgress() {
+        return mTerminalPager != null
+            && mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE;
+    }
+
+    /**
+     * @return the session at a pager position, or null when the position is out of range or holds
+     *         the trailing placeholder page.
+     */
+    @Nullable
+    public TerminalSession getSessionAtPage(int position) {
+        return terminalSessionAt(mActivity.getTermuxService(), position);
+    }
+
     private int repairActiveIndex(@NonNull TermuxService service, int size) {
         // Self-heal. Prefer the pager's own parked index, then the session of the view the
         // activity points at. Never leave an out-of-range value in place.
@@ -674,6 +699,19 @@ public final class SessionPagerManager {
         }
     }
 
+    /**
+     * Show or hide the OSC 9;4 strip at the top edge of every terminal page.
+     *
+     * <p>The activity hides it while the system status bar is visible, because it paints the
+     * progress into the status bar itself, and shows it again in fullscreen.</p>
+     */
+    public void setDrawProgressStrip(boolean draw) {
+        if (mTerminalPagerAdapter != null)
+        {
+            mTerminalPagerAdapter.setDrawProgressStrip(draw);
+        }
+    }
+
     /** Push the stretched-glyph-grid setting to every terminal page. */
     public void setStretchGlyphGrid(boolean stretch) {
         if (mTerminalPagerAdapter != null)
@@ -966,6 +1004,10 @@ public final class SessionPagerManager {
                     // the spurious IDLE a forced commit emits mid-settle: the real one follows.
                     if (!mForcedPickPending) {
                         setRenderWindowForPage(mTerminalPager.getCurrentItem());
+                        // At rest the active session owns the whole band again. The final
+                        // onPageScrolled() already lands at offset 0, but a tab jump can finish
+                        // without one, so refresh here as well.
+                        mActivity.onPagerScrollProgress();
                     }
                 }
 
@@ -1008,6 +1050,10 @@ public final class SessionPagerManager {
                 // no Consumer/Float allocation per swipe frame.
                 mLastScrollPos = position;
                 mLastScrollOffset = positionOffset;
+                // The status bar is a single window layer, so it cannot slide with the pager by
+                // itself. Repaint its progress band from this scroll position: the page being
+                // left and the page entering are drawn at their own horizontal offsets.
+                mActivity.onPagerScrollProgress();
                 withTabsController(mScrollForwarder);
                 // Update floating button margin for intermediate scroll state
                 updateFloatingButtonMarginForScroll(position, positionOffset);

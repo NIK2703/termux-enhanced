@@ -6,6 +6,9 @@
 # of the terminal and, for the overview cases, the strip at the bottom of the
 # session card. See docs/OSC94_PROGRESS_USER_TESTING.md.
 #
+# For status-bar-specific geometry/pager checks see osc94-statusbar.sh.
+# For ERROR/PAUSE palette and averaging checks see osc94-statusbar-colors.sh.
+#
 # Usage:
 #   ./scripts/user-tests/osc94-progress.sh             # pause after every case
 #   ./scripts/user-tests/osc94-progress.sh --auto      # print all cases without pausing
@@ -17,15 +20,19 @@ set -euo pipefail
 PAUSE=1
 ONLY_CASE=""
 HOLD=0
+FILL=0
 
 usage() {
     cat <<'EOF'
-Usage: osc94-progress.sh [--auto] [--case N] [--hold]
+Usage: osc94-progress.sh [--auto] [--case N] [--hold] [--fill]
 
   --auto      Do not wait for Enter between cases.
   --case N    Run only case N (1-14).
   --hold      Keep cycling 10..90% every 2 seconds until Ctrl-C. Use this
               while switching tabs or opening the session overview.
+  --fill      Blind test: fill 0..100% smoothly for 15 seconds, no pauses.
+              Leaves the strip at 100% for inspection; the app then clears it
+              after its 15 s progress timeout.
   -h, --help  Show this help.
 
 Expected visuals:
@@ -54,6 +61,9 @@ while [ "$#" -gt 0 ]; do
             ;;
         --hold)
             HOLD=1
+            ;;
+        --fill)
+            FILL=1
             ;;
         -h|--help)
             usage
@@ -110,6 +120,46 @@ header() {
 note() {
     printf '  %s\n' "$1"
 }
+
+if [ "$FILL" -eq 1 ]; then
+    # Blind, self-running check: fill 0..100% over exactly 15 seconds and leave
+    # the strip at 100% so the final state can be inspected. The percentage is
+    # derived from the wall clock (EPOCHREALTIME), not from a fixed number of
+    # sleeps, so slow process spawns do not stretch the run.
+    duration=15
+    trap 'progress_none; printf "\nStopped.\n"; exit 0' INT TERM
+    progress_none
+    printf 'Filling 0..100%% over %d s...\n' "$duration"
+
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        # EPOCHREALTIME is "seconds.microseconds". Strip the decimal separator
+        # and stay in integer microseconds; no date/awk subprocess per update.
+        start=$((10#${EPOCHREALTIME//[.,]/}))
+        last=-1
+        while :; do
+            now=$((10#${EPOCHREALTIME//[.,]/}))
+            elapsed=$((now - start))
+            pct=$((elapsed * 100 / (duration * 1000000)))
+            [ "$pct" -gt 100 ] && pct=100
+            if [ "$pct" -ne "$last" ]; then
+                progress 1 "$pct"
+                last=$pct
+            fi
+            [ "$pct" -ge 100 ] && break
+            sleep 0.05
+        done
+    else
+        # Fallback for a bash without EPOCHREALTIME: 300 steps of 50 ms.
+        for i in $(seq 0 299); do
+            progress 1 "$((i * 100 / 299))"
+            sleep 0.05
+        done
+    fi
+
+    progress 1 100
+    printf 'Done. The strip is left at 100%%; the app clears it after its 15 s timeout.\n'
+    exit 0
+fi
 
 if [ "$HOLD" -eq 1 ]; then
     trap 'progress_none; printf "\nStopped.\n"; exit 0' INT TERM

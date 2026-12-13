@@ -18,6 +18,7 @@ import com.termux.app.terminal.shared.ProgramStatusSummary;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 
 /**
@@ -173,26 +174,20 @@ public final class OverviewCardBinder {
         }
         updateStateStyling(card, session, colors.getButtonText());
         updateProgramStatus(card, session, colors.getButtonText());
-        updateProgress(card, session, colors.getButtonText());
+        updateProgress(card, session);
     }
 
     /**
      * OSC 9;4 strip. The card paints it along the bottom edge, matching the live terminal's top
-     * strip. Error and paused states keep their own ink so they stay distinguishable from a
-     * normal fill; everything else uses the scheme foreground.
+     * strip. Error and paused states use the palette's dim red and neutral grey so they stay
+     * distinguishable from a normal fill; everything else uses the palette foreground.
      */
     private void updateProgress(@NonNull SessionOverviewCardView.Card card,
-                                @NonNull TerminalSession session, int textColor) {
+                                @NonNull TerminalSession session) {
         final int state = session.getGhosttyProgressState();
-        final int color;
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR) {
-            color = ContextCompat.getColor(mHost.context(),
-                    com.termux.shared.R.color.terminal_tab_text_error);
-        } else if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE) {
-            color = 0xFF9E9E9E;
-        } else {
-            color = textColor;
-        }
+        final TerminalColors colors = session.getEmulator() == null
+            ? null : session.getEmulator().mColors;
+        final int color = TerminalColors.getProgressColor(state, colors);
         card.views.root.setProgress(state, session.getGhosttyProgressValue(), color);
     }
 

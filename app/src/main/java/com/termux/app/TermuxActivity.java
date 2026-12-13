@@ -52,6 +52,7 @@ import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.attachments.AttachmentPicker;
 import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
+import com.termux.app.terminal.TerminalWindowBackgroundDrawable;
 import com.termux.app.terminal.overview.OverviewHost;
 import com.termux.app.terminal.agents.GlobalAgentsSheet;
 import com.termux.app.terminal.shared.ProgramStatusSummary;
@@ -102,6 +103,7 @@ import com.termux.shared.theme.ThemeUtils;
 import com.termux.shared.view.DisplayCutoutUtils;
 import com.termux.shared.view.ImeVisibilityDetector;
 import com.termux.shared.view.KeyboardUtils;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.view.TerminalView;
@@ -417,6 +419,19 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** Last fullscreen flag state applied to this window, so a rotation that does not cross the
      *  landscape boundary does not touch the window flags again. */
     private boolean mFullScreenApplied = false;
+
+    /**
+     * The decor background drawable. It paints the window surface and, while the status bar is
+     * visible, the OSC 9;4 progress band as part of that same surface.
+     */
+    @Nullable
+    private TerminalWindowBackgroundDrawable mWindowBackgroundDrawable;
+
+    /**
+     * Visible status-bar height used by the progress band. Refreshed only when the window shape or
+     * fullscreen state changes, so a pager scroll does not have to resolve window insets per frame.
+     */
+    private int mWindowProgressStatusBarHeight;
 
     /**
      * Registered {@code WindowManager#addCrossWindowBlurEnabledListener} callback (API 31+),
@@ -1231,6 +1246,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mTermuxActivityRootView.addOnLayoutChangeListener(
             (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                 reconcileTabHeightWithWindowShape());
+        // A new root size means the status-bar inset may have changed (rotation, cutout, bubble
+        // resize, fullscreen settling). Re-evaluate which surface owns the OSC 9;4 progress.
+        mTermuxActivityRootView.addOnLayoutChangeListener(
+            (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                updateWindowProgress());
         mViewHelper = new TermuxActivityViewHelper(this, getLayoutInflater());
 
         // ── Dual IME detection: insets method + visible-frame method ──
@@ -2762,6 +2782,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         applySystemBarColors(window, color, ColorSchemeUtils.isColorLight(color), 0);
+        // The overview owns the status-bar backdrop while it is open; do not paint a session
+        // progress band into the backdrop. updateWindowProgress() sees the overview state.
+        updateWindowProgress();
     }
 
     /**
@@ -2787,6 +2810,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         applySystemBarColors(window, background, isCachedSchemeLight(),
                 getEffectiveBackgroundTransparency());
+        updateWindowProgress();
     }
 
     /**
@@ -2805,6 +2829,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** The decor colour currently visible behind the content, including its alpha. */
     public int getWindowBackgroundColor() {
+        if (mWindowBackgroundDrawable != null) {
+            return mWindowBackgroundDrawable.getBaseColor();
+        }
         final Window window = getWindow();
         if (window != null) {
             final Drawable background = window.getDecorView().getBackground();
@@ -5696,8 +5723,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *                            status/nav-bar areas, every panel container and the terminal
      *                            itself all show the wallpaper at the same rate.
      */
-    public static void applySystemBarColors(Window window, int surfaceBackground, boolean isLight,
-                                            int transparencyPercent) {
+    public void applySystemBarColors(Window window, int surfaceBackground, boolean isLight,
+                                     int transparencyPercent) {
         if (window == null) {
             return;
         }
@@ -5747,10 +5774,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * compositing rule shared by the normal scheme background and the live overview backdrop, so
      * an animated backdrop never changes the wallpaper blend from frame to frame.
      */
-    private static void applyWindowSurfaceColor(@NonNull Window window, int surfaceBackground,
-                                                int transparencyPercent) {
-        window.getDecorView().setBackgroundColor(
-                windowSurfaceColor(surfaceBackground, transparencyPercent));
+    private void applyWindowSurfaceColor(@NonNull Window window, int surfaceBackground,
+                                         int transparencyPercent) {
+        final int color = windowSurfaceColor(surfaceBackground, transparencyPercent);
+        TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        if (background == null) {
+            background = new TerminalWindowBackgroundDrawable(color);
+            mWindowBackgroundDrawable = background;
+        } else {
+            background.setBaseColor(color);
+        }
+        final View decorView = window.getDecorView();
+        if (decorView.getBackground() != background) {
+            decorView.setBackground(background);
+        }
     }
 
     /** Apply the effective transparency alpha to an opaque surface colour. */
@@ -5760,6 +5797,122 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         final int alpha = Math.round(255f * (100 - transparencyPercent) / 100f);
         return (surfaceBackground & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    /**
+     * Move the OSC 9;4 progress between the two surfaces it can use.
+     *
+     * <p>When the system status bar is visible, the progress band is painted into the window
+     * background (the status bar itself) and every terminal page suppresses its own top-edge
+     * strip. In fullscreen the status bar is gone, so the terminal strip takes over. The overview
+     * owns the backdrop while it is open, so it temporarily suppresses the band as well.</p>
+     */
+    private void updateWindowProgress() {
+        final int statusBarHeight = visibleStatusBarHeightPx();
+        mWindowProgressStatusBarHeight = statusBarHeight;
+        final boolean showInStatusBar = statusBarHeight > 0;
+
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.setDrawProgressStrip(!showInStatusBar);
+        }
+
+        updateWindowProgressBand(statusBarHeight);
+    }
+
+    /**
+     * Repaint only the progress band. Called on every pager scroll frame, where the strip
+     * ownership decided by {@link #updateWindowProgress()} cannot have changed.
+     *
+     * <p>While the pager moves, the band is split between the page at the left edge and the page
+     * entering from the right, each shifted by ViewPager2's offset. At rest the active session owns
+     * the whole bar again. This is what makes the status bar appear to scroll with the terminals
+     * instead of snapping to the landing session.</p>
+     */
+    private void updateWindowProgressBand(int statusBarHeight) {
+        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        if (background == null) {
+            return;
+        }
+        if (statusBarHeight <= 0 || isSessionOverviewShowing()) {
+            background.setStatusBarProgress(
+                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, 0);
+            return;
+        }
+
+        final SessionPagerManager pager = mSessionPagerManager;
+        if (pager != null && pager.isPagerScrollInProgress()) {
+            final int position = pager.getPagerScrollPosition();
+            final TerminalSession left = pager.getSessionAtPage(position);
+            final TerminalSession right = pager.getSessionAtPage(position + 1);
+            final int leftState = progressState(left);
+            final int rightState = progressState(right);
+            background.setStatusBarProgressPair(
+                leftState, progressValue(left), progressColorForState(left, leftState),
+                rightState, progressValue(right), progressColorForState(right, rightState),
+                pager.getPagerScrollOffset(), statusBarHeight);
+            return;
+        }
+
+        final TerminalSession session = getCurrentSession();
+        if (session == null) {
+            background.setStatusBarProgress(
+                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, 0);
+            return;
+        }
+        final int state = session.getGhosttyProgressState();
+        background.setStatusBarProgress(state, session.getGhosttyProgressValue(),
+            progressColorForState(session, state), statusBarHeight);
+    }
+
+    /** Redraw the status-bar band for the pager offset without re-evaluating strip ownership. */
+    public void onPagerScrollProgress() {
+        updateWindowProgressBand(mWindowProgressStatusBarHeight);
+    }
+
+    private static int progressState(@Nullable TerminalSession session) {
+        return session == null ? TerminalSession.GHOSTTY_PROGRESS_STATE_NONE
+            : session.getGhosttyProgressState();
+    }
+
+    private static int progressValue(@Nullable TerminalSession session) {
+        return session == null ? -1 : session.getGhosttyProgressValue();
+    }
+
+    /** Re-read the active session's progress when its OSC 9;4 state changes. */
+    public void refreshWindowProgress() {
+        updateWindowProgress();
+    }
+
+    /**
+     * Height of the status-bar band that is actually visible, or {@code 0} when the status bar is
+     * hidden (fullscreen in the current orientation). The window background drawable paints the
+     * progress into exactly this band.
+     */
+    private int visibleStatusBarHeightPx() {
+        // The bubble is a separate window without the status bar; its terminal keeps the strip.
+        if (mFullScreenApplied || isBubbleWindow()) {
+            return 0;
+        }
+        final Window window = getWindow();
+        if (window == null) {
+            return 0;
+        }
+        final WindowInsets insets = window.getDecorView().getRootWindowInsets();
+        if (insets == null) {
+            return 0;
+        }
+        final WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+        if (!compat.isVisible(WindowInsetsCompat.Type.statusBars())) {
+            return 0;
+        }
+        return compat.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+    }
+
+    /** Progress ink for the status bar, matching the live terminal strip's colours. */
+    private int progressColorForState(@Nullable TerminalSession session, int state) {
+        final TerminalColors colors = session == null || session.getEmulator() == null
+            ? null : session.getEmulator().mColors;
+        return TerminalColors.getProgressColor(state, colors);
     }
 
     /** @return Cached panel/button background colour. */
@@ -6642,6 +6795,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // No-op while the pager still scrolls — IDLE-time refresh from SessionPagerManager wins.
             updateFloatingButtonMargin();
         }
+        // The status-bar band follows the selected session, not the one that just went off screen.
+        updateWindowProgress();
     }
 
     /**
@@ -8036,6 +8191,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mFullScreenApplied = fullScreen;
         }
         setDisplayCutoutMode();
+        // Fullscreen changes which surface owns the OSC 9;4 progress: the status bar or the
+        // terminal's top edge. The insets may still be settling, but the layout listener runs
+        // updateWindowProgress() again after the new window bounds are applied.
+        updateWindowProgress();
     }
 
     private void setFullScreenFlags() {

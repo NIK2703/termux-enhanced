@@ -361,9 +361,17 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             if (terminalView == null) {
                 return;
             }
-            String osc8Url = terminalView.getOsc8LinkAt(e);
+            int[] absoluteRow = new int[1];
+            String osc8Url = terminalView.getOsc8LinkAt(e, absoluteRow);
             if (osc8Url != null && !osc8Url.isEmpty()) {
-                showOpenUrlDialog(osc8Url);
+                // Links reached through the scrollback transcript open directly: the confirmation
+                // dialog steals focus and loses the scroll position the user just navigated to.
+                // Links on the live screen keep the dialog, now titled as a question.
+                if (absoluteRow[0] < 0) {
+                    ShareUtils.openUrl(mActivity, osc8Url);
+                } else {
+                    showOpenUrlDialog(osc8Url);
+                }
                 return;
             }
             int[] columnAndRow = terminalView.getColumnAndRow(e, true);
