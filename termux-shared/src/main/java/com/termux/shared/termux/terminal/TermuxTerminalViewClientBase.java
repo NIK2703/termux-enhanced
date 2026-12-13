@@ -19,7 +19,8 @@ public class TermuxTerminalViewClientBase implements TerminalViewClient {
     }
 
     @Override
-    public void onSingleTapUp(MotionEvent e) {
+    public boolean onSingleTapUp(MotionEvent e) {
+        return false;
     }
 
     @Override

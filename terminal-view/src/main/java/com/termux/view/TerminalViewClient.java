@@ -34,8 +34,11 @@ public interface TerminalViewClient {
 
     /**
      * On a single tap on the terminal if terminal mouse reporting not enabled.
+     *
+     * @return {@code true} if the tap was consumed (for example, a link was opened), in which
+     *         case prompt click handling must not run.
      */
-    void onSingleTapUp(MotionEvent e);
+    boolean onSingleTapUp(MotionEvent e);
 
     /**
      * Called after a double tap completes, once the second tap's regular action has been

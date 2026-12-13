@@ -613,10 +613,14 @@ public final class TerminalView extends View {
                     return true;
                 }
                 requestFocus();
+                // Let the host handle links and show the keyboard first. A prompt click runs
+                // afterwards so a tap on the prompt still opens the IME when it was hidden.
+                if (mClient.onSingleTapUp(event)) {
+                    return true;
+                }
                 if (tryPromptClick(event)) {
                     return true;
                 }
-                mClient.onSingleTapUp(event);
                 return true;
             }
 

@@ -91,7 +91,7 @@ public final class TerminalViewEmojiRenderTest {
 
     private static final class NoOpViewClient implements TerminalViewClient {
         @Override public float onScale(float scale) { return 1f; }
-        @Override public void onSingleTapUp(MotionEvent e) {}
+        @Override public boolean onSingleTapUp(MotionEvent e) { return false; }
         @Override public boolean onDoubleTap(MotionEvent e) { return false; }
         @Override public boolean shouldBackButtonBeMappedToEscape() { return false; }
         @Override public boolean shouldEnforceCharBasedInput() { return false; }

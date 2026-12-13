@@ -348,7 +348,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     @Override
-    public void onSingleTapUp(MotionEvent e) {
+    public boolean onSingleTapUp(MotionEvent e) {
         TerminalView terminalView = getTerminalViewForTap();
         // The tap belongs to the view under the finger, not necessarily to the pager's settled
         // page during an animation. Reading the word from another session's screen used to open
@@ -356,16 +356,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalSession tapSession = terminalView == null
             ? mActivity.getCurrentSession() : terminalView.getTermSession();
         if (tapSession == null) {
-            return;
+            return false;
         }
         TerminalEmulator term = tapSession.getEmulator();
         if (term == null) {
-            return;
+            return false;
         }
 
         if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
             if (terminalView == null) {
-                return;
+                return false;
             }
             int[] absoluteRow = new int[1];
             String osc8Url = terminalView.getOsc8LinkAt(e, absoluteRow);
@@ -378,7 +378,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 } else {
                     showOpenUrlDialog(osc8Url);
                 }
-                return;
+                return true;
             }
             // Same rendered-grid coordinate space as the OSC 8 hit-test. mTopRow alone is the
             // address of a pending request and can disagree with the frame on screen.
@@ -394,13 +394,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 } else {
                     showOpenUrlDialog(url);
                 }
-                return;
+                return true;
             }
         }
 
         if (!term.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
             showSoftKeyboardForTerminalTap(terminalView);
         }
+        return false;
     }
 
     private void showOpenUrlDialog(String url) {
