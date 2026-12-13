@@ -2393,9 +2393,9 @@ public final class TerminalView extends View {
         }
         final int resolvedTopRow = clampTopRow(mTopRow + adjustment);
         if (resolvedTopRow != oldTopRow) {
-            if (mTextSelectionCursorController != null) {
-                decrementYTextSelectionCursors(oldTopRow - resolvedTopRow);
-            }
+            // Selection rows are content coordinates. A route reconciliation only moves the
+            // viewport, so the selected text must stay under the handles; transcript growth is
+            // compensated separately by adjustSelectionScroll().
             mTopRow = resolvedTopRow;
         }
         mEmulator.setAutoScrollDisabled(mTopRow != 0);
