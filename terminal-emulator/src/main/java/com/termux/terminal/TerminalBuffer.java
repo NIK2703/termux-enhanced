@@ -6,8 +6,8 @@ package com.termux.terminal;
  * <p>The mutable Java buffer that used to live here was the terminal engine. The engine is now
  * {@link GhosttyTerminalContent} owned by {@link GhosttySessionWorker}; this class only exposes
  * the latest published frame with the same coordinate system the renderer and selection code
- * already use: external row {@code 0} is the top row of the visible screen and negative values
- * address scrollback.</p>
+ * already use: external row {@code 0} is the top row of the live screen, negative values address
+ * scrollback, and the viewport's top row is tracked separately.</p>
  */
 public final class TerminalBuffer {
 

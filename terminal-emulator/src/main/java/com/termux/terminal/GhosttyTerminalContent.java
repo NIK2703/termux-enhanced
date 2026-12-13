@@ -535,8 +535,9 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     /**
      * Resolves a prompt-aware selection at an external cell. On success
      * {@code out} contains {startColumn, startRow, endColumn, endRow}; rows use
-     * the same external coordinates as the viewport (0 is the top visible row,
-     * negative values are transcript rows).
+     * the same external coordinates as the rest of the terminal, where 0 is the
+     * top row of the live screen, negative values are transcript rows, and the
+     * viewport's top row is tracked separately.
      */
     public synchronized boolean getSemanticSelection(int column, int row, int mode, int[] out) {
         if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE || out == null || out.length < 4) {

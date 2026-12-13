@@ -29,8 +29,9 @@ public interface TerminalRenderSource {
     int getActiveTranscriptRows();
 
     /**
-     * A row in the external coordinate system, where {@code 0} is the top row of the visible
-     * screen and negative values address transcript history.
+     * A row in the external coordinate system, where {@code 0} is the top row of the live screen,
+     * negative values address transcript history, and the viewport's top row is tracked
+     * separately.
      */
     TerminalRow getLineOrBlank(int externalRow);
 
