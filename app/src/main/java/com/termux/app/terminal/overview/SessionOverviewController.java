@@ -3427,7 +3427,7 @@ public final class SessionOverviewController {
             transition.stretchGlyphGrid = stretchGlyphGridEnabled();
             transition.frame = createTerminalFrame(activeSession,
                     terminalContent.width(), terminalContent.height(),
-                    transition.stretchGlyphGrid);
+                    terminalTextSizeDp(), transition.stretchGlyphGrid);
             if (transition.frame == null) {
                 return;
             }
@@ -4557,7 +4557,8 @@ public final class SessionOverviewController {
         // to the live terminal pitch halfway through the expansion.
         final boolean stretchGlyphGrid = stretchGlyphGridEnabled();
         final TerminalFrameSource frame = createTerminalFrame(card.model.session,
-                terminalTarget.width(), terminalTarget.height(), stretchGlyphGrid);
+                terminalTarget.width(), terminalTarget.height(),
+                previewTextSizeDp(), stretchGlyphGrid);
         if (frame == null) {
             return null;
         }
@@ -4597,15 +4598,19 @@ public final class SessionOverviewController {
      *
      * <p>The source always paints through {@link TerminalPreviewRenderer}, so the live-side and
      * card-side endpoints share the renderer, image pass and buffer policy instead of keeping a
-     * separate transition implementation.</p>
+     * separate transition implementation. The caller passes the pitch of the endpoint the flight
+     * starts from: the live terminal pitch on opening and the overview pitch on closing. The other
+     * pitch is installed at the midpoint by {@link #finishOpeningFontHandoff} or
+     * {@link #finishClosingFontHandoff}.</p>
      */
     @Nullable
     private TerminalFrameSource createTerminalFrame(@NonNull TerminalSession session,
                                                     int width, int height,
+                                                    int initialTextSizeDp,
                                                     boolean stretchGlyphGrid) {
         try {
             return new TerminalFrameSource(session, mRasterizer, width, height,
-                    previewTextSizeDp(), previewDensity(), previewTypeface(),
+                    initialTextSizeDp, previewDensity(), previewTypeface(),
                     previewBackgroundTransparency(), stretchGlyphGrid,
                     () -> scrollTopRow(session));
         } catch (RuntimeException ignored) {
