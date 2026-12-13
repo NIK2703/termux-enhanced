@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.TextUtils;
 
@@ -17,6 +16,7 @@ import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.ProgramStatusSummary;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
@@ -50,6 +50,9 @@ public final class OverviewCardBinder {
         int cardStrokeWidth();
 
         float activeTerminalHighlight();
+
+        /** Window background for a session, including the effective transparency alpha. */
+        int progressBaseColor(@Nullable TerminalSession session);
     }
 
     private static final int TAB_BACKGROUND_ALPHA = 0xCC;
@@ -178,17 +181,20 @@ public final class OverviewCardBinder {
     }
 
     /**
-     * OSC 9;4 strip. The card paints it along the bottom edge, matching the live terminal's top
-     * strip. Error and paused states use the palette's dim red and neutral grey so they stay
-     * distinguishable from a normal fill; everything else uses the palette foreground.
+     * OSC 9;4 progress lives in the card's tab pill, mirroring the tab strip and status bar.
+     * The card itself has no extra bottom strip.
      */
     private void updateProgress(@NonNull SessionOverviewCardView.Card card,
                                 @NonNull TerminalSession session) {
         final int state = session.getGhosttyProgressState();
+        final int value = session.getGhosttyProgressValue();
         final TerminalColors colors = session.getEmulator() == null
             ? null : session.getEmulator().mColors;
         final int color = TerminalColors.getProgressColor(state, colors);
-        card.views.root.setProgress(state, session.getGhosttyProgressValue(), color);
+        if (card.render.tabBackground != null) {
+            card.render.tabBackground.setProgress(state, value, color,
+                mHost.progressBaseColor(session));
+        }
     }
 
     /**
@@ -244,14 +250,14 @@ public final class OverviewCardBinder {
     private boolean updateTabBackground(@NonNull SessionOverviewCardView.Card card, int background) {
         final boolean changed = card.render.tabBackgroundColor != background;
         if (card.render.tabBackground == null) {
-            card.render.tabBackground = new GradientDrawable();
-            card.render.tabBackground.setShape(GradientDrawable.RECTANGLE);
+            card.render.tabBackground = new TabProgressDrawable();
             card.render.tabBackground.setCornerRadius(mTabMetrics.tabCornerRadius());
-            card.render.tabBackground.setColor(background);
+            card.render.tabBackground.setBaseColor(background);
             card.render.tabBackgroundColor = background;
             card.views.tab.setBackground(card.render.tabBackground);
         } else if (changed) {
-            card.render.tabBackground.setColor(background);
+            card.render.tabBackground.setCornerRadius(mTabMetrics.tabCornerRadius());
+            card.render.tabBackground.setBaseColor(background);
             card.render.tabBackgroundColor = background;
         }
         return changed;

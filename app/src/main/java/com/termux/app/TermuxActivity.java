@@ -106,6 +106,7 @@ import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
+import com.termux.terminal.TextStyle;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
 import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
@@ -2846,6 +2847,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public int getSchemeWindowBackgroundColor() {
         final int color = mColorSchemeManager.getSchemeBackground();
         return windowSurfaceColor(color, getEffectiveBackgroundTransparency());
+    }
+
+    /**
+     * Window background colour for one session, including the effective transparency alpha.
+     *
+     * <p>OSC 4/11 can repaint a session's palette without changing the global scheme, so the
+     * status-bar base for a tab has to come from that session's live emulator colours rather than
+     * from {@link #getSchemeWindowBackgroundColor()}. This is the same colour the window uses while
+     * the session is active, which keeps a status-bar fill in a background tab identical to the one
+     * the session will show after switching to it.</p>
+     */
+    public int getSessionWindowBackgroundColor(@Nullable TerminalSession session) {
+        if (session != null && session.getEmulator() != null) {
+            final int color = session.getEmulator().mColors
+                .mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND];
+            return windowSurfaceColor(color, getEffectiveBackgroundTransparency());
+        }
+        return getSchemeWindowBackgroundColor();
     }
 
     /** Register the cross-window-blur availability listener (API 31+). */

@@ -4,7 +4,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.animation.AccelerateDecelerateInterpolator;
 
@@ -13,7 +12,9 @@ import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+import com.termux.terminal.TerminalSession;
 
 /**
  * Paints and animates the tab background.
@@ -32,6 +33,9 @@ public final class TabBackgroundRenderer {
         int schemeBg();
 
         int schemeBgActive();
+
+        /** Window background for a session, including the effective transparency alpha. */
+        int progressBaseColor(@Nullable TerminalSession session);
 
         boolean isOverlayAppearance();
 
@@ -91,6 +95,29 @@ public final class TabBackgroundRenderer {
         applyRatio(rightTab, positionOffset);
     }
 
+    /**
+     * Bind one tab's OSC 9;4 state to its background. Progress is stored in the render state even
+     * before the scheme palette has installed a drawable, so a tab created during a palette pass
+     * picks it up as soon as the background is applied.
+     */
+    public void applyProgress(@Nullable View tabView, int state, int value, int color,
+                              @Nullable TerminalSession session) {
+        final TabStripRenderer.State renderState = TabStripRenderer.State.fromView(tabView);
+        if (renderState == null) {
+            return;
+        }
+        renderState.progressState = state;
+        renderState.progressValue = value;
+        renderState.progressColor = color;
+        final TabProgressDrawable drawable = renderState.bgDrawable;
+        if (renderState.bgValid && drawable != null) {
+            drawable.setProgress(state, value, color, mHost.progressBaseColor(session));
+            if (tabView != null && tabView.getBackground() != drawable) {
+                tabView.setBackground(drawable);
+            }
+        }
+    }
+
     public static void cancel(@Nullable TabStripRenderer.State state) {
         if (state == null) {
             return;
@@ -147,14 +174,15 @@ public final class TabBackgroundRenderer {
         if (state != null) {
             state.bgActiveRatio = activeRatio;
         }
-        final GradientDrawable drawable = obtainDrawable(state);
+        final TabProgressDrawable drawable = obtainDrawable(state);
+        drawable.setSelectionRatio(activeRatio);
         final AppearanceSpec spec = resolveAppearance(activeRatio, color);
         if (isAppearanceInstalled(state, drawable, view, spec)) {
             // Nothing to do — the drawable already carries this exact appearance and is still
             // installed. onPageScrolled() calls this twice per swipe frame, and
-            // GradientDrawable.setColor() invalidates unconditionally, so without this early-out
-            // every frame re-recorded the tab's display list even while the blend ratio had not
-            // moved.
+            // TabProgressDrawable.setBaseColor() invalidates unconditionally, so without this
+            // early-out every frame re-recorded the tab's display list even while the blend ratio
+            // had not moved.
             return;
         }
         // Mutate the SAME drawable instead of allocating a fresh one per call.
@@ -162,12 +190,11 @@ public final class TabBackgroundRenderer {
         applySurface(view, state, spec);
     }
 
-    private GradientDrawable obtainDrawable(@Nullable TabStripRenderer.State state) {
+    private TabProgressDrawable obtainDrawable(@Nullable TabStripRenderer.State state) {
         if (state != null && state.bgDrawable != null) {
             return state.bgDrawable;
         }
-        final GradientDrawable drawable = new GradientDrawable();
-        drawable.setShape(GradientDrawable.RECTANGLE);
+        final TabProgressDrawable drawable = new TabProgressDrawable();
         drawable.setCornerRadius(mHost.effectiveCornerRadiusPx());
         if (state != null) {
             state.bgDrawable = drawable;
@@ -189,7 +216,7 @@ public final class TabBackgroundRenderer {
     }
 
     private boolean isAppearanceInstalled(@Nullable TabStripRenderer.State state,
-                                          GradientDrawable drawable, View view,
+                                          TabProgressDrawable drawable, View view,
                                           AppearanceSpec spec) {
         return state != null && view.getBackground() == drawable
                 && hasSameFill(state, spec) && hasSameSurface(state, spec);
@@ -209,14 +236,19 @@ public final class TabBackgroundRenderer {
                 && state.surfaceShadowColor == spec.shadowColor;
     }
 
-    private void applyFill(GradientDrawable drawable, View view,
+    private void applyFill(TabProgressDrawable drawable, View view,
                            @Nullable TabStripRenderer.State state, AppearanceSpec spec) {
+        drawable.setCornerRadius(mHost.effectiveCornerRadiusPx());
         if (state == null || !state.bgValid || state.bgColor != spec.fill) {
-            drawable.setColor(spec.fill);
+            drawable.setBaseColor(spec.fill);
         }
         if (state == null || !state.bgValid || state.bgStrokeWidth != spec.strokeWidth
                 || state.bgStrokeColor != spec.strokeColor) {
             drawable.setStroke(spec.strokeWidth, spec.strokeColor);
+        }
+        if (state != null) {
+            drawable.setProgress(state.progressState, state.progressValue, state.progressColor,
+                mHost.progressBaseColor(state.session));
         }
         if (view.getBackground() != drawable) {
             view.setBackground(drawable);

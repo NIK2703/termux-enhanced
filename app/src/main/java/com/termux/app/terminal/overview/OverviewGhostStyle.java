@@ -18,6 +18,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabStripMetrics;
 
 /**
  * Styling helpers for the tab/close/title ghosts used by overview transitions.
@@ -79,14 +81,50 @@ public final class OverviewGhostStyle {
         }
     }
 
+    /**
+     * Configure one flight ghost's tab surface: base fill, corner radius, the status-bar
+     * progress copied from the live source view, and the card-pill chrome.
+     *
+     * <p>Every ghost goes through this method or {@link #applyPanelTabChrome}, so the progress
+     * slice is never reconstructed from a separate colour path.</p>
+     */
+    public static void applyCardTabChrome(@NonNull View view,
+                                          @NonNull TabProgressDrawable background,
+                                          @Nullable View source, int baseColor,
+                                          float cornerRadius) {
+        configureTab(background, source, baseColor, cornerRadius);
+        applyCardTabSurface(view, background);
+    }
+
+    /** The strip half of {@link #applyCardTabChrome}, including the live stroke and shadow. */
+    public static void applyPanelTabChrome(@NonNull View view,
+                                           @NonNull TabProgressDrawable background,
+                                           @Nullable View source, int baseColor,
+                                           float cornerRadius,
+                                           @Nullable TabStripMetrics.Ops tabs) {
+        configureTab(background, source, baseColor, cornerRadius);
+        applyTabSurface(view, background,
+                tabs != null ? tabs.getTabStrokeWidthPx() : 0,
+                tabs != null ? tabs.getTabStrokeColor() : Color.TRANSPARENT,
+                tabs != null ? tabs.getTabElevationPx() : 0,
+                tabs != null ? tabs.getTabShadowColor() : Color.TRANSPARENT);
+    }
+
+    private static void configureTab(@NonNull TabProgressDrawable background,
+                                     @Nullable View source, int baseColor, float cornerRadius) {
+        background.setBaseColor(baseColor);
+        background.setCornerRadius(cornerRadius);
+        background.copyProgressFrom(source != null ? source.getBackground() : null);
+    }
+
     /** Strip a flight ghost back to the overview card pill's chrome-free surface. */
     public static void applyCardTabSurface(@NonNull View view,
-                                    @Nullable GradientDrawable background) {
+                                    @Nullable TabProgressDrawable background) {
         applyTabSurface(view, background, 0, Color.TRANSPARENT, 0, Color.TRANSPARENT);
     }
 
     public static void applyTabSurface(@NonNull View view,
-                                @Nullable GradientDrawable background,
+                                @Nullable TabProgressDrawable background,
                                 int strokeWidth, int strokeColor,
                                 int elevationPx, int shadowColor) {
         if (background != null) {

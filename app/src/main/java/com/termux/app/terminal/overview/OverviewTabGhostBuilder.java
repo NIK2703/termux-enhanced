@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -16,6 +15,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.terminal.TerminalSession;
 
@@ -154,10 +154,8 @@ final class OverviewTabGhostBuilder {
             OverviewGhostStyle.copyRenderedTitle(title, sourceTitle);
         }
 
-        final GradientDrawable background = tab.background();
-        background.setColor(backgroundColor);
-        background.setCornerRadius(cornerRadius);
-        applyPanelTabSurface(tab, background);
+        OverviewGhostStyle.applyPanelTabChrome(tab, tab.background(), sourceTab,
+                backgroundColor, cornerRadius, mTabs);
 
         if (closeBounds != null) {
             final View sourceClose = sourceTab.findViewById(R.id.session_tab_close);
@@ -233,13 +231,12 @@ final class OverviewTabGhostBuilder {
         // rendered text avoids a second soft-break decision for the same outer width.
         OverviewGhostStyle.copyRenderedTitle(title,
                 sourceTitle != null ? sourceTitle : card.views.tab);
-        final GradientDrawable background = ghost.background();
-        background.setColor(source.backgroundColor);
-        background.setCornerRadius(source.cornerRadius);
         // The source half of the flight is still the strip tab, so the root carries the strip's
         // stroke and shadow until the target style replaces it at the midpoint. Keeping the
         // surface on the root mirrors the live tab and leaves the close cross above it.
-        applyPanelTabSurface(ghost, background);
+        final TabProgressDrawable background = ghost.background();
+        OverviewGhostStyle.applyPanelTabChrome(ghost, background, source.tabView,
+                source.backgroundColor, source.cornerRadius, mTabs);
 
         final Rect sourceRect = OverviewGhostGeometry.offsetRect(source.bounds, origin);
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(sourceRect));
@@ -261,26 +258,6 @@ final class OverviewTabGhostBuilder {
         ghost.setCloseBounds(OverviewGhostStyle.closeLocalRect(source.bounds, source.closeBounds));
         closeGhost.setAlpha(closeSourceAlpha);
         return new OpeningTab(ghost, background, sourceRect, closeSourceAlpha);
-    }
-
-    private void applyPanelTabSurface(@NonNull View view,
-                                      @Nullable GradientDrawable background) {
-        applyTabSurface(view, background, mTabs);
-    }
-
-    /**
-     * Give a flight ghost the live over-terminal strip tab's surface: the same hairline stroke,
-     * elevation and shadow. Ordinary strip tabs have no stroke or shadow, so this is a no-op
-     * outside overlay mode.
-     */
-    static void applyTabSurface(@NonNull View view, @Nullable GradientDrawable background,
-                                @Nullable TabStripMetrics.Ops tabs) {
-        final int strokeWidth = tabs != null ? tabs.getTabStrokeWidthPx() : 0;
-        final int strokeColor = tabs != null ? tabs.getTabStrokeColor() : Color.TRANSPARENT;
-        final int elevation = tabs != null ? tabs.getTabElevationPx() : 0;
-        final int shadowColor = tabs != null ? tabs.getTabShadowColor() : Color.TRANSPARENT;
-        OverviewGhostStyle.applyTabSurface(view, background, strokeWidth, strokeColor,
-                elevation, shadowColor);
     }
 
     /** One strip tab captured when an overview opening flight starts. */
@@ -326,11 +303,11 @@ final class OverviewTabGhostBuilder {
     /** The visual pieces of one opening tab ghost. */
     static final class OpeningTab {
         final SessionOverviewTabGhostView view;
-        final GradientDrawable background;
+        final TabProgressDrawable background;
         final Rect sourceBounds;
         final float closeSourceAlpha;
 
-        OpeningTab(SessionOverviewTabGhostView view, GradientDrawable background,
+        OpeningTab(SessionOverviewTabGhostView view, TabProgressDrawable background,
                    Rect sourceBounds, float closeSourceAlpha) {
             this.view = view;
             this.background = background;

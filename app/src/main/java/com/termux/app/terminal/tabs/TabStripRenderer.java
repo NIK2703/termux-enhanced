@@ -2,7 +2,6 @@ package com.termux.app.terminal.tabs;
 
 import android.animation.ValueAnimator;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -19,8 +18,10 @@ import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 
 /**
@@ -157,6 +158,24 @@ public final class TabStripRenderer {
         applyTabVisualState(tabView, state, isSelected, animateSelection,
                 needsTitleLayout(state, titleChanged, linesChanged),
                 continueTitleShift, shouldApplyBackground());
+        applyProgress(tabView, terminalSession);
+    }
+
+    /**
+     * Bind the session's OSC 9;4 state to the tab background. Callers that only have a progress
+     * update use this instead of a full title/populate pass.
+     */
+    public void applyProgress(@NonNull View tabView, @Nullable TerminalSession terminalSession) {
+        if (terminalSession == null) {
+            mBackground.applyProgress(tabView,
+                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, null);
+            return;
+        }
+        final int state = terminalSession.getGhosttyProgressState();
+        final TerminalColors colors = terminalSession.getEmulator() == null
+            ? null : terminalSession.getEmulator().mColors;
+        mBackground.applyProgress(tabView, state, terminalSession.getGhosttyProgressValue(),
+            TerminalColors.getProgressColor(state, colors), terminalSession);
     }
 
     private static boolean isSessionChanged(@NonNull State state,
@@ -539,6 +558,9 @@ public final class TabStripRenderer {
         public boolean bgValid = false;
         public int bgStrokeWidth = -1;
         public int bgStrokeColor = 0;
+        public int progressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        public int progressValue = -1;
+        public int progressColor;
         public boolean surfaceOverlay;
         public int surfaceElevation = -1;
         public int surfaceShadowColor;
@@ -547,7 +569,7 @@ public final class TabStripRenderer {
         public int exitStatus;
         public boolean errorColor;
         public int textColorApplied = 0;
-        public GradientDrawable bgDrawable;
+        public TabProgressDrawable bgDrawable;
         @Nullable public ValueAnimator titleShiftAnimator;
         @Nullable public ValueAnimator closeFadeAnimator;
         @Nullable public ValueAnimator bgAnimator;

@@ -432,6 +432,11 @@ public class TermuxSessionTabsController {
             }
 
             @Override
+            public int progressBaseColor(@Nullable TerminalSession session) {
+                return mActivity.getSessionWindowBackgroundColor(session);
+            }
+
+            @Override
             public boolean isOverlayAppearance() {
                 return mPalette.overlay();
             }
@@ -1114,6 +1119,18 @@ public class TermuxSessionTabsController {
         }
         mReconciler.populateAllTabs(sessions, currentSessionIndex);
         mScroller.clampActiveTabVisibleWhenLive();
+    }
+
+    /**
+     * Repaint one tab's background for a new OSC 9;4 state without touching its title or geometry.
+     * Called for the session that emitted progress, including background sessions and sessions
+     * whose tab is currently off-screen.
+     */
+    void refreshSessionProgress(@androidx.annotation.NonNull TerminalSession session) {
+        final View tabView = mReconciler.findTabForSession(session);
+        if (tabView != null) {
+            mStripRenderer.applyProgress(tabView, session);
+        }
     }
 
     /** Replay a title refresh that arrived while a drag owned the strip. */
@@ -1811,6 +1828,10 @@ public class TermuxSessionTabsController {
 
         public void refreshTabAppearance(List<TermuxSession> sessions) {
             TermuxSessionTabsController.this.refreshTabAppearance(sessions);
+        }
+
+        public void refreshSessionProgress(@androidx.annotation.NonNull TerminalSession session) {
+            TermuxSessionTabsController.this.refreshSessionProgress(session);
         }
 
         public void scrollStripToEnd() {

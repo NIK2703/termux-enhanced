@@ -83,6 +83,8 @@ public interface OverviewHost {
 
     int getSchemeWindowBackgroundColor();
 
+    int getSessionWindowBackgroundColor(@Nullable TerminalSession session);
+
     int getEffectiveBackgroundTransparency();
 
     int getFloatingButtonFill();

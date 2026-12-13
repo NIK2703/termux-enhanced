@@ -477,6 +477,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // happens to cover it.
             invalidateAllTerminalViews(null, false);
         }
+        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        if (tabs != null) {
+            tabs.ops.refreshSessionProgress(changedSession);
+        }
+        // A palette change also changes the progress ink and the status-bar base used by the
+        // overview pill. refreshTitles() is a no-op while the overview is closed.
+        runIfVisible(mActivity::onSessionOverviewTitlesChanged);
     }
 
     @Override
@@ -487,6 +494,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // The window surface owns the band while the status bar is visible; the terminal page
         // owns it in fullscreen. Both are refreshed from the active session only.
         mActivity.refreshWindowProgress();
+        // The session's tab background is a tab-sized status bar and follows this session even
+        // when its page is not the one currently on screen.
+        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        if (tabs != null) {
+            tabs.ops.refreshSessionProgress(session);
+        }
         androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
         if (pager == null || !(pager.getAdapter() instanceof TerminalPagerAdapter)) {
             return;

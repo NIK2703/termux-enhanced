@@ -19,7 +19,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -67,6 +66,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.termux.app.terminal.shared.FrameTiming;
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.panel.TabPanelLayout;
@@ -505,6 +505,10 @@ public final class SessionOverviewController {
             @Override
             public float activeTerminalHighlight() {
                 return mActiveTerminalHighlight;
+            }
+            @Override
+            public int progressBaseColor(@Nullable TerminalSession session) {
+                return mHost.getSessionWindowBackgroundColor(session);
             }
         }, mCardTabMetrics);
         mAddButtonMorph = new OverviewAddButtonMorphController(host, mViews.addButton);
@@ -4292,10 +4296,9 @@ public final class SessionOverviewController {
                 finalPill.getTextSize());
         ghost.title.setTextColor(finalPill.getCurrentTextColor());
         ghost.title.setPaintFlags(finalPill.getPaintFlags());
-        ghost.background.setColor(ghost.card.render.tabBackgroundColor);
-        ghost.background.setCornerRadius(mCardTabMetrics.tabCornerRadius());
         // The target half is the card pill, which deliberately has no strip stroke or shadow.
-        OverviewGhostStyle.applyCardTabSurface(ghost.view, ghost.background);
+        OverviewGhostStyle.applyCardTabChrome(ghost.view, ghost.background, finalPill,
+                ghost.card.render.tabBackgroundColor, mCardTabMetrics.tabCornerRadius());
         ghost.title.setPadding(finalPill.getPaddingLeft(), finalPill.getPaddingTop(),
                 finalPill.getPaddingRight(), finalPill.getPaddingBottom());
         // Borrow the card's rendered title verbatim. Re-rendering the full string at the ghost's
@@ -5131,13 +5134,12 @@ public final class SessionOverviewController {
         // The copied breaks stay fixed, but the lifted start scales the text and its leading.
         title.setLineSpacing(card.views.tab.getLineSpacingExtra() * scale,
                 card.views.tab.getLineSpacingMultiplier());
-        final GradientDrawable background = ghost.background();
+        final TabProgressDrawable background = ghost.background();
         style.background = background;
-        background.setColor(card.render.tabBackgroundColor);
-        background.setCornerRadius(mCardTabMetrics.tabCornerRadius() * scale);
         // The source half is the overview card pill: no strip stroke or shadow yet. The root owns
         // the surface so the close cross remains a child above it.
-        OverviewGhostStyle.applyCardTabSurface(ghost, background);
+        OverviewGhostStyle.applyCardTabChrome(ghost, background, card.views.tab,
+                card.render.tabBackgroundColor, mCardTabMetrics.tabCornerRadius() * scale);
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(startBounds));
         // Keep the returning tab above the expanding terminal for the whole flight.
         ghost.setTranslationZ(SessionOverviewTransitionMath.tabGhostZ(terminalZ));
@@ -5189,7 +5191,7 @@ public final class SessionOverviewController {
         private int targetPadTop;
         private int targetPadEnd;
         private int targetPadBottom;
-        private GradientDrawable background;
+        private TabProgressDrawable background;
 
         private ClosingTabStyle() {
         }
@@ -5736,11 +5738,10 @@ public final class SessionOverviewController {
         // Paint flags cannot be interpolated; use the target's flags so the hand-off to the
         // strip's finished/running styling has no snap.
         ghost.title.setPaintFlags(ghost.targetPaintFlags);
-        ghost.background.setColor(ghost.targetBackgroundColor);
-        ghost.background.setCornerRadius(ghost.targetCornerRadius);
-        // The target half is the strip tab again, so restore its stroke and shadow while the
-        // ghost is invisible at the midpoint.
-        OverviewTabGhostBuilder.applyTabSurface(ghost.view, ghost.background,
+        // The target half is the strip tab again, so restore its progress, stroke and shadow
+        // while the ghost is invisible at the midpoint.
+        OverviewGhostStyle.applyPanelTabChrome(ghost.view, ghost.background,
+                ghost.targetTabView, ghost.targetBackgroundColor, ghost.targetCornerRadius,
                 mHost.getTabsStripOps());
         final TextView liveTitle = ghost.targetTabView.findViewById(R.id.session_tab_title);
         OverviewGhostStyle.applyTitleInsets(ghost.title, ghost.targetTabView, liveTitle,
@@ -7685,7 +7686,7 @@ public final class SessionOverviewController {
         final SessionOverviewCardView.Card card;
         final SessionOverviewTabGhostView view;
         final SessionOverviewTabTitleView title;
-        final GradientDrawable background;
+        final TabProgressDrawable background;
         final Rect sourceBounds;
         @NonNull
         final ImageView closeGhost;
@@ -7695,7 +7696,7 @@ public final class SessionOverviewController {
         Rect targetBounds;
         boolean targetApplied;
         boolean closeTargetApplied;
-        TabGhost(SessionOverviewCardView.Card card, SessionOverviewTabGhostView view, GradientDrawable background,
+        TabGhost(SessionOverviewCardView.Card card, SessionOverviewTabGhostView view, TabProgressDrawable background,
                  Rect sourceBounds, boolean cardVisible, float closeSourceAlpha) {
             this.card = card;
             this.view = view;
@@ -7725,7 +7726,7 @@ public final class SessionOverviewController {
         final SessionOverviewCardView.Card card;
         final SessionOverviewTabGhostView view;
         final SessionOverviewTabTitleView title;
-        final GradientDrawable background;
+        final TabProgressDrawable background;
         final Rect startBounds;
         /** Resting tab rect in content coordinates, excluding the card's temporary translation. */
         final Rect anchorBounds;
@@ -7760,7 +7761,7 @@ public final class SessionOverviewController {
         float tabBaseAlpha = 1f;
         float closeBaseAlpha = 1f;
         ClosingTabGhost(SessionOverviewCardView.Card card, SessionOverviewTabGhostView view,
-                        GradientDrawable background, Rect startBounds, Rect anchorBounds,
+                        TabProgressDrawable background, Rect startBounds, Rect anchorBounds,
                         float targetTextSize, int targetTextColor, int targetBackgroundColor,
                         int targetCornerRadius, int targetPadStart, int targetPadTop,
                         int targetPadEnd, int targetPadBottom, int targetPaintFlags,

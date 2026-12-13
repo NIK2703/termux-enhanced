@@ -2,7 +2,6 @@ package com.termux.app.terminal.overview;
 
 import android.content.Context;
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -11,6 +10,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 
 /**
  * A flight ghost with the same surface hierarchy as a real strip tab: one root owns the pill,
@@ -25,7 +25,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
 
     private final SessionOverviewTabTitleView mTitle;
     private final ImageView mClose;
-    private final GradientDrawable mBackground;
+    private final TabProgressDrawable mBackground;
 
     public SessionOverviewTabGhostView(@NonNull Context context) {
         super(context);
@@ -35,8 +35,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 
-        mBackground = new GradientDrawable();
-        mBackground.setShape(GradientDrawable.RECTANGLE);
+        mBackground = new TabProgressDrawable();
         setBackground(mBackground);
 
         mTitle = new SessionOverviewTabTitleView(context);
@@ -68,7 +67,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
     }
 
     @NonNull
-    public GradientDrawable background() {
+    public TabProgressDrawable background() {
         return mBackground;
     }
 

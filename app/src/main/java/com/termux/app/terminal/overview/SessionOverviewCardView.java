@@ -8,8 +8,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -25,6 +23,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalImageCache;
 
@@ -71,16 +70,6 @@ public class SessionOverviewCardView extends FrameLayout {
     private boolean mBorderSuppressed;
     /** Ring reserved around the preview so the stroke never leaves the view bounds. */
     private int mBorderInset;
-
-    /**
-     * OSC 9;4 progress strip state. The card owns the strip instead of a child view so it can be
-     * painted after the preview and tab without adding another measured child to every card.
-     */
-    private final Paint mProgressPaint = new Paint();
-    private final Path mProgressClip = new Path();
-    private int mProgressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
-    private int mProgressValue = -1;
-    private int mProgressColor;
 
     @Nullable
     private OnSwipeDismissListener mSwipeDismissListener;
@@ -186,25 +175,10 @@ public class SessionOverviewCardView extends FrameLayout {
         invalidate();
     }
 
-    /**
-     * Set the OSC 9;4 strip. {@code color} is the scheme's progress ink; the card draws the same
-     * muted track and filled portion as the live terminal. A {@code NONE} state hides the strip.
-     */
-    public void setProgress(int state, int value, int color) {
-        if (mProgressState == state && mProgressValue == value && mProgressColor == color) {
-            return;
-        }
-        mProgressState = state;
-        mProgressValue = value;
-        mProgressColor = color;
-        invalidate();
-    }
-
     @Override
     public void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         drawBorder(canvas);
-        drawProgress(canvas);
     }
 
     private void drawBorder(Canvas canvas) {
@@ -220,54 +194,6 @@ public class SessionOverviewCardView extends FrameLayout {
         final float radius = mBorderRadius + outset;
         canvas.drawRoundRect(outset, outset, getWidth() - outset, getHeight() - outset,
                 radius, radius, mBorderPaint);
-    }
-
-    /**
-     * Paint the OSC 9;4 strip along the bottom edge. dispatchDraw() runs after the preview and
-     * tab children, so the strip stays visible over the snapshot without another measured child.
-     * The rounded clip keeps it inside the card outline.
-     */
-    private void drawProgress(Canvas canvas) {
-        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE) {
-            return;
-        }
-        final int width = getWidth();
-        final int height = getHeight();
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        final float barHeight = Math.max(2f, 3f * getResources().getDisplayMetrics().density);
-        final float inset = mBorderInset;
-        final float left = inset;
-        final float right = width - inset;
-        final float top = height - inset - barHeight;
-        final float bottom = height - inset;
-        if (right <= left || bottom <= top) {
-            return;
-        }
-
-        mProgressClip.reset();
-        mProgressClip.addRoundRect(inset, inset, width - inset, height - inset,
-                mBorderRadius, mBorderRadius, Path.Direction.CW);
-        canvas.save();
-        canvas.clipPath(mProgressClip);
-
-        mProgressPaint.setColor((mProgressColor & 0x00FFFFFF) | 0x33000000);
-        canvas.drawRect(left, top, right, bottom, mProgressPaint);
-
-        float fillLeft = left;
-        float fillRight = right;
-        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_INDETERMINATE
-                || mProgressValue < 0) {
-            final float span = right - left;
-            fillLeft = left + span * 0.15f;
-            fillRight = left + span * 0.85f;
-        } else {
-            fillRight = left + (right - left) * Math.min(100, mProgressValue) / 100f;
-        }
-        mProgressPaint.setColor(mProgressColor);
-        canvas.drawRect(fillLeft, top, fillRight, bottom, mProgressPaint);
-        canvas.restore();
     }
 
     /**
@@ -774,7 +700,7 @@ public class SessionOverviewCardView extends FrameLayout {
             public Bitmap bitmap;
             /** True while {@link Views#preview} holds a drawable created from {@link #bitmap}. */
             public boolean bitmapAttached;
-            public GradientDrawable tabBackground;
+            public TabProgressDrawable tabBackground;
             public int tabBackgroundColor;
             /** Effective radius of the compact tab, reused by the thumbnail and its outline. */
             public float thumbnailCornerRadius;
