@@ -17,6 +17,7 @@ public final class GhosttyNative {
     static final int APPEND_RESULT_PROGRESS = 1 << 8;
     static final int APPEND_RESULT_PROGRAM_STATUS = 1 << 9;
     static final int APPEND_RESULT_PWD_CHANGED = 1 << 10;
+    static final int APPEND_RESULT_COMMAND_END = 1 << 11;
 
     static final int MODE_CURSOR_KEYS_APPLICATION = 1;
     static final int MODE_KEYPAD_APPLICATION = 1 << 1;
@@ -25,6 +26,11 @@ public final class GhosttyNative {
     static final int MODE_MOUSE_PROTOCOL_SGR = 1 << 4;
     static final int MODE_ALTERNATE_BUFFER = 1 << 5;
     static final int MODE_SYNCHRONIZED_OUTPUT = 1 << 6;
+    static final int MODE_CURSOR_AT_PROMPT = 1 << 7;
+    static final int MODE_PROMPT_CLICK = 1 << 8;
+
+    static final int NO_PROMPT_START_ROW = Integer.MIN_VALUE;
+    static final int NO_COMMAND_EXIT_CODE = Integer.MIN_VALUE;
 
     static final int PROGRESS_STATE_NONE = 0;
     static final int PROGRESS_STATE_SET = 1;
@@ -41,6 +47,14 @@ public final class GhosttyNative {
 
     private static final boolean LIBRARY_LOADED;
 
+    /**
+     * Whether the loaded native library exports the OSC 133 prompt and command
+     * status entry points. Java calls those unconditionally from the worker and
+     * resize paths, so a stale library without them must degrade to "no prompts"
+     * instead of throwing {@link UnsatisfiedLinkError} on every append.
+     */
+    static final boolean OSC133_APIS_AVAILABLE;
+
     static {
         boolean loaded;
         try {
@@ -52,6 +66,21 @@ public final class GhosttyNative {
             GhosttyLog.warn("Failed to load libtermux-ghostty.so", error);
         }
         LIBRARY_LOADED = loaded;
+    }
+
+    static {
+        boolean available = false;
+        if (LIBRARY_LOADED) {
+            try {
+                nativeGetLastCommandGeneration(0L);
+                available = true;
+            } catch (UnsatisfiedLinkError error) {
+                GhosttyLog.warn(
+                    "Native library lacks OSC 133 prompt APIs; rebuild native libraries",
+                    error);
+            }
+        }
+        OSC133_APIS_AVAILABLE = available;
     }
 
     private GhosttyNative() {
@@ -107,6 +136,16 @@ public final class GhosttyNative {
     static native int nativeSetViewportTopRow(long nativeHandle, int topRow);
 
     static native void nativeRequestFullSnapshotRefresh(long nativeHandle);
+
+    static native int nativeGetPromptStartRow(long nativeHandle);
+
+    static native int nativeTryPromptClick(long nativeHandle, int column, int externalRow);
+
+    static native int nativeScrollToPrompt(long nativeHandle, int delta);
+
+    static native int nativeGetLastCommandExitCode(long nativeHandle);
+
+    static native long nativeGetLastCommandGeneration(long nativeHandle);
 
     static native int nativeFillSnapshotCurrentViewport(long nativeHandle, ByteBuffer buffer, int capacity);
 

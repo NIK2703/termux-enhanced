@@ -220,6 +220,16 @@
             app:title="@string/shortcut_rename_session_title"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            app:key="shortcut.previous-prompt"
+            app:title="@string/shortcut_previous_prompt_title"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            app:key="shortcut.next-prompt"
+            app:title="@string/shortcut_next_prompt_title"
+            app:iconSpaceReserved="false" />
+
     </PreferenceCategory>
 
     <PreferenceCategory

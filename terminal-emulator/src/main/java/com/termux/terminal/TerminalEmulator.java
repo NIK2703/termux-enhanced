@@ -343,6 +343,26 @@ public final class TerminalEmulator implements TerminalRenderSource {
         return mSession.isMouseTrackingActive();
     }
 
+    public boolean isCursorAtPrompt() {
+        return mSession.isCursorAtPrompt();
+    }
+
+    public boolean isPromptClickActive() {
+        return mSession.isPromptClickActive();
+    }
+
+    public int getPromptStartRow() {
+        return mSession.getPromptStartRow();
+    }
+
+    public int getLastCommandExitCode() {
+        return mSession.getLastCommandExitCode();
+    }
+
+    public long getLastCommandGeneration() {
+        return mSession.getLastCommandGeneration();
+    }
+
     public boolean isCursorKeysApplicationMode() {
         return mSession.isCursorKeysApplicationMode();
     }

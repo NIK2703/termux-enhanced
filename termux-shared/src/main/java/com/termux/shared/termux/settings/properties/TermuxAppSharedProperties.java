@@ -476,6 +476,8 @@ public class TermuxAppSharedProperties {
         putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_NEXT_SESSION);
         putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_SESSION);
         putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_RENAME_SESSION);
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_PROMPT);
+        putShortcutReader(readers, TermuxPropertyConstants.KEY_SHORTCUT_NEXT_PROMPT);
 
         /* String (may be null) */
         readers.put(TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR,

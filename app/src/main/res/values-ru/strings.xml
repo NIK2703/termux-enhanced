@@ -490,6 +490,7 @@
     <string name="terminal_onclick_url_open_title">Открывать ссылки по нажатию</string>
     <string name="title_open_url">Открыть ссылку?</string>
     <string name="action_open">Открыть</string>
+    <string name="msg_url_scheme_not_allowed">Этот тип ссылки не разрешён.</string>
 
     <string name="fullscreen_title">Полноэкранный режим</string>
     <string name="fullscreen_mode_entry_off">Отключить</string>
@@ -508,6 +509,8 @@
     <string name="shortcut_next_session_title">Следующая сессия</string>
     <string name="shortcut_previous_session_title">Предыдущая сессия</string>
     <string name="shortcut_rename_session_title">Переименовать сессию</string>
+    <string name="shortcut_previous_prompt_title">Предыдущий промпт</string>
+    <string name="shortcut_next_prompt_title">Следующий промпт</string>
 
     <string name="default_working_directory_title">Рабочая директория по умолчанию</string>
     <string name="default_working_directory_summary">Директория для новых сессий (оставьте пустой для домашней).</string>

@@ -91,6 +91,54 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     /**
+     * External row where the shell's current prompt begins, or
+     * {@link GhosttyNative#NO_PROMPT_START_ROW} when the cursor is not at a prompt.
+     */
+    public synchronized int getPromptStartRow() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return GhosttyNative.NO_PROMPT_START_ROW;
+        }
+        return GhosttyNative.nativeGetPromptStartRow(mNativeHandle);
+    }
+
+    /**
+     * Lets the shell handle a click inside the current prompt area. Returns
+     * {@code 1} when the click was consumed, {@code 0} when it was not a prompt
+     * click, and a negative value on failure.
+     */
+    public synchronized int tryPromptClick(int column, int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeTryPromptClick(mNativeHandle, column, externalRow);
+    }
+
+    /**
+     * Scrolls the viewport by whole semantic prompts. Negative moves toward
+     * older prompts, positive toward newer ones. Returns the new top row.
+     */
+    public synchronized int scrollToPrompt(int delta) {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeScrollToPrompt(mNativeHandle, delta);
+    }
+
+    public synchronized int getLastCommandExitCode() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return GhosttyNative.NO_COMMAND_EXIT_CODE;
+        }
+        return GhosttyNative.nativeGetLastCommandExitCode(mNativeHandle);
+    }
+
+    public synchronized long getLastCommandGeneration() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return 0L;
+        }
+        return GhosttyNative.nativeGetLastCommandGeneration(mNativeHandle);
+    }
+
+    /**
      * Current kitty keyboard protocol flags (0 = disabled). Bit 0 is
      * "disambiguate escape codes"; when set the input layer should encode keys
      * such as ESC as CSI-u (e.g. ESC -> "\e[27u") so the remote does not wait

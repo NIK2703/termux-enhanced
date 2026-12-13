@@ -613,6 +613,9 @@ public final class TerminalView extends View {
                     return true;
                 }
                 requestFocus();
+                if (tryPromptClick(event)) {
+                    return true;
+                }
                 mClient.onSingleTapUp(event);
                 return true;
             }
@@ -1403,6 +1406,13 @@ public final class TerminalView extends View {
         if (segmentCount == 0) {
             return;
         }
+        // The underlines belong to the frame they were published with. Do not paint them over a
+        // newer grid: the tap path rejects the same mismatch, so a stale underline would be a
+        // target that opens nothing (or, worse, a different URL).
+        ScreenSnapshot published = mEmulator.getPublishedSnapshot();
+        if (published == null || !links.isCompatibleWith(published) || links.getTopRow() != renderTopRow) {
+            return;
+        }
         final float cellWidth = visualCellWidth();
         final float rowHeight = visualRowHeight();
         if (cellWidth <= 0f || rowHeight <= 0f) {
@@ -1790,12 +1800,86 @@ public final class TerminalView extends View {
     }
 
     /**
+     * The external row of the top line the last frame was actually painted at.
+     *
+     * <p>This is the same choice {@link #onDraw} makes: while a viewport request is pending the
+     * renderer paints the old published snapshot at its own top row, otherwise the requested
+     * {@link #mTopRow} is current. Every coordinate that is compared with a published snapshot
+     * (OSC 8 hit-testing, the regex fallback, underlines) must use this row, not {@link #mTopRow}
+     * alone.</p>
+     */
+    public int getRenderedTopRow() {
+        int topRow = mTopRow;
+        if (mEmulator == null) {
+            return topRow;
+        }
+        final int minTopRow = -mEmulator.getScreen().getActiveTranscriptRows();
+        if (topRow < minTopRow) {
+            topRow = minTopRow;
+        }
+        final int publishedTopRow = mEmulator.getPublishedTopRow();
+        if (publishedTopRow == Integer.MIN_VALUE) {
+            return topRow;
+        }
+        return mEmulator.hasCurrentPublishedViewport(topRow) ? topRow : publishedTopRow;
+    }
+
+    /**
+     * Column and absolute external row of a touch on the grid that is currently painted.
+     * Unlike {@link #getColumnAndRow(MotionEvent, boolean)} this uses
+     * {@link #getRenderedTopRow()} instead of the pending {@link #mTopRow} address.
+     */
+    public void getColumnAndRowForRenderedGrid(MotionEvent event, int[] out) {
+        getColumnAndRow(event, false, out);
+        out[1] += getRenderedTopRow();
+    }
+
+    /**
+     * Routes a single tap to the shell when the cursor is on a prompt that
+     * advertises OSC 133 click handling. Only taps at or below the current
+     * prompt are taken: earlier scrollback rows keep URL/selection behavior.
+     */
+    private boolean tryPromptClick(MotionEvent event) {
+        if (mTermSession == null || mEmulator == null) {
+            return false;
+        }
+        if (mEmulator.isMouseTrackingActive() || !mEmulator.isPromptClickActive()) {
+            return false;
+        }
+        // Links keep priority over prompt clicks, matching Ghostty's mouse release order.
+        if (getOsc8LinkAt(event) != null) {
+            return false;
+        }
+
+        getColumnAndRowForRenderedGrid(event, mScratchColumnAndRow);
+        int column = mScratchColumnAndRow[0];
+        final int row = mScratchColumnAndRow[1];
+        final int promptStartRow = mEmulator.getPromptStartRow();
+        // At a prompt the input owns everything from the prompt start to the bottom
+        // of the active screen; command output is above the prompt start. Clicks in
+        // that area go to the shell, which validates them. External row 0 is the
+        // active screen top regardless of how far the viewport is scrolled.
+        final int activeBottomRow = mEmulator.mRows - 1;
+        if (column < 0 || row < promptStartRow || row > activeBottomRow) {
+            return false;
+        }
+        // A tap past the last glyph means "end of this line", not a miss.
+        if (column >= mEmulator.mColumns) {
+            column = mEmulator.mColumns - 1;
+        }
+
+        mTermSession.sendPromptClick(column, row);
+        return true;
+    }
+
+    /**
      * Returns the OSC 8 URL covering the touched cell, or {@code null}.
      *
-     * <p>The published link snapshot is viewport-relative. During a pending viewport request the
-     * view paints the old snapshot at its own top row, so the hit-test uses that same published
-     * top row instead of {@link #mTopRow}. This mirrors the Compose path's
-     * {@code TerminalLinkLayout.findAt(absoluteRow, column)}.</p>
+     * <p>The published link snapshot is viewport-relative. It is only used while it describes
+     * exactly the frame the view painted: same publication, top row, grid size and column count.
+     * A stale link snapshot (for example the window between a synchronous resize and the next
+     * worker publication) must not be hit-tested against the new grid, otherwise a tap lands on
+     * an unrelated URL and the scrollback/live decision flips.</p>
      */
     @Nullable
     public String getOsc8LinkAt(@NonNull MotionEvent event) {
@@ -1820,12 +1904,12 @@ public final class TerminalView extends View {
         if (links.getSegmentCount() == 0 || visualCellWidth() <= 0f || visualRowHeight() <= 0f) {
             return null;
         }
-        getColumnAndRow(event, false, mScratchColumnAndRow);
-        int publishedTopRow = mEmulator.getPublishedTopRow();
-        if (publishedTopRow == Integer.MIN_VALUE) {
-            publishedTopRow = mTopRow;
+        ScreenSnapshot published = mEmulator.getPublishedSnapshot();
+        if (published == null || !links.isCompatibleWith(published)) {
+            return null;
         }
-        int absoluteRow = publishedTopRow + mScratchColumnAndRow[1];
+        getColumnAndRow(event, false, mScratchColumnAndRow);
+        final int absoluteRow = links.getTopRow() + mScratchColumnAndRow[1];
         ViewportLinkSnapshot.Segment segment =
             links.findAt(absoluteRow, mScratchColumnAndRow[0]);
         if (segment == null) {
@@ -1835,6 +1919,12 @@ public final class TerminalView extends View {
             outAbsoluteRow[0] = absoluteRow;
         }
         return segment.getUrl();
+    }
+
+    /** Session currently painted by this view. */
+    @Nullable
+    public TerminalSession getTermSession() {
+        return mTermSession;
     }
 
     /** Send a single mouse event code to the terminal. */
@@ -2668,7 +2758,9 @@ public final class TerminalView extends View {
         float diameter = ScrollbarThumbGeometry.circleDiameter(thumbW, restH);
         float squash = ScrollbarThumbGeometry.squashFraction(this.mOverdragPx, maxOverdragPx());
         float thumbH = ScrollbarThumbGeometry.height(restH, diameter, squash);
-        float scrollFraction = (range + this.mTopRow) / range;
+        // (float) is load-bearing: int/int would truncate every in-history position to 0,
+        // pinning the thumb to the top until mTopRow reaches exactly 0 at the live bottom.
+        float scrollFraction = (range + this.mTopRow) / (float) range;
         float thumbTop = ScrollbarThumbGeometry.top(scrollFraction, viewH, thumbH);
         this.mThumbRect.set(trackLeft + 2.0f, thumbTop, trackLeft + 2.0f + thumbW, thumbTop + thumbH);
         return this.mThumbRect;
@@ -3694,6 +3786,44 @@ public final class TerminalView extends View {
         updateScrollbarThumbView();
     }
 
+    /** Scrolls to the previous OSC 133 prompt, if the shell reports prompts. */
+    public void scrollToPreviousPrompt() {
+        scrollToPrompt(-1);
+    }
+
+    /** Scrolls to the next OSC 133 prompt, or to the live prompt at the bottom. */
+    public void scrollToNextPrompt() {
+        scrollToPrompt(1);
+    }
+
+    private void scrollToPrompt(int delta) {
+        TerminalSession session = mTermSession;
+        if (session == null) {
+            return;
+        }
+
+        cancelPendingWorkerScroll();
+        stopFlingAndClear();
+        session.scrollToPromptAwaitingTopRow(delta).whenComplete((topRow, error) ->
+            post(() -> {
+                if (error != null || topRow == null || mEmulator == null || mTermSession != session) {
+                    return;
+                }
+                final int resolvedTopRow = clampTopRow(topRow);
+                if (resolvedTopRow == mTopRow) {
+                    return;
+                }
+                if (mTextSelectionCursorController != null) {
+                    decrementYTextSelectionCursors(mTopRow - resolvedTopRow);
+                }
+                mTopRow = resolvedTopRow;
+                mEmulator.setAutoScrollDisabled(mTopRow != 0);
+                updateScrollbarThumbView();
+                awakenScrollBars();
+                invalidate();
+            }));
+    }
+
     public int getScrollTranscriptRows() {
         if (this.mEmulator == null) {
             return 0;
@@ -3713,7 +3843,7 @@ public final class TerminalView extends View {
         float trackLeft = viewWidth - this.mScrollbarWidth;
         float thumbWidth = this.mScrollbarWidth - 4;
         float restHeight = ScrollbarThumbGeometry.restHeight(this.mScrollbarThumbSizePx, viewHeight);
-        float scrollFraction = (liveRows + row) / liveRows;
+        float scrollFraction = (liveRows + row) / (float) liveRows;
         float thumbTop = ScrollbarThumbGeometry.top(scrollFraction, viewHeight, restHeight);
         out.set(trackLeft + 2.0f, thumbTop, trackLeft + 2.0f + thumbWidth, thumbTop + restHeight);
         return !out.isEmpty();
@@ -3766,7 +3896,7 @@ public final class TerminalView extends View {
             return 0;
         }
         if (savedTranscriptRows > 0 && savedTranscriptRows != liveRows) {
-            float fraction = (savedTranscriptRows + topRow) / savedTranscriptRows;
+            float fraction = (savedTranscriptRows + topRow) / (float) savedTranscriptRows;
             target = Math.round(clamp01(fraction) * liveRows) - liveRows;
         } else {
             target = topRow;

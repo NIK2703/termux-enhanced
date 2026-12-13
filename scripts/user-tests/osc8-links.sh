@@ -3,8 +3,9 @@
 # Manual OSC 8 hyperlink exercise for termux-enhanced.
 #
 # This script only prints terminal output. It never opens a URL by itself.
-# The user taps the underlined text in the Termux terminal and checks the
-# "Open link" dialog. See docs/OSC8_USER_TESTING.md for the full test plan.
+# The user taps the underlined text in the Termux terminal. Live-screen links
+# must show the "Open link?" dialog; links scrolled into the transcript must
+# open directly. See docs/OSC8_USER_TESTING.md for the full test plan.
 #
 # Usage:
 #   ./scripts/user-tests/osc8-links.sh            # pause after every case
@@ -65,6 +66,18 @@ link_st() {
     printf '\033]8;;%s\033\\%s\033]8;;\033\\' "$1" "$2"
 }
 
+# Number of terminal rows, with a conservative fallback for non-tput systems.
+terminal_rows() {
+    local rows=""
+    if command -v tput >/dev/null 2>&1; then
+        rows=$(tput lines 2>/dev/null || true)
+    fi
+    case "$rows" in
+        ''|*[!0-9]*) rows=40 ;;
+    esac
+    printf '%s' "$rows"
+}
+
 # Same, but terminated with BEL. Both forms must be accepted.
 link_bel() {
     printf '\033]8;;%s\a%s\033]8;;\a' "$1" "$2"
@@ -108,7 +121,7 @@ printf '"do not tap this line" because the regex fallback could also open them.\
 
 if case_enabled 1; then
     header 1 "Basic HTTPS, ST terminator"
-    note "Reference target (do not tap this line): https://example[.]com/osc8/basic"
+    note "Reference target (do not tap this line): hxxps://example[.]com/osc8/basic"
     printf '  LINK: '
     link_st "https://example.com/osc8/basic" "basic https link"
     printf '\n'
@@ -117,7 +130,7 @@ fi
 
 if case_enabled 2; then
     header 2 "Basic HTTPS, BEL terminator"
-    note "Reference target (do not tap this line): https://example[.]com/osc8/bel"
+    note "Reference target (do not tap this line): hxxps://example[.]com/osc8/bel"
     printf '  LINK: '
     link_bel "https://example.com/osc8/bel" "BEL-terminated link"
     printf '\n'
@@ -126,7 +139,7 @@ fi
 
 if case_enabled 3; then
     header 3 "Label with spaces and an encoded path"
-    note "Reference target (do not tap this line): https://example[.]com/a%20b/c?q=hello%20world&x=1#frag"
+    note "Reference target (do not tap this line): hxxps://example[.]com/a%20b/c?q=hello%20world&x=1#frag"
     printf '  LINK: '
     link_st "https://example.com/a%20b/c?q=hello%20world&x=1#frag" \
         "link with spaces and encoded path"
@@ -136,7 +149,7 @@ fi
 
 if case_enabled 4; then
     header 4 "Cyrillic label and Unicode path"
-    note "Reference target (do not tap this line): https://example[.]com/кириллица"
+    note "Reference target (do not tap this line): hxxps://example[.]com/кириллица"
     printf '  LINK: '
     link_st "https://example.com/кириллица" \
         "ссылка с кириллицей и пробелами"
@@ -146,7 +159,7 @@ fi
 
 if case_enabled 5; then
     header 5 "Wide characters and emoji"
-    note "Reference target (do not tap this line): https://example[.]com/wide"
+    note "Reference target (do not tap this line): hxxps://example[.]com/wide"
     printf '  LINK: '
     link_st "https://example.com/wide" "🚀 wide 終 emoji link"
     printf '\n'
@@ -156,7 +169,7 @@ fi
 
 if case_enabled 6; then
     header 6 "Link text wrapped over several rows"
-    note "Reference target (do not tap this line): https://example[.]com/wrapped"
+    note "Reference target (do not tap this line): hxxps://example[.]com/wrapped"
     printf '  LINK: '
     link_st "https://example.com/wrapped" \
         "this deliberately long label wraps across more than one terminal row and every visual row must belong to the same link"
@@ -167,7 +180,7 @@ fi
 
 if case_enabled 7; then
     header 7 "Two adjacent links on one line"
-    note "Expected targets: https://example.com/first and https://example.com/second"
+    note "Expected targets: hxxps://example[.]com/first and hxxps://example[.]com/second"
     printf '  LINKS: '
     link_st "https://example.com/first" "first link"
     printf ' | '
@@ -179,7 +192,7 @@ fi
 
 if case_enabled 8; then
     header 8 "Closed link must not bleed"
-    note "Expected: only 'closed link' opens https://example.com/closed"
+    note "Expected: only 'closed link' opens hxxps://example[.]com/closed"
     printf '  LINK: '
     link_st "https://example.com/closed" "closed link"
     printf ' plain text after the close sequence must not be a link\n'
@@ -205,9 +218,9 @@ if case_enabled 10; then
 fi
 
 if case_enabled 11; then
-    header 11 "Unsafe file scheme (exploratory)"
-    note "Expected: no crash. Current app code does not filter schemes."
-    note "Do not press Open unless you intend to open a file handler."
+    header 11 "Unsafe file scheme"
+    note "Expected: the 'Open link?' dialog appears. Pressing Open shows"
+    note "'This link type is not allowed'; no file handler is started."
     printf '  LINK: '
     link_st "file:///etc/passwd" "file scheme link"
     printf '\n'
@@ -215,9 +228,9 @@ if case_enabled 11; then
 fi
 
 if case_enabled 12; then
-    header 12 "Unsafe javascript scheme (exploratory)"
-    note "Expected: no crash. Current app code does not filter schemes."
-    note "Cancel the dialog; do not press Open."
+    header 12 "Unsafe javascript scheme"
+    note "Expected: the 'Open link?' dialog appears. Pressing Open shows"
+    note "'This link type is not allowed'; no script or browser is started."
     printf '  LINK: '
     link_st "javascript:alert(1)" "javascript scheme link"
     printf '\n'
@@ -226,24 +239,29 @@ fi
 
 if case_enabled 13; then
     header 13 "Link in scrollback"
-    note "Reference target (do not tap this line): https://example[.]com/scrollback"
+    note "Reference target (do not tap this line): hxxps://example[.]com/scrollback"
     printf '  LINK AT TOP: '
     link_st "https://example.com/scrollback" "scrollback link"
     printf '\n'
-    for i in $(seq 1 60); do
+    # Enough filler to push the link above the top row on any terminal height.
+    filler_rows=$(( $(terminal_rows) + 20 ))
+    for i in $(seq 1 "$filler_rows"); do
         printf '  filler line %02d - scroll up to the first line\n' "$i"
     done
     note "Scroll up until the link is visible, tap it, then return to the bottom."
+    note "The link is in scrollback, so it must open without the dialog."
     pause
 fi
 
 if case_enabled 14; then
     header 14 "Fling alignment"
-    note "Reference target (do not tap this line): https://example[.]com/fling"
+    note "Reference target (do not tap this line): hxxps://example[.]com/fling"
     printf '  LINK AT TOP: '
     link_st "https://example.com/fling" "fling alignment link"
     printf '\n'
-    for i in $(seq 1 80); do
+    # Two screens of filler keep the link in scrollback while leaving room to fling.
+    filler_rows=$(( $(terminal_rows) * 2 ))
+    for i in $(seq 1 "$filler_rows"); do
         printf '  fling filler %02d\n' "$i"
     done
     note "Fling upward and tap the link while it is visible."

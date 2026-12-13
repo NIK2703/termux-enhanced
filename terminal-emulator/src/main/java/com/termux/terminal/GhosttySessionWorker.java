@@ -55,6 +55,7 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_PROGRAM_STATUS_PROCESS_ENDED = 19;
     private static final int MSG_INPUT = 20;
     private static final int MSG_SYNC_OUTPUT_TIMEOUT = 21;
+    private static final int MSG_PROMPT_CLICK = 22;
     static final int SCROLL_ROUTE_VIEWPORT = GhosttyScrollEvent.ROUTE_VIEWPORT;
     static final int SCROLL_ROUTE_KEYS = GhosttyScrollEvent.ROUTE_KEYS;
     static final int SCROLL_ROUTE_MOUSE = GhosttyScrollEvent.ROUTE_MOUSE;
@@ -324,6 +325,25 @@ final class GhosttySessionWorker extends Thread {
         getWorkerHandler().obtainMessage(MSG_SCROLL_EVENT, event).sendToTarget();
     }
 
+    void sendPromptClick(int column, int externalRow) {
+        getWorkerHandler().obtainMessage(MSG_PROMPT_CLICK, column, externalRow).sendToTarget();
+    }
+
+    CompletableFuture<Integer> scrollToPrompt(int delta) {
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        boolean queued = getWorkerHandler().post(() -> {
+            try {
+                future.complete(handleScrollToPrompt(delta));
+            } catch (RuntimeException error) {
+                future.completeExceptionally(error);
+            }
+        });
+        if (!queued) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+        }
+        return future;
+    }
+
     /**
      * Routes a scroll through the live terminal state and reports which route it chose. The
      * session does not take the worker's absolute top row here: the view still owns output
@@ -560,6 +580,9 @@ final class GhosttySessionWorker extends Thread {
         mSession.mGhosttyCursorRow = mContent.getCursorRow();
         mSession.mGhosttyCursorCol = mContent.getCursorCol();
         mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
+        mSession.mGhosttyPromptStartRow = mContent.getPromptStartRow();
+        mSession.mGhosttyLastCommandExitCode = mContent.getLastCommandExitCode();
+        mSession.mGhosttyLastCommandGeneration = mContent.getLastCommandGeneration();
         boolean synchronizedOutputSet =
             (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
                 && mContent.takeSynchronizedOutputSet();
@@ -719,6 +742,35 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
+    private void handlePromptClick(int column, int externalRow) {
+        boolean appendedOutput = appendQueuedOutputBeforeInput();
+        int result = mContent.tryPromptClick(column, externalRow);
+        if (result < 0) {
+            GhosttyLog.error("Ghostty prompt click failed session=" + mSession.mHandle
+                + " column=" + column + " row=" + externalRow + " result=" + result);
+        } else if (result > 0) {
+            drainPendingOutput();
+        }
+        publishPredrainedOutput(appendedOutput);
+    }
+
+    private int handleScrollToPrompt(int delta) {
+        boolean appendedOutput = appendQueuedOutputBeforeInput();
+        int updatedTopRow = mContent.scrollToPrompt(delta);
+        if (updatedTopRow != mCurrentTopRow) {
+            mCurrentTopRow = updatedTopRow;
+            addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+            mFramePublicationGate.markSnapshotDirty();
+            if (mPendingFrameReasonFlags.get() == FrameDelta.REASON_VIEWPORT_SCROLL) {
+                buildAndPublishSnapshot();
+            } else {
+                scheduleSnapshotBuild();
+            }
+        }
+        publishPredrainedOutput(appendedOutput);
+        return updatedTopRow;
+    }
+
     /**
      * Parses output queued before this input, then encodes keys from the live modes of this turn.
      * A batch that the active protocol suppresses entirely produces no write; a press that cannot
@@ -848,6 +900,12 @@ final class GhosttySessionWorker extends Thread {
         }
         if ((result & GhosttyNative.APPEND_RESULT_PROGRAM_STATUS) != 0) {
             handleProgramStatusUpdate();
+        }
+        if ((result & GhosttyNative.APPEND_RESULT_COMMAND_END) != 0) {
+            int exitCode = mContent.getLastCommandExitCode();
+            long generation = mContent.getLastCommandGeneration();
+            mMainThreadHandler.post(
+                () -> mSession.dispatchCommandFinished(exitCode, generation));
         }
     }
 
@@ -1419,6 +1477,9 @@ final class GhosttySessionWorker extends Thread {
                     break;
                 case MSG_MOUSE_EVENT:
                     handleMouseEvent((GhosttyMouseEvent) msg.obj);
+                    break;
+                case MSG_PROMPT_CLICK:
+                    handlePromptClick(msg.arg1, msg.arg2);
                     break;
                 case MSG_FOCUS_EVENT:
                     handleFocusEvent(msg.arg1 != 0);

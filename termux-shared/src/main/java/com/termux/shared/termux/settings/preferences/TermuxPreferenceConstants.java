@@ -595,6 +595,8 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_SHORTCUT_NEXT_SESSION = "shortcut.next-session";
         public static final String KEY_SHORTCUT_PREVIOUS_SESSION = "shortcut.previous-session";
         public static final String KEY_SHORTCUT_RENAME_SESSION = "shortcut.rename-session";
+        public static final String KEY_SHORTCUT_PREVIOUS_PROMPT = "shortcut.previous-prompt";
+        public static final String KEY_SHORTCUT_NEXT_PROMPT = "shortcut.next-prompt";
 
         /* String */
 

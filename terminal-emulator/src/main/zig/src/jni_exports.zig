@@ -310,6 +310,63 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeRequestFullSnapshotRe
     core.termux_ghostty_session_request_full_snapshot_refresh(sessionFromHandle(native_handle));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptStartRow(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_get_prompt_start_row(sessionFromHandleConst(native_handle));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeTryPromptClick(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    column: jint,
+    external_row: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_try_prompt_click(
+        sessionFromHandle(native_handle),
+        column,
+        external_row,
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeScrollToPrompt(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    delta: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_scroll_to_prompt(sessionFromHandle(native_handle), delta);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandExitCode(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_last_command_exit_code(sessionFromHandleConst(native_handle));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandGeneration(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jlong {
+    _ = env;
+    _ = clazz;
+    return @intCast(core.termux_ghostty_session_last_command_generation(sessionFromHandleConst(native_handle)));
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillSnapshotCurrentViewport(
     env: ?*c.JNIEnv,
     clazz: c.jclass,

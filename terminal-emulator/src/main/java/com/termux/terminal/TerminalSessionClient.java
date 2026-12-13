@@ -50,6 +50,14 @@ public interface TerminalSessionClient {
     /** OSC 7 reported working directory changed. */
     default void onTerminalCwdChanged(@NonNull TerminalSession session) {}
 
+    /**
+     * OSC 133;D reported that a command finished. {@code exitCode} is
+     * {@link GhosttyNative#NO_COMMAND_EXIT_CODE} when the shell omitted it, and
+     * {@code generation} increases with every report so stale posts can be discarded.
+     */
+    default void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
+                                           long generation) {}
+
     void onColorsChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);

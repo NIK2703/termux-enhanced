@@ -573,6 +573,7 @@
     <string name="terminal_onclick_url_open_title">Open links on tap</string>
     <string name="title_open_url">Open link?</string>
     <string name="action_open">Open</string>
+    <string name="msg_url_scheme_not_allowed">This link type is not allowed.</string>
 
     <string name="fullscreen_title">Fullscreen</string>
     <string name="fullscreen_mode_entry_off">Off</string>
@@ -589,6 +590,8 @@
     <string name="shortcut_next_session_title">Next session</string>
     <string name="shortcut_previous_session_title">Previous session</string>
     <string name="shortcut_rename_session_title">Rename session</string>
+    <string name="shortcut_previous_prompt_title">Previous prompt</string>
+    <string name="shortcut_next_prompt_title">Next prompt</string>
 
     <string name="allow_external_apps_title">Allow external apps</string>
     <string name="allow_external_apps_summary">Allow other apps to run &TERMUX_APP_NAME; commands via RUN_COMMAND.</string>

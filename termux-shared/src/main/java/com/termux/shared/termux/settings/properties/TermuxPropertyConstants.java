@@ -269,11 +269,17 @@ public final class TermuxPropertyConstants {
     public static final String KEY_SHORTCUT_PREVIOUS_SESSION =  "shortcut.previous-session";
     /** Defines the key for rename session shortcut */
     public static final String KEY_SHORTCUT_RENAME_SESSION =  "shortcut.rename-session";
+    /** Defines the key for previous prompt shortcut */
+    public static final String KEY_SHORTCUT_PREVIOUS_PROMPT = "shortcut.previous-prompt";
+    /** Defines the key for next prompt shortcut */
+    public static final String KEY_SHORTCUT_NEXT_PROMPT = "shortcut.next-prompt";
 
     public static final int ACTION_SHORTCUT_CREATE_SESSION = 1;
     public static final int ACTION_SHORTCUT_NEXT_SESSION = 2;
     public static final int ACTION_SHORTCUT_PREVIOUS_SESSION = 3;
     public static final int ACTION_SHORTCUT_RENAME_SESSION = 4;
+    public static final int ACTION_SHORTCUT_PREVIOUS_PROMPT = 5;
+    public static final int ACTION_SHORTCUT_NEXT_PROMPT = 6;
 
     /** Defines the bidirectional map for session shortcut values and their internal actions */
     public static final ImmutableBiMap<String, Integer> MAP_SESSION_SHORTCUTS =
@@ -282,6 +288,8 @@ public final class TermuxPropertyConstants {
             .put(KEY_SHORTCUT_NEXT_SESSION, ACTION_SHORTCUT_NEXT_SESSION)
             .put(KEY_SHORTCUT_PREVIOUS_SESSION, ACTION_SHORTCUT_PREVIOUS_SESSION)
             .put(KEY_SHORTCUT_RENAME_SESSION, ACTION_SHORTCUT_RENAME_SESSION)
+            .put(KEY_SHORTCUT_PREVIOUS_PROMPT, ACTION_SHORTCUT_PREVIOUS_PROMPT)
+            .put(KEY_SHORTCUT_NEXT_PROMPT, ACTION_SHORTCUT_NEXT_PROMPT)
             .build();
 
     /* String */
@@ -421,6 +429,8 @@ public final class TermuxPropertyConstants {
         KEY_SHORTCUT_NEXT_SESSION,
         KEY_SHORTCUT_PREVIOUS_SESSION,
         KEY_SHORTCUT_RENAME_SESSION,
+        KEY_SHORTCUT_PREVIOUS_PROMPT,
+        KEY_SHORTCUT_NEXT_PROMPT,
         KEY_COLOR_SCHEME_DARK,
         KEY_COLOR_SCHEME_LIGHT,
         KEY_FULLSCREEN_MODE,

@@ -74,6 +74,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /** Scratch frame reused by the synchronous Ghostty resize path; UI-thread only. */
     @Nullable
     private ScreenSnapshot mSynchronousResizeSnapshot;
+    /**
+     * Scratch link snapshot for the same resize path. The grid and its links are adopted in one
+     * layout pass, so a tap right after a keyboard/layout resize cannot combine the new grid
+     * with the previous frame's links.
+     */
+    @Nullable
+    private ViewportLinkSnapshot mSynchronousResizeViewportLinks;
     private long mSshShellHandle = 0L;
 
     private volatile TerminalSessionIO mIoHandler;
@@ -149,6 +156,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mGhosttyCursorRow;
     volatile int mGhosttyCursorCol;
     volatile int mGhosttyCursorStyle;
+    volatile int mGhosttyPromptStartRow = GhosttyNative.NO_PROMPT_START_ROW;
+    volatile int mGhosttyLastCommandExitCode = GhosttyNative.NO_COMMAND_EXIT_CODE;
+    volatile long mGhosttyLastCommandGeneration;
     volatile int mGhosttyProgressState = GHOSTTY_PROGRESS_STATE_NONE;
     volatile int mGhosttyProgressValue = -1;
     volatile long mGhosttyProgressGeneration;
@@ -384,8 +394,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     || mSynchronousResizeSnapshot.getRows() <= 0) {
                     return;
                 }
-                emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot,
-                    worker.getPublishedFrameSequenceLocked());
+                final long frameSequence = worker.getPublishedFrameSequenceLocked();
+                mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
+                emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot, frameSequence);
+                publishSynchronousResizeViewportLinks(content, frameSequence);
                 // The emulator's cursor and transcript getters read these session fields. Refresh
                 // the ones a reflow can change from the same native state as the frame above,
                 // instead of waiting for the worker's next publication, which would draw the new
@@ -399,6 +411,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     mGhosttyCursorRow = content.getCursorRow();
                     mGhosttyCursorCol = content.getCursorCol();
                     mGhosttyCursorStyle = content.getCursorStyle();
+                    mGhosttyPromptStartRow = content.getPromptStartRow();
+                    mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
+                    mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
                 }
                 // The frame above is complete, but the worker's next publication must also be one:
                 // a partial delta built against its older published grid cannot safely patch it.
@@ -408,6 +423,35 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         } catch (RuntimeException error) {
             GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
         }
+    }
+
+    /**
+     * Adopt the link snapshot that belongs to the frame installed by
+     * {@link #applySynchronousGhosttyResize}. Without this the new grid would be painted with
+     * the previous viewport's links until the worker's next publication, and a tap in that
+     * window would use a shifted row (wrong URL, wrong scrollback/live decision).
+     *
+     * <p>Only a snapshot that matches the adopted frame is published. A mismatch leaves the old
+     * links in place, where {@link ViewportLinkSnapshot#isCompatibleWith} rejects them instead of
+     * hit-testing them against the wrong grid.</p>
+     */
+    private void publishSynchronousResizeViewportLinks(@NonNull GhosttyTerminalContent content,
+                                                       long frameSequence) {
+        if (mSynchronousResizeSnapshot == null) {
+            return;
+        }
+        if (mSynchronousResizeViewportLinks == null) {
+            mSynchronousResizeViewportLinks = new ViewportLinkSnapshot();
+        }
+        final int filledBytes = content.fillViewportLinks(mSynchronousResizeViewportLinks);
+        if (filledBytes <= 0) {
+            return;
+        }
+        mSynchronousResizeViewportLinks.setFrameSequence(frameSequence);
+        if (!mSynchronousResizeViewportLinks.isCompatibleWith(mSynchronousResizeSnapshot)) {
+            return;
+        }
+        mGhosttyViewportLinks.copyContentFrom(mSynchronousResizeViewportLinks);
     }
 
     /** Compatibility alias for the legacy Java emulator entry point. */
@@ -544,6 +588,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mGhosttyCursorRow = mGhosttyTerminalContent.getCursorRow();
             mGhosttyCursorCol = mGhosttyTerminalContent.getCursorCol();
             mGhosttyCursorStyle = mGhosttyTerminalContent.getCursorStyle();
+            mGhosttyPromptStartRow = mGhosttyTerminalContent.getPromptStartRow();
+            mGhosttyLastCommandExitCode = mGhosttyTerminalContent.getLastCommandExitCode();
+            mGhosttyLastCommandGeneration = mGhosttyTerminalContent.getLastCommandGeneration();
             mGhosttySessionWorker = new GhosttySessionWorker(this, mGhosttyTerminalContent, mProcessToTerminalIOQueue, mMainThreadHandler, cellWidthPixels, cellHeightPixels);
             mBackendResources = new GhosttyBackendResources(mGhosttySessionWorker, mGhosttyTerminalContent);
             mEmulator = new TerminalEmulator(this, columns, rows);
@@ -797,6 +844,58 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return (mGhosttyModeBits & GhosttyNative.MODE_BRACKETED_PASTE) != 0;
     }
 
+    /** True while ghostty's cursor sits on a semantic prompt or prompt input row. */
+    public boolean isCursorAtPrompt() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_CURSOR_AT_PROMPT) != 0;
+    }
+
+    /**
+     * True when clicking inside the prompt can be delegated to the shell. The
+     * shell must both advertise OSC 133 click handling and currently be at a
+     * prompt; otherwise the tap keeps its normal selection/URL behavior.
+     */
+    public boolean isPromptClickActive() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_PROMPT_CLICK) != 0
+            && mGhosttyPromptStartRow != GhosttyNative.NO_PROMPT_START_ROW;
+    }
+
+    public int getPromptStartRow() {
+        return mGhosttyPromptStartRow;
+    }
+
+    /** Routes a tap at {@code column}/{@code externalRow} to the shell prompt. */
+    public void sendPromptClick(int column, int externalRow) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.sendPromptClick(column, externalRow);
+        }
+    }
+
+    /**
+     * Moves the viewport to the previous/next semantic prompt and completes
+     * with the new top row. Negative {@code delta} walks toward older prompts.
+     */
+    public CompletableFuture<Integer> scrollToPromptAwaitingTopRow(int delta) {
+        if (!GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return CompletableFuture.completedFuture(null);
+        }
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            return worker.scrollToPrompt(delta);
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /** Exit status from the last OSC 133;D, or {@link GhosttyNative#NO_COMMAND_EXIT_CODE}. */
+    public int getLastCommandExitCode() {
+        return mGhosttyLastCommandExitCode;
+    }
+
+    /** Counter changed for each OSC 133;D; resets to zero with the terminal state. */
+    public long getLastCommandGeneration() {
+        return mGhosttyLastCommandGeneration;
+    }
+
     public void sendGhosttyMouseEvent(GhosttyMouseEvent event) {
         if (mGhosttySessionWorker == null) {
             return;
@@ -974,6 +1073,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     void dispatchCwdChanged() {
         mClient.onTerminalCwdChanged(this);
+    }
+
+    void dispatchCommandFinished(int exitCode, long generation) {
+        if (mGhosttyLastCommandGeneration != generation) {
+            return;
+        }
+        mClient.onTerminalCommandFinished(this, exitCode, generation);
     }
 
     void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {

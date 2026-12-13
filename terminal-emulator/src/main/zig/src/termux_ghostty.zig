@@ -22,6 +22,7 @@ pub const append_result_desktop_notification: u32 = 1 << 7;
 pub const append_result_progress: u32 = 1 << 8;
 pub const append_result_program_status: u32 = 1 << 9;
 pub const append_result_pwd_changed: u32 = 1 << 10;
+pub const append_result_command_end: u32 = 1 << 11;
 
 pub const mode_cursor_keys_application: u32 = 1 << 0;
 pub const mode_keypad_application: u32 = 1 << 1;
@@ -30,6 +31,8 @@ pub const mode_bracketed_paste: u32 = 1 << 3;
 pub const mode_mouse_protocol_sgr: u32 = 1 << 4;
 pub const mode_alternate_buffer: u32 = 1 << 5;
 pub const mode_synchronized_output: u32 = 1 << 6;
+pub const mode_cursor_at_prompt: u32 = 1 << 7;
+pub const mode_prompt_click: u32 = 1 << 8;
 
 const ProgressState = enum(i32) {
     none = 0,
@@ -292,6 +295,13 @@ pub const Session = struct {
     program_records: std.ArrayListUnmanaged(ProgramRecord) = .empty,
     program_tick: u64 = 0,
     program_changed: bool = false,
+    /// Exit status reported by the last OSC 133;D command. The sentinel means
+    /// no command has finished yet, or the shell finished one without reporting
+    /// an exit code. The generation changes on every update and resets with the
+    /// terminal state.
+    last_command_exit_code: i32 = std.math.minInt(i32),
+    last_command_generation: u64 = 0,
+    command_ended: bool = false,
     viewport_top_row: i32 = 0,
     render_state_needs_update: bool = true,
     /// Set by every DECSET 2026 request, even when the mode is already on.
@@ -418,6 +428,7 @@ pub const Session = struct {
         self.terminal.deinit(self.alloc);
 
         self.terminal = decoded.toOwned();
+        self.terminal.flags.shell_redraws_prompt = .false;
         self.stream = ghostty.Stream(*Handler).init(.{
             .handler = &self.handler,
             .allocator = self.alloc,
@@ -430,6 +441,9 @@ pub const Session = struct {
 
         self.render_state = .empty;
         self.viewport_top_row = 0;
+        self.last_command_exit_code = std.math.minInt(i32);
+        self.last_command_generation = 0;
+        self.command_ended = false;
         self.render_state_needs_update = true;
         self.serialized_metadata_valid = false;
         self.resetTransientState();
@@ -458,6 +472,12 @@ pub const Session = struct {
         }
         if (self.terminal.modes.get(.synchronized_output)) {
             bits |= mode_synchronized_output;
+        }
+        if (self.cursorAtPrompt()) {
+            bits |= mode_cursor_at_prompt;
+        }
+        if (self.promptClickActive()) {
+            bits |= mode_prompt_click;
         }
         return bits;
     }
@@ -498,6 +518,110 @@ pub const Session = struct {
 
     fn alternateBufferActive(self: *const Session) bool {
         return self.terminal.screens.active_key == .alternate;
+    }
+
+    fn cursorAtPrompt(self: *const Session) bool {
+        if (self.alternateBufferActive()) return false;
+
+        const cursor = &self.terminal.screens.active.cursor;
+        if (cursor.page_row.semantic_prompt != .none) return true;
+        return switch (cursor.semantic_content) {
+            .input, .prompt => true,
+            .output => false,
+        };
+    }
+
+    fn promptClickActive(self: *const Session) bool {
+        return self.cursorAtPrompt() and
+            self.terminal.screens.active.semantic_prompt.click != .none;
+    }
+
+    fn currentPromptPin(self: *const Session) ?ghostty.Pin {
+        const screen = self.terminal.screens.active;
+        var it = screen.cursor.page_pin.promptIterator(.left_up, null);
+        return it.next();
+    }
+
+    fn promptStartExternalRow(self: *const Session) i32 {
+        if (!self.cursorAtPrompt()) return std.math.minInt(i32);
+
+        const screen = self.terminal.screens.active;
+        const prompt_pin = self.currentPromptPin() orelse return std.math.minInt(i32);
+        const point = screen.pages.pointFromPin(.screen, prompt_pin) orelse return std.math.minInt(i32);
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+        const screen_row = std.math.cast(i32, point.screen.y) orelse return std.math.minInt(i32);
+        return screen_row - history;
+    }
+
+    /// Handle a click in the current prompt area. Returns 1 when the click was
+    /// consumed (even if no input had to be sent), 0 when it is outside the
+    /// prompt or prompt click handling is disabled, and -1 on allocation failure.
+    fn tryPromptClick(self: *Session, column: i32, external_row: i32) i32 {
+        if (!self.promptClickActive()) return 0;
+        if (column < 0) return 0;
+        const max_column = std.math.cast(i32, self.terminal.cols) orelse return 0;
+        if (column >= max_column) return 0;
+
+        const screen = self.terminal.screens.active;
+        const click_pin = screen.pages.pin(.{
+            .screen = .{
+                .x = @intCast(column),
+                .y = self.absoluteScreenRowForExternal(external_row),
+            },
+        }) orelse return 0;
+        const prompt_pin = self.currentPromptPin() orelse return 0;
+
+        // Match Ghostty: a click before the prompt is not a prompt click, but
+        // clicks after it are valid and the shell/cl option decides what to do.
+        if (click_pin.before(prompt_pin)) return 0;
+
+        switch (screen.semantic_prompt.click) {
+            .none => unreachable,
+
+            .click_events => |events| {
+                const viewport = screen.pages.pointFromPin(.viewport, click_pin) orelse return 0;
+                const click_screen = screen.pages.pointFromPin(.screen, click_pin) orelse return 0;
+                const prompt_screen = screen.pages.pointFromPin(.screen, prompt_pin) orelse return 0;
+                const y: usize = switch (events) {
+                    .absolute => viewport.viewport.y + 1,
+                    .relative => click_screen.screen.y - prompt_screen.screen.y + 1,
+                };
+
+                var buffer: [64]u8 = undefined;
+                var writer: std.Io.Writer = .fixed(&buffer);
+                writer.print("\x1B[<0;{d};{d}M", .{ viewport.viewport.x + 1, y }) catch return 0;
+                self.appendPendingOutput(writer.buffered()) catch return -1;
+            },
+
+            .cl => {
+                const left_arrow = if (self.terminal.modes.get(.cursor_keys)) "\x1bOD" else "\x1b[D";
+                const right_arrow = if (self.terminal.modes.get(.cursor_keys)) "\x1bOC" else "\x1b[C";
+                const move = screen.promptClickMove(click_pin);
+                for (0..move.left) |_| {
+                    self.appendPendingOutput(left_arrow) catch return -1;
+                }
+                for (0..move.right) |_| {
+                    self.appendPendingOutput(right_arrow) catch return -1;
+                }
+            },
+        }
+
+        return 1;
+    }
+
+    fn scrollToPrompt(self: *Session, delta: i32) i32 {
+        if (self.alternateBufferActive()) return self.viewport_top_row;
+
+        self.terminal.scrollViewport(.{ .delta_prompt = @intCast(delta) });
+
+        const screen = self.terminal.screens.active;
+        const top_pin = screen.pages.getTopLeft(.viewport);
+        const point = screen.pages.pointFromPin(.screen, top_pin) orelse return self.viewport_top_row;
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+        const screen_row = std.math.cast(i32, point.screen.y) orelse return self.viewport_top_row;
+        self.viewport_top_row = self.clampExternalTopRow(screen_row - history);
+        self.markRenderStateDirty();
+        return self.viewport_top_row;
     }
 
     fn clampExternalTopRow(self: *const Session, top_row: i32) i32 {
@@ -1751,6 +1875,11 @@ const Handler = struct {
             .reverse_index => self.session.terminal.reverseIndex(),
             .full_reset => {
                 self.session.terminal.fullReset();
+                // RIS restores ghostty's default prompt-clearing behavior.
+                self.session.terminal.flags.shell_redraws_prompt = .false;
+                self.session.last_command_exit_code = std.math.minInt(i32);
+                self.session.last_command_generation = 0;
+                self.session.command_ended = false;
                 self.session.clearProgramRecords(null);
             },
             .soft_reset => self.session.terminal.softReset(),
@@ -1831,6 +1960,11 @@ const Handler = struct {
             .color_operation => try self.colorOperation(value.op, &value.requests, value.terminator),
             .semantic_prompt => {
                 if (value.action == .fresh_line_new_prompt) self.session.dropProgramRecords(false);
+                if (value.action == .end_command) {
+                    self.session.last_command_exit_code = value.readOption(.exit_code) orelse std.math.minInt(i32);
+                    self.session.last_command_generation +%= 1;
+                    self.session.command_ended = true;
+                }
                 try self.session.terminal.semanticPrompt(value);
             },
             .title_push, .title_pop => {},
@@ -2257,6 +2391,13 @@ pub export fn termux_ghostty_session_create(
     };
     errdefer session.terminal.deinit(session.alloc);
 
+    // Fish (and other shells with automatic OSC 133 integration) redraw the
+    // prompt after SIGWINCH. Ghostty's default assumes the shell can redraw and
+    // clears the bottom row before resize; fish does not send redraw=1, so the
+    // prompt disappears for one frame while the IME animates. The embedder
+    // owns the screen and preserves the prompt instead.
+    session.terminal.flags.shell_redraws_prompt = .false;
+
     // Default-enable the kitty keyboard protocol (Ghostty's `keyboard-enhanced`
     // default: disambiguate escape codes + report event types) on both the
     // primary and alternate screens. This makes us answer the `CSI ? u` query
@@ -2307,6 +2448,9 @@ pub export fn termux_ghostty_session_create(
     session.program_records = .empty;
     session.program_tick = 0;
     session.program_changed = false;
+    session.last_command_exit_code = std.math.minInt(i32);
+    session.last_command_generation = 0;
+    session.command_ended = false;
     session.viewport_top_row = 0;
     session.render_state_needs_update = true;
     session.serialized_metadata_valid = false;
@@ -2356,6 +2500,10 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     const handle = session orelse return;
     ghostty_log.debug("core reset session=0x{x}", .{@intFromPtr(handle)});
     handle.terminal.fullReset();
+    handle.terminal.flags.shell_redraws_prompt = .false;
+    handle.last_command_exit_code = std.math.minInt(i32);
+    handle.last_command_generation = 0;
+    handle.command_ended = false;
     handle.clearProgramRecords(null);
     handle.viewport_top_row = 0;
     handle.markRenderStateDirty();
@@ -2570,6 +2718,7 @@ pub export fn termux_ghostty_session_append(
     handle.bell_pending = false;
     handle.progress_changed = false;
     handle.program_changed = false;
+    handle.command_ended = false;
 
     handle.stream.nextSlice(bytes[0..len]);
     handle.markRenderStateDirty();
@@ -2615,6 +2764,9 @@ pub export fn termux_ghostty_session_append(
     }
     if (handle.program_changed) {
         result |= append_result_program_status;
+    }
+    if (handle.command_ended) {
+        result |= append_result_command_end;
     }
     if (handle.pending_output.items.len > 0) {
         result |= append_result_reply_bytes_available;
@@ -2720,6 +2872,35 @@ pub export fn termux_ghostty_session_set_viewport_top_row(
 pub export fn termux_ghostty_session_request_full_snapshot_refresh(session: ?*Session) void {
     const handle = session orelse return;
     handle.requestFullSnapshotRefresh();
+}
+
+pub export fn termux_ghostty_session_get_prompt_start_row(session: ?*const Session) i32 {
+    const handle = session orelse return std.math.minInt(i32);
+    return handle.promptStartExternalRow();
+}
+
+pub export fn termux_ghostty_session_try_prompt_click(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+) i32 {
+    const handle = session orelse return 0;
+    return handle.tryPromptClick(column, external_row);
+}
+
+pub export fn termux_ghostty_session_scroll_to_prompt(session: ?*Session, delta: i32) i32 {
+    const handle = session orelse return 0;
+    return handle.scrollToPrompt(delta);
+}
+
+pub export fn termux_ghostty_session_last_command_exit_code(session: ?*const Session) i32 {
+    const handle = session orelse return std.math.minInt(i32);
+    return handle.last_command_exit_code;
+}
+
+pub export fn termux_ghostty_session_last_command_generation(session: ?*const Session) u64 {
+    const handle = session orelse return 0;
+    return handle.last_command_generation;
 }
 
 pub export fn termux_ghostty_session_fill_snapshot_current_viewport(

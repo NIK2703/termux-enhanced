@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ListView;
+import android.widget.Toast;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
@@ -51,6 +52,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
@@ -347,15 +349,19 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public void onSingleTapUp(MotionEvent e) {
-        TerminalSession currentSession = mActivity.getCurrentSession();
-        if (currentSession == null) {
+        TerminalView terminalView = getTerminalViewForTap();
+        // The tap belongs to the view under the finger, not necessarily to the pager's settled
+        // page during an animation. Reading the word from another session's screen used to open
+        // an unrelated URL (for example a path that only existed in the previous page).
+        TerminalSession tapSession = terminalView == null
+            ? mActivity.getCurrentSession() : terminalView.getTermSession();
+        if (tapSession == null) {
             return;
         }
-        TerminalEmulator term = currentSession.getEmulator();
+        TerminalEmulator term = tapSession.getEmulator();
         if (term == null) {
             return;
         }
-        TerminalView terminalView = getTerminalViewForTap();
 
         if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
             if (terminalView == null) {
@@ -368,19 +374,26 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 // dialog steals focus and loses the scroll position the user just navigated to.
                 // Links on the live screen keep the dialog, now titled as a question.
                 if (absoluteRow[0] < 0) {
-                    ShareUtils.openUrl(mActivity, osc8Url);
+                    openUrlWithoutDialog(osc8Url);
                 } else {
                     showOpenUrlDialog(osc8Url);
                 }
                 return;
             }
-            int[] columnAndRow = terminalView.getColumnAndRow(e, true);
+            // Same rendered-grid coordinate space as the OSC 8 hit-test. mTopRow alone is the
+            // address of a pending request and can disagree with the frame on screen.
+            int[] columnAndRow = new int[2];
+            terminalView.getColumnAndRowForRenderedGrid(e, columnAndRow);
             String wordAtTap = term.getScreen().getWordAtLocation(columnAndRow[0], columnAndRow[1]);
             LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);
 
             if (!urlSet.isEmpty()) {
                 String url = (String) urlSet.iterator().next();
-                showOpenUrlDialog(url);
+                if (columnAndRow[1] < 0) {
+                    openUrlWithoutDialog(url);
+                } else {
+                    showOpenUrlDialog(url);
+                }
                 return;
             }
         }
@@ -395,9 +408,32 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             mActivity.getString(R.string.title_open_url),
             url,
             mActivity.getString(R.string.action_open),
-            (dialog, which) -> ShareUtils.openUrl(mActivity, url),
+            (dialog, which) -> openUrlWithoutDialog(url),
             mActivity.getString(com.termux.shared.R.string.action_cancel),
             null, null);
+    }
+
+    /**
+     * Only web and mail links may leave the app. OSC 8 comes from arbitrary terminal output, so
+     * handing every URI to {@code ACTION_VIEW} lets a program open {@code file:} paths or
+     * {@code javascript:} in whatever handler claims them.
+     */
+    private void openUrlWithoutDialog(String url) {
+        if (!isAllowedUrlScheme(url)) {
+            Toast.makeText(mActivity, R.string.msg_url_scheme_not_allowed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ShareUtils.openUrl(mActivity, url);
+    }
+
+    private static boolean isAllowedUrlScheme(@Nullable String url) {
+        if (url == null) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://")
+            || lower.startsWith("https://")
+            || lower.startsWith("mailto:");
     }
 
     @Override
@@ -893,6 +929,20 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             case TermuxPropertyConstants.ACTION_SHORTCUT_RENAME_SESSION:
                 mTermuxTerminalSessionActivityClient.renameSession(mActivity.getCurrentSession());
                 return true;
+            case TermuxPropertyConstants.ACTION_SHORTCUT_PREVIOUS_PROMPT: {
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null) {
+                    terminalView.scrollToPreviousPrompt();
+                }
+                return true;
+            }
+            case TermuxPropertyConstants.ACTION_SHORTCUT_NEXT_PROMPT: {
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null) {
+                    terminalView.scrollToNextPrompt();
+                }
+                return true;
+            }
             default:
                 return false;
         }

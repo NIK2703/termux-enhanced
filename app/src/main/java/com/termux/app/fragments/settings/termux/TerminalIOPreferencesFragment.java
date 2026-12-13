@@ -34,12 +34,14 @@ import java.util.List;
 @Keep
 public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase {
 
-    /** The four session shortcuts, in the order they are shown. */
+    /** The session shortcuts, in the order they are shown. */
     private static final String[] SESSION_SHORTCUT_KEYS = {
         "shortcut.create-session",
         "shortcut.next-session",
         "shortcut.previous-session",
-        "shortcut.rename-session"
+        "shortcut.rename-session",
+        "shortcut.previous-prompt",
+        "shortcut.next-prompt"
     };
 
     private static final int HISTORY_MAX_MIN = 0;

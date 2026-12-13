@@ -17,8 +17,16 @@ public final class TerminalBuffer {
         mEmulator = emulator;
     }
 
+    /**
+     * Rows the scrollable coordinate space covers: transcript history plus the visible screen.
+     *
+     * <p>This is the contract the view and selection code were written against (the old mutable
+     * buffer returned {@code transcriptRows + screenRows}). Returning only the visible rows makes
+     * {@code scrollRows} zero in selection dragging, so handle updates snap every negative history
+     * row to row 0 and the selection can no longer be shrunk.</p>
+     */
     public int getActiveRows() {
-        return mEmulator.getRows();
+        return mEmulator.getActiveTranscriptRows() + mEmulator.getRows();
     }
 
     public int getActiveTranscriptRows() {
