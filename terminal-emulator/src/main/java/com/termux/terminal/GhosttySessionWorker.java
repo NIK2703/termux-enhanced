@@ -345,6 +345,32 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
+     * Resolves a prompt-aware line/output selection on the worker thread.
+     * Completes with {startColumn, startRow, endColumn, endRow} or null when
+     * the cell has no semantic selection (for example, no OSC 133 data).
+     */
+    CompletableFuture<int[]> semanticSelection(int column, int externalRow, int mode) {
+        CompletableFuture<int[]> future = new CompletableFuture<>();
+        boolean queued = getWorkerHandler().post(() -> {
+            boolean appendedOutput = false;
+            try {
+                appendedOutput = appendQueuedOutputBeforeInput();
+                int[] selection = new int[4];
+                future.complete(mContent.getSemanticSelection(column, externalRow, mode, selection)
+                    ? selection : null);
+            } catch (RuntimeException error) {
+                future.completeExceptionally(error);
+            } finally {
+                publishPredrainedOutput(appendedOutput);
+            }
+        });
+        if (!queued) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+        }
+        return future;
+    }
+
+    /**
      * Routes a scroll through the live terminal state and reports which route it chose. The
      * session does not take the worker's absolute top row here: the view still owns output
      * compensation, so the result tells it only whether the scroll became mouse input, alternate
@@ -904,8 +930,10 @@ final class GhosttySessionWorker extends Thread {
         if ((result & GhosttyNative.APPEND_RESULT_COMMAND_END) != 0) {
             int exitCode = mContent.getLastCommandExitCode();
             long generation = mContent.getLastCommandGeneration();
+            String commandLine = mContent.getLastCommandLine();
+            String error = mContent.getLastCommandError();
             mMainThreadHandler.post(
-                () -> mSession.dispatchCommandFinished(exitCode, generation));
+                () -> mSession.dispatchCommandFinished(exitCode, generation, commandLine, error));
         }
     }
 

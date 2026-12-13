@@ -32,6 +32,9 @@ public final class GhosttyNative {
     static final int NO_PROMPT_START_ROW = Integer.MIN_VALUE;
     static final int NO_COMMAND_EXIT_CODE = Integer.MIN_VALUE;
 
+    static final int SEMANTIC_SELECTION_LINE = 0;
+    static final int SEMANTIC_SELECTION_OUTPUT = 1;
+
     static final int PROGRESS_STATE_NONE = 0;
     static final int PROGRESS_STATE_SET = 1;
     static final int PROGRESS_STATE_ERROR = 2;
@@ -72,7 +75,14 @@ public final class GhosttyNative {
         boolean available = false;
         if (LIBRARY_LOADED) {
             try {
+                nativeGetPromptStartRow(0L);
+                nativeTryPromptClick(0L, 0, 0);
+                nativeScrollToPrompt(0L, 0);
+                nativeGetLastCommandExitCode(0L);
                 nativeGetLastCommandGeneration(0L);
+                nativeGetLastCommandLine(0L);
+                nativeGetLastCommandError(0L);
+                nativeGetSemanticSelection(0L, 0, 0, SEMANTIC_SELECTION_LINE, new int[4]);
                 available = true;
             } catch (UnsatisfiedLinkError error) {
                 GhosttyLog.warn(
@@ -147,6 +157,12 @@ public final class GhosttyNative {
 
     static native long nativeGetLastCommandGeneration(long nativeHandle);
 
+    @Nullable
+    static native String nativeGetLastCommandLine(long nativeHandle);
+
+    @Nullable
+    static native String nativeGetLastCommandError(long nativeHandle);
+
     static native int nativeFillSnapshotCurrentViewport(long nativeHandle, ByteBuffer buffer, int capacity);
 
     static native int nativeFillViewportLinks(long nativeHandle, ByteBuffer buffer, int capacity);
@@ -213,6 +229,8 @@ public final class GhosttyNative {
 
     @Nullable
     static native String nativeGetWordAtLocation(long nativeHandle, int column, int row);
+
+    static native int nativeGetSemanticSelection(long nativeHandle, int column, int row, int mode, int[] out);
 
     @Nullable
     static native String nativeGetTranscriptText(long nativeHandle, int flags);

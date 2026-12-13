@@ -886,6 +886,31 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return CompletableFuture.completedFuture(null);
     }
 
+    /**
+     * Selects the OSC 133 output region containing the given external cell.
+     * Completes with {startColumn, startRow, endColumn, endRow} or null when
+     * the cell is not output or the shell did not provide semantic prompts.
+     */
+    public CompletableFuture<int[]> selectSemanticOutput(int column, int externalRow) {
+        return semanticSelection(column, externalRow, GhosttyNative.SEMANTIC_SELECTION_OUTPUT);
+    }
+
+    /** Selects the semantic line containing the given external cell. */
+    public CompletableFuture<int[]> selectSemanticLine(int column, int externalRow) {
+        return semanticSelection(column, externalRow, GhosttyNative.SEMANTIC_SELECTION_LINE);
+    }
+
+    private CompletableFuture<int[]> semanticSelection(int column, int externalRow, int mode) {
+        if (!GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return CompletableFuture.completedFuture(null);
+        }
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            return worker.semanticSelection(column, externalRow, mode);
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
     /** Exit status from the last OSC 133;D, or {@link GhosttyNative#NO_COMMAND_EXIT_CODE}. */
     public int getLastCommandExitCode() {
         return mGhosttyLastCommandExitCode;
@@ -1075,11 +1100,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mClient.onTerminalCwdChanged(this);
     }
 
-    void dispatchCommandFinished(int exitCode, long generation) {
+    void dispatchCommandFinished(int exitCode, long generation,
+                                 @Nullable String commandLine, @Nullable String error) {
         if (mGhosttyLastCommandGeneration != generation) {
             return;
         }
-        mClient.onTerminalCommandFinished(this, exitCode, generation);
+        mClient.onTerminalCommandFinished(this, exitCode, generation, commandLine, error);
     }
 
     void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {

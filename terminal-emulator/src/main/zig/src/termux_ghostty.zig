@@ -34,6 +34,9 @@ pub const mode_synchronized_output: u32 = 1 << 6;
 pub const mode_cursor_at_prompt: u32 = 1 << 7;
 pub const mode_prompt_click: u32 = 1 << 8;
 
+pub const semantic_selection_line: i32 = 0;
+pub const semantic_selection_output: i32 = 1;
+
 const ProgressState = enum(i32) {
     none = 0,
     set = 1,
@@ -302,6 +305,11 @@ pub const Session = struct {
     last_command_exit_code: i32 = std.math.minInt(i32),
     last_command_generation: u64 = 0,
     command_ended: bool = false,
+    /// Command line reported by OSC 133;C, decoded from the cmdline or
+    /// cmdline_url option. It is promoted to last_command_line on OSC 133;D.
+    current_command_line: std.ArrayListUnmanaged(u8) = .empty,
+    last_command_line: std.ArrayListUnmanaged(u8) = .empty,
+    last_command_error: std.ArrayListUnmanaged(u8) = .empty,
     viewport_top_row: i32 = 0,
     render_state_needs_update: bool = true,
     /// Set by every DECSET 2026 request, even when the mode is already on.
@@ -343,6 +351,9 @@ pub const Session = struct {
         self.pending_pwd.deinit(self.alloc);
         self.pending_notification_title.deinit(self.alloc);
         self.pending_notification_body.deinit(self.alloc);
+        self.current_command_line.deinit(self.alloc);
+        self.last_command_line.deinit(self.alloc);
+        self.last_command_error.deinit(self.alloc);
         self.scratch_utf16.deinit(self.alloc);
         self.scratch_cell_starts.deinit(self.alloc);
         self.scratch_cell_lengths.deinit(self.alloc);
@@ -444,6 +455,7 @@ pub const Session = struct {
         self.last_command_exit_code = std.math.minInt(i32);
         self.last_command_generation = 0;
         self.command_ended = false;
+        self.clearCommandText();
         self.render_state_needs_update = true;
         self.serialized_metadata_valid = false;
         self.resetTransientState();
@@ -1642,7 +1654,46 @@ pub const Session = struct {
         return consumeOwnedUtf8(&self.pending_notification_body, self.alloc);
     }
 
-    fn copyOwnedUtf8(alloc: std.mem.Allocator, text: [:0]const u8) ?[:0]u8 {
+    /// Decode the command line carried by OSC 133;C. Ghostty accepts either
+    /// the printf-Q encoded cmdline option or the URL-encoded cmdline_url.
+    fn setCurrentCommandLine(self: *Session, cmd: ghostty.osc.Command.SemanticPrompt) void {
+        self.current_command_line.clearRetainingCapacity();
+        var writer: std.Io.Writer.Allocating = .init(self.alloc);
+        defer writer.deinit();
+        cmd.writeCommandLine(&writer.writer) catch return;
+        self.current_command_line.appendSlice(self.alloc, writer.written()) catch {};
+    }
+
+    /// Promote the current command line and record the error text from OSC 133;D.
+    fn completeCommand(self: *Session, cmd: ghostty.osc.Command.SemanticPrompt) void {
+        const previous_last = self.last_command_line;
+        self.last_command_line = self.current_command_line;
+        self.current_command_line = previous_last;
+        self.current_command_line.clearRetainingCapacity();
+
+        self.last_command_error.clearRetainingCapacity();
+        if (cmd.readOption(.err)) |err| {
+            self.last_command_error.appendSlice(self.alloc, err) catch {};
+        }
+    }
+
+    fn clearCommandText(self: *Session) void {
+        self.current_command_line.clearRetainingCapacity();
+        self.last_command_line.clearRetainingCapacity();
+        self.last_command_error.clearRetainingCapacity();
+    }
+
+    fn lastCommandLine(self: *const Session) ?[:0]u8 {
+        if (self.last_command_line.items.len == 0) return null;
+        return copyOwnedUtf8(self.alloc, self.last_command_line.items);
+    }
+
+    fn lastCommandError(self: *const Session) ?[:0]u8 {
+        if (self.last_command_error.items.len == 0) return null;
+        return copyOwnedUtf8(self.alloc, self.last_command_error.items);
+    }
+
+    fn copyOwnedUtf8(alloc: std.mem.Allocator, text: []const u8) ?[:0]u8 {
         const owned = alloc.allocSentinel(u8, text.len, 0) catch return null;
         @memcpy(owned[0..text.len], text);
         return owned;
@@ -1755,6 +1806,49 @@ pub const Session = struct {
         }) catch return null;
         defer self.alloc.free(text);
         return copyOwnedUtf8(self.alloc, text);
+    }
+
+    /// Resolve a prompt-aware selection at an external (viewport/transcript)
+    /// cell. Line selection stops at semantic-content boundaries; output
+    /// selection spans the OSC 133 output region under the cell. The result is
+    /// stored as {startColumn, startRow, endColumn, endRow}, using the same
+    /// inclusive external coordinates as Termux's existing range selection.
+    fn semanticSelection(
+        self: *Session,
+        column: i32,
+        external_row: i32,
+        mode: i32,
+        out: *[4]i32,
+    ) bool {
+        if (self.alternateBufferActive()) return false;
+
+        const point = self.transcriptPoint(column, external_row) orelse return false;
+        const screen = self.terminal.screens.active;
+        const pin = screen.pages.pin(point) orelse return false;
+        const selection = switch (mode) {
+            semantic_selection_line => screen.selectLine(.{ .pin = pin }),
+            semantic_selection_output => screen.selectOutput(pin),
+            else => null,
+        } orelse return false;
+
+        const top_left = selection.topLeft(screen);
+        const bottom_right = selection.bottomRight(screen);
+        const top_point = screen.pages.pointFromPin(.screen, top_left) orelse return false;
+        const bottom_point = screen.pages.pointFromPin(.screen, bottom_right) orelse return false;
+
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+        const top_row = std.math.cast(i32, top_point.screen.y) orelse return false;
+        const bottom_row = std.math.cast(i32, bottom_point.screen.y) orelse return false;
+        const top_column = std.math.cast(i32, top_point.screen.x) orelse return false;
+        const bottom_column = std.math.cast(i32, bottom_point.screen.x) orelse return false;
+
+        out.* = .{
+            top_column,
+            top_row - history,
+            bottom_column,
+            bottom_row - history,
+        };
+        return true;
     }
 
     fn transcriptText(self: *Session, join_lines: bool, trim: bool) ?[:0]u8 {
@@ -1880,6 +1974,7 @@ const Handler = struct {
                 self.session.last_command_exit_code = std.math.minInt(i32);
                 self.session.last_command_generation = 0;
                 self.session.command_ended = false;
+                self.session.clearCommandText();
                 self.session.clearProgramRecords(null);
             },
             .soft_reset => self.session.terminal.softReset(),
@@ -1960,7 +2055,9 @@ const Handler = struct {
             .color_operation => try self.colorOperation(value.op, &value.requests, value.terminator),
             .semantic_prompt => {
                 if (value.action == .fresh_line_new_prompt) self.session.dropProgramRecords(false);
+                if (value.action == .end_input_start_output) self.session.setCurrentCommandLine(value);
                 if (value.action == .end_command) {
+                    self.session.completeCommand(value);
                     self.session.last_command_exit_code = value.readOption(.exit_code) orelse std.math.minInt(i32);
                     self.session.last_command_generation +%= 1;
                     self.session.command_ended = true;
@@ -2451,6 +2548,9 @@ pub export fn termux_ghostty_session_create(
     session.last_command_exit_code = std.math.minInt(i32);
     session.last_command_generation = 0;
     session.command_ended = false;
+    session.current_command_line = .empty;
+    session.last_command_line = .empty;
+    session.last_command_error = .empty;
     session.viewport_top_row = 0;
     session.render_state_needs_update = true;
     session.serialized_metadata_valid = false;
@@ -2504,6 +2604,7 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     handle.last_command_exit_code = std.math.minInt(i32);
     handle.last_command_generation = 0;
     handle.command_ended = false;
+    handle.clearCommandText();
     handle.clearProgramRecords(null);
     handle.viewport_top_row = 0;
     handle.markRenderStateDirty();
@@ -2903,6 +3004,16 @@ pub export fn termux_ghostty_session_last_command_generation(session: ?*const Se
     return handle.last_command_generation;
 }
 
+pub fn termux_ghostty_session_last_command_line(session: ?*const Session) ?[:0]u8 {
+    const handle = session orelse return null;
+    return handle.lastCommandLine();
+}
+
+pub fn termux_ghostty_session_last_command_error(session: ?*const Session) ?[:0]u8 {
+    const handle = session orelse return null;
+    return handle.lastCommandError();
+}
+
 pub export fn termux_ghostty_session_fill_snapshot_current_viewport(
     session: ?*Session,
     buffer: ?[*]u8,
@@ -3280,6 +3391,21 @@ pub fn termux_ghostty_session_get_word_at_location(
 ) ?[:0]u8 {
     const handle = session orelse return null;
     return handle.wordAtLocation(column, row);
+}
+
+pub fn termux_ghostty_session_semantic_selection(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+    mode: i32,
+    out: ?[*]i32,
+) i32 {
+    const handle = session orelse return 0;
+    const buffer = out orelse return 0;
+    var result: [4]i32 = undefined;
+    if (!handle.semanticSelection(column, external_row, mode, &result)) return 0;
+    @memcpy(buffer[0..4], result[0..]);
+    return 1;
 }
 
 pub fn termux_ghostty_session_get_transcript_text(

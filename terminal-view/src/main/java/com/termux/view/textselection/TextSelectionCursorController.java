@@ -15,9 +15,12 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalRow;
+import com.termux.terminal.TerminalSession;
 import com.termux.terminal.WcWidth;
 import com.termux.view.R;
 import com.termux.view.TerminalView;
+
+import java.util.concurrent.CompletableFuture;
 
 public class TextSelectionCursorController implements CursorController {
 
@@ -59,6 +62,8 @@ public class TextSelectionCursorController implements CursorController {
     public static final int ACTION_PASTE = 2;
     public static final int ACTION_MORE = 3;
     public static final int ACTION_COPY_ONE_LINE = 4;
+    public static final int ACTION_SELECT_LINE = 5;
+    public static final int ACTION_SELECT_OUTPUT = 6;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -178,6 +183,10 @@ public class TextSelectionCursorController implements CursorController {
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_COPY_ONE_LINE, Menu.NONE,
                         R.string.copy_text_one_line).setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_SELECT_LINE, Menu.NONE,
+                        R.string.select_line).setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_SELECT_OUTPUT, Menu.NONE,
+                        R.string.select_output).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
 
                 // Tint the ActionMode CAB bar + title to follow the active Termux:Style scheme.
@@ -212,6 +221,12 @@ public class TextSelectionCursorController implements CursorController {
                         break;
                     case ACTION_COPY_ONE_LINE:
                         copySelectedText(true);
+                        break;
+                    case ACTION_SELECT_LINE:
+                        selectSemanticLine();
+                        break;
+                    case ACTION_SELECT_OUTPUT:
+                        selectSemanticOutput();
                         break;
                     case ACTION_PASTE:
                         terminalView.stopTextSelectionMode();
@@ -484,6 +499,63 @@ public class TextSelectionCursorController implements CursorController {
         sel[1] = mSelY2;
         sel[2] = mSelX1;
         sel[3] = mSelX2;
+    }
+
+    private void selectSemanticLine() {
+        applySemanticSelection(false);
+    }
+
+    private void selectSemanticOutput() {
+        applySemanticSelection(true);
+    }
+
+    private void applySemanticSelection(boolean output) {
+        if (!isActive()) {
+            return;
+        }
+        TerminalSession session = terminalView.mTermSession;
+        if (session == null) {
+            return;
+        }
+
+        final int column = Math.max(0, mSelX1);
+        final int row = mSelY1;
+        CompletableFuture<int[]> future = output
+            ? session.selectSemanticOutput(column, row)
+            : session.selectSemanticLine(column, row);
+        future.whenComplete((range, error) -> terminalView.post(() -> {
+            if (error != null || range == null || !isActive()
+                    || terminalView.mTermSession != session) {
+                return;
+            }
+            applySelectionRange(range);
+        }));
+    }
+
+    private void applySelectionRange(int[] range) {
+        if (range == null || range.length < 4) {
+            return;
+        }
+
+        int startColumn = range[0];
+        int startRow = range[1];
+        int endColumn = range[2];
+        int endRow = range[3];
+        if (startRow > endRow || (startRow == endRow && startColumn > endColumn)) {
+            int swapColumn = startColumn;
+            int swapRow = startRow;
+            startColumn = endColumn;
+            startRow = endRow;
+            endColumn = swapColumn;
+            endRow = swapRow;
+        }
+
+        mSelX1 = startColumn;
+        mSelY1 = startRow;
+        mSelX2 = endColumn;
+        mSelY2 = endRow;
+        render();
+        terminalView.invalidate();
     }
 
     private void copySelectedText(boolean oneLine) {

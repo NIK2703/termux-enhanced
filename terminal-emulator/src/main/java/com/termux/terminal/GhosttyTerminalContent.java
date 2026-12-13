@@ -138,6 +138,22 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeGetLastCommandGeneration(mNativeHandle);
     }
 
+    @Nullable
+    public synchronized String getLastCommandLine() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return null;
+        }
+        return GhosttyNative.nativeGetLastCommandLine(mNativeHandle);
+    }
+
+    @Nullable
+    public synchronized String getLastCommandError() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return null;
+        }
+        return GhosttyNative.nativeGetLastCommandError(mNativeHandle);
+    }
+
     /**
      * Current kitty keyboard protocol flags (0 = disabled). Bit 0 is
      * "disambiguate escape codes"; when set the input layer should encode keys
@@ -514,6 +530,19 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             return null;
         }
         return GhosttyNative.nativeGetWordAtLocation(mNativeHandle, column, row);
+    }
+
+    /**
+     * Resolves a prompt-aware selection at an external cell. On success
+     * {@code out} contains {startColumn, startRow, endColumn, endRow}; rows use
+     * the same external coordinates as the viewport (0 is the top visible row,
+     * negative values are transcript rows).
+     */
+    public synchronized boolean getSemanticSelection(int column, int row, int mode, int[] out) {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE || out == null || out.length < 4) {
+            return false;
+        }
+        return GhosttyNative.nativeGetSemanticSelection(mNativeHandle, column, row, mode, out) != 0;
     }
 
     @Nullable

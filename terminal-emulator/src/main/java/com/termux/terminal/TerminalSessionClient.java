@@ -54,9 +54,11 @@ public interface TerminalSessionClient {
      * OSC 133;D reported that a command finished. {@code exitCode} is
      * {@link GhosttyNative#NO_COMMAND_EXIT_CODE} when the shell omitted it, and
      * {@code generation} increases with every report so stale posts can be discarded.
+     * {@code commandLine} and {@code error} are null when the shell did not report them.
      */
     default void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
-                                           long generation) {}
+                                           long generation, @Nullable String commandLine,
+                                           @Nullable String error) {}
 
     void onColorsChanged(@NonNull TerminalSession session);
 

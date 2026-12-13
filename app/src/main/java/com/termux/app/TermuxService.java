@@ -1389,14 +1389,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         @Override
         public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
-                                              long generation) {
+                                              long generation, @Nullable String commandLine,
+                                              @Nullable String error) {
             TermuxTerminalSessionClientBase primary = mPrimary;
             if (primary != null) {
-                guard(() -> primary.onTerminalCommandFinished(session, exitCode, generation),
+                guard(() -> primary.onTerminalCommandFinished(
+                        session, exitCode, generation, commandLine, error),
                     "onTerminalCommandFinished");
             }
             for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCommandFinished(session, exitCode, generation),
+                guard(() -> client.onTerminalCommandFinished(
+                        session, exitCode, generation, commandLine, error),
                     "onTerminalCommandFinished");
             }
         }
