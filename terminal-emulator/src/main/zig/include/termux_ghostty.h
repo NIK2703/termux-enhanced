@@ -18,6 +18,9 @@ extern "C" {
 #define TERMUX_GHOSTTY_APPEND_RESULT_REPLY_BYTES_AVAILABLE (1u << 6)
 #define TERMUX_GHOSTTY_APPEND_RESULT_DESKTOP_NOTIFICATION (1u << 7)
 #define TERMUX_GHOSTTY_APPEND_RESULT_PROGRESS (1u << 8)
+#define TERMUX_GHOSTTY_APPEND_RESULT_PROGRAM_STATUS (1u << 9)
+#define TERMUX_GHOSTTY_APPEND_RESULT_PWD_CHANGED (1u << 10)
+#define TERMUX_GHOSTTY_APPEND_RESULT_COMMAND_END (1u << 11)
 
 #define TERMUX_GHOSTTY_MODE_CURSOR_KEYS_APPLICATION (1u << 0)
 #define TERMUX_GHOSTTY_MODE_KEYPAD_APPLICATION (1u << 1)
@@ -26,12 +29,16 @@ extern "C" {
 #define TERMUX_GHOSTTY_MODE_MOUSE_PROTOCOL_SGR (1u << 4)
 #define TERMUX_GHOSTTY_MODE_ALTERNATE_BUFFER (1u << 5)
 #define TERMUX_GHOSTTY_MODE_SYNCHRONIZED_OUTPUT (1u << 6)
+#define TERMUX_GHOSTTY_MODE_CURSOR_AT_PROMPT (1u << 7)
+#define TERMUX_GHOSTTY_MODE_PROMPT_CLICK (1u << 8)
 
 #define TERMUX_GHOSTTY_PROGRESS_STATE_NONE 0
 #define TERMUX_GHOSTTY_PROGRESS_STATE_SET 1
 #define TERMUX_GHOSTTY_PROGRESS_STATE_ERROR 2
 #define TERMUX_GHOSTTY_PROGRESS_STATE_INDETERMINATE 3
 #define TERMUX_GHOSTTY_PROGRESS_STATE_PAUSE 4
+
+#define TERMUX_GHOSTTY_NO_PROMPT_START_ROW INT32_MIN
 
 #define TERMUX_GHOSTTY_COMPRESSION_RESULT_UNSUPPORTED 0
 #define TERMUX_GHOSTTY_COMPRESSION_RESULT_PENDING 1
@@ -42,6 +49,9 @@ typedef struct termux_ghostty_session termux_ghostty_session;
 termux_ghostty_session* termux_ghostty_session_create(int32_t columns, int32_t rows, int32_t transcript_rows, int32_t cell_width_pixels, int32_t cell_height_pixels);
 void termux_ghostty_session_destroy(termux_ghostty_session* session);
 void termux_ghostty_session_reset(termux_ghostty_session* session);
+char* termux_ghostty_session_program_status_snapshot(termux_ghostty_session* session);
+void termux_ghostty_session_program_status_process_ended(termux_ghostty_session* session);
+int32_t termux_ghostty_session_set_color_scheme(termux_ghostty_session* session, const int32_t* colors, size_t length);
 int32_t termux_ghostty_session_resize(termux_ghostty_session* session, int32_t columns, int32_t rows, int32_t cell_width_pixels, int32_t cell_height_pixels);
 int32_t termux_ghostty_session_queue_mouse_event(termux_ghostty_session* session, int32_t action, int32_t button, int32_t modifiers, float surface_x, float surface_y, int32_t screen_width_px, int32_t screen_height_px, int32_t cell_width_px, int32_t cell_height_px, int32_t padding_top_px, int32_t padding_right_px, int32_t padding_bottom_px, int32_t padding_left_px);
 int32_t termux_ghostty_session_set_focus(termux_ghostty_session* session, bool focused);
@@ -52,6 +62,15 @@ uint8_t* termux_ghostty_session_capture_state_snapshot(termux_ghostty_session* s
 void termux_ghostty_session_free_state_snapshot(uint8_t* data, size_t len);
 int32_t termux_ghostty_session_restore_state_snapshot(termux_ghostty_session* session, const uint8_t* data, size_t len);
 size_t termux_ghostty_session_drain_pending_output(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
+int32_t termux_ghostty_session_set_viewport_top_row(termux_ghostty_session* session, int32_t top_row);
+void termux_ghostty_session_request_full_snapshot_refresh(termux_ghostty_session* session);
+int32_t termux_ghostty_session_get_prompt_start_row(const termux_ghostty_session* session);
+int32_t termux_ghostty_session_try_prompt_click(termux_ghostty_session* session, int32_t column, int32_t external_row);
+int32_t termux_ghostty_session_scroll_to_prompt(termux_ghostty_session* session, int32_t delta);
+int32_t termux_ghostty_session_last_command_exit_code(const termux_ghostty_session* session);
+uint64_t termux_ghostty_session_last_command_generation(const termux_ghostty_session* session);
+int32_t termux_ghostty_session_fill_snapshot_current_viewport(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
+int32_t termux_ghostty_session_fill_viewport_links(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
 int32_t termux_ghostty_session_fill_snapshot(termux_ghostty_session* session, int32_t top_row, uint8_t* buffer, size_t capacity);
 int32_t termux_ghostty_session_get_columns(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_rows(const termux_ghostty_session* session);
