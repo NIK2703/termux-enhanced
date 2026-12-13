@@ -159,6 +159,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mGhosttyPromptStartRow = GhosttyNative.NO_PROMPT_START_ROW;
     volatile int mGhosttyLastCommandExitCode = GhosttyNative.NO_COMMAND_EXIT_CODE;
     volatile long mGhosttyLastCommandGeneration;
+    /**
+     * Incremented when the native command generation moves backwards. A reset or state restore
+     * resets the generation to zero, so a completion posted before it could otherwise match a
+     * new command that reuses generation 1.
+     */
+    volatile long mGhosttyCommandDispatchEpoch;
     volatile int mGhosttyProgressState = GHOSTTY_PROGRESS_STATE_NONE;
     volatile int mGhosttyProgressValue = -1;
     volatile long mGhosttyProgressGeneration;
@@ -1100,9 +1106,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mClient.onTerminalCwdChanged(this);
     }
 
-    void dispatchCommandFinished(int exitCode, long generation,
+    void dispatchCommandFinished(long dispatchEpoch, int exitCode, long generation,
                                  @Nullable String commandLine, @Nullable String error) {
-        if (mGhosttyLastCommandGeneration != generation) {
+        if (mGhosttyCommandDispatchEpoch != dispatchEpoch
+                || mGhosttyLastCommandGeneration != generation) {
             return;
         }
         mClient.onTerminalCommandFinished(this, exitCode, generation, commandLine, error);

@@ -608,7 +608,12 @@ final class GhosttySessionWorker extends Thread {
         mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
         mSession.mGhosttyPromptStartRow = mContent.getPromptStartRow();
         mSession.mGhosttyLastCommandExitCode = mContent.getLastCommandExitCode();
-        mSession.mGhosttyLastCommandGeneration = mContent.getLastCommandGeneration();
+        long previousCommandGeneration = mSession.mGhosttyLastCommandGeneration;
+        long commandGeneration = mContent.getLastCommandGeneration();
+        if (commandGeneration < previousCommandGeneration) {
+            mSession.mGhosttyCommandDispatchEpoch++;
+        }
+        mSession.mGhosttyLastCommandGeneration = commandGeneration;
         boolean synchronizedOutputSet =
             (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
                 && mContent.takeSynchronizedOutputSet();
@@ -930,10 +935,11 @@ final class GhosttySessionWorker extends Thread {
         if ((result & GhosttyNative.APPEND_RESULT_COMMAND_END) != 0) {
             int exitCode = mContent.getLastCommandExitCode();
             long generation = mContent.getLastCommandGeneration();
+            long dispatchEpoch = mSession.mGhosttyCommandDispatchEpoch;
             String commandLine = mContent.getLastCommandLine();
             String error = mContent.getLastCommandError();
-            mMainThreadHandler.post(
-                () -> mSession.dispatchCommandFinished(exitCode, generation, commandLine, error));
+            mMainThreadHandler.post(() -> mSession.dispatchCommandFinished(
+                dispatchEpoch, exitCode, generation, commandLine, error));
         }
     }
 
