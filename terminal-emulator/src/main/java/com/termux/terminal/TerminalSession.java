@@ -2,6 +2,7 @@ package com.termux.terminal;
 
 import android.annotation.SuppressLint;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -71,6 +72,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      */
     private final Object mBackendInitLock = new Object();
     private volatile TerminalEmulator mEmulator;
+    /** Scratch frame reused by the synchronous Ghostty resize path; UI-thread only. */
+    @Nullable
+    private ScreenSnapshot mSynchronousResizeSnapshot;
     private long mSshShellHandle = 0L;
 
     private volatile TerminalSessionIO mIoHandler;
@@ -313,6 +317,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             this.mLastKnownActiveRows = rows;
             if (mGhosttySessionWorker != null) {
                 mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+                applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
             }
             if (mIoHandler != null) {
                 mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
@@ -334,7 +339,81 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (mGhosttySessionWorker != null) {
             GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
             mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+            applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
+    }
+
+    /**
+     * Apply a Ghostty pty resize on the calling thread, the way the Java emulator's {@code resize}
+     * does.
+     *
+     * <p>The view calls {@link #updateSize} while laying out and then immediately reads
+     * {@code mEmulator.mColumns/mRows} to build the glyph geometry. Leaving the backend resize on
+     * the worker means those fields still describe the previous grid, so the view paints the old
+     * frame with the new cell pitch for as long as the worker takes to publish — the visible
+     * wrong-size frame. Resizing the synchronized native content and adopting one complete frame
+     * here keeps content and geometry in the same layout pass.</p>
+     *
+     * <p>Only the UI thread may touch the emulator frame cache. The worker still receives the
+     * resize, and the trailing full-refresh flag makes its next publication a full rebuild, so its
+     * partial-delta history stays anchored to the frame adopted here.</p>
+     */
+    private void applySynchronousGhosttyResize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        TerminalEmulator emulator = mEmulator;
+        if (!canApplySynchronousGhosttyResize(content, worker, emulator)) {
+            return;
+        }
+
+        try {
+            Object revisionLock = worker.getContentRevisionLock();
+            synchronized (revisionLock) {
+                // Mark the mutation before resizing so a snapshot build that already read the
+                // old grid cannot publish it after the frame below replaces the UI cache.
+                worker.advanceContentRevisionLocked();
+                if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
+                    return;
+                }
+                if (mSynchronousResizeSnapshot == null) {
+                    mSynchronousResizeSnapshot = new ScreenSnapshot();
+                }
+                int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
+                if (filledBytes <= 0
+                    || mSynchronousResizeSnapshot.getColumns() <= 0
+                    || mSynchronousResizeSnapshot.getRows() <= 0) {
+                    return;
+                }
+                emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot,
+                    worker.getPublishedFrameSequenceLocked());
+                // The emulator's cursor and transcript getters read these session fields. Refresh
+                // the ones a reflow can change from the same native state as the frame above,
+                // instead of waiting for the worker's next publication, which would draw the new
+                // grid with an old cursor position or clamp the scroll against old dimensions.
+                // Mode and kitty flags are left to the worker so its synchronized-output
+                // transition tracking still sees the previous mode bits.
+                synchronized (content) {
+                    mLastKnownGhosttyTranscriptRows = content.getActiveTranscriptRows();
+                    mLastKnownActiveRows = content.getActiveRows();
+                    mGhosttyCursorVisible = content.isCursorEnabled();
+                    mGhosttyCursorRow = content.getCursorRow();
+                    mGhosttyCursorCol = content.getCursorCol();
+                    mGhosttyCursorStyle = content.getCursorStyle();
+                }
+                // The frame above is complete, but the worker's next publication must also be one:
+                // a partial delta built against its older published grid cannot safely patch it.
+                content.requestFullSnapshotRefresh();
+            }
+        } catch (RuntimeException error) {
+            GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
+        }
+    }
+
+    private static boolean canApplySynchronousGhosttyResize(@Nullable GhosttyTerminalContent content,
+                                                            @Nullable GhosttySessionWorker worker,
+                                                            @Nullable TerminalEmulator emulator) {
+        return content != null && worker != null && emulator != null
+            && Looper.myLooper() == Looper.getMainLooper();
     }
 
     /** Compatibility alias for the legacy Java emulator entry point. */
