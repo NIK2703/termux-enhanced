@@ -15,6 +15,23 @@ const jlong = c.jlong;
 const jboolean = c.jboolean;
 const jfloat = c.jfloat;
 
+/// JNI handles are opaque. Preserve every pointer bit, including Android heap
+/// tags, instead of range-checking a tagged 64-bit address into a signed long.
+fn handleFromPtr(ptr: anytype) jlong {
+    const address = @intFromPtr(ptr);
+    return if (comptime @bitSizeOf(usize) == @bitSizeOf(jlong))
+        @bitCast(address)
+    else
+        @intCast(address);
+}
+
+fn ptrFromHandle(handle: jlong) usize {
+    return if (comptime @bitSizeOf(usize) == @bitSizeOf(jlong))
+        @bitCast(handle)
+    else
+        @intCast(handle);
+}
+
 const transcript_flag_join_lines: jint = 1;
 const transcript_flag_trim: jint = 1 << 1;
 
@@ -34,8 +51,8 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeCreate(
         ghostty_log.err("jni nativeCreate failed cols={} rows={} transcript={} cellWidth={} cellHeight={}", .{ columns, rows, transcript_rows, cell_width_pixels, cell_height_pixels });
         return 0;
     };
-    const handle: jlong = @intCast(@intFromPtr(session));
-    ghostty_log.info("jni nativeCreate cols={} rows={} transcript={} cellWidth={} cellHeight={} handle=0x{x}", .{ columns, rows, transcript_rows, cell_width_pixels, cell_height_pixels, handle });
+    const handle: jlong = handleFromPtr(session);
+    ghostty_log.info("jni nativeCreate cols={} rows={} transcript={} cellWidth={} cellHeight={} handle=0x{x}", .{ columns, rows, transcript_rows, cell_width_pixels, cell_height_pixels, @as(u64, @bitCast(handle)) });
     return handle;
 }
 
@@ -857,17 +874,17 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetTranscriptText(
 }
 
 fn sessionFromHandle(native_handle: jlong) ?*core.Session {
-    if (native_handle <= 0) {
+    if (native_handle == 0) {
         return null;
     }
-    return @ptrFromInt(@as(usize, @intCast(native_handle)));
+    return @ptrFromInt(ptrFromHandle(native_handle));
 }
 
 fn sessionFromHandleConst(native_handle: jlong) ?*const core.Session {
-    if (native_handle <= 0) {
+    if (native_handle == 0) {
         return null;
     }
-    return @ptrFromInt(@as(usize, @intCast(native_handle)));
+    return @ptrFromInt(ptrFromHandle(native_handle));
 }
 
 fn toJBoolean(value: bool) jboolean {
