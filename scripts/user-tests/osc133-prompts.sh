@@ -202,6 +202,8 @@ if case_enabled 5; then
     note "The cursor should move there (cl=line sends left/right arrows)."
     note "Repeat with a URL-like word after disabling 'Open links on tap':"
     note "the tap must still move the prompt cursor."
+    note "Hide the keyboard and tap a different column: the tap must show"
+    note "the IME and still move the cursor, not lose the click to resize."
     note "Press Enter when done; the script will echo the edited line."
     if [ "$PAUSE" -eq 1 ]; then
         prompt_start
