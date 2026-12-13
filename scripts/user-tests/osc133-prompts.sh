@@ -187,6 +187,8 @@ if case_enabled 4; then
     done
     note "Scroll to the bottom, then use previous prompt repeatedly."
     note "Use next prompt to return toward the live prompt."
+    note "With text selected, navigation must keep the same selected text;"
+    note "the handles may move off-screen, but must not jump to other rows."
     pause
 fi
 

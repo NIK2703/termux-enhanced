@@ -3817,9 +3817,8 @@ public final class TerminalView extends View {
                 if (resolvedTopRow == mTopRow) {
                     return;
                 }
-                if (mTextSelectionCursorController != null) {
-                    decrementYTextSelectionCursors(mTopRow - resolvedTopRow);
-                }
+                // Selection rows are content coordinates. Moving the viewport changes where they
+                // are painted, not which cells they cover, so do not shift the handles here.
                 mTopRow = resolvedTopRow;
                 mEmulator.setAutoScrollDisabled(mTopRow != 0);
                 updateScrollbarThumbView();
