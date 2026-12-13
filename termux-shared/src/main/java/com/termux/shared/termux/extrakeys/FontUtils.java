@@ -1,6 +1,7 @@
 package com.termux.shared.termux.extrakeys;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.widget.ListView;
 
@@ -36,6 +37,9 @@ public final class FontUtils {
 
     /** Termux:Style stores its fonts as {@code *.ttf} files under this asset folder. */
     private static final String STYLING_FONTS_ASSET_DIR = "fonts";
+
+    /** App-cache folder holding decompressed copies of the Termux:Style fonts used for previews. */
+    private static final String FONT_PREVIEW_CACHE_DIR = "font-previews";
 
     /** Sentinel value meaning "reset to the default terminal font (Monospace)". */
     public static final String FONT_DEFAULT = "Default";
@@ -131,6 +135,15 @@ public final class FontUtils {
     /**
      * Load a Termux:Style font as a {@link Typeface}, so it can be previewed before it is applied.
      *
+     * <p>The fonts are shipped compressed, and {@link Typeface#createFromAsset} answers that by
+     * reading the whole asset into a direct {@link java.nio.ByteBuffer} that is as large as the
+     * font and is charged to the app's heap. The bigger faces here are 6 MB, and a preview row
+     * keeps its typeface alive, so loading a picker's worth of them that way exhausted the heap.
+     * The asset is therefore decompressed once into the app cache and opened with
+     * {@link Typeface#createFromFile}, which memory-maps the file instead of copying it into Java
+     * memory. This also keeps previews out of the framework's process-wide cache of typefaces
+     * loaded from assets, which would otherwise retain them after the dialog is closed.
+     *
      * @param fileName The font asset file name, as returned by {@link #listStylingFonts}.
      * @return the typeface, or {@code null} when Termux:Style is missing or the file cannot be
      *         parsed — the caller should then fall back to {@link Typeface#MONOSPACE}.
@@ -138,15 +151,101 @@ public final class FontUtils {
     @Nullable
     public static Typeface loadStylingTypeface(@Nullable Context context, @NonNull String fileName) {
         final Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext == null) {
+        if (stylingContext == null || context == null) {
             return null;
         }
         try {
-            return Typeface.createFromAsset(stylingContext.getAssets(),
-                    STYLING_FONTS_ASSET_DIR + "/" + fileName);
+            final File fontFile = cachedStylingFont(context, stylingContext, fileName);
+            return fontFile != null ? Typeface.createFromFile(fontFile) : null;
         } catch (Exception e) {
             Logger.logError(LOG_TAG, "Failed to load Termux:Style font \"" + fileName + "\": " + e.getMessage());
             return null;
+        } catch (OutOfMemoryError e) {
+            // A preview is optional: a row that cannot afford its typeface is still selectable.
+            // Logged without building a message, since the heap is already exhausted.
+            Logger.logError(LOG_TAG, "Ran out of memory while loading a Termux:Style font preview");
+            return null;
+        }
+    }
+
+    /**
+     * Return a decompressed copy of a Termux:Style font, creating it once per installed styling
+     * version.
+     *
+     * <p>The copy is written next to its destination and renamed, so a write interrupted by a
+     * process kill can never leave a truncated file that a later run would map as a valid font.
+     * The version in the path keeps previews of an updated plugin from being served from an old
+     * copy, and stale version folders are removed when the first font of a new version is needed.
+     */
+    @Nullable
+    private static File cachedStylingFont(@NonNull Context context, @NonNull Context stylingContext,
+                                          @NonNull String fileName) {
+        final File appCache = context.getCacheDir();
+        if (appCache == null) {
+            return null;
+        }
+        final File cacheRoot = new File(appCache, FONT_PREVIEW_CACHE_DIR);
+        final File cacheDir = new File(cacheRoot, Long.toString(stylingVersion(stylingContext)));
+        final File fontFile = new File(cacheDir, fileName);
+        if (fontFile.isFile() && fontFile.length() > 0) {
+            return fontFile;
+        }
+
+        if (!cacheDir.isDirectory()) {
+            deleteStaleFontCaches(cacheRoot, cacheDir.getName());
+            if (!cacheDir.mkdirs()) {
+                Logger.logError(LOG_TAG, "Failed to create the font preview cache \"" + cacheDir + "\"");
+                return null;
+            }
+        }
+
+        final File temp = new File(cacheDir, fileName + ".tmp");
+        try (InputStream in = stylingContext.getAssets()
+                .open(STYLING_FONTS_ASSET_DIR + "/" + fileName);
+             FileOutputStream out = new FileOutputStream(temp)) {
+            ColorSchemeUtils.copyStream(in, out);
+        } catch (IOException e) {
+            temp.delete();
+            Logger.logError(LOG_TAG, "Failed to cache Termux:Style font \"" + fileName
+                + "\": " + e.getMessage());
+            return null;
+        }
+
+        if (!temp.renameTo(fontFile)) {
+            temp.delete();
+            Logger.logError(LOG_TAG, "Failed to store the cached font \"" + fontFile + "\"");
+            return null;
+        }
+        return fontFile;
+    }
+
+    /** The installed Termux:Style version, or {@code 0} if it cannot be read. */
+    private static long stylingVersion(@NonNull Context stylingContext) {
+        try {
+            return stylingContext.getPackageManager()
+                .getPackageInfo(stylingContext.getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0L;
+        }
+    }
+
+    /** Remove font preview caches of other styling versions, keeping {@code keepName}. */
+    private static void deleteStaleFontCaches(@NonNull File cacheRoot, @NonNull String keepName) {
+        final File[] versions = cacheRoot.listFiles();
+        if (versions == null) {
+            return;
+        }
+        for (File version : versions) {
+            if (keepName.equals(version.getName())) {
+                continue;
+            }
+            final File[] fonts = version.listFiles();
+            if (fonts != null) {
+                for (File font : fonts) {
+                    font.delete();
+                }
+            }
+            version.delete();
         }
     }
 

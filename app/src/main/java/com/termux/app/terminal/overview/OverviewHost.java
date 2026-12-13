@@ -72,6 +72,18 @@ public interface OverviewHost {
 
     void onSessionOverviewClosed(boolean tabPanelGhostHandedOff);
 
+    /** Start fading the status-bar progress band out over the first half of the opening flight. */
+    void beginOverviewProgressHide();
+
+    /** Fade the selected session's status-bar band in over the second half of the closing flight. */
+    void beginOverviewProgressReveal(@NonNull TerminalSession session);
+
+    /** Drop a phase-driven band hand-off and return to the normal session-driven updates. */
+    void endOverviewProgressReveal();
+
+    /** Abort a phase-driven band hand-off while the overview stays open. */
+    void cancelOverviewProgressReveal();
+
     @NonNull
     TermuxAppSharedPreferences getPreferences();
 

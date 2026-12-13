@@ -19,6 +19,7 @@ import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabTitleRenderer;
 import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalColors;
@@ -217,7 +218,7 @@ public final class TabStripRenderer {
     private static boolean resolveContinueTitleShift(boolean titleChanged, boolean sessionChanged,
                                                      boolean linesChanged, @NonNull State state) {
         return titleChanged && !sessionChanged && !linesChanged
-                && state.titleShiftAnimator != null;
+                && (state.titleShiftAnimator != null || state.titleTruncationAnimator != null);
     }
 
     private static boolean needsTitleLayout(@NonNull State state, boolean titleChanged,
@@ -432,8 +433,12 @@ public final class TabStripRenderer {
             if (pagerOwnsVisuals) {
                 TabBackgroundRenderer.cancel(state);
             }
+            // A truncated title may have been left at the swipe's intermediate fade edge.
+            // Force its resting layout when the pager hands the visuals back, even if the
+            // selection itself did not change (a cancelled swipe).
+            final boolean forceTitle = !pagerOwnsVisuals && state.swipeTitleShifted;
             applyTabVisualState(tabView, state, i == index, animateSelection,
-                    false, false, !pagerOwnsVisuals);
+                    forceTitle, false, !pagerOwnsVisuals);
         }
         if (pagerOwnsVisuals) {
             return;
@@ -513,6 +518,9 @@ public final class TabStripRenderer {
             if (shift != null) {
                 shift.cancel();
             }
+            TabTitleLayoutRenderer.cancelTruncationTransition(state);
+            state.titleTransition = null;
+            state.titleFadeFraction = 0f;
             if (state.titleView != null) {
                 state.titleView.setTranslationX(0f);
             }
@@ -522,6 +530,7 @@ public final class TabStripRenderer {
             TabSwipeGhosts.remove(state);
             if (state.closeButton != null) {
                 state.closeButton.setAlpha(TabTitleLayoutRenderer.CLOSE_REST_ALPHA);
+                state.closeButton.setTranslationX(0f);
                 TabTitleLayoutRenderer.setCloseClickable(state.closeButton,
                         state.closeButton.getVisibility() == View.VISIBLE);
             }
@@ -547,6 +556,7 @@ public final class TabStripRenderer {
         public int titleContentWidthPx = -1;
         public int titleWidthPx = -1;
         public int selectedTitleWidthPx = -1;
+        public int inactiveTitleWidthPx = -1;
         public int selectedCloseMarginPx = -1;
         public int selectedTitleStartPx = -1;
         public int inactiveTitleStartPx = -1;
@@ -571,6 +581,11 @@ public final class TabStripRenderer {
         public int textColorApplied = 0;
         public TabProgressDrawable bgDrawable;
         @Nullable public ValueAnimator titleShiftAnimator;
+        @Nullable public ValueAnimator titleTruncationAnimator;
+        /** Endpoint renders reused by every truncation animation frame. */
+        @Nullable public TabTitleRenderer.TitleTransition titleTransition;
+        /** 0 = inactive (wide) truncation, 1 = selected (narrow); fractional while animating. */
+        public float titleFadeFraction;
         @Nullable public ValueAnimator closeFadeAnimator;
         @Nullable public ValueAnimator bgAnimator;
         @Nullable public Drawable swipeCloseGhost;

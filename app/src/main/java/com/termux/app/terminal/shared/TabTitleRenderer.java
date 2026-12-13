@@ -6,7 +6,9 @@ import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.style.CharacterStyle;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -485,6 +487,258 @@ public final class TabTitleRenderer {
         return length > 0 && start + length < end
             && Character.isHighSurrogate(text.charAt(start + length - 1))
             && Character.isLowSurrogate(text.charAt(start + length));
+    }
+
+    /**
+     * Precomputes both endpoint cuts of one truncation transition. The result holds the wide
+     * render and a fixed set of per-letter alpha spans, so animation frames only change alphas
+     * instead of re-measuring the title. Returns {@code null} when both widths are the same.
+     */
+    @Nullable
+    public static TitleTransition createTransition(TextView tv, @Nullable String text,
+                                                   int wideWidthPx, int narrowWidthPx) {
+        final int wide = Math.max(1, wideWidthPx);
+        final int narrow = Math.max(1, Math.min(narrowWidthPx, wide));
+        if (narrow >= wide) {
+            return null;
+        }
+        // Both cuts share the first-line break, so the narrow prefix is normally a prefix of
+        // the wide one. Single-line titles use their own width in renderTitle().
+        final TitleRender wideRender = renderTitle(tv, text, wide, narrow);
+        final String source = text == null ? "" : text;
+        if (!wideRender.truncated) {
+            // The wide slot already shows the whole title; there is no edge to fade.
+            return TitleTransition.hold(source, wide, narrow, wideRender.text, wideRender.text);
+        }
+        final TitleRender narrowRender = renderTitle(tv, text, narrow, narrow);
+        final String widePlain = wideRender.text.toString();
+        final String narrowPlain = narrowRender.text.toString();
+        final int lineStart = widePlain.lastIndexOf('\n') + 1;
+        if (narrowPlain.length() >= widePlain.length()
+                || narrowPlain.length() < lineStart
+                || !widePlain.startsWith(narrowPlain)) {
+            // A platform layout broke the two widths differently: snap instead of animating
+            // mismatched text.
+            return TitleTransition.snap(source, wide, narrow,
+                    wideRender.text, narrowRender.text);
+        }
+        return TitleTransition.interpolated(source, wide, narrow, widePlain, narrowPlain,
+                lineStart);
+    }
+
+    /**
+     * Alpha for a visible code point at fractional distance {@code distance} from the animated
+     * truncation edge. Distance is measured in code points, negative inside the letter that is
+     * being cut. The values at 0, 1 and 2 reproduce the resting 25/50/75 percent steps; a letter
+     * that is about to disappear reaches zero before it is dropped, so the edge never pops.
+     */
+    static int transitionAlpha(float distance) {
+        if (distance <= -1f) {
+            return 0;
+        }
+        if (distance < 0f) {
+            return Math.round(64f * (1f + distance));
+        }
+        if (distance < 1f) {
+            return 64 + Math.round(64f * distance);
+        }
+        if (distance < 2f) {
+            return 128 + Math.round(63f * (distance - 1f));
+        }
+        if (distance < 3f) {
+            return 191 + Math.round(64f * (distance - 2f));
+        }
+        return 255;
+    }
+
+    /**
+     * Prepared wide-to-narrow truncation transition. The wide and narrow cuts are measured once
+     * in {@link #createTransition}; each animation frame only changes the alpha of a fixed set
+     * of per-letter spans, so no text is re-truncated and no layout is rebuilt while it runs.
+     */
+    public static final class TitleTransition {
+        private final String mSource;
+        private final int mWideWidth;
+        private final int mNarrowWidth;
+        @Nullable private final SpannableString mText;
+        @Nullable private final TransitionSpan[] mSpans;
+        @Nullable private final int[] mRanks;
+        private final float mWideRank;
+        private final float mNarrowRank;
+        private final CharSequence mWideEndpoint;
+        private final CharSequence mNarrowEndpoint;
+        private final boolean mHoldWide;
+        @Nullable private CharSequence mDisplayed;
+        @Nullable private CharSequence mDisplayedTarget;
+
+        private TitleTransition(String source, int wideWidth, int narrowWidth,
+                                @Nullable SpannableString text,
+                                @Nullable TransitionSpan[] spans, @Nullable int[] ranks,
+                                float wideRank, float narrowRank, CharSequence wideEndpoint,
+                                CharSequence narrowEndpoint, boolean holdWide) {
+            mSource = source;
+            mWideWidth = wideWidth;
+            mNarrowWidth = narrowWidth;
+            mText = text;
+            mSpans = spans;
+            mRanks = ranks;
+            mWideRank = wideRank;
+            mNarrowRank = narrowRank;
+            mWideEndpoint = wideEndpoint;
+            mNarrowEndpoint = narrowEndpoint;
+            mHoldWide = holdWide;
+        }
+
+        private static TitleTransition hold(String source, int wideWidth, int narrowWidth,
+                                            CharSequence wideEndpoint, CharSequence narrowEndpoint) {
+            return new TitleTransition(source, wideWidth, narrowWidth, null, null, null, 0f, 0f,
+                    wideEndpoint, narrowEndpoint, true);
+        }
+
+        private static TitleTransition snap(String source, int wideWidth, int narrowWidth,
+                                            CharSequence wideEndpoint, CharSequence narrowEndpoint) {
+            return new TitleTransition(source, wideWidth, narrowWidth, null, null, null, 0f, 0f,
+                    wideEndpoint, narrowEndpoint, false);
+        }
+
+        private static TitleTransition interpolated(String source, int wideWidth, int narrowWidth,
+                                                    String widePlain, String narrowPlain,
+                                                    int lineStart) {
+            final int narrowRank = Math.round(
+                    visibleRankAt(widePlain, lineStart, narrowPlain.length()));
+            // Only leaves near the narrow cut or beyond it can ever be non-opaque.
+            final int threshold = narrowRank - TextFade.FADE_CHARS;
+            int visibleRank = 0;
+            int spanCount = 0;
+            for (int index = lineStart; index < widePlain.length(); ) {
+                final int codePoint = widePlain.codePointAt(index);
+                if (isVisibleFadeCodePoint(codePoint) && ++visibleRank > threshold) {
+                    spanCount++;
+                }
+                index += Character.charCount(codePoint);
+            }
+            final int wideRank = visibleRank;
+            final TransitionSpan[] spans = new TransitionSpan[spanCount];
+            final int[] ranks = new int[spanCount];
+            final SpannableString text = new SpannableString(widePlain);
+            visibleRank = 0;
+            int spanIndex = 0;
+            for (int index = lineStart; index < widePlain.length(); ) {
+                final int codePoint = widePlain.codePointAt(index);
+                final int next = index + Character.charCount(codePoint);
+                if (isVisibleFadeCodePoint(codePoint)) {
+                    visibleRank++;
+                    if (visibleRank > threshold) {
+                        final TransitionSpan span = new TransitionSpan(255);
+                        text.setSpan(span, index, next, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        spans[spanIndex] = span;
+                        ranks[spanIndex] = visibleRank;
+                        spanIndex++;
+                    }
+                }
+                index = next;
+            }
+            return new TitleTransition(source, wideWidth, narrowWidth, text, spans, ranks,
+                    wideRank, narrowRank, text, text, false);
+        }
+
+        /** True when this transition still describes the given title and slot widths. */
+        public boolean matches(@Nullable String source, int wideWidthPx, int narrowWidthPx) {
+            final int wide = Math.max(1, wideWidthPx);
+            return mWideWidth == wide
+                    && mNarrowWidth == Math.max(1, Math.min(narrowWidthPx, wide))
+                    && (source == mSource || (source != null && source.equals(mSource)));
+        }
+
+        /** Changes per-letter alphas for this frame; does nothing in the snap fallbacks. */
+        public void applyFraction(float fraction) {
+            final TransitionSpan[] spans = mSpans;
+            final int[] ranks = mRanks;
+            if (spans == null || ranks == null) {
+                return;
+            }
+            final float amount = fraction <= 0f ? 0f : (fraction >= 1f ? 1f : fraction);
+            // The cut moves linearly between the two endpoint ranks, so no title is re-scanned.
+            final float cutRank = mWideRank + (mNarrowRank - mWideRank) * amount;
+            for (int i = 0; i < spans.length; i++) {
+                final int alpha = transitionAlpha(cutRank - ranks[i]);
+                if (spans[i].mAlpha != alpha) {
+                    spans[i].mAlpha = alpha;
+                }
+            }
+        }
+
+        /**
+         * Makes this frame's text the view's text. The view stores its own spannable wrapper,
+         * so the identity check uses the wrapper it handed back; the span objects are shared.
+         */
+        public void attach(TextView view, float fraction) {
+            final CharSequence target = textAt(fraction);
+            if (mDisplayed != null && view.getText() == mDisplayed
+                    && target == mDisplayedTarget) {
+                return;
+            }
+            if (view.getText() != target) {
+                view.setText(target, TextView.BufferType.SPANNABLE);
+            }
+            mDisplayed = view.getText();
+            mDisplayedTarget = target;
+        }
+
+        private CharSequence textAt(float fraction) {
+            if (mText != null) {
+                return mText;
+            }
+            if (mHoldWide) {
+                return mWideEndpoint;
+            }
+            return fraction < 0.5f ? mWideEndpoint : mNarrowEndpoint;
+        }
+    }
+
+    /** Mutable alpha-only span: the end-state spans are reused and only their alpha changes. */
+    private static final class TransitionSpan extends CharacterStyle {
+        int mAlpha;
+
+        TransitionSpan(int alpha) {
+            mAlpha = alpha;
+        }
+
+        @Override
+        public void updateDrawState(TextPaint tp) {
+            tp.setAlpha(tp.getAlpha() * mAlpha / 255);
+        }
+    }
+
+    /** Visible code points before {@code cut}, with the partially cut letter counted by fraction. */
+    private static float visibleRankAt(String text, int lineStart, float cut) {
+        int index = lineStart;
+        int rank = 0;
+        while (index < text.length()) {
+            final int codePoint = text.codePointAt(index);
+            final int next = index + Character.charCount(codePoint);
+            final boolean visible = isVisibleFadeCodePoint(codePoint);
+            if (next <= cut) {
+                if (visible) {
+                    rank++;
+                }
+            } else if (index < cut) {
+                if (visible) {
+                    rank += (cut - index) / (float) (next - index);
+                }
+                break;
+            } else {
+                break;
+            }
+            index = next;
+        }
+        return rank;
+    }
+
+    private static boolean isVisibleFadeCodePoint(int codePoint) {
+        return codePoint != '\n' && codePoint != '\r'
+                && !Character.isWhitespace(codePoint)
+                && !Character.isSpaceChar(codePoint);
     }
 
     /**

@@ -17,6 +17,16 @@ public final class SessionOverviewTransitionMath {
     public static final long DURATION_MS = 300L;
 
     /**
+     * Split at which the overview hand-off of the status-bar progress band happens: it fades out
+     * over the first half of the opening flight and back in over the second half of the closing
+     * flight, so the band is gone before the grid settles and returns only while the terminal is
+     * already expanding.
+     */
+    public static final float OVERVIEW_PROGRESS_FADE_SPLIT = 0.5f;
+    public static final long OVERVIEW_PROGRESS_FADE_MS =
+        Math.round(DURATION_MS * OVERVIEW_PROGRESS_FADE_SPLIT);
+
+    /**
      * The reveal is the exact time reverse of the X-button close: same duration and scale
      * endpoint, played from transparent/small to opaque/full size.
      */

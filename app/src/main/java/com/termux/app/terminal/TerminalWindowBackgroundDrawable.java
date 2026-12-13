@@ -14,6 +14,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
+import com.termux.view.ProgressTransition;
 
 /**
  * The activity window surface, with the OSC 9;4 progress bar painted into the visible status-bar
@@ -38,14 +39,24 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
 
     private int mBaseColor;
 
-    private int mProgressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
-    private int mProgressValue = -1;
-    private int mProgressColor;
-    private int mNextProgressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
-    private int mNextProgressValue = -1;
-    private int mNextProgressColor;
+    private ProgressTransition mProgress = new ProgressTransition(this::invalidateSelf);
+    private ProgressTransition mNextProgress = new ProgressTransition(this::invalidateSelf);
     private float mProgressOffset;
     private int mStatusBarHeight;
+
+    /**
+     * Whether the last update was a pager scroll pair. On the first pair frame each slot is
+     * snapped to its own page: the hidden slot is normally kept on the active page's state for a
+     * backward swipe, and fading that clone into a different page is the old progress flashing on
+     * the page being swiped to.
+     */
+    private boolean mProgressPairActive;
+    private int mPairLeftState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+    private int mPairLeftValue = -1;
+    private int mPairLeftColor;
+    private int mPairRightState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+    private int mPairRightValue = -1;
+    private int mPairRightColor;
 
     public TerminalWindowBackgroundDrawable(int baseColor) {
         mBaseColor = baseColor;
@@ -69,14 +80,79 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
     /**
      * @param state           one of the {@code TerminalSession.GHOSTTY_PROGRESS_STATE_*} values.
      * @param value           percent for a determinate state, negative for indeterminate.
-     * @param color           RGB of the fill; its alpha is taken from the base colour so the
-     *                        visible transparency stays uniform across the bar.
+     * @param color           RGB of the progress ink; it is averaged with the base colour and
+     *                        keeps the base's alpha so the visible transparency stays uniform.
      * @param statusBarHeight height of the visible status bar in pixels, or zero when the status
      *                        bar is hidden and the terminal should keep its own strip.
      */
     public void setStatusBarProgress(int state, int value, int color, int statusBarHeight) {
-        setStatusBarProgressPair(state, value, color,
-            TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, 0f, statusBarHeight);
+        // The pair's right slot is the page at x=0 once a swipe has settled past the midpoint.
+        // Promote it so the resting band never cross-fades from the page that just left.
+        setStatusBarProgress(state, value, color, statusBarHeight,
+            mProgressOffset > 0.5f, ProgressTransition.DURATION_MS);
+    }
+
+    /**
+     * Set the resting band with an explicit fade duration. The overview uses this to cover
+     * exactly one half of its 300 ms flight instead of the normal progress transition.
+     */
+    public void setStatusBarProgress(int state, int value, int color, int statusBarHeight,
+                                     long durationMs) {
+        setStatusBarProgress(state, value, color, statusBarHeight,
+            mProgressOffset > 0.5f, durationMs);
+    }
+
+    /**
+     * Set the resting band, choosing the slot that visually owns the settled page.
+     *
+     * <p>When the pager reports the right page as current, the right slot has been animating
+     * that page for the whole swipe, even if the final offset did not cross the midpoint.</p>
+     */
+    public void setStatusBarProgress(int state, int value, int color, int statusBarHeight,
+                                     boolean promoteNext) {
+        setStatusBarProgress(state, value, color, statusBarHeight, promoteNext,
+            ProgressTransition.DURATION_MS);
+    }
+
+    public void setStatusBarProgress(int state, int value, int color, int statusBarHeight,
+                                     boolean promoteNext, long durationMs) {
+        if (promoteNext) {
+            final ProgressTransition previous = mProgress;
+            mProgress = mNextProgress;
+            mNextProgress = previous;
+        }
+        final boolean surfaceChanged = promoteNext || mProgressOffset != 0f
+            || mStatusBarHeight != statusBarHeight;
+        mProgressOffset = 0f;
+        mStatusBarHeight = statusBarHeight;
+        mProgressPairActive = false;
+
+        mProgress.setTarget(state, value, color,
+            state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, durationMs);
+        // Keep the hidden right slot on the same state as the active page. At rest only the left
+        // slot is drawn, but the first frame of a backward swipe exposes the right slot at x=0;
+        // without this copy it would have to fade in from NONE.
+        mNextProgress.setTarget(state, value, color,
+            state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, durationMs);
+        if (surfaceChanged) {
+            invalidateSelf();
+        }
+    }
+
+    /**
+     * Replace both slots with a settled page's state without animating from the previous page.
+     * Used for an instant page change where no pager scroll pair exists, so the old progress must
+     * not fade out on top of the incoming page.
+     */
+    public void setStatusBarProgressImmediate(int state, int value, int color,
+                                              int statusBarHeight) {
+        mProgressOffset = 0f;
+        mStatusBarHeight = statusBarHeight;
+        mProgressPairActive = false;
+        final boolean visible = state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        mProgress.snapTo(state, value, color, visible);
+        mNextProgress.snapTo(state, value, color, visible);
+        invalidateSelf();
     }
 
     /**
@@ -92,23 +168,49 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
                                          int rightState, int rightValue, int rightColor,
                                          float offset, int statusBarHeight) {
         final float clampedOffset = Math.max(0f, Math.min(1f, offset));
-        if (mProgressState == leftState && mProgressValue == leftValue
-            && mProgressColor == leftColor
-            && mNextProgressState == rightState && mNextProgressValue == rightValue
-            && mNextProgressColor == rightColor
-            && Float.compare(mProgressOffset, clampedOffset) == 0
-            && mStatusBarHeight == statusBarHeight) {
-            return;
-        }
-        mProgressState = leftState;
-        mProgressValue = leftValue;
-        mProgressColor = leftColor;
-        mNextProgressState = rightState;
-        mNextProgressValue = rightValue;
-        mNextProgressColor = rightColor;
+        final boolean surfaceChanged = Float.compare(mProgressOffset, clampedOffset) != 0
+            || mStatusBarHeight != statusBarHeight;
+        final boolean firstPairFrame = !mProgressPairActive;
+        final boolean pairChanged = firstPairFrame
+            || mPairLeftState != leftState || mPairLeftValue != leftValue
+            || mPairLeftColor != leftColor
+            || mPairRightState != rightState || mPairRightValue != rightValue
+            || mPairRightColor != rightColor;
         mProgressOffset = clampedOffset;
         mStatusBarHeight = statusBarHeight;
-        invalidateSelf();
+        mProgressPairActive = true;
+        mPairLeftState = leftState;
+        mPairLeftValue = leftValue;
+        mPairLeftColor = leftColor;
+        mPairRightState = rightState;
+        mPairRightValue = rightValue;
+        mPairRightColor = rightColor;
+
+        final boolean leftVisible =
+            leftState != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        final boolean rightVisible =
+            rightState != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        if (firstPairFrame && clampedOffset < 0.5f) {
+            // Forward swipe: the left slot is the page still on screen, so keep its transition.
+            // The hidden right slot was holding the left page's state; snap it to the page that
+            // is about to enter instead of fading the previous progress onto it.
+            mProgress.setTarget(leftState, leftValue, leftColor, leftVisible);
+            mNextProgress.snapTo(rightState, rightValue, rightColor, rightVisible);
+        } else if (firstPairFrame && clampedOffset > 0.5f) {
+            // Backward swipe: the right slot is the page still on screen.
+            mProgress.snapTo(leftState, leftValue, leftColor, leftVisible);
+            mNextProgress.setTarget(rightState, rightValue, rightColor, rightVisible);
+        } else if (pairChanged) {
+            // A new pair at the midpoint, or the pair's pages changed during the gesture.
+            mProgress.snapTo(leftState, leftValue, leftColor, leftVisible);
+            mNextProgress.snapTo(rightState, rightValue, rightColor, rightVisible);
+        } else {
+            mProgress.setTarget(leftState, leftValue, leftColor, leftVisible);
+            mNextProgress.setTarget(rightState, rightValue, rightColor, rightVisible);
+        }
+        if (surfaceChanged) {
+            invalidateSelf();
+        }
     }
 
     @Override
@@ -124,9 +226,7 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         mPaint.setColor(mBaseColor);
         canvas.drawRect(bounds, mPaint);
 
-        if (mStatusBarHeight <= 0
-            || (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE
-                && mNextProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE)) {
+        if (mStatusBarHeight <= 0) {
             return;
         }
         final float top = bounds.top;
@@ -139,13 +239,12 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         final int save = canvas.save();
         canvas.clipRect(bounds.left, top, bounds.right, bottom);
         if (mProgressOffset > 0f) {
-            drawProgressPage(canvas, bounds, mProgressState, mProgressValue, mProgressColor,
-                -mProgressOffset * width, top, bottom, width);
-            drawProgressPage(canvas, bounds, mNextProgressState, mNextProgressValue,
-                mNextProgressColor, (1f - mProgressOffset) * width, top, bottom, width);
+            drawProgressPage(canvas, bounds, mProgress, -mProgressOffset * width,
+                top, bottom, width);
+            drawProgressPage(canvas, bounds, mNextProgress, (1f - mProgressOffset) * width,
+                top, bottom, width);
         } else {
-            drawProgressPage(canvas, bounds, mProgressState, mProgressValue, mProgressColor,
-                0f, top, bottom, width);
+            drawProgressPage(canvas, bounds, mProgress, 0f, top, bottom, width);
         }
         canvas.restoreToCount(save);
     }
@@ -153,20 +252,17 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
     /**
      * Draw one page's fill at a horizontal offset from the window's left edge. The status bar has
      * no separate track: the base colour is the unfilled band, so only the filled part is painted.
+     * During a fade the fill blends toward the base colour at the base's alpha, which keeps the
+     * wallpaper contribution stable instead of making the band translucent.
      */
-    private void drawProgressPage(Canvas canvas, Rect bounds, int state, int value, int color,
+    private void drawProgressPage(Canvas canvas, Rect bounds, ProgressTransition progress,
                                   float dx, float top, float bottom, float width) {
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE) {
+        final float visibility = progress.visibility();
+        if (visibility <= 0f) {
             return;
         }
-        float left = bounds.left + dx;
-        final float right;
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_INDETERMINATE || value < 0) {
-            left += width * 0.15f;
-            right = bounds.left + dx + width * 0.85f;
-        } else {
-            right = bounds.left + dx + width * Math.min(100, value) / 100f;
-        }
+        final float left = bounds.left + dx + width * progress.startFraction();
+        final float right = bounds.left + dx + width * progress.endFraction();
         if (right <= left) {
             return;
         }
@@ -174,8 +270,17 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         // Same alpha as the base: the fill replaces the base colour in this band, so the
         // wallpaper still shows through at exactly the same rate as in the unfilled band.
         final int alpha = Color.alpha(mBaseColor);
-        mPaint.setColor((progressFillColor(color) & 0x00FFFFFF) | (alpha << 24));
+        final int target = progressFillColor(progress.color());
+        final int color = blendColor(mBaseColor, target, visibility);
+        mPaint.setColor((color & 0x00FFFFFF) | (alpha << 24));
         canvas.drawRect(left, top, right, bottom, mPaint);
+    }
+
+    private static int blendColor(int from, int to, float t) {
+        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return (r << 16) | (g << 8) | b;
     }
 
     /**

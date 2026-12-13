@@ -51,8 +51,14 @@ public final class DirectoryHistoryPopupController {
         @Nullable
         String recordCurrentDirectory();
 
-        /** A directory item was chosen: open a fresh session starting there. */
-        void onDirectoryPicked(@NonNull String directory);
+        /**
+         * A directory item was chosen: open a fresh session starting there.
+         *
+         * @param keepCurrentTab when true the new session is only appended and must not become
+         *                       the active tab (the popup was opened from the overview, whose
+         *                       add button never switches the terminal behind the overlay).
+         */
+        void onDirectoryPicked(@NonNull String directory, boolean keepCurrentTab);
 
         /** User confirmed wiping the whole directory history. */
         void onClearAllDirectories();
@@ -182,7 +188,6 @@ public final class DirectoryHistoryPopupController {
             for (int i = 0; i < mDirCtrl.getHistoryList().size(); i++) {
                 final String directory = mDirCtrl.getHistoryList().get(i);
                 FadeTextView tv = new FadeTextView(mContext);
-                tv.setTruncation(FadeTextView.Truncation.MIDDLE);
                 tv.setMaxLines(2);
                 tv.setText(directory);
                 tv.setTextColor(mColorScheme.getHistoryTextColor());
@@ -247,7 +252,6 @@ public final class DirectoryHistoryPopupController {
             for (int i = mDirCtrl.getHistoryList().size() - 1; i >= 0; i--) {
                 final String directory = mDirCtrl.getHistoryList().get(i);
                 FadeTextView tv = new FadeTextView(mContext);
-                tv.setTruncation(FadeTextView.Truncation.MIDDLE);
                 tv.setMaxLines(2);
                 tv.setText(directory);
                 tv.setTextColor(mColorScheme.getHistoryTextColor());
@@ -468,12 +472,18 @@ public final class DirectoryHistoryPopupController {
         mScroll.postOnAnimation(this::autoScrollNearEdge);
     }
 
-    /** Dispatch a directory pick for the given highlight index (no-op if out of range). */
-    public void pick(int index) {
+    /**
+     * Dispatch a directory pick for the given highlight index (no-op if out of range).
+     *
+     * @param keepCurrentTab forwarded to {@link Callback#onDirectoryPicked}: true when the popup
+     *                       was opened from the overview's add button, so the new tab must not
+     *                       take the active page.
+     */
+    public void pick(int index, boolean keepCurrentTab) {
         if (index < 0 || index >= mDirCtrl.getHistoryList().size()) {
             return;
         }
-        mCallback.onDirectoryPicked(mDirCtrl.getHistoryList().get(index));
+        mCallback.onDirectoryPicked(mDirCtrl.getHistoryList().get(index), keepCurrentTab);
     }
 
     /** "CLEAR HISTORY…" item: confirm, then wipe the whole directory history. */

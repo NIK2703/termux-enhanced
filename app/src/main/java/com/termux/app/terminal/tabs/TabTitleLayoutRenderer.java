@@ -73,6 +73,9 @@ public final class TabTitleLayoutRenderer {
         if (mHost.isTabOpenAnimating(state.root)) {
             return;
         }
+        // Any resting layout invalidates the precomputed transition endpoints: the title,
+        // widths or line count may have changed since the last frame.
+        state.titleTransition = null;
         mHost.ensureDimens();
         // setMaxLines() may have run since the view was inflated; re-assert the fade contract
         // after every line-count change so a platform or theme ellipsis cannot come back.
@@ -103,6 +106,7 @@ public final class TabTitleLayoutRenderer {
         state.titleWidthPx = desiredTitleWidth;
         state.titleTruncated = geometry.truncated;
         state.selectedTitleWidthPx = geometry.selectedTitleWidth;
+        state.inactiveTitleWidthPx = geometry.inactiveTitleWidth;
         state.selectedCloseMarginPx = geometry.selectedCloseMargin;
         state.selectedTitleStartPx = geometry.selectedTitleStart;
         state.inactiveTitleStartPx = geometry.inactiveTitleStart;
@@ -113,6 +117,11 @@ public final class TabTitleLayoutRenderer {
         applyTitleWidth(titleView, state, desiredTitleWidth);
 
         applyRenderedTitle(state, titleView, titleTruncated, maxWidth, atBase, geometry);
+        if (state.titleTruncated) {
+            // Resting fade endpoint: 0 = inactive/wide, 1 = selected/narrow. The transition
+            // animator resumes from this value if the selection changes again.
+            state.titleFadeFraction = closeVisible ? 1f : 0f;
+        }
     }
 
     private void applyRenderedTitle(TabStripRenderer.State state, TextView titleView,
@@ -200,21 +209,205 @@ public final class TabTitleLayoutRenderer {
         final boolean settled = !mHost.isTabOpenAnimating(state.root)
                 && !Boolean.TRUE.equals(state.root.getTag(R.id.session_tab_closing_tag));
         final boolean canAnimate = baseReady && settled;
+        // Capture the current fade before applyTitleLayout() moves the state to its target.
+        final float fromFade = state.titleFadeFraction;
         if (!canAnimate) {
             cancelTitleShift(state);
+            cancelTruncationTransition(state);
             applyTitleLayout(state, closeVisible);
+            resetTransitionTranslations(state);
             return;
         }
         // Capture where the label is actually drawn before the new padding, close margin or
         // title width changes its layout position.
         final float oldVisualLeft = titleView.getLeft() + titleView.getTranslationX();
         applyTitleLayout(state, closeVisible);
-        // A truncated title keeps its text anchor (left in LTR, right in RTL) fixed when its
-        // width changes; only the tail width moves, so translating the whole view would shift
-        // the anchor by the width delta.
-        final float shift = state.titleTruncated
-                ? 0f : oldVisualLeft - titleStartPx(state, closeVisible);
+        if (state.titleTruncated) {
+            animateTruncation(state, closeVisible, fromFade);
+            return;
+        }
+        cancelTruncationTransition(state);
+        // A short title has no truncation edge to animate. The layout still changes the title
+        // slot and its padding in one pass, so slide the label from where it was drawn.
+        final float shift = oldVisualLeft - titleStartPx(state, closeVisible);
         startTitleShift(state, shift);
+    }
+
+    /**
+     * Animates the truncation edge of a long title between the inactive and selected cuts.
+     * Every letter of the wider render stays in the text while the edge moves; the renderer
+     * lowers its alpha before it leaves the prefix, and {@link #applyTitleLayout} snaps to the
+     * exact resting render when the edge lands. This keeps the fade smooth even though the
+     * title slot width itself still changes in one layout pass.
+     */
+    private void animateTruncation(TabStripRenderer.State state, boolean closeVisible,
+                                   float fromFade) {
+        // A truncation edge and a whole-view shift must never own the translation together.
+        cancelTitleShift(state);
+        final float targetFade = closeVisible ? 1f : 0f;
+        if (!canAnimateTruncation(state)
+                || Math.abs(fromFade - targetFade) < 0.001f) {
+            cancelTruncationTransition(state);
+            state.titleFadeFraction = targetFade;
+            applyTitleLayout(state, closeVisible);
+            resetTransitionTranslations(state);
+            return;
+        }
+        final int wideWidth = state.inactiveTitleWidthPx;
+        final int narrowWidth = state.selectedTitleWidthPx;
+        cancelTruncationTransition(state);
+        applyTruncationFrame(state, wideWidth, narrowWidth, fromFade, closeVisible);
+
+        final ValueAnimator animator = ValueAnimator.ofFloat(fromFade, targetFade);
+        animator.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
+        animator.setInterpolator(ACCELERATE_DECELERATE);
+        animator.addUpdateListener(animation -> applyTruncationFrame(state, wideWidth,
+                narrowWidth, (float) animation.getAnimatedValue(), closeVisible));
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (state.titleTruncationAnimator != animation) {
+                    return;
+                }
+                state.titleTruncationAnimator = null;
+                state.titleFadeFraction = targetFade;
+                // Snap to the resting width and render: the letters that left are already
+                // transparent, so the width change cannot be seen.
+                applyTitleLayout(state, closeVisible);
+                resetTransitionTranslations(state);
+            }
+        });
+        state.titleTruncationAnimator = animator;
+        animator.start();
+    }
+
+    /**
+     * One frame of the truncation edge animation, shared by the tap/close animator and the pager
+     * swipe. {@code fade} is 0 for the wide (inactive) cut and 1 for the narrow (selected) cut.
+     *
+     * <p>A title refresh can re-apply the resting slot between frames, so the wide slot and the
+     * anchors are re-asserted here instead of only once when the animation starts.</p>
+     */
+    private void applyTruncationFrame(TabStripRenderer.State state, int wideWidth,
+                                      int narrowWidth, float fade, boolean closeVisible) {
+        final TextView titleView = state.titleView;
+        if (titleView == null) {
+            return;
+        }
+        final boolean closeNow = closeVisible && state.closeButton != null
+                && state.closeButton.getVisibility() == View.VISIBLE;
+        applyTransitionTitleWidth(state, wideWidth);
+        titleView.setTranslationX(transitionTitleTranslation(state, closeNow, wideWidth));
+        applyCloseTransitionTranslation(state, closeNow, wideWidth);
+        state.titleFadeFraction = fade;
+        applyTransitionText(state, wideWidth, narrowWidth, fade);
+    }
+
+    /** True when the title has two distinct truncation cuts worth interpolating. */
+    private boolean canAnimateTruncation(TabStripRenderer.State state) {
+        return state.titleView != null && state.title != null
+                && state.inactiveTitleWidthPx > 0
+                && state.selectedTitleWidthPx > 0
+                && state.inactiveTitleWidthPx > state.selectedTitleWidthPx;
+    }
+
+    /**
+     * Applies one animation frame. The endpoint cuts and per-letter spans are built once by
+     * {@link TabTitleRenderer#createTransition}; later frames only change alphas, so no title is
+     * re-truncated and the view is not re-laid-out while the edge moves.
+     */
+    private void applyTransitionText(TabStripRenderer.State state, int wideWidth, int narrowWidth,
+                                     float fade) {
+        final TextView titleView = state.titleView;
+        if (titleView == null || state.title == null) {
+            return;
+        }
+        TabTitleRenderer.TitleTransition transition = state.titleTransition;
+        if (transition == null || !transition.matches(state.title, wideWidth, narrowWidth)) {
+            transition = TabTitleRenderer.createTransition(titleView, state.title,
+                    wideWidth, narrowWidth);
+            state.titleTransition = transition;
+        }
+        if (transition == null) {
+            return;
+        }
+        transition.applyFraction(fade);
+        transition.attach(titleView, fade);
+        titleView.invalidate();
+    }
+
+    /** Widen the title slot for the transition so the wide render is not wrapped or clipped. */
+    private void applyTransitionTitleWidth(TabStripRenderer.State state, int width) {
+        applyTitleWidth(state.titleView, state, width);
+        applyTitleMaxWidth(state.titleView, state, width);
+    }
+
+    /**
+     * Translation that keeps the title's start anchor fixed while the wide render is shown.
+     * The root centres its children as a group, so a wider title with a visible close icon
+     * overflows the content box and would otherwise slide the label.
+     */
+    private float transitionTitleTranslation(TabStripRenderer.State state, boolean closeVisible,
+                                             int titleWidth) {
+        final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final int layoutStart = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
+                padStart, transitionGroupOffset(state, closeVisible, titleWidth), titleWidth);
+        final int anchorStart = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
+                padStart, 0, titleWidth);
+        return anchorStart - layoutStart;
+    }
+
+    private int transitionGroupOffset(TabStripRenderer.State state, boolean closeVisible,
+                                      int titleWidth) {
+        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final int padEnd = state.padEnd >= 0 ? state.padEnd : padStart;
+        return TabWidthPolicy.groupOffset(state.stableWidthPx, padStart, padEnd, titleWidth,
+                state.selectedCloseMarginPx, mHost.closeWidthPx(), closeVisible);
+    }
+
+    /** Keeps the close icon at its final selected position while the wide title is shown. */
+    private void applyCloseTransitionTranslation(TabStripRenderer.State state,
+                                                 boolean closeVisible, int titleWidth) {
+        final ImageButton close = state.closeButton;
+        if (close == null) {
+            return;
+        }
+        if (!closeVisible || close.getVisibility() != View.VISIBLE
+                || state.selectedTitleStartPx < 0 || state.selectedTitleWidthPx < 0) {
+            close.setTranslationX(0f);
+            return;
+        }
+        final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final int closeWidth = mHost.closeWidthPx();
+        final int margin = Math.max(0, state.selectedCloseMarginPx);
+        final int titleLeft = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
+                padStart, transitionGroupOffset(state, true, titleWidth), titleWidth);
+        final int layoutLeft = rtl
+                ? titleLeft - margin - closeWidth
+                : titleLeft + titleWidth + margin;
+        final int targetLeft = rtl
+                ? state.selectedTitleStartPx - margin - closeWidth
+                : state.selectedTitleStartPx + state.selectedTitleWidthPx + margin;
+        close.setTranslationX(targetLeft - layoutLeft);
+    }
+
+    static void resetTransitionTranslations(TabStripRenderer.State state) {
+        if (state.titleView != null && state.titleShiftAnimator == null) {
+            state.titleView.setTranslationX(0f);
+        }
+        if (state.closeButton != null) {
+            state.closeButton.setTranslationX(0f);
+        }
+    }
+
+    public static void cancelTruncationTransition(TabStripRenderer.State state) {
+        final ValueAnimator animator = state.titleTruncationAnimator;
+        state.titleTruncationAnimator = null;
+        if (animator != null) {
+            animator.cancel();
+        }
     }
 
     /** Physical left edge the title will have after the current layout pass. */
@@ -287,8 +480,13 @@ public final class TabTitleLayoutRenderer {
             return;
         }
         state.swipeTitleShifted = false;
-        if (state.titleShiftAnimator == null && state.titleView != null) {
+        final boolean truncationAnimating = state.titleTruncationAnimator != null;
+        if (state.titleShiftAnimator == null && !truncationAnimating
+                && state.titleView != null) {
             state.titleView.setTranslationX(0f);
+        }
+        if (!truncationAnimating && state.closeButton != null) {
+            state.closeButton.setTranslationX(0f);
         }
     }
 
@@ -416,10 +614,11 @@ public final class TabTitleLayoutRenderer {
 
     /**
      * Interpolates one tab between its selected and inactive appearance for a pager swipe.
-     * The layout geometry is not changed for short titles: the incoming close is drawn as an
+     * The layout geometry of a short title is left alone: its incoming close is drawn as an
      * overlay ghost and the title is translated, so the strip never re-measures per frame.
-     * Truncated titles need the selected title width during the swipe, otherwise the incoming
-     * close would overlap the wider inactive second line.
+     * A truncated title primes its real close icon (so it can fade instead of using a ghost)
+     * and then keeps the wide inactive slot while the truncation frame fades its tail, so the
+     * letters between the two cuts follow the finger exactly like the tap animator.
      */
     public void applySwipeAppearance(TabStripRenderer.State state, float selectedness, TabSwipeGhosts ghosts) {
         if (shouldSkipSwipeAppearance(state)) {
@@ -432,8 +631,15 @@ public final class TabTitleLayoutRenderer {
             primeSwipeSelectedGeometry(state);
         }
         cancelTitleShift(state);
+        cancelTruncationTransition(state);
         applySwipeClose(state, ghosts, fraction);
-        applySwipeTitle(state, fraction);
+        if (state.titleTruncated) {
+            // The pager's position drives the same fade the tap animator uses, so the letters
+            // between the two cuts follow the finger instead of switching at the gesture start.
+            applySwipeTruncation(state, fraction);
+        } else {
+            applySwipeTitle(state, fraction);
+        }
     }
 
     private boolean shouldSkipSwipeAppearance(TabStripRenderer.State state) {
@@ -469,27 +675,39 @@ public final class TabTitleLayoutRenderer {
             return;
         }
         final float delta = state.inactiveTitleStartPx - state.selectedTitleStartPx;
-        // The title still has its pre-swipe layout: selected tabs start at the selected
-        // left edge, inactive tabs at the inactive one. Translate from that edge to the
-        // other state's visual edge. Truncated titles keep their text anchor fixed while
-        // the tail width changes, so they never translate.
-        final float translation;
-        if (state.titleTruncated) {
-            translation = 0f;
-        } else {
-            translation = state.selected
-                    ? delta * (1f - fraction)
-                    : -delta * fraction;
-        }
+        // The title still has its pre-swipe layout: a selected tab starts at the selected
+        // left edge, an inactive tab at the inactive one. Translate from that edge to the
+        // other state's visual edge. Truncated titles never reach this path: their start
+        // anchor is fixed and their edge is interpolated by applySwipeTruncation().
+        final float translation = state.selected
+                ? delta * (1f - fraction)
+                : -delta * fraction;
         title.setTranslationX(translation);
         state.swipeTitleShifted = true;
     }
 
     /**
-     * Gives a truncated tab the selected-state title width and close footprint during a swipe.
-     * The title's left edge does not move for truncated titles, so this only reflows the second
-     * line; it never makes the label jump. Doing it for the incoming tab keeps the close icon
-     * from covering the wider inactive text.
+     * Interpolates a truncated title's fade edge with the pager. The slot is kept at the wide
+     * (inactive) width so the letters that are leaving the prefix are still laid out and can
+     * fade to zero; the close icon is pinned to its final position for the whole gesture.
+     */
+    private void applySwipeTruncation(TabStripRenderer.State state, float fraction) {
+        if (!canAnimateTruncation(state)) {
+            applySwipeTitle(state, fraction);
+            return;
+        }
+        final boolean closeVisible = state.closeButton != null
+                && state.closeButton.getVisibility() == View.VISIBLE;
+        applyTruncationFrame(state, state.inactiveTitleWidthPx, state.selectedTitleWidthPx,
+                fraction, closeVisible);
+        state.swipeTitleShifted = true;
+    }
+
+    /**
+     * Gives a truncated tab the selected padding and a visible real close icon for a swipe, so
+     * the icon can fade with the pager instead of being drawn as an overlay ghost. The caller
+     * then widens the title slot back to the inactive cut; this pass only settles the close
+     * footprint and the geometry the transition frame anchors to.
      */
     private void primeSwipeSelectedGeometry(TabStripRenderer.State state) {
         final ImageButton close = state.closeButton;

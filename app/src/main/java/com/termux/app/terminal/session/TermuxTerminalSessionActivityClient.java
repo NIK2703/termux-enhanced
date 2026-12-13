@@ -1343,6 +1343,16 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
+     * Same as {@link #addNewSessionInOverview}, but starting in an explicit directory. Used by
+     * the overview add button's directory-history popup so picking a directory behaves exactly
+     * like a plain tap on that button: the new tab is appended without taking the active page.
+     */
+    public void addNewSessionInOverviewInDirectory(@NonNull String directory) {
+        createNewSession(false, null, directory,
+                NewSessionSelectMode.APPEND_WITHOUT_SELECT, true, false);
+    }
+
+    /**
      * Persist the current session handle so a later {@link #onStart()} can restore it.
      * <p/>
      * Only writes when a session is bound: a background recreate (theme change, day/night switch)

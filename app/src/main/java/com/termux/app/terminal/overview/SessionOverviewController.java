@@ -1869,6 +1869,10 @@ public final class SessionOverviewController {
             }
         });
         installOpeningTransition(transition);
+        // The status-bar band fades out over the first half of the entry. Arm it as soon as the
+        // overlay is installed: waiting for the flight's first frame leaves a window where an OSC
+        // update could start the normal suppression fade early.
+        mHost.beginOverviewProgressHide();
         // The transition now owns the decor (or there is none to animate). From here callbacks
         // may repaint the overview backdrop; before this point they would have poisoned the
         // first frame with its higher transparency.
@@ -2297,6 +2301,7 @@ public final class SessionOverviewController {
             positionTabStripForSession(session);
             hide(false, true, session);
             switchToSession(session);
+            mHost.endOverviewProgressReveal();
             return true;
         }
         beginClosingSelection(card, liftStart);
@@ -2376,6 +2381,7 @@ public final class SessionOverviewController {
                     }
                     hide(false, true, card.model.session);
                     switchToSession(card.model.session);
+                    mHost.endOverviewProgressReveal();
                     return;
                 }
                 this.mClosingTransition = closing;
@@ -3917,8 +3923,8 @@ public final class SessionOverviewController {
         if (built == null) {
             return;
         }
-        transition.tabGhosts.add(new TabGhost(card, built.view, built.background,
-                built.sourceBounds, cardVisible, built.closeSourceAlpha));
+        transition.tabGhosts.add(new TabGhost(card, source.tabView, built.view,
+                built.background, built.sourceBounds, cardVisible, built.closeSourceAlpha));
     }
 
     /**
@@ -4209,6 +4215,12 @@ public final class SessionOverviewController {
 
     private void applyTabGhostFrame(@NonNull Transition transition, @NonNull TabGhost ghost,
                                     float p, @NonNull int[] origin) {
+        // The source strip tab and the card pill both stay bound while the flight runs. Copy the
+        // current page's progress each frame so the visible ghost follows OSC 9;4 updates instead
+        // of freezing the values captured when the flight was built.
+        ghost.background.syncProgressFrom(ghost.targetApplied
+                ? ghost.card.views.tab.getBackground()
+                : ghost.sourceTabView.getBackground());
         // Transform at the midpoint of the invisible gap, not at the start of the fade-in, so a
         // dropped frame cannot expose the size/style change.
         if (!ghost.targetApplied && p >= SessionOverviewTransitionMath.TAB_MOTION_SPLIT) {
@@ -5276,8 +5288,8 @@ public final class SessionOverviewController {
                 closingTerminalZ(transition));
         // Reuse the direct strip-tab copy. Scaling one container keeps the title, pill and cross
         // rigid around the same centre, and makes the p=1 frame exactly the strip copy.
-        final FrameLayout ghost = tabGhostBuilder().createTabView(targetTab, targetBounds,
-                closeBounds, tabs.getTabBackgroundColor(targetTab),
+        final SessionOverviewTabGhostView ghost = tabGhostBuilder().createTabView(targetTab,
+                targetBounds, closeBounds, tabs.getTabBackgroundColor(targetTab),
                 tabs.getTabCornerRadiusPx());
         ghost.setPivotX(targetBounds.width() / 2f);
         ghost.setPivotY(targetBounds.height() / 2f);
@@ -5288,7 +5300,7 @@ public final class SessionOverviewController {
         mViews.ghostLayer.addView(ghost);
         final int targetTabVisibility = targetTab.getVisibility();
         targetTab.setVisibility(View.INVISIBLE);
-        transition.newTabGhost = new ClosingNewTabGhost(ghost, targetTab,
+        transition.newTabGhost = new ClosingNewTabGhost(ghost, ghost.background(), targetTab,
                 targetTabVisibility);
     }
 
@@ -5359,6 +5371,13 @@ public final class SessionOverviewController {
             return;
         }
         final float p = SessionOverviewTransitionMath.clamp01(progress);
+        if (!transition.progressRevealStarted
+                && p >= SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_SPLIT) {
+            transition.progressRevealStarted = true;
+            // The second half of the expansion owns the status-bar band's fade-in. Target the
+            // card's session now: the pager only lands on it after the flight finishes.
+            mHost.beginOverviewProgressReveal(transition.session);
+        }
         applyClosingChromeStart(transition, p);
         final int[] origin = contentOrigin(mScratchOrigin);
         if (origin == null) {
@@ -5647,6 +5666,11 @@ public final class SessionOverviewController {
     private void applyClosingTabProgress(@NonNull ClosingTransition transition,
                                          @NonNull ClosingTabGhost ghost, @NonNull int[] origin,
                                          float p, float terminalZ) {
+        // Mirror the live progress on both halves of the flight: the card pill is the source,
+        // the strip tab is the landing surface. Both are updated even while hidden.
+        ghost.background.syncProgressFrom(ghost.targetApplied
+                ? ghost.targetTabView.getBackground()
+                : ghost.card.views.tab.getBackground());
         // Transform at the midpoint of the invisible gap, not at the start of the fade-in, so a
         // dropped frame cannot expose the size/style change.
         if (shouldApplyTabTarget(ghost, p)) {
@@ -5707,6 +5731,7 @@ public final class SessionOverviewController {
      * captured once while the strip was frozen; only opacity and a small shared scale change.
      */
     private void applyClosingNewTabProgress(@NonNull ClosingNewTabGhost ghost, float p) {
+        ghost.background.syncProgressFrom(ghost.targetTabView.getBackground());
         ghost.view.setAlpha(SessionOverviewTransitionMath.tabTargetAlpha(p));
         final float scale = SessionOverviewTransitionMath.newTabRevealScale(p);
         ghost.view.setScaleX(scale);
@@ -5836,6 +5861,7 @@ public final class SessionOverviewController {
         // them. Once the target is current, reconcile deferred updates so updateTabs() resolves
         // the target (not the page being left) as the selected tab.
         switchToSession(session);
+        mHost.endOverviewProgressReveal();
         endClosingStripFreeze();
         if (consumedAddButton) {
             mTerminalAddConsumedClose = false;
@@ -5855,6 +5881,9 @@ public final class SessionOverviewController {
         final boolean restoreOverviewGrid = transition.fontHandoffApplied;
         mTabAddFlight.cancel();
         cleanupClosingTransition(transition);
+        if (transition.progressRevealStarted) {
+            mHost.cancelOverviewProgressReveal();
+        }
         if (restoreOverviewGrid) {
             // The expansion had already moved the session to the live terminal grid. The
             // overview stays open after a cancelled flight, so put its card grid back.
@@ -7684,6 +7713,7 @@ public final class SessionOverviewController {
      */
     private static final class TabGhost {
         final SessionOverviewCardView.Card card;
+        final View sourceTabView;
         final SessionOverviewTabGhostView view;
         final SessionOverviewTabTitleView title;
         final TabProgressDrawable background;
@@ -7696,9 +7726,11 @@ public final class SessionOverviewController {
         Rect targetBounds;
         boolean targetApplied;
         boolean closeTargetApplied;
-        TabGhost(SessionOverviewCardView.Card card, SessionOverviewTabGhostView view, TabProgressDrawable background,
+        TabGhost(SessionOverviewCardView.Card card, View sourceTabView,
+                 SessionOverviewTabGhostView view, TabProgressDrawable background,
                  Rect sourceBounds, boolean cardVisible, float closeSourceAlpha) {
             this.card = card;
+            this.sourceTabView = sourceTabView;
             this.view = view;
             this.title = view.title();
             this.background = background;
@@ -7803,13 +7835,16 @@ public final class SessionOverviewController {
      */
     private static final class ClosingNewTabGhost {
         final FrameLayout view;
+        final TabProgressDrawable background;
         final View targetTabView;
         final int targetTabVisibility;
 
         ClosingNewTabGhost(@NonNull FrameLayout view,
+                           @NonNull TabProgressDrawable background,
                            @NonNull View targetTabView,
                            int targetTabVisibility) {
             this.view = view;
+            this.background = background;
             this.targetTabView = targetTabView;
             this.targetTabVisibility = targetTabVisibility;
         }
@@ -7878,6 +7913,8 @@ public final class SessionOverviewController {
         @Nullable ClosingNewTabGhost newTabGhost;
         ValueAnimator animator;
         boolean started;
+        /** True after the second half began and the status-bar progress hand-off was armed. */
+        boolean progressRevealStarted;
         /** True when the expansion was selected from a lifted card. */
         boolean liftedStart;
         /** Transform/opacity frozen from that card; 1/0 for a normal tap. */

@@ -59,6 +59,34 @@ public final class TabWidthPolicy {
     }
 
     /**
+     * Centred offset of the title+close group inside the content box. Unlike
+     * {@link #titleStart}, this keeps a negative result: when the group is wider than the
+     * content, the real LinearLayout shifts it left (LTR) so its children overflow both edges.
+     */
+    public static int groupOffset(int stableWidthPx, int padStartPx, int padEndPx,
+                                  int titleWidthPx, int closeMarginPx, int closeWidthPx,
+                                  boolean closeVisible) {
+        final int contentWidth = Math.max(0, stableWidthPx
+                - Math.max(0, padStartPx) - Math.max(0, padEndPx));
+        final int groupWidth = Math.max(0, titleWidthPx)
+                + (closeVisible
+                        ? Math.max(0, closeMarginPx) + Math.max(0, closeWidthPx)
+                        : 0);
+        return (contentWidth - groupWidth) / 2;
+    }
+
+    /** Physical left edge of the title for a pre-computed centred {@code offsetPx}. */
+    public static int titleStartFromOffset(boolean rtl, int stableWidthPx, int padStartPx,
+                                           int offsetPx, int titleWidthPx) {
+        final int padStart = Math.max(0, padStartPx);
+        if (rtl) {
+            return Math.max(0, stableWidthPx - padStart - offsetPx
+                    - Math.max(0, titleWidthPx));
+        }
+        return padStart + offsetPx;
+    }
+
+    /**
      * Physical left edge of the title inside a fixed-width tab.
      *
      * <p>The root centres its children as a group. Selected short titles include the close
@@ -68,19 +96,10 @@ public final class TabWidthPolicy {
     public static int titleStart(boolean rtl, int stableWidthPx, int padStartPx, int padEndPx,
                           int titleWidthPx, int closeMarginPx, int closeWidthPx,
                           boolean closeVisible) {
-        final int padStart = Math.max(0, padStartPx);
-        final int padEnd = Math.max(0, padEndPx);
         final int titleWidth = Math.max(0, titleWidthPx);
-        final int contentWidth = Math.max(0, stableWidthPx - padStart - padEnd);
-        final int groupWidth = titleWidth
-                + (closeVisible
-                        ? Math.max(0, closeMarginPx) + Math.max(0, closeWidthPx)
-                        : 0);
-        final int offset = Math.max(0, contentWidth - groupWidth) / 2;
-        if (rtl) {
-            return Math.max(0, stableWidthPx - padStart - offset - titleWidth);
-        }
-        return padStart + offset;
+        final int offset = Math.max(0, groupOffset(stableWidthPx, padStartPx, padEndPx,
+                titleWidth, closeMarginPx, closeWidthPx, closeVisible));
+        return titleStartFromOffset(rtl, stableWidthPx, padStartPx, offset, titleWidth);
     }
 
     /**

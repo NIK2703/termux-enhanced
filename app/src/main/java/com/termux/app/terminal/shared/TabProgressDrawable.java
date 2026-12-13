@@ -15,6 +15,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
+import com.termux.view.ProgressTransition;
 
 /**
  * Rounded tab background that can carry an OSC 9;4 progress fill in the same layer.
@@ -51,6 +52,7 @@ public final class TabProgressDrawable extends Drawable {
     private int mProgressColor;
     /** Status-bar surface colour: the fill's RGB is averaged with it and its alpha is used. */
     private int mProgressBaseColor = Color.TRANSPARENT;
+    private final ProgressTransition mTransition = new ProgressTransition(this::invalidateSelf);
     /** 0 = idle tab, 1 = selected tab. Used only to keep selection visible over the fill. */
     private float mSelectionRatio;
 
@@ -85,7 +87,8 @@ public final class TabProgressDrawable extends Drawable {
     }
 
     /**
-     * Set the OSC 9;4 state for this tab. A {@code NONE} state draws only the base fill.
+     * Set the OSC 9;4 state for this tab. A {@code NONE} state fades the fill out and leaves only
+     * the base fill.
      *
      * @param color            palette progress ink; its RGB is averaged with the status-bar base
      * @param progressBaseColor window/terminal background including the transparency alpha. The
@@ -101,6 +104,8 @@ public final class TabProgressDrawable extends Drawable {
         mProgressValue = value;
         mProgressColor = color;
         mProgressBaseColor = progressBaseColor;
+        mTransition.setTarget(state, value, color,
+            state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE);
         invalidateSelf();
     }
 
@@ -129,10 +134,29 @@ public final class TabProgressDrawable extends Drawable {
             setProgress(progress.mProgressState, progress.mProgressValue,
                 progress.mProgressColor, progress.mProgressBaseColor);
             setSelectionRatio(progress.mSelectionRatio);
+            mTransition.copyFrom(progress.mTransition);
         } else {
             setProgress(TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, Color.TRANSPARENT);
             setSelectionRatio(0f);
         }
+    }
+
+    /**
+     * Mirror another drawable's progress without restarting its transition. Flight ghosts call
+     * this every animation frame so an OSC 9;4 update that arrives mid-flight continues on the
+     * visible copy instead of freezing at the state captured at take-off.
+     */
+    public void syncProgressFrom(@Nullable Drawable source) {
+        if (!(source instanceof TabProgressDrawable)) {
+            return;
+        }
+        final TabProgressDrawable progress = (TabProgressDrawable) source;
+        mProgressState = progress.mProgressState;
+        mProgressValue = progress.mProgressValue;
+        mProgressColor = progress.mProgressColor;
+        mProgressBaseColor = progress.mProgressBaseColor;
+        mSelectionRatio = progress.mSelectionRatio;
+        mTransition.copyFrom(progress.mTransition);
     }
 
     @Override
@@ -145,23 +169,17 @@ public final class TabProgressDrawable extends Drawable {
         final float radius = effectiveRadius(bounds);
         final int baseAlpha = (Color.alpha(mBaseColor) * mAlpha + 127) / 255;
         final int progressAlpha = (Color.alpha(mProgressBaseColor) * mAlpha + 127) / 255;
-        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE || progressAlpha == 0) {
+        if (progressAlpha == 0) {
             drawBase(canvas, bounds, radius, baseAlpha);
             drawStroke(canvas, bounds, radius);
             return;
         }
 
+        final float visibility = mTransition.visibility();
         final float width = bounds.width();
-        float left = bounds.left;
-        final float right;
-        if (mProgressState == TerminalSession.GHOSTTY_PROGRESS_STATE_INDETERMINATE
-            || mProgressValue < 0) {
-            left += width * 0.15f;
-            right = bounds.left + width * 0.85f;
-        } else {
-            right = bounds.left + width * Math.min(100, mProgressValue) / 100f;
-        }
-        if (right <= left) {
+        final float left = bounds.left + width * mTransition.startFraction();
+        final float right = bounds.left + width * mTransition.endFraction();
+        if (visibility <= 0f || right <= left) {
             drawBase(canvas, bounds, radius, baseAlpha);
             drawStroke(canvas, bounds, radius);
             return;
@@ -183,13 +201,19 @@ public final class TabProgressDrawable extends Drawable {
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColorFilter(mColorFilter);
         mPaint.setXfermode(SRC_XFERMODE);
-        mPaint.setColor((progressFillColor() & 0x00FFFFFF) | (progressAlpha << 24));
+        // At the start of a fade the slice is the tab's own fill; at the end it is the status
+        // band. Interpolating both the colour and the alpha keeps the wallpaper contribution
+        // stable instead of turning the slice translucent on the way out.
+        final int fillAlpha = Math.round(baseAlpha + (progressAlpha - baseAlpha) * visibility);
+        final int target = progressFillColor(mTransition.color(), mProgressBaseColor);
+        final int fillColor = blendColor(mBaseColor, target, visibility);
+        mPaint.setColor((fillColor & 0x00FFFFFF) | (fillAlpha << 24));
         canvas.drawRect(left, bounds.top, right, bounds.bottom, mPaint);
 
         // Re-apply part of the selected tint over the replaced slice. The tab's selected state is
         // otherwise indistinguishable from an idle tab exactly where the status fill wins.
         final int selectionAlpha = Math.round(baseAlpha * mSelectionRatio
-            * SELECTION_OVER_PROGRESS_SCALE);
+            * SELECTION_OVER_PROGRESS_SCALE * visibility);
         if (selectionAlpha > 0) {
             mPaint.setXfermode(null);
             mPaint.setColor((mBaseColor & 0x00FFFFFF) | (selectionAlpha << 24));
@@ -233,11 +257,18 @@ public final class TabProgressDrawable extends Drawable {
     }
 
     /** Mute the progress ink by averaging it with the status-bar base, matching the status bar. */
-    private int progressFillColor() {
-        final int r = (Color.red(mProgressColor) + Color.red(mProgressBaseColor)) / 2;
-        final int g = (Color.green(mProgressColor) + Color.green(mProgressBaseColor)) / 2;
-        final int b = (Color.blue(mProgressColor) + Color.blue(mProgressBaseColor)) / 2;
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    private static int progressFillColor(int color, int baseColor) {
+        final int r = (Color.red(color) + Color.red(baseColor)) / 2;
+        final int g = (Color.green(color) + Color.green(baseColor)) / 2;
+        final int b = (Color.blue(color) + Color.blue(baseColor)) / 2;
+        return (r << 16) | (g << 8) | b;
+    }
+
+    private static int blendColor(int from, int to, float t) {
+        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return (r << 16) | (g << 8) | b;
     }
 
     @Override

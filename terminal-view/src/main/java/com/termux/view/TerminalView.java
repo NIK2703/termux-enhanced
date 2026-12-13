@@ -8,7 +8,6 @@ import android.annotation.TargetApi;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -493,6 +492,9 @@ public final class TerminalView extends View {
     private static final int PROGRESS_STRIP_FILL_ALPHA = 0x80;
     /** OSC 9;4 progress strip painted along the top edge, like the Compose terminal pane. */
     private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Smooths colour, fill position and fade for the top-edge strip. */
+    private final ProgressTransition mProgressTransition =
+        new ProgressTransition(this::invalidateProgressStrip);
     /**
      * Whether the top-edge progress strip is drawn. The activity disables it when the system
      * status bar is visible and paints the same progress into the window background instead.
@@ -828,6 +830,10 @@ public final class TerminalView extends View {
 
         mTermSession = session;
         mEmulator = null;
+        // A recycled page must not show the previous session's strip. Hide it now and let the
+        // first draw fade the new session's progress in; snapping straight to the new value
+        // would make the strip appear without the overview/status-bar transition.
+        resetProgressTransition();
         mImageCache.clear();
         mLastImageStorageGeneration = 0;
         if (mRenderer != null) {
@@ -1443,6 +1449,36 @@ public final class TerminalView extends View {
         }
     }
 
+    /** Feed this view's session progress into the transition. */
+    private void updateProgressTransition() {
+        final int state;
+        final int value;
+        final int color;
+        if (mTermSession == null) {
+            state = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+            value = -1;
+            color = 0;
+        } else {
+            state = mTermSession.getGhosttyProgressState();
+            value = mTermSession.getGhosttyProgressValue();
+            final TerminalColors colors = mTermSession.getEmulator() == null
+                ? null : mTermSession.getEmulator().mColors;
+            color = TerminalColors.getProgressColor(state, colors);
+        }
+        final boolean visible =
+            mDrawProgressStrip && state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        mProgressTransition.setTarget(state, value, color, visible);
+    }
+
+    /**
+     * Hide the strip without animating the old fill into a newly bound session. The next draw
+     * targets the new session and fades it in from this hidden state.
+     */
+    private void resetProgressTransition() {
+        mProgressTransition.snapTo(
+            TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, false);
+    }
+
     /**
      * Draws the OSC 9;4 progress strip along the top edge. The Compose app renders this as a
      * {@code LinearProgressIndicator} over the terminal; the Canvas path has no such view, so the
@@ -1450,33 +1486,25 @@ public final class TerminalView extends View {
      * matching the Compose fallback.
      */
     private void drawTerminalProgress(Canvas canvas) {
-        if (!mDrawProgressStrip || mTermSession == null) {
-            return;
-        }
-        final int state = mTermSession.getGhosttyProgressState();
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_NONE) {
-            return;
-        }
-        final int value = mTermSession.getGhosttyProgressValue();
+        updateProgressTransition();
+
+        final float visibility = mProgressTransition.visibility();
         final float width = getWidth();
-        final float height = Math.max(2f, dpToPx(3f, getResources().getDisplayMetrics().density));
-        final TerminalColors colors = mTermSession.getEmulator() == null
-            ? null : mTermSession.getEmulator().mColors;
-        final int color = TerminalColors.getProgressColor(state, colors);
-
-        float left = 0f;
-        float right = width;
-        if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_INDETERMINATE || value < 0) {
-            left = width * 0.15f;
-            right = width * 0.85f;
-        } else {
-            right = width * Math.min(100, value) / 100f;
+        if (visibility <= 0f || width <= 0f) {
+            return;
         }
-
-        mProgressPaint.setColor((color & 0x00FFFFFF) | 0x33000000);
+        final float height = Math.max(2f, dpToPx(3f, getResources().getDisplayMetrics().density));
+        final float left = width * mProgressTransition.startFraction();
+        final float right = width * mProgressTransition.endFraction();
+        final int progressColor = mProgressTransition.color();
+        final int trackAlpha = Math.round(0x33 * visibility);
+        mProgressPaint.setColor((progressColor & 0x00FFFFFF) | (trackAlpha << 24));
         canvas.drawRect(0f, 0f, width, height, mProgressPaint);
-        mProgressPaint.setColor((color & 0x00FFFFFF) | (PROGRESS_STRIP_FILL_ALPHA << 24));
-        canvas.drawRect(left, 0f, right, height, mProgressPaint);
+        if (right > left) {
+            final int fillAlpha = Math.round(PROGRESS_STRIP_FILL_ALPHA * visibility);
+            mProgressPaint.setColor((progressColor & 0x00FFFFFF) | (fillAlpha << 24));
+            canvas.drawRect(left, 0f, right, height, mProgressPaint);
+        }
     }
 
     /**
@@ -1700,7 +1728,21 @@ public final class TerminalView extends View {
             return;
         }
         mDrawProgressStrip = draw;
+        // Start the fade even when the overview currently covers this view. The transition is
+        // time-based, so it reaches the hidden state without needing a draw behind the backdrop.
+        updateProgressTransition();
         invalidate();
+    }
+
+    /** Repaint only the top progress strip while its transition animates. */
+    private void invalidateProgressStrip() {
+        final int width = getWidth();
+        if (width <= 0) {
+            invalidate();
+            return;
+        }
+        final float height = Math.max(2f, dpToPx(3f, getResources().getDisplayMetrics().density));
+        invalidate(0, 0, width, (int) Math.ceil(height));
     }
 
     @Override

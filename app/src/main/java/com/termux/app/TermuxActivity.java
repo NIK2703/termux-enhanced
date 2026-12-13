@@ -261,6 +261,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      *                               to the background must not flash the strip either way.
      */
     public void onSessionOverviewClosed(boolean tabPanelGhostHandedOff) {
+        // The overview's close restores the window background before the pager lands on the
+        // selected card. Arm one animated hand-off so that landing fades its band in instead of
+        // being mistaken for an instant tab jump. Cleared on the next animation frame if the
+        // close returned to the same page and no switch follows.
+        mWindowProgressFadeNextSession = true;
+        final View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decor != null) {
+            decor.postOnAnimation(() -> mWindowProgressFadeNextSession = false);
+        } else {
+            mWindowProgressFadeNextSession = false;
+        }
         if (mIsPaused) {
             return;
         }
@@ -272,6 +283,68 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         } else {
             mTabPanelOverlayController.show();
         }
+    }
+
+    /**
+     * Fade the status-bar progress band out over the first half of the overview opening flight.
+     * The overview already owns the backdrop; this only chooses the timing, so the band is gone
+     * before the grid finishes settling instead of lingering into the second phase.
+     */
+    public void beginOverviewProgressHide() {
+        mOverviewProgressRevealSession = null;
+        mWindowProgressFadeNextSession = false;
+        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        if (background == null) {
+            return;
+        }
+        mWindowProgressStatusBarHeight = visibleStatusBarHeightPx();
+        background.setStatusBarProgress(
+            TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0,
+            mWindowProgressStatusBarHeight,
+            SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_MS);
+        mWindowProgressSuppressed = true;
+        clearWindowProgressPair();
+    }
+
+    /**
+     * Fade the selected session's status-bar band in over the second half of the overview close.
+     * The pager still points at the page being left until the expansion ends, so the band has to
+     * target the closing card's session directly instead of reading the current one.
+     */
+    public void beginOverviewProgressReveal(@NonNull TerminalSession session) {
+        mOverviewProgressRevealSession = session;
+        mWindowProgressFadeNextSession = false;
+        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        if (background == null) {
+            return;
+        }
+        mWindowProgressStatusBarHeight = visibleStatusBarHeightPx();
+        final int state = session.getGhosttyProgressState();
+        background.setStatusBarProgress(
+            state, session.getGhosttyProgressValue(), progressColorForState(session, state),
+            mWindowProgressStatusBarHeight,
+            SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_MS);
+        mWindowProgressSession = session;
+        mWindowProgressSuppressed = false;
+        clearWindowProgressPair();
+    }
+
+    /** Return the band to normal session-driven updates after the closing page has landed. */
+    public void endOverviewProgressReveal() {
+        if (mOverviewProgressRevealSession == null) {
+            return;
+        }
+        mOverviewProgressRevealSession = null;
+        updateWindowProgress();
+    }
+
+    /** Abort a closing hand-off while the overview remains open. */
+    public void cancelOverviewProgressReveal() {
+        if (mOverviewProgressRevealSession == null) {
+            return;
+        }
+        mOverviewProgressRevealSession = null;
+        updateWindowProgress();
     }
 
     /**
@@ -433,6 +506,46 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * fullscreen state changes, so a pager scroll does not have to resolve window insets per frame.
      */
     private int mWindowProgressStatusBarHeight;
+
+    /**
+     * Session whose progress currently owns the resting band, or {@code null} before any session
+     * has owned it. The owner survives a temporary suppression by the overview or a hidden status
+     * bar, so the same page can fade back in when the surface returns. A different session means
+     * the pager changed pages rather than the same session emitting a new value.
+     */
+    @Nullable
+    private TerminalSession mWindowProgressSession;
+
+    /** True when the last band update came from a two-page pager scroll pair. */
+    private boolean mWindowProgressPairActive;
+    /** Pages of the last scroll pair, used to promote the correct resting slot. */
+    @Nullable
+    private TerminalSession mWindowProgressPairLeft;
+    @Nullable
+    private TerminalSession mWindowProgressPairRight;
+
+    /**
+     * True while the band was hidden by the overview or by a missing status bar. The next normal
+     * update fades the band back in instead of taking the instant-page-change path; the hidden
+     * surface never had a page transition that could carry the old fill out.
+     */
+    private boolean mWindowProgressSuppressed;
+
+    /**
+     * One-shot hint for the page switch that follows an overview close. The close restores the
+     * window background while the pager still points at the page being left, so by the time the
+     * target page lands the normal suppression has already been consumed. Without this the target
+     * page would take the instant-tab-jump path and its band would pop in instead of fading.
+     */
+    private boolean mWindowProgressFadeNextSession;
+
+    /**
+     * Selected session whose band is fading in during the second half of the overview close.
+     * While set, the band follows this session instead of the still-current page, because the
+     * pager only lands on it after the expansion ends.
+     */
+    @Nullable
+    private TerminalSession mOverviewProgressRevealSession;
 
     /**
      * Registered {@code WindowManager#addCrossWindowBlurEnabledListener} callback (API 31+),
@@ -1156,13 +1269,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
                     }
 
                     @Override
-                    public void onDirectoryPicked(@NonNull String directory) {
+                    public void onDirectoryPicked(@NonNull String directory, boolean keepCurrentTab) {
                         if (mTermuxTerminalSessionActivityClient == null) {
                             return;
                         }
                         final boolean flight = mSessionOverviewController != null
                                 && mSessionOverviewController.prepareAddTabFlight();
-                        mTermuxTerminalSessionActivityClient.addNewSessionInDirectory(directory);
+                        if (keepCurrentTab) {
+                            mTermuxTerminalSessionActivityClient.addNewSessionInOverviewInDirectory(directory);
+                        } else {
+                            mTermuxTerminalSessionActivityClient.addNewSessionInDirectory(directory);
+                        }
                         if (flight && mSessionOverviewController != null)
                         {
                             mSessionOverviewController.finishAddTabRequest();
@@ -2975,8 +3092,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
             // The button keeps the strip's own gesture: swipe towards the terminal to open the
             // directory-history popup, while a plain tap or long-press still reaches the click
-            // and long-click listeners above.
-            attachDirectoryHistorySwipeGesture(newSessionTabButton, null);
+            // and long-click listeners above. A picked directory opens an active tab, exactly
+            // like the tap above.
+            attachDirectoryHistorySwipeGesture(newSessionTabButton, null, false);
         }
     }
 
@@ -2992,16 +3110,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *
      * @param forcedUpward {@code null} to follow the tab-panel position, otherwise the fixed
      *                     direction: {@code true} for an upward swipe, {@code false} downward
+     * @param keepCurrentTab true when a picked directory must only append a tab without making
+     *                       it active (the overview's button, which never switches the terminal
+     *                       behind the overlay — same as its plain tap)
      */
     private void attachDirectoryHistorySwipeGesture(@NonNull ImageButton button,
-                                                    @Nullable Boolean forcedUpward) {
+                                                    @Nullable Boolean forcedUpward,
+                                                    boolean keepCurrentTab) {
         final DirectoryHistoryPopupController popup = mDirectoryHistoryPopupCtrl;
         if (popup == null) {
             return;
         }
 
         final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final DirectorySwipeState swipeState = new DirectorySwipeState();
+        final DirectorySwipeState swipeState = new DirectorySwipeState(keepCurrentTab);
         button.setOnTouchListener((v, event) -> handleDirectorySwipeTouch(popup, forcedUpward,
                 touchSlop, swipeState, v, event));
     }
@@ -3087,7 +3209,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                                       @NonNull MotionEvent event) {
         final boolean wasPopup = popup.isShowing();
         if (wasPopup) {
-            resolveDirectoryPopupSelection(popup, event.getActionMasked());
+            resolveDirectoryPopupSelection(popup, state.keepCurrentTab, event.getActionMasked());
         }
         final boolean consume = wasPopup || state.consumed;
         state.active = false;
@@ -3113,7 +3235,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     private static void resolveDirectoryPopupSelection(
-            @NonNull DirectoryHistoryPopupController popup, int action) {
+            @NonNull DirectoryHistoryPopupController popup, boolean keepCurrentTab, int action) {
         final int selected = popup.getHighlightIndex();
         popup.dismiss();
         if (action != MotionEvent.ACTION_UP) {
@@ -3124,7 +3246,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         if (selected >= 0) {
-            popup.pick(selected);
+            popup.pick(selected, keepCurrentTab);
         }
     }
 
@@ -3150,15 +3272,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         boolean active;
         float downX;
         float downY;
+        /** Picked directories only append a tab and keep the current one active. */
+        final boolean keepCurrentTab;
 
-        private DirectorySwipeState() {
+        private DirectorySwipeState(boolean keepCurrentTab) {
+            this.keepCurrentTab = keepCurrentTab;
         }
     }
 
     /**
      * The overview's floating add-session button. It is the pencil's visual twin and shares the
      * tab strip's "+" gesture: a tap opens a default session, an upward swipe opens the
-     * directory-history popup above the button.
+     * directory-history popup above the button. Both paths only append a tab: the active page
+     * must not move while the overview is open.
      */
     private void setOverviewAddSessionButtonView() {
         final ImageButton addButton = findViewById(R.id.session_overview_add_button);
@@ -3177,7 +3303,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mSessionOverviewController.finishAddTabRequest();
             }
         });
-        attachDirectoryHistorySwipeGesture(addButton, true);
+        attachDirectoryHistorySwipeGesture(addButton, true, true);
     }
 
     /**
@@ -5830,9 +5956,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int statusBarHeight = visibleStatusBarHeightPx();
         mWindowProgressStatusBarHeight = statusBarHeight;
         final boolean showInStatusBar = statusBarHeight > 0;
+        // While the overview owns the backdrop, suppress the terminal strip too. Flipping the
+        // flag drives the same fade as a status-bar hand-off instead of leaving a live strip
+        // under the grid.
+        final boolean showInTerminalStrip = !showInStatusBar && !isSessionOverviewShowing();
 
         if (mSessionPagerManager != null) {
-            mSessionPagerManager.setDrawProgressStrip(!showInStatusBar);
+            mSessionPagerManager.setDrawProgressStrip(showInTerminalStrip);
         }
 
         updateWindowProgressBand(statusBarHeight);
@@ -5852,9 +5982,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (background == null) {
             return;
         }
-        if (statusBarHeight <= 0 || isSessionOverviewShowing()) {
+        if (mOverviewProgressRevealSession != null) {
+            applyOverviewProgressReveal(background, statusBarHeight);
+            return;
+        }
+        final boolean overviewShowing = isSessionOverviewShowing();
+        if (statusBarHeight <= 0 || overviewShowing) {
+            // Keep the real band height while the overview is open so its fill can fade out
+            // instead of disappearing in the same frame. A hidden status bar has nothing to
+            // paint, but still marks the band as suppressed for its return.
             background.setStatusBarProgress(
-                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, 0);
+                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0,
+                overviewShowing ? statusBarHeight : 0);
+            clearWindowProgressPair();
+            mWindowProgressSuppressed = true;
             return;
         }
 
@@ -5869,18 +6010,90 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 leftState, progressValue(left), progressColorForState(left, leftState),
                 rightState, progressValue(right), progressColorForState(right, rightState),
                 pager.getPagerScrollOffset(), statusBarHeight);
+            mWindowProgressPairActive = true;
+            mWindowProgressPairLeft = left;
+            mWindowProgressPairRight = right;
+            // The pair carries the transition itself. It also replaces any overview fade, so a
+            // later settled update must go through the normal slot-promotion path.
+            mWindowProgressSuppressed = false;
             return;
         }
 
-        final TerminalSession session = getCurrentSession();
+        applyWindowProgressForSession(background, statusBarHeight);
+    }
+
+    /** Apply the selected closing page's band while the pager is still on the leaving page. */
+    private void applyOverviewProgressReveal(
+        @NonNull TerminalWindowBackgroundDrawable background, int statusBarHeight) {
+        final TerminalSession session = mOverviewProgressRevealSession;
         if (session == null) {
-            background.setStatusBarProgress(
-                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, 0);
             return;
         }
         final int state = session.getGhosttyProgressState();
-        background.setStatusBarProgress(state, session.getGhosttyProgressValue(),
-            progressColorForState(session, state), statusBarHeight);
+        background.setStatusBarProgress(
+            state, session.getGhosttyProgressValue(), progressColorForState(session, state),
+            statusBarHeight);
+        mWindowProgressSession = session;
+        mWindowProgressSuppressed = false;
+        mWindowProgressFadeNextSession = false;
+        clearWindowProgressPair();
+    }
+
+    /** Apply the settled page's progress after the pager-pair branch has had its chance. */
+    private void applyWindowProgressForSession(
+        @NonNull TerminalWindowBackgroundDrawable background, int statusBarHeight) {
+        final TerminalSession session = getCurrentSession();
+        if (session == null) {
+            background.setStatusBarProgress(
+                TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, statusBarHeight);
+            clearWindowProgressOwner();
+            return;
+        }
+        final int state = session.getGhosttyProgressState();
+        final int value = session.getGhosttyProgressValue();
+        final int color = progressColorForState(session, state);
+        final boolean pairOwnsSession = mWindowProgressPairActive
+            && (session == mWindowProgressPairLeft || session == mWindowProgressPairRight);
+        if (mWindowProgressSuppressed) {
+            // The overview or a hidden status bar removed the band. Fade the landing page in
+            // from that hidden state; there is no previous page fill to carry out.
+            background.setStatusBarProgress(state, value, color, statusBarHeight);
+        } else if (pairOwnsSession) {
+            // The pair has already been animating this page. Promote the slot that visually owns
+            // it instead of letting the page that just left cross-fade across the landing page.
+            background.setStatusBarProgress(state, value, color, statusBarHeight,
+                session == mWindowProgressPairRight);
+        } else if (session != mWindowProgressSession) {
+            if (mWindowProgressFadeNextSession) {
+                // The overview close already restored the window background for the page being
+                // left. Fade the selected page in instead of treating the landing page as an
+                // instant tab jump.
+                background.setStatusBarProgress(state, value, color, statusBarHeight);
+            } else {
+                // An instant tab jump produces no scroll pair. There is no page transition to
+                // carry the old band out, so replace it instead of fading the previous tab's
+                // progress in.
+                background.setStatusBarProgressImmediate(state, value, color, statusBarHeight);
+            }
+        } else {
+            background.setStatusBarProgress(state, value, color, statusBarHeight);
+        }
+        mWindowProgressSession = session;
+        mWindowProgressSuppressed = false;
+        mWindowProgressFadeNextSession = false;
+        clearWindowProgressPair();
+    }
+
+    private void clearWindowProgressPair() {
+        mWindowProgressPairActive = false;
+        mWindowProgressPairLeft = null;
+        mWindowProgressPairRight = null;
+    }
+
+    private void clearWindowProgressOwner() {
+        mWindowProgressSession = null;
+        mWindowProgressSuppressed = false;
+        clearWindowProgressPair();
     }
 
     /** Redraw the status-bar band for the pager offset without re-evaluating strip ownership. */
