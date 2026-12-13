@@ -129,8 +129,10 @@ printf 'OSC 133 markers.\n'
 
 if case_enabled 1; then
     header 1 "Successful command and semantic output"
-    note "After this case, long-press the word 'hello' and use"
-    note "'Select output' from the selection menu."
+    note "After this case, long-press the output 'hello' below the fake"
+    note "prompt and use 'Select output' from the selection menu."
+    note "Use 'Select line' on the command line and on the output; each"
+    note "selection must stay on its own line instead of the whole block."
     prompt_start
     printf 'demo$ '
     input_start
@@ -159,6 +161,8 @@ if case_enabled 3; then
     header 3 "Multi-line output for semantic selection"
     note "Long-press any output row and choose 'Select output'."
     note "The selection should cover all five output rows, not the prompt."
+    note "Choose 'Select line' on one output row and check that only that"
+    note "row is selected, not the other four rows."
     prompt_start
     printf 'demo$ '
     input_start
