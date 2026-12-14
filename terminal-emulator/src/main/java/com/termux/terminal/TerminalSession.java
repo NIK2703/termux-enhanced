@@ -177,6 +177,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * thread. The segment array is immutable and cheap to share.
      */
     private final ViewportLinkSnapshot mGhosttyViewportLinks = new ViewportLinkSnapshot(1);
+    /**
+     * UI-owned copy of the last published prompt starts for the scrollbar marks.
+     * The snapshot and its row array are immutable, so the view can retain it for
+     * the current draw without copying.
+     */
+    private volatile PromptMarksSnapshot mGhosttyPromptMarks = PromptMarksSnapshot.empty();
     volatile boolean mGhosttyCursorBlinkingEnabled;
     volatile boolean mGhosttyCursorBlinkState = true;
     volatile int mColumns;
@@ -391,6 +397,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
                     return;
                 }
+                // Reflow can move every prompt; do not paint the old snapshot against the
+                // new grid while waiting for the worker's refill.
+                mGhosttyPromptMarks = PromptMarksSnapshot.empty();
                 if (mSynchronousResizeSnapshot == null) {
                     mSynchronousResizeSnapshot = new ScreenSnapshot();
                 }
@@ -1065,6 +1074,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     public CompletableFuture<Void> restoreStateSnapshot(byte[] snapshot) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
+            mGhosttyPromptMarks = PromptMarksSnapshot.empty();
             return worker.restoreStateSnapshot(snapshot);
         }
 
@@ -1151,6 +1161,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         // them until that refresh arrives.
         if (delta != null && emulator != null && emulator.getPublishedTopRow() == delta.getTopRow()) {
             mGhosttyViewportLinks.copyContentFrom(delta.getViewportLinkSnapshot());
+            mGhosttyPromptMarks = delta.getPromptMarksSnapshot();
         }
         if (mClient != null) {
             mClient.onFrameAvailable(this);
@@ -1167,6 +1178,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
 
         GhosttyLog.debug("Resetting Ghostty session via worker " + mHandle);
+        mGhosttyPromptMarks = PromptMarksSnapshot.empty();
         mGhosttySessionWorker.reset();
     }
 
@@ -1422,6 +1434,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     @NonNull
     public ViewportLinkSnapshot getGhosttyViewportLinks() {
         return mGhosttyViewportLinks;
+    }
+
+    /** Last published prompt starts for the scrollbar marks. Never null. */
+    @NonNull
+    public PromptMarksSnapshot getGhosttyPromptMarks() {
+        return mGhosttyPromptMarks;
     }
 
     /**

@@ -21,6 +21,7 @@ extern "C" {
 #define TERMUX_GHOSTTY_APPEND_RESULT_PROGRAM_STATUS (1u << 9)
 #define TERMUX_GHOSTTY_APPEND_RESULT_PWD_CHANGED (1u << 10)
 #define TERMUX_GHOSTTY_APPEND_RESULT_COMMAND_END (1u << 11)
+#define TERMUX_GHOSTTY_APPEND_RESULT_PROMPT_ROWS_CHANGED (1u << 12)
 
 #define TERMUX_GHOSTTY_MODE_CURSOR_KEYS_APPLICATION (1u << 0)
 #define TERMUX_GHOSTTY_MODE_KEYPAD_APPLICATION (1u << 1)
@@ -66,6 +67,8 @@ size_t termux_ghostty_session_drain_pending_output(termux_ghostty_session* sessi
 int32_t termux_ghostty_session_set_viewport_top_row(termux_ghostty_session* session, int32_t top_row);
 void termux_ghostty_session_request_full_snapshot_refresh(termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_prompt_start_row(const termux_ghostty_session* session);
+size_t termux_ghostty_session_fill_prompt_rows(termux_ghostty_session* session, int32_t* out, size_t capacity);
+uint64_t termux_ghostty_session_prompt_rows_generation(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_try_prompt_click(termux_ghostty_session* session, int32_t column, int32_t external_row);
 int32_t termux_ghostty_session_scroll_to_prompt(termux_ghostty_session* session, int32_t delta);
 int32_t termux_ghostty_session_last_command_exit_code(const termux_ghostty_session* session);

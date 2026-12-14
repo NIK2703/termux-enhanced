@@ -18,6 +18,7 @@ public final class GhosttyNative {
     static final int APPEND_RESULT_PROGRAM_STATUS = 1 << 9;
     static final int APPEND_RESULT_PWD_CHANGED = 1 << 10;
     static final int APPEND_RESULT_COMMAND_END = 1 << 11;
+    static final int APPEND_RESULT_PROMPT_ROWS_CHANGED = 1 << 12;
 
     static final int MODE_CURSOR_KEYS_APPLICATION = 1;
     static final int MODE_KEYPAD_APPLICATION = 1 << 1;
@@ -58,6 +59,9 @@ public final class GhosttyNative {
      */
     static final boolean OSC133_APIS_AVAILABLE;
 
+    /** Whether the loaded native library can enumerate prompt starts for scrollbar marks. */
+    static final boolean PROMPT_MARKS_APIS_AVAILABLE;
+
     static {
         boolean loaded;
         try {
@@ -91,6 +95,22 @@ public final class GhosttyNative {
             }
         }
         OSC133_APIS_AVAILABLE = available;
+    }
+
+    static {
+        boolean available = false;
+        if (LIBRARY_LOADED) {
+            try {
+                nativeGetPromptRowsGeneration(0L);
+                nativeFillPromptRows(0L, new int[0], 0);
+                available = true;
+            } catch (UnsatisfiedLinkError error) {
+                GhosttyLog.warn(
+                    "Native library lacks prompt-mark APIs; scrollbar marks are disabled",
+                    error);
+            }
+        }
+        PROMPT_MARKS_APIS_AVAILABLE = available;
     }
 
     private GhosttyNative() {
@@ -148,6 +168,11 @@ public final class GhosttyNative {
     static native void nativeRequestFullSnapshotRefresh(long nativeHandle);
 
     static native int nativeGetPromptStartRow(long nativeHandle);
+
+    /** Fills {@code out} with the newest prompt-start external rows, ascending, and returns how many were written. */
+    static native int nativeFillPromptRows(long nativeHandle, int[] out, int capacity);
+
+    static native long nativeGetPromptRowsGeneration(long nativeHandle);
 
     static native int nativeTryPromptClick(long nativeHandle, int column, int externalRow);
 

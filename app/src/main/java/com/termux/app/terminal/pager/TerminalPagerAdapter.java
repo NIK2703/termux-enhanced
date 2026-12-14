@@ -509,6 +509,16 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         }
         ViewUtils.setLayoutMarginsInDp(terminalView,
                 mMarginLeftDp, mMarginTopDp, mMarginRightDp, mMarginBottomDp);
+        // The marks overlay is a sibling of the TerminalView, not a child, so it
+        // needs the same margins to keep its track center aligned with the thumb.
+        if (terminalView.getParent() instanceof ViewGroup) {
+            View marks = ((ViewGroup) terminalView.getParent())
+                .findViewById(R.id.terminal_scrollbar_marks);
+            if (marks != null) {
+                ViewUtils.setLayoutMarginsInDp(marks,
+                    mMarginLeftDp, mMarginTopDp, mMarginRightDp, mMarginBottomDp);
+            }
+        }
     }
 
     /**
@@ -1215,6 +1225,8 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             final View scrollbarThumb = itemView.findViewById(R.id.terminal_scrollbar_thumb);
             if (mTerminalView != null) {
                 mTerminalView.setScrollbarThumbView(scrollbarThumb);
+                mTerminalView.setScrollbarMarksView(
+                    itemView.findViewById(R.id.terminal_scrollbar_marks));
             }
             mHintContainer = itemView.findViewById(R.id.terminal_placeholder_hint_container);
             mHintPlus = itemView.findViewById(R.id.terminal_placeholder_hint_plus);

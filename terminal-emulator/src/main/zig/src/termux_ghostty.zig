@@ -23,6 +23,7 @@ pub const append_result_progress: u32 = 1 << 8;
 pub const append_result_program_status: u32 = 1 << 9;
 pub const append_result_pwd_changed: u32 = 1 << 10;
 pub const append_result_command_end: u32 = 1 << 11;
+pub const append_result_prompt_rows_changed: u32 = 1 << 12;
 
 pub const mode_cursor_keys_application: u32 = 1 << 0;
 pub const mode_keypad_application: u32 = 1 << 1;
@@ -310,6 +311,14 @@ pub const Session = struct {
     current_command_line: std.ArrayListUnmanaged(u8) = .empty,
     last_command_line: std.ArrayListUnmanaged(u8) = .empty,
     last_command_error: std.ArrayListUnmanaged(u8) = .empty,
+    /// Dirty counter for the OSC 133 prompt rows used by the scrollbar marks.
+    /// It only moves when the set of prompt starts can change, so the worker can
+    /// fill the full list once per affected frame instead of on every append.
+    prompt_rows_generation: u64 = 0,
+    /// True after an OSC 133 prompt start has been seen. It lets a shell that
+    /// never used OSC 133 skip the full prompt walk on every resize or trim.
+    prompt_rows_seen: bool = false,
+    prompt_rows_changed: bool = false,
     viewport_top_row: i32 = 0,
     render_state_needs_update: bool = true,
     /// Set by every DECSET 2026 request, even when the mode is already on.
@@ -459,6 +468,8 @@ pub const Session = struct {
         self.render_state_needs_update = true;
         self.serialized_metadata_valid = false;
         self.resetTransientState();
+        self.prompt_rows_seen = true;
+        self.markPromptRowsChanged();
         self.requestFullSnapshotRefresh();
     }
 
@@ -662,6 +673,63 @@ pub const Session = struct {
 
     fn markRenderStateDirty(self: *Session) void {
         self.render_state_needs_update = true;
+    }
+
+    /// Signal that the set of OSC 133 prompt starts may have changed. The
+    /// generation is read by the worker; the bool is folded into the append
+    /// result so a batch that creates a prompt wakes the marks fill even when
+    /// the rows themselves happen not to change.
+    fn markPromptRowsChanged(self: *Session) void {
+        self.prompt_rows_generation +%= 1;
+        self.prompt_rows_changed = true;
+    }
+
+    /// Fills external-row coordinates for every prompt start in the active
+    /// screen, newest last. The iterator walks the active screen's history and
+    /// visible rows, so live prompts (`row >= 0`) are intentionally included:
+    /// they must survive long enough to become history while a command runs.
+    /// Writes the newest prompts, capped at `out.len`, and returns how many
+    /// rows were written. Stopping at the cap keeps a script that emits
+    /// thousands of prompts from walking an unbounded history on every frame.
+    fn fillPromptRows(self: *Session, out: []i32) usize {
+        // A shell that has never emitted OSC 133 has no marks. Avoid walking the
+        // entire page list just to prove it (the iterator warns about this case).
+        if (!self.prompt_rows_seen or self.alternateBufferActive()) return 0;
+        if (out.len == 0) return 0;
+
+        const pages = &self.terminal.screens.active.pages;
+        const bottom_right = pages.getBottomRight(.screen) orelse return 0;
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+
+        var it = bottom_right.promptIterator(.left_up, null);
+        var written: usize = 0;
+        while (it.next()) |pin| {
+            const point = pages.pointFromPin(.screen, pin) orelse continue;
+            const screen_row = std.math.cast(i32, point.screen.y) orelse continue;
+            out[written] = screen_row - history;
+            written += 1;
+            if (written == out.len) break;
+        }
+
+        // No prompt remains in the retained history. Clear the flag so later
+        // trims do not repeat this walk until another OSC 133 arrives.
+        if (written == 0) self.prompt_rows_seen = false;
+
+        // The iterator is newest-first. Reverse the filled prefix in place so
+        // the published list is ordered from the top of history to the bottom.
+        var left: usize = 0;
+        if (written > 1) {
+            var right = written - 1;
+            while (left < right) {
+                const tmp = out[left];
+                out[left] = out[right];
+                out[right] = tmp;
+                left += 1;
+                right -= 1;
+            }
+        }
+
+        return written;
     }
 
     fn setViewportTopRow(self: *Session, top_row: i32) i32 {
@@ -1944,8 +2012,14 @@ const Handler = struct {
             .erase_display_below => self.session.terminal.eraseDisplay(.below, value),
             .erase_display_above => self.session.terminal.eraseDisplay(.above, value),
             .erase_display_complete => self.session.terminal.eraseDisplay(.complete, value),
-            .erase_display_scrollback => self.session.terminal.eraseDisplay(.scrollback, value),
-            .erase_display_scroll_complete => self.session.terminal.eraseDisplay(.scroll_complete, value),
+            .erase_display_scrollback => {
+                self.session.terminal.eraseDisplay(.scrollback, value);
+                self.session.markPromptRowsChanged();
+            },
+            .erase_display_scroll_complete => {
+                self.session.terminal.eraseDisplay(.scroll_complete, value);
+                self.session.markPromptRowsChanged();
+            },
             .erase_line_right => self.session.terminal.eraseLine(.right, value),
             .erase_line_left => self.session.terminal.eraseLine(.left, value),
             .erase_line_complete => self.session.terminal.eraseLine(.complete, value),
@@ -1974,8 +2048,10 @@ const Handler = struct {
                 self.session.last_command_exit_code = std.math.minInt(i32);
                 self.session.last_command_generation = 0;
                 self.session.command_ended = false;
+                self.session.prompt_rows_seen = false;
                 self.session.clearCommandText();
                 self.session.clearProgramRecords(null);
+                self.session.markPromptRowsChanged();
             },
             .soft_reset => self.session.terminal.softReset(),
             .set_mode => try self.setMode(value.mode, true),
@@ -2054,7 +2130,11 @@ const Handler = struct {
             .kitty_color_report, .kitty_clipboard, .kitty_dnd => {},
             .color_operation => try self.colorOperation(value.op, &value.requests, value.terminator),
             .semantic_prompt => {
-                if (value.action == .fresh_line_new_prompt) self.session.dropProgramRecords(false);
+                if (value.action == .fresh_line_new_prompt) {
+                    self.session.prompt_rows_seen = true;
+                    self.session.dropProgramRecords(false);
+                    self.session.markPromptRowsChanged();
+                }
                 if (value.action == .end_input_start_output) self.session.setCurrentCommandLine(value);
                 if (value.action == .end_command) {
                     self.session.completeCommand(value);
@@ -2171,9 +2251,18 @@ const Handler = struct {
                 self.session.terminal.scrolling_region.left = 0;
                 self.session.terminal.scrolling_region.right = self.session.terminal.cols - 1;
             },
-            .alt_screen_legacy => try self.session.terminal.switchScreenMode(.@"47", enabled),
-            .alt_screen => try self.session.terminal.switchScreenMode(.@"1047", enabled),
-            .alt_screen_save_cursor_clear_enter => try self.session.terminal.switchScreenMode(.@"1049", enabled),
+            .alt_screen_legacy => {
+                try self.session.terminal.switchScreenMode(.@"47", enabled);
+                self.session.markPromptRowsChanged();
+            },
+            .alt_screen => {
+                try self.session.terminal.switchScreenMode(.@"1047", enabled);
+                self.session.markPromptRowsChanged();
+            },
+            .alt_screen_save_cursor_clear_enter => {
+                try self.session.terminal.switchScreenMode(.@"1049", enabled);
+                self.session.markPromptRowsChanged();
+            },
             .save_cursor => if (enabled) {
                 self.session.terminal.saveCursor();
             } else {
@@ -2604,10 +2693,12 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     handle.last_command_exit_code = std.math.minInt(i32);
     handle.last_command_generation = 0;
     handle.command_ended = false;
+    handle.prompt_rows_seen = false;
     handle.clearCommandText();
     handle.clearProgramRecords(null);
     handle.viewport_top_row = 0;
     handle.markRenderStateDirty();
+    handle.markPromptRowsChanged();
     handle.resetTransientState();
     handle.serialized_kitty_images.clearRetainingCapacity();
 }
@@ -2693,6 +2784,7 @@ pub export fn termux_ghostty_session_resize(
     handle.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     handle.viewport_top_row = handle.clampExternalTopRow(handle.viewport_top_row);
     handle.markRenderStateDirty();
+    handle.markPromptRowsChanged();
     ghostty_log.debug("core resize session=0x{x} cols={} rows={} cellWidth={} cellHeight={}", .{ @intFromPtr(handle), columns, rows, cell_width_pixels, cell_height_pixels });
     return 0;
 }
@@ -2814,17 +2906,34 @@ pub export fn termux_ghostty_session_append(
     const old_reverse = handle.reverseVideo();
     const old_alt = handle.alternateBufferActive();
     const old_transcript_rows = handle.activeTranscriptRows();
+    // Automatic scrollback pruning removes whole pages from the front without
+    // going through an OSC 133 or erase sequence. External prompt rows stay
+    // correct when pages are trimmed, but the worker must refill so marks that
+    // fell out of the retained history disappear. Comparing the first page's
+    // generation detects that trim even when net transcript growth is zero.
+    const old_first_page_serial = if (handle.terminal.screens.active.pages.pages.first) |first|
+        first.serial
+    else
+        0;
 
     handle.colors_changed = false;
     handle.bell_pending = false;
     handle.progress_changed = false;
     handle.program_changed = false;
     handle.command_ended = false;
+    handle.prompt_rows_changed = false;
 
     handle.stream.nextSlice(bytes[0..len]);
     handle.markRenderStateDirty();
 
     const new_transcript_rows = handle.activeTranscriptRows();
+    const new_first_page_serial = if (handle.terminal.screens.active.pages.pages.first) |first|
+        first.serial
+    else
+        0;
+    if (old_first_page_serial != new_first_page_serial and handle.prompt_rows_seen) {
+        handle.markPromptRowsChanged();
+    }
     if (new_transcript_rows > old_transcript_rows and handle.viewport_top_row < 0) {
         // Keep the scrolled-up viewport over the same history rows while output streams.
         const added_rows = std.math.cast(i32, new_transcript_rows - old_transcript_rows) orelse std.math.maxInt(i32);
@@ -2868,6 +2977,9 @@ pub export fn termux_ghostty_session_append(
     }
     if (handle.command_ended) {
         result |= append_result_command_end;
+    }
+    if (handle.prompt_rows_changed) {
+        result |= append_result_prompt_rows_changed;
     }
     if (handle.pending_output.items.len > 0) {
         result |= append_result_reply_bytes_available;
@@ -2978,6 +3090,21 @@ pub export fn termux_ghostty_session_request_full_snapshot_refresh(session: ?*Se
 pub export fn termux_ghostty_session_get_prompt_start_row(session: ?*const Session) i32 {
     const handle = session orelse return std.math.minInt(i32);
     return handle.promptStartExternalRow();
+}
+
+pub export fn termux_ghostty_session_fill_prompt_rows(
+    session: ?*Session,
+    out: ?[*]i32,
+    capacity: usize,
+) usize {
+    const handle = session orelse return 0;
+    const rows = out orelse return 0;
+    return handle.fillPromptRows(rows[0..capacity]);
+}
+
+pub export fn termux_ghostty_session_prompt_rows_generation(session: ?*const Session) u64 {
+    const handle = session orelse return 0;
+    return handle.prompt_rows_generation;
 }
 
 pub export fn termux_ghostty_session_try_prompt_click(

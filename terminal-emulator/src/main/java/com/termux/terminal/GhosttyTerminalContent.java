@@ -102,6 +102,34 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     /**
+     * Fills {@code out} with up to {@code capacity} of the newest prompt-start
+     * external rows and returns how many were written. Returns {@code -1} when
+     * the optional native prompt-mark API is unavailable.
+     */
+    public synchronized int fillPromptRows(int[] out, int capacity) {
+        if (mNativeHandle == 0 || !GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE) {
+            return -1;
+        }
+        if (out == null || capacity < 0 || capacity > out.length) {
+            throw new IllegalArgumentException("invalid prompt rows buffer or capacity");
+        }
+        long nativeHandle = mNativeHandle;
+        int written = GhosttyNative.nativeFillPromptRows(nativeHandle, out, capacity);
+        if (written < 0) {
+            GhosttyLog.warn("nativeFillPromptRows failed handle=0x"
+                + Long.toHexString(nativeHandle) + " capacity=" + capacity);
+        }
+        return written;
+    }
+
+    public synchronized long getPromptRowsGeneration() {
+        if (mNativeHandle == 0 || !GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE) {
+            return 0L;
+        }
+        return GhosttyNative.nativeGetPromptRowsGeneration(mNativeHandle);
+    }
+
+    /**
      * Lets the shell handle a click inside the current prompt area. Returns
      * {@code 1} when the click was consumed, {@code 0} when it was not a prompt
      * click, and a negative value on failure.

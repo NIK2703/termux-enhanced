@@ -9,6 +9,10 @@ package com.termux.terminal;
  *
  * <p>The attached {@link ViewportLinkSnapshot} is always a full visible-viewport link snapshot for
  * the same published frame sequence.</p>
+ *
+ * <p>The attached {@link PromptMarksSnapshot} is the full OSC 133 prompt list plus the worker's
+ * lazy row offset for the same frame sequence. It is captured on the worker so the UI never walks
+ * native pages while drawing.</p>
  */
 public final class FrameDelta {
 
@@ -25,25 +29,38 @@ public final class FrameDelta {
     private final int mReasonFlags;
     private final ScreenSnapshot mTransportSnapshot;
     private final ViewportLinkSnapshot mViewportLinkSnapshot;
+    private final PromptMarksSnapshot mPromptMarksSnapshot;
 
     FrameDelta(long frameSequence, int reasonFlags, ScreenSnapshot transportSnapshot) {
         this(frameSequence, reasonFlags, transportSnapshot,
-            createDefaultViewportLinkSnapshot(frameSequence, transportSnapshot));
+            createDefaultViewportLinkSnapshot(frameSequence, transportSnapshot),
+            PromptMarksSnapshot.empty());
     }
 
     FrameDelta(long frameSequence, int reasonFlags, ScreenSnapshot transportSnapshot,
                ViewportLinkSnapshot viewportLinkSnapshot) {
+        this(frameSequence, reasonFlags, transportSnapshot, viewportLinkSnapshot,
+            PromptMarksSnapshot.empty());
+    }
+
+    FrameDelta(long frameSequence, int reasonFlags, ScreenSnapshot transportSnapshot,
+               ViewportLinkSnapshot viewportLinkSnapshot,
+               PromptMarksSnapshot promptMarksSnapshot) {
         if (transportSnapshot == null) {
             throw new IllegalArgumentException("transportSnapshot must not be null");
         }
         if (viewportLinkSnapshot == null) {
             throw new IllegalArgumentException("viewportLinkSnapshot must not be null");
         }
+        if (promptMarksSnapshot == null) {
+            throw new IllegalArgumentException("promptMarksSnapshot must not be null");
+        }
 
         mFrameSequence = frameSequence;
         mReasonFlags = reasonFlags;
         mTransportSnapshot = transportSnapshot;
         mViewportLinkSnapshot = viewportLinkSnapshot;
+        mPromptMarksSnapshot = promptMarksSnapshot;
     }
 
     public long getFrameSequence() {
@@ -92,6 +109,10 @@ public final class FrameDelta {
 
     public ViewportLinkSnapshot getViewportLinkSnapshot() {
         return mViewportLinkSnapshot;
+    }
+
+    public PromptMarksSnapshot getPromptMarksSnapshot() {
+        return mPromptMarksSnapshot;
     }
 
     public ScreenSnapshot getTransportSnapshot() {

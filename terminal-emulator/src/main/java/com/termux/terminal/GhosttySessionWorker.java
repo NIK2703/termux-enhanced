@@ -98,6 +98,19 @@ final class GhosttySessionWorker extends Thread {
     private ScreenSnapshot mCurrentStaging = mSnapshotA;
     private ViewportLinkSnapshot mCurrentViewportLinkStaging = mViewportLinksA;
 
+    private final int[] mPromptRowsScratch = new int[PromptMarksSnapshot.MAX_ROWS];
+    private final int[] mEmptyPromptRows = new int[0];
+    private int[] mPromptRows = new int[0];
+    private int mPromptRowOffset;
+    private int mPromptTranscriptRows;
+    private long mPromptGeneration = -1L;
+    private boolean mPromptRowsDirty = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE;
+    private PromptMarksSnapshot mPromptMarksSnapshot = PromptMarksSnapshot.empty();
+    private int[] mPromptMarksSnapshotRows = mEmptyPromptRows;
+    private int mPromptMarksSnapshotOffset;
+    private int mPromptMarksSnapshotTranscriptRows;
+    private long mPromptMarksSnapshotGeneration = -1L;
+
     private final FramePublicationGate mFramePublicationGate = new FramePublicationGate();
     private final AtomicBoolean mAppendMessageQueued = new AtomicBoolean(false);
     private final AtomicInteger mPendingFrameReasonFlags = new AtomicInteger(0);
@@ -158,6 +171,12 @@ final class GhosttySessionWorker extends Thread {
         mPendingCellHeightPixels = cellHeightPixels;
         mCurrentCellWidthPixels = cellWidthPixels;
         mCurrentCellHeightPixels = cellHeightPixels;
+        mPromptTranscriptRows = session.mLastKnownGhosttyTranscriptRows;
+        // Do not walk the whole page list just to discover that a plain shell has never
+        // emitted OSC 133. The native generation stays zero until the first prompt mark.
+        long promptGeneration = content.getPromptRowsGeneration();
+        mPromptGeneration = promptGeneration;
+        mPromptRowsDirty = promptGeneration > 0L;
     }
 
     void setSshShell(long sshShellHandle) {
@@ -583,6 +602,8 @@ final class GhosttySessionWorker extends Thread {
         if (mSession.mLastKnownGhosttyTranscriptRows > previousTranscriptRows) {
             int addedRows = mSession.mLastKnownGhosttyTranscriptRows - previousTranscriptRows;
             mSession.mScrollCounter.addAndGet(addedRows);
+            mPromptRowOffset -= addedRows;
+            mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
             if (mCurrentTopRow < 0) {
                 // Keep the viewport over the same history rows while output streams.
                 mCurrentTopRow = Math.max(-mSession.mLastKnownGhosttyTranscriptRows, mCurrentTopRow - addedRows);
@@ -614,6 +635,13 @@ final class GhosttySessionWorker extends Thread {
             mSession.mGhosttyCommandDispatchEpoch++;
         }
         mSession.mGhosttyLastCommandGeneration = commandGeneration;
+        boolean alternate = (modeBits & GhosttyNative.MODE_ALTERNATE_BUFFER) != 0;
+        boolean previousAlternate = (previousModeBits & GhosttyNative.MODE_ALTERNATE_BUFFER) != 0;
+        if (alternate != previousAlternate) {
+            // The marks list belongs to the primary screen. Refill on either edge:
+            // entering yields an empty list, leaving restores the primary prompts.
+            mPromptRowsDirty = true;
+        }
         boolean synchronizedOutputSet =
             (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
                 && mContent.takeSynchronizedOutputSet();
@@ -651,6 +679,7 @@ final class GhosttySessionWorker extends Thread {
 
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
+        mPromptRowsDirty = true;
         mFramePublicationGate.markSnapshotDirty();
         scheduleSnapshotBuild();
     }
@@ -662,6 +691,7 @@ final class GhosttySessionWorker extends Thread {
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
+        invalidatePromptMarks(false);
         handleProgressUpdate();
         handleProgramStatusUpdate();
         mFramePublicationGate.markSnapshotDirty();
@@ -899,6 +929,9 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void processAppendResult(int result) {
+        if ((result & GhosttyNative.APPEND_RESULT_PROMPT_ROWS_CHANGED) != 0) {
+            mPromptRowsDirty = true;
+        }
         if ((result & GhosttyNative.APPEND_RESULT_REPLY_BYTES_AVAILABLE) != 0) {
             drainPendingOutput();
         }
@@ -1078,6 +1111,7 @@ final class GhosttySessionWorker extends Thread {
             mCurrentTopRow = 0;
             mSession.mScrollCounter.set(0);
             updateCachedState();
+            invalidatePromptMarks(true);
             mPendingFrameReasonFlags.set(0);
             addPendingFrameReason(FrameDelta.REASON_STATE_RESTORE);
             mContent.requestFullSnapshotRefresh();
@@ -1119,6 +1153,133 @@ final class GhosttySessionWorker extends Thread {
         handler.sendEmptyMessageDelayed(MSG_BUILD_SNAPSHOT, delay);
     }
 
+    private void invalidatePromptMarks(boolean refill) {
+        mPromptRows = mEmptyPromptRows;
+        mPromptRowOffset = 0;
+        mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        if (refill) {
+            mPromptGeneration = -1L;
+            mPromptRowsDirty = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE;
+        } else {
+            // A full reset cleared the terminal. The empty list is already correct,
+            // so do not walk the (possibly huge) empty history to confirm it.
+            mPromptGeneration = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE
+                ? mContent.getPromptRowsGeneration() : -1L;
+            mPromptRowsDirty = false;
+        }
+        mPromptMarksSnapshot = PromptMarksSnapshot.empty();
+        mPromptMarksSnapshotRows = mEmptyPromptRows;
+        mPromptMarksSnapshotOffset = 0;
+        mPromptMarksSnapshotTranscriptRows = 0;
+        mPromptMarksSnapshotGeneration = -1L;
+    }
+
+    /**
+     * Keeps the mark list aligned with the current transcript range. Growth is
+     * normally already accounted for by {@link #appendToNative}; resize and
+     * scrollback trim can still move the range without a prompt event.
+     */
+    private void syncPromptMarksRange() {
+        int currentTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        if (currentTranscriptRows == mPromptTranscriptRows) {
+            return;
+        }
+        if (currentTranscriptRows > mPromptTranscriptRows) {
+            mPromptRowOffset -= currentTranscriptRows - mPromptTranscriptRows;
+            mPromptTranscriptRows = currentTranscriptRows;
+            return;
+        }
+
+        mPromptTranscriptRows = currentTranscriptRows;
+        if (mPromptRows.length == 0) {
+            return;
+        }
+
+        int minimumEffectiveRow = -currentTranscriptRows;
+        int keep = 0;
+        for (int row : mPromptRows) {
+            if (row + mPromptRowOffset >= minimumEffectiveRow) {
+                keep++;
+            }
+        }
+        if (keep == mPromptRows.length) {
+            return;
+        }
+        if (keep == 0) {
+            mPromptRows = mEmptyPromptRows;
+            return;
+        }
+
+        int[] compacted = new int[keep];
+        int write = 0;
+        for (int row : mPromptRows) {
+            if (row + mPromptRowOffset >= minimumEffectiveRow) {
+                compacted[write++] = row;
+            }
+        }
+        mPromptRows = compacted;
+    }
+
+    /**
+     * Refills the native prompt list at most once per snapshot build. Several
+     * append chunks in one frame set the dirty flag, but the full iterator walk
+     * happens only here.
+     */
+    private void updatePromptMarksIfNeeded() {
+        if (!GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE) {
+            return;
+        }
+
+        syncPromptMarksRange();
+        long generation = mContent.getPromptRowsGeneration();
+        if (!mPromptRowsDirty && generation == mPromptGeneration) {
+            return;
+        }
+
+        int total = mContent.fillPromptRows(mPromptRowsScratch, PromptMarksSnapshot.MAX_ROWS);
+        mPromptRowsDirty = false;
+        mPromptGeneration = generation;
+        if (total < 0) {
+            // Keep the previous list. A native failure must not turn into an
+            // infinite refill loop on every frame.
+            return;
+        }
+
+        int count = Math.min(total, PromptMarksSnapshot.MAX_ROWS);
+        if (count == 0) {
+            mPromptRows = mEmptyPromptRows;
+        } else {
+            int[] rows = new int[count];
+            System.arraycopy(mPromptRowsScratch, 0, rows, 0, count);
+            mPromptRows = rows;
+        }
+        // The native list was filled against the current transcript, so any
+        // accumulated offset has already been applied to the row values.
+        mPromptRowOffset = 0;
+        mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+    }
+
+    private PromptMarksSnapshot currentPromptMarksSnapshot() {
+        if (mPromptRows.length == 0) {
+            return PromptMarksSnapshot.empty();
+        }
+        if (mPromptMarksSnapshotRows != mPromptRows
+            || mPromptMarksSnapshotOffset != mPromptRowOffset
+            || mPromptMarksSnapshotTranscriptRows != mPromptTranscriptRows
+            || mPromptMarksSnapshotGeneration != mPromptGeneration) {
+            mPromptMarksSnapshot = new PromptMarksSnapshot(
+                mPromptRows,
+                mPromptRowOffset,
+                mPromptTranscriptRows,
+                mPromptGeneration);
+            mPromptMarksSnapshotRows = mPromptRows;
+            mPromptMarksSnapshotOffset = mPromptRowOffset;
+            mPromptMarksSnapshotTranscriptRows = mPromptTranscriptRows;
+            mPromptMarksSnapshotGeneration = mPromptGeneration;
+        }
+        return mPromptMarksSnapshot;
+    }
+
     private void buildAndPublishSnapshot() {
         // DECSET 2026: the renderer keeps the last published frame while the
         // program redraws. Dirty stays set, so `l` (or the safety timeout)
@@ -1156,10 +1317,13 @@ final class GhosttySessionWorker extends Thread {
         } else {
             mContent.fillViewportLinks(stagingViewportLinks);
         }
+        updatePromptMarksIfNeeded();
+        PromptMarksSnapshot stagingPromptMarks = currentPromptMarksSnapshot();
         long buildDurationNanos = SystemClock.elapsedRealtimeNanos() - buildStartNanos;
 
         mLastSnapshotTime = SystemClock.uptimeMillis();
-        if (!FramePublicationDecision.shouldPublish(stagingSnapshot, stagingViewportLinks, publishedFrame)) {
+        if (!FramePublicationDecision.shouldPublish(
+            stagingSnapshot, stagingViewportLinks, stagingPromptMarks, publishedFrame)) {
             mPendingFrameReasonFlags.set(0);
             return;
         }
@@ -1184,7 +1348,8 @@ final class GhosttySessionWorker extends Thread {
                 mPublishedFrameCount,
                 mPendingFrameReasonFlags.getAndSet(0),
                 stagingSnapshot,
-                stagingViewportLinks
+                stagingViewportLinks,
+                stagingPromptMarks
             );
             mPublishedFrameDelta.set(publishedDelta);
         }

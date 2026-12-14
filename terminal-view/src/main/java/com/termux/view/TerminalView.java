@@ -542,6 +542,8 @@ public final class TerminalView extends View {
     private boolean mScrollbarColorsSet;
     /** Optional thumb View for platform elevation; null keeps the canvas thumb. */
     @Nullable private View mScrollbarThumbView;
+    /** Optional overlay that paints OSC 133 prompt marks beside the thumb. */
+    @Nullable private ScrollbarMarksView mScrollbarMarksView;
     /**
      * Background of the thumb View. The View keeps the rest height and the drawable paints the
      * squashed capsule inside it, so a pull repaints the thumb without relayouting the pager.
@@ -862,6 +864,7 @@ public final class TerminalView extends View {
         // System scrollbar is disabled — we draw our own interactive thumb.
         setVerticalScrollBarEnabled(false);
         updateScrollbarThumbView();
+        updateScrollbarMarks();
 
         return true;
     }
@@ -1040,6 +1043,7 @@ public final class TerminalView extends View {
         if (mAccessibilityEnabled) {
             updateContentDescriptionIfNeeded();
         }
+        updateScrollbarMarks();
 
         if (mOnScreenUpdateListener != null) {
             mOnScreenUpdateListener.onScreenUpdated();
@@ -3252,6 +3256,7 @@ public final class TerminalView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         updateSize();
         updateScrollbarThumbView();
+        updateScrollbarMarks();
     }
 
     public void reassertSessionSize() {
@@ -3260,6 +3265,7 @@ public final class TerminalView extends View {
         }
         updateSize();
         updateScrollbarThumbView();
+        updateScrollbarMarks();
     }
 
     public void updateSize() {
@@ -3291,6 +3297,7 @@ public final class TerminalView extends View {
         if (sizeClaimsChanged || gridChanges != 0) {
             invalidate();
         }
+        updateScrollbarMarks();
     }
 
     private boolean canUpdateSize(int viewWidth, int viewHeight) {
@@ -3517,6 +3524,7 @@ public final class TerminalView extends View {
         // The fill alpha also drives the shadow outline, so the capsule and shadow both change.
         mScrollbarThumbDrawable.coloursChanged();
         updateScrollbarThumbView();
+        updateScrollbarMarks();
         // The thumb View invalidates itself; only the fallback canvas needs a full repaint.
         if (mScrollbarThumbView == null) {
             invalidate();
@@ -3547,6 +3555,58 @@ public final class TerminalView extends View {
     @Nullable
     public View getScrollbarThumbView() {
         return mScrollbarThumbView;
+    }
+
+    /**
+     * Attaches the non-interactive overlay that paints OSC 133 prompt marks.
+     * The overlay is a sibling of the thumb in the page layout; it deliberately
+     * does not live inside this view so mark damage never repaints the grid.
+     */
+    public void setScrollbarMarksView(@Nullable ScrollbarMarksView scrollbarMarksView) {
+        mScrollbarMarksView = scrollbarMarksView;
+        updateScrollbarMarks();
+    }
+
+    /** Repaint the mark overlay from the last accepted session publication. */
+    private void updateScrollbarMarks() {
+        ScrollbarMarksView marks = mScrollbarMarksView;
+        if (marks == null) {
+            return;
+        }
+        if (mTermSession == null) {
+            marks.clear();
+            return;
+        }
+        marks.setMarks(
+            mTermSession.getGhosttyPromptMarks(),
+            mScrollbarThumbSizePx,
+            scrollbarMarksBaseColor());
+    }
+
+    /**
+     * Base colour for prompt marks. Marks must contrast with the terminal background, so use the
+     * terminal foreground rather than the scrollbar fill: the fill is a translucent tint already
+     * composited close to that background, and reusing it at a lower alpha makes the marks vanish.
+     */
+    private int scrollbarMarksBaseColor() {
+        int background;
+        int foreground;
+        TerminalEmulator emulator = mEmulator;
+        if (emulator != null) {
+            background = emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND];
+            foreground = emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND];
+        } else {
+            background = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
+            foreground = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_FOREGROUND];
+        }
+
+        int backgroundBrightness = TerminalColors.getPerceivedBrightnessOfColor(background);
+        int foregroundBrightness = TerminalColors.getPerceivedBrightnessOfColor(foreground);
+        if (Math.abs(foregroundBrightness - backgroundBrightness) >= 64) {
+            return foreground;
+        }
+        return backgroundBrightness >= TerminalColors.LIGHT_BACKGROUND_BRIGHTNESS_THRESHOLD
+            ? 0xFF000000 : 0xFFFFFFFF;
     }
 
     private void updateScrollbarThumbView() {

@@ -337,6 +337,45 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptStartRow(
     return core.termux_ghostty_session_get_prompt_start_row(sessionFromHandleConst(native_handle));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillPromptRows(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    out: c.jintArray,
+    capacity: jint,
+) jint {
+    _ = clazz;
+    const jni = env orelse return -1;
+    const handle = sessionFromHandle(native_handle) orelse return -1;
+    if (out == null or capacity < 0) return -1;
+
+    const array_length = jni.*.*.GetArrayLength.?(jni, out);
+    if (capacity > array_length) return -1;
+
+    const raw_ptr = jni.*.*.GetPrimitiveArrayCritical.?(jni, out, null) orelse return -1;
+    defer jni.*.*.ReleasePrimitiveArrayCritical.?(jni, out, raw_ptr, 0);
+
+    const rows: [*]i32 = @ptrCast(@alignCast(raw_ptr));
+    const total = core.termux_ghostty_session_fill_prompt_rows(
+        handle,
+        rows,
+        @intCast(capacity),
+    );
+    return std.math.cast(jint, total) orelse std.math.maxInt(jint);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptRowsGeneration(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jlong {
+    _ = env;
+    _ = clazz;
+    return @intCast(core.termux_ghostty_session_prompt_rows_generation(
+        sessionFromHandleConst(native_handle),
+    ));
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeTryPromptClick(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
