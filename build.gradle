@@ -18,13 +18,13 @@ ext.termuxSupportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
 
 // Optional ARM ISA targets. These are deliberately separate from the ABI:
 // armv8 and armv8.1 both use arm64-v8a, but they need different Zig CPU
-// models. The target also gives each APK a distinct ISA-tagged file name.
+// models. The target also gives each APK a distinct target-tagged file name.
 // AGP removes stale outputs from its variant directory, so copy the APK out
 // if you need to keep several target builds side by side.
 ext.termuxBuildTargets = [
     'armv7'  : [name: 'armv7',   abi: 'armeabi-v7a', cpu: 'baseline',      suffix: 'v7',   description: 'ARMv7-A'],
     'armv8'  : [name: 'armv8',   abi: 'arm64-v8a',   cpu: 'baseline',      suffix: 'v8',   description: 'ARMv8.0-A'],
-    'armv8.1': [name: 'armv8.1', abi: 'arm64-v8a',   cpu: 'generic+v8_1a', suffix: 'v8.1', description: 'ARMv8.1-A (CRC + LSE)'],
+    'armv8.1': [name: 'armv8.1', abi: 'arm64-v8a',   cpu: 'generic+v8_1a', suffix: 'crc',  description: 'ARMv8.1-A (CRC + LSE)'],
 ]
 
 ext.termuxBuildTargetTaskNames = [
@@ -49,6 +49,7 @@ ext.normalizeTermuxBuildTargetName = { value ->
         'armv81'     : 'armv8.1',
         'v81'        : 'armv8.1',
         'arm64-v8.1' : 'armv8.1',
+        'crc'        : 'armv8.1',
     ]
     def normalized = aliases[key]
     if (normalized == null) {
@@ -91,7 +92,7 @@ ext.resolveTermuxBuildTarget = {
             throw new GradleException(
                 "ARM build target task '${abbreviatedTargetTask}' must be written in full: " +
                     "${rootProject.ext.termuxBuildTargetTaskNames.keySet().join(', ')}. " +
-                    "Alternatively pass -PtermuxBuildTarget=armv7|armv8|armv8.1."
+                    "Alternatively pass -PtermuxBuildTarget=armv7|armv8|armv8.1|crc."
             )
         }
     }

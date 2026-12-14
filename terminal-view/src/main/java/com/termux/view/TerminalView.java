@@ -3133,12 +3133,13 @@ public final class TerminalView extends View {
      * are skipped. The chosen set depends only on the snapshot, never on the thumb position:
      * scrolling the handle does not reshuffle the visible labels.</p>
      *
-     * <p>Only the last label at or above the handle is fully opaque; the rest stay at 50% opacity.
-     * That label marks the command whose output is currently being viewed. The emphasis
-     * cross-fades when the handle moves between labels.</p>
+     * <p>Only the text of the last label at or above the handle is fully opaque; the other texts
+     * stay at 50% opacity. That label marks the command whose output is currently being viewed.
+     * The text emphasis cross-fades when the handle moves between labels, while every backing
+     * keeps the same layer opacity so the row of labels does not flicker as a whole.</p>
      *
      * <p>The layout and the per-label background shader are immutable while the snapshot and
-     * view geometry stay unchanged, so the fade animation, emphasis and thumb movement only
+     * view geometry stay unchanged, so the fade animation, text emphasis and thumb movement only
      * change the paint alpha.</p>
      */
     private void drawScrollbarPromptLabels(Canvas canvas) {
@@ -3188,12 +3189,12 @@ public final class TerminalView extends View {
             float emphasis = Math.max(0f, Math.min(1f, mPromptLabelEmphasis[index]));
             float opacity = PROMPT_LABEL_INACTIVE_ALPHA
                 + (1f - PROMPT_LABEL_INACTIVE_ALPHA) * emphasis;
-            int alpha = Math.round(baseAlpha * opacity);
-            if (alpha <= 0) {
+            int textAlpha = Math.round(baseAlpha * opacity);
+            if (textAlpha <= 0) {
                 continue;
             }
-            mPromptLabelTextPaint.setAlpha(alpha);
-            mPromptLabelBackgroundPaint.setAlpha(alpha);
+            mPromptLabelTextPaint.setAlpha(textAlpha);
+            mPromptLabelBackgroundPaint.setAlpha(baseAlpha);
             mPromptLabelBackgroundPaint.setShader(label.backgroundShader);
             canvas.drawRect(label.left, label.top, label.right, label.bottom,
                 mPromptLabelBackgroundPaint);
