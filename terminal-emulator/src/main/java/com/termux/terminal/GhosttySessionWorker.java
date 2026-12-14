@@ -103,12 +103,14 @@ final class GhosttySessionWorker extends Thread {
     private int[] mPromptRows = new int[0];
     private int mPromptRowOffset;
     private int mPromptTranscriptRows;
+    private int mPromptScreenRows;
     private long mPromptGeneration = -1L;
     private boolean mPromptRowsDirty = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE;
     private PromptMarksSnapshot mPromptMarksSnapshot = PromptMarksSnapshot.empty();
     private int[] mPromptMarksSnapshotRows = mEmptyPromptRows;
     private int mPromptMarksSnapshotOffset;
     private int mPromptMarksSnapshotTranscriptRows;
+    private int mPromptMarksSnapshotScreenRows;
     private long mPromptMarksSnapshotGeneration = -1L;
 
     private final FramePublicationGate mFramePublicationGate = new FramePublicationGate();
@@ -172,6 +174,8 @@ final class GhosttySessionWorker extends Thread {
         mCurrentCellWidthPixels = cellWidthPixels;
         mCurrentCellHeightPixels = cellHeightPixels;
         mPromptTranscriptRows = session.mLastKnownGhosttyTranscriptRows;
+        // Active rows include history; the scrollbar needs the live screen height.
+        mPromptScreenRows = content.getRows();
         // Do not walk the whole page list just to discover that a plain shell has never
         // emitted OSC 133. The native generation stays zero until the first prompt mark.
         long promptGeneration = content.getPromptRowsGeneration();
@@ -1157,6 +1161,7 @@ final class GhosttySessionWorker extends Thread {
         mPromptRows = mEmptyPromptRows;
         mPromptRowOffset = 0;
         mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        mPromptScreenRows = mContent.getRows();
         if (refill) {
             mPromptGeneration = -1L;
             mPromptRowsDirty = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE;
@@ -1171,6 +1176,7 @@ final class GhosttySessionWorker extends Thread {
         mPromptMarksSnapshotRows = mEmptyPromptRows;
         mPromptMarksSnapshotOffset = 0;
         mPromptMarksSnapshotTranscriptRows = 0;
+        mPromptMarksSnapshotScreenRows = 0;
         mPromptMarksSnapshotGeneration = -1L;
     }
 
@@ -1257,6 +1263,7 @@ final class GhosttySessionWorker extends Thread {
         // accumulated offset has already been applied to the row values.
         mPromptRowOffset = 0;
         mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        mPromptScreenRows = mContent.getRows();
     }
 
     private PromptMarksSnapshot currentPromptMarksSnapshot() {
@@ -1266,15 +1273,18 @@ final class GhosttySessionWorker extends Thread {
         if (mPromptMarksSnapshotRows != mPromptRows
             || mPromptMarksSnapshotOffset != mPromptRowOffset
             || mPromptMarksSnapshotTranscriptRows != mPromptTranscriptRows
+            || mPromptMarksSnapshotScreenRows != mPromptScreenRows
             || mPromptMarksSnapshotGeneration != mPromptGeneration) {
             mPromptMarksSnapshot = new PromptMarksSnapshot(
                 mPromptRows,
                 mPromptRowOffset,
                 mPromptTranscriptRows,
+                mPromptScreenRows,
                 mPromptGeneration);
             mPromptMarksSnapshotRows = mPromptRows;
             mPromptMarksSnapshotOffset = mPromptRowOffset;
             mPromptMarksSnapshotTranscriptRows = mPromptTranscriptRows;
+            mPromptMarksSnapshotScreenRows = mPromptScreenRows;
             mPromptMarksSnapshotGeneration = mPromptGeneration;
         }
         return mPromptMarksSnapshot;

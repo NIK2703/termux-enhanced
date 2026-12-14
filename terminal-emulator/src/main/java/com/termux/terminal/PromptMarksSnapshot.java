@@ -7,6 +7,11 @@ package com.termux.terminal;
  * was filled. {@link #getRowOffset()} accounts for output that arrived after that
  * fill: the effective row of a mark is {@code row + rowOffset}. The worker owns
  * both values; the UI must not apply the session scroll counter again.</p>
+ *
+ * <p>{@link #getScreenRows()} is the live screen height at the same fill. The
+ * scrollbar maps history into the track above the thumb and the live screen into
+ * the thumb-height band at the bottom, so it needs that height to place marks in
+ * the visible part of the output.</p>
  */
 public final class PromptMarksSnapshot {
 
@@ -15,14 +20,16 @@ public final class PromptMarksSnapshot {
 
     private static final int[] EMPTY_ROWS = new int[0];
     private static final PromptMarksSnapshot EMPTY =
-        new PromptMarksSnapshot(EMPTY_ROWS, 0, 0, 0L);
+        new PromptMarksSnapshot(EMPTY_ROWS, 0, 0, 0, 0L);
 
     private final int[] mRows;
     private final int mRowOffset;
     private final int mTranscriptRows;
+    private final int mScreenRows;
     private final long mGeneration;
 
-    public PromptMarksSnapshot(int[] rows, int rowOffset, int transcriptRows, long generation) {
+    public PromptMarksSnapshot(int[] rows, int rowOffset, int transcriptRows, int screenRows,
+                               long generation) {
         if (rows == null) {
             throw new IllegalArgumentException("rows must not be null");
         }
@@ -32,6 +39,7 @@ public final class PromptMarksSnapshot {
         mRows = rows;
         mRowOffset = rowOffset;
         mTranscriptRows = transcriptRows;
+        mScreenRows = screenRows;
         mGeneration = generation;
     }
 
@@ -58,6 +66,11 @@ public final class PromptMarksSnapshot {
         return mTranscriptRows;
     }
 
+    /** Number of rows in the live screen when this snapshot was filled. */
+    public int getScreenRows() {
+        return mScreenRows;
+    }
+
     public long getGeneration() {
         return mGeneration;
     }
@@ -71,6 +84,7 @@ public final class PromptMarksSnapshot {
         if (other == null
             || mRowOffset != other.mRowOffset
             || mTranscriptRows != other.mTranscriptRows
+            || mScreenRows != other.mScreenRows
             || mGeneration != other.mGeneration
             || mRows.length != other.mRows.length) {
             return false;

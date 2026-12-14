@@ -108,7 +108,9 @@ public final class ScrollbarMarksView extends View {
         mPointCount = 0;
         int rowCount = mMarks.getRowCount();
         int transcriptRows = mMarks.getTranscriptRows();
-        float restHeight = Math.min(mThumbHeightPx, getHeight());
+        int screenRows = mMarks.getScreenRows();
+        float viewHeight = getHeight();
+        float restHeight = Math.min(mThumbHeightPx, viewHeight);
         if (rowCount == 0 || transcriptRows <= 0 || restHeight <= 0f || getWidth() <= 0) {
             return;
         }
@@ -120,17 +122,31 @@ public final class ScrollbarMarksView extends View {
 
         float centerX = getWidth() / 2f;
         float halfLength = mMarkerLengthPx / 2f;
+        // Keep the round stroke caps inside the track at both ends instead of
+        // letting the topmost/bottommost tick clip against the view edge.
+        float inset = Math.min(mPaint.getStrokeWidth() / 2f, viewHeight / 2f);
         int rowOffset = mMarks.getRowOffset();
         float lastY = Float.NEGATIVE_INFINITY;
+        boolean lastAcceptedWasHistory = false;
         int points = 0;
         for (int index = 0; index < rowCount; index++) {
             int effectiveRow = mMarks.getRow(index) + rowOffset;
             float y = ScrollbarMarksGeometry.markerY(
-                effectiveRow, transcriptRows, getHeight(), restHeight);
-            if (Float.isNaN(y) || y - lastY < mMinGapPx) {
+                effectiveRow, transcriptRows, screenRows, viewHeight, restHeight);
+            if (Float.isNaN(y)) {
+                continue;
+            }
+            y = Math.max(inset, Math.min(viewHeight - inset, y));
+            boolean isLive = effectiveRow >= 0;
+            // At the history/live boundary two prompts can be only one row apart.
+            // Keep the first live prompt even if it is inside the thinning gap: it is
+            // the topmost prompt of the visible screen, so dropping it in favour of
+            // the previous history tick would move the mark back off the thumb.
+            if (y - lastY < mMinGapPx && !(isLive && lastAcceptedWasHistory)) {
                 continue;
             }
             lastY = y;
+            lastAcceptedWasHistory = !isLive;
             mPoints[points++] = centerX - halfLength;
             mPoints[points++] = y;
             mPoints[points++] = centerX + halfLength;

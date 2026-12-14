@@ -3,9 +3,9 @@
 # Manual OSC 133 scrollbar-marks exercise for termux-enhanced.
 #
 # The script emits many synthetic prompt starts (OSC 133;A) and enough output
-# between them to push nearly all of those prompt rows into scrollback. That is
-# what the scrollbar marks draw: prompts in the live screen are intentionally
-# not painted.
+# between them to push nearly all of those prompt rows into scrollback. History
+# prompts are painted in the upper track band; prompts still in the live screen
+# are painted in the lower band, which is thumb-height tall.
 #
 # It only prints text. It does not execute the commands it displays and it does
 # not modify the shell.
@@ -29,9 +29,10 @@ Usage: osc133-scrollbar-marks.sh [--marks N] [--lines N]
   --lines N   Output rows between prompts (1-500, default 12).
   -h, --help  Show this help.
 
-Each prompt becomes one tick on the scrollbar once its row has scrolled out
-of the live screen. The run ends with a normal shell prompt, so the newest
-few marks stay in the live screen and are not drawn.
+Each prompt becomes one tick on the scrollbar. History prompts use the upper
+track band; prompts in the live screen use the lower thumb-height band. The
+run ends with a normal shell prompt, so the newest marks are visible in that
+lower band.
 EOF
 }
 
@@ -110,8 +111,8 @@ command_end() {
 
 printf '\033[1mOSC 133 scrollbar-mark exercise\033[0m\n'
 printf 'Emitting %s prompts with %s output lines each.\n' "$MARKS" "$LINES"
-printf 'Scrollback is filled on purpose; only prompts above the live screen\n'
-printf 'are painted as ticks on the scrollbar track.\n\n'
+printf 'Scrollback is filled on purpose; history prompts paint in the upper\n'
+printf 'track band and live-screen prompts paint in the lower band.\n\n'
 
 for ((i = 1; i <= MARKS; i++)); do
     prompt_start
@@ -125,7 +126,7 @@ for ((i = 1; i <= MARKS; i++)); do
     command_end 0
 done
 
-# Leave a final prompt in the live screen; it is intentionally not drawn.
+# Leave a final prompt in the live screen so its lower-band mark is visible.
 prompt_start
 printf 'demo$ '
 input_start
