@@ -3,25 +3,26 @@ package com.termux.view;
 /**
  * Pure geometry for OSC 133 prompt marks on the scrollbar track.
  *
- * <p>The track is split into two fixed bands:</p>
- * <ul>
- *   <li>the history band, {@code 0 .. height - thumbHeight};</li>
- *   <li>the live-screen band, {@code height - thumbHeight .. height}.</li>
- * </ul>
+ * <p>Every row uses one pixel-per-row scale. The scrollbar thumb height is
+ * proportional to {@code screenRows / (screenRows + historyRows)}, so normally
+ * the history and live-screen scales are equal. Taking the smaller scale also
+ * keeps every mark inside the track when a minimum visible thumb makes the
+ * handle taller than its proportional height:</p>
  *
- * <p>The split matches the resting thumb at the bottom: its top edge is exactly
- * the boundary between the newest history row and the first live-screen row. At
- * the bottom of the transcript the thumb therefore covers the live screen, and a
- * prompt on the first visible row is drawn at the thumb's top edge instead of at
- * its centre. When the viewport is scrolled into history, the thumb's top edge
- * is the viewport's top row, so a history prompt at that row also lands on the
- * thumb's top edge. Marks stay fixed during scrolling because both bands depend
- * only on transcript/screen size, not on the current top row.</p>
+ * <pre>
+ *   historyScale = (height - thumbHeight) / historyRows
+ *   screenScale  = thumbHeight / screenRows
+ *   rowHeight    = min(historyScale, screenScale)
+ *   y            = height - thumbHeight + effectiveRow * rowHeight
+ * </pre>
  *
- * <p>Rows are mapped by their top edge: a row's band runs from its mark to the
- * next row's mark, so the viewport's top row lands exactly on the thumb's top
- * edge at every transcript size. Out-of-range rows return {@link Float#NaN}
- * instead of being clamped to the ends of the track.</p>
+ * <p>History fills the track above the thumb, the live screen starts on the
+ * thumb's top edge, and the gap between any two prompts is proportional to the
+ * number of rows between them. With a minimum-height thumb the live rows occupy
+ * only the upper part of the handle; they never spill past the track.</p>
+ *
+ * <p>Rows are mapped by their top edge. Out-of-range rows return
+ * {@link Float#NaN} instead of being clamped to the ends of the track.</p>
  */
 final class ScrollbarMarksGeometry {
 
@@ -34,24 +35,23 @@ final class ScrollbarMarksGeometry {
      */
     static float markerY(int effectiveRow, int transcriptRows, int screenRows,
                          float viewHeight, float thumbRestHeight) {
-        if (transcriptRows <= 0 || !(viewHeight > 0f) || !(thumbRestHeight > 0f)) {
+        if (transcriptRows <= 0 || screenRows <= 0
+            || !(viewHeight > 0f) || !(thumbRestHeight > 0f)) {
+            return Float.NaN;
+        }
+        if (effectiveRow < -transcriptRows || effectiveRow >= screenRows) {
             return Float.NaN;
         }
 
         float liveHeight = Math.min(thumbRestHeight, viewHeight);
         float historyHeight = viewHeight - liveHeight;
-
-        if (effectiveRow < 0) {
-            if (effectiveRow < -transcriptRows || !(historyHeight > 0f)) {
-                return Float.NaN;
-            }
-            int historyIndex = effectiveRow + transcriptRows;
-            return (historyIndex / (float) transcriptRows) * historyHeight;
-        }
-
-        if (screenRows <= 0 || effectiveRow >= screenRows || !(liveHeight > 0f)) {
+        if (!(historyHeight > 0f)) {
             return Float.NaN;
         }
-        return historyHeight + ((effectiveRow / (float) screenRows) * liveHeight);
+
+        float historyScale = historyHeight / transcriptRows;
+        float screenScale = liveHeight / screenRows;
+        float rowHeight = Math.min(historyScale, screenScale);
+        return historyHeight + effectiveRow * rowHeight;
     }
 }

@@ -3,9 +3,9 @@
 # Manual OSC 133 scrollbar-marks exercise for termux-enhanced.
 #
 # The script emits many synthetic prompt starts (OSC 133;A) and enough output
-# between them to push nearly all of those prompt rows into scrollback. History
-# prompts are painted in the upper track band; prompts still in the live screen
-# are painted in the lower band, which is thumb-height tall.
+# between them to push nearly all of those prompt rows into scrollback. All
+# prompts use one row scale on the track, so gaps between marks are proportional
+# to the number of output rows between commands.
 #
 # It only prints text. It does not execute the commands it displays and it does
 # not modify the shell.
@@ -29,10 +29,9 @@ Usage: osc133-scrollbar-marks.sh [--marks N] [--lines N]
   --lines N   Output rows between prompts (1-500, default 12).
   -h, --help  Show this help.
 
-Each prompt becomes one tick on the scrollbar. History prompts use the upper
-track band; prompts in the live screen use the lower thumb-height band. The
-run ends with a normal shell prompt, so the newest marks are visible in that
-lower band.
+Each prompt becomes one tick on the scrollbar. Every tick uses the same
+rows-to-pixels scale, so equal command spacing gives equal mark spacing. The run
+ends with a normal shell prompt on the thumb's top edge.
 EOF
 }
 
@@ -111,8 +110,8 @@ command_end() {
 
 printf '\033[1mOSC 133 scrollbar-mark exercise\033[0m\n'
 printf 'Emitting %s prompts with %s output lines each.\n' "$MARKS" "$LINES"
-printf 'Scrollback is filled on purpose; history prompts paint in the upper\n'
-printf 'track band and live-screen prompts paint in the lower band.\n\n'
+printf 'Scrollback is filled on purpose; every prompt uses the same row scale,\n'
+printf 'so gaps between marks should match gaps between commands.\n\n'
 
 for ((i = 1; i <= MARKS; i++)); do
     prompt_start
@@ -126,7 +125,7 @@ for ((i = 1; i <= MARKS; i++)); do
     command_end 0
 done
 
-# Leave a final prompt in the live screen so its lower-band mark is visible.
+# Leave a final prompt in the live screen so its thumb-top mark is visible.
 prompt_start
 printf 'demo$ '
 input_start

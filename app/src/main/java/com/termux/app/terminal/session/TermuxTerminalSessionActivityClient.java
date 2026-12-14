@@ -477,6 +477,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // happens to cover it.
             invalidateAllTerminalViews(null, false);
         }
+        // Prompt marks use each session's scheme foreground, so a palette change must recolour
+        // them too. invalidate() alone does not reach updateScrollbarMarks(). Do this even for a
+        // background session: its bound page would otherwise keep the old mark colour.
+        forEachBoundTerminalView(TerminalView::updateScrollbarMarks);
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (tabs != null) {
             tabs.ops.refreshSessionProgress(changedSession);

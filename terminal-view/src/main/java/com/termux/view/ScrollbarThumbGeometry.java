@@ -30,6 +30,28 @@ final class ScrollbarThumbGeometry {
     }
 
     /**
+     * Rest height for a proportional scrollbar handle.
+     *
+     * <p>The handle represents the live screen inside the whole transcript, so
+     * {@code viewHeight * screenRows / (screenRows + transcriptRows)}. A small
+     * minimum keeps a very deep history draggable. The result never exceeds the
+     * track. Callers that place prompt marks must use this same value so marks
+     * and the handle share one row-to-pixel scale.</p>
+     */
+    static float contentRestHeight(int screenRows, int transcriptRows, float viewHeightPx,
+                                   float minHeightPx) {
+        if (screenRows <= 0 || !(viewHeightPx > 0f)) {
+            return 0f;
+        }
+        long totalRows = (long) screenRows + Math.max(0, transcriptRows);
+        if (totalRows <= 0) {
+            return 0f;
+        }
+        float proportional = viewHeightPx * ((float) screenRows / (float) totalRows);
+        return Math.min(viewHeightPx, Math.max(Math.max(0f, minHeightPx), proportional));
+    }
+
+    /**
      * Diameter of the circle the handle shrinks toward: its width, but never more than the handle
      * itself is tall. On a view shorter than the handle there is no room to shrink at all, so the
      * "circle" is simply the full (short) handle.

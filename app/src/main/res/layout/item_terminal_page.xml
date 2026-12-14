@@ -34,11 +34,13 @@
         android:importantForAccessibility="no" />
 
     <!-- Real View for the thumb, for the same elevation shadow as the floating buttons.
-         INVISIBLE (not GONE) so showing it during scrolling does not trigger a layout pass. -->
+         The View spans the track; the drawable paints the proportional handle inside it, so
+         moving the handle does not trigger a layout pass. INVISIBLE (not GONE) for the same
+         reason. -->
     <View
         android:id="@+id/terminal_scrollbar_thumb"
         android:layout_width="20dp"
-        android:layout_height="64dp"
+        android:layout_height="match_parent"
         android:layout_gravity="top|start"
         android:clickable="false"
         android:focusable="false"

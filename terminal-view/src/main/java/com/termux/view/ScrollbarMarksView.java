@@ -24,14 +24,12 @@ import com.termux.terminal.PromptMarksSnapshot;
 public final class ScrollbarMarksView extends View {
 
     private static final float MARKER_LENGTH_DP = 12f;
-    private static final float MARKER_THICKNESS_DP = 2f;
-    private static final float MIN_GAP_DP = 2.5f;
+    private static final float MARKER_THICKNESS_DP = 1f;
     /**
-     * The mark colour is the terminal foreground, which already contrasts with the terminal
-     * background. Do not reuse the scrollbar fill: it is a translucent overlay composited close
-     * to the background, so drawing it again with a reduced alpha makes the marks disappear.
+     * 80% transparent (20% opaque): the mark uses the terminal text colour, so its alpha is
+     * independent of the scrollbar fill and of the controls-transparency setting.
      */
-    private static final int MARKER_ALPHA = 0x99;
+    private static final int MARKER_ALPHA = 0x33;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float[] mPoints = new float[0];
@@ -42,7 +40,6 @@ public final class ScrollbarMarksView extends View {
     private int mMarkerColor;
 
     private final float mMarkerLengthPx;
-    private final float mMinGapPx;
 
     public ScrollbarMarksView(Context context) {
         this(context, null);
@@ -56,7 +53,6 @@ public final class ScrollbarMarksView extends View {
         super(context, attrs, defStyleAttr);
         float density = getResources().getDisplayMetrics().density;
         mMarkerLengthPx = MARKER_LENGTH_DP * density;
-        mMinGapPx = MIN_GAP_DP * density;
         mPaint.setStyle(Paint.Style.STROKE);
         mPaint.setStrokeCap(Paint.Cap.ROUND);
         mPaint.setStrokeWidth(MARKER_THICKNESS_DP * density);
@@ -126,8 +122,6 @@ public final class ScrollbarMarksView extends View {
         // letting the topmost/bottommost tick clip against the view edge.
         float inset = Math.min(mPaint.getStrokeWidth() / 2f, viewHeight / 2f);
         int rowOffset = mMarks.getRowOffset();
-        float lastY = Float.NEGATIVE_INFINITY;
-        boolean lastAcceptedWasHistory = false;
         int points = 0;
         for (int index = 0; index < rowCount; index++) {
             int effectiveRow = mMarks.getRow(index) + rowOffset;
@@ -137,16 +131,6 @@ public final class ScrollbarMarksView extends View {
                 continue;
             }
             y = Math.max(inset, Math.min(viewHeight - inset, y));
-            boolean isLive = effectiveRow >= 0;
-            // At the history/live boundary two prompts can be only one row apart.
-            // Keep the first live prompt even if it is inside the thinning gap: it is
-            // the topmost prompt of the visible screen, so dropping it in favour of
-            // the previous history tick would move the mark back off the thumb.
-            if (y - lastY < mMinGapPx && !(isLive && lastAcceptedWasHistory)) {
-                continue;
-            }
-            lastY = y;
-            lastAcceptedWasHistory = !isLive;
             mPoints[points++] = centerX - halfLength;
             mPoints[points++] = y;
             mPoints[points++] = centerX + halfLength;
