@@ -145,6 +145,15 @@ public final class ScrollbarMarksView extends View {
         mMarkerAlphaAnimator = null;
     }
 
+    /** Immediately drops drag emphasis when the owning terminal detaches mid-drag. */
+    void resetForDetach() {
+        cancelMarkerAlphaAnimator();
+        mDragging = false;
+        mMarkerAlpha = MARKER_ALPHA_IDLE;
+        mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
+        invalidate();
+    }
+
     public void clear() {
         setMarks(PromptMarksSnapshot.empty(), 0);
     }
@@ -207,9 +216,7 @@ public final class ScrollbarMarksView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        cancelMarkerAlphaAnimator();
-        mMarkerAlpha = mDragging ? MARKER_ALPHA_DRAGGING : MARKER_ALPHA_IDLE;
-        mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
+        resetForDetach();
     }
 
     @Override

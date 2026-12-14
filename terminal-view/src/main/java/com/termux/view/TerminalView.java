@@ -514,6 +514,8 @@ public final class TerminalView extends View {
                     : Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
                             ? HapticFeedbackConstants.TEXT_HANDLE_MOVE
                             : HapticFeedbackConstants.VIRTUAL_KEY;
+    /** Deadband that keeps finger jitter around one mark from repeating its tick. */
+    private static final float SCROLLBAR_MARK_REARM_DP = 4f;
     /** Sentinel for "no scrollbar thumb was painted", used by {@link #mLastThumbTop}. */
     public static final int NO_THUMB = Integer.MIN_VALUE;
 
@@ -523,12 +525,18 @@ public final class TerminalView extends View {
     private float mScrollbarDragCenterY;
     /** Y of the mark that last fired feedback, so jitter around one mark does not repeat it. */
     private float mScrollbarLastFeedbackMarkY = Float.NaN;
+    /** True once the finger has left the last feedback mark far enough to arm another tick. */
+    private boolean mScrollbarMarkFeedbackArmed;
+    /** Distance the finger must leave the last mark before that mark can tick again. */
+    private final float mScrollbarMarkRearmPx;
 
     /** Font size of the prompt previews shown beside the marks during a drag. */
     private static final float PROMPT_LABEL_TEXT_SIZE_SP = 12f;
     private static final float PROMPT_LABEL_PADDING_HORIZONTAL_DP = 12f;
     private static final float PROMPT_LABEL_PADDING_VERTICAL_DP = 5f;
-    private static final float PROMPT_LABEL_GAP_DP = 2f;
+    private static final float PROMPT_LABEL_SCROLLBAR_GAP_DP = 2f;
+    /** Base opacity of the label backing before the drag fade is applied at draw time. */
+    private static final int PROMPT_LABEL_BACKGROUND_ALPHA = 0xE6;
     /**
      * Allowed overlap between two label boxes. The backing fades to zero alpha at every edge,
      * so neighbouring translucent edges can share space without touching their text; this lets
@@ -542,6 +550,11 @@ public final class TerminalView extends View {
     private static final float PROMPT_LABEL_EDGE_FADE_DP = 8f;
     /** Time for the label layer to reach full opacity when a thumb drag starts, or zero when it ends. */
     private static final long PROMPT_LABEL_FADE_DURATION_MS = 180L;
+    /** Inactive labels stay at 50% opacity; the label under the handle is fully opaque. */
+    private static final float PROMPT_LABEL_INACTIVE_ALPHA = 0.5f;
+    /** Cross-fade when the handle moves from one label to the next. */
+    private static final long PROMPT_LABEL_EMPHASIS_FADE_DURATION_MS = 80L;
+    private static final float PROMPT_LABEL_EMPHASIS_EPSILON = 0.002f;
     /** Do not let a single label cover more than this fraction of the terminal width. */
     private static final float PROMPT_LABEL_MAX_WIDTH_FRACTION = 0.62f;
     /** Upper bound on previews painted per frame; dense histories cannot show thousands. */
@@ -560,10 +573,33 @@ public final class TerminalView extends View {
     /** Prompt text keyed by the mark's fill-time row, which survives history growth. */
     private final SparseArray<String> mPromptLabelCache = new SparseArray<>();
     private long mPromptLabelCacheGeneration = Long.MIN_VALUE;
+    private int mPromptLabelCacheColumns = -1;
+    /** Visible labels for the current snapshot and view geometry, in top-down order. */
+    private final ArrayList<PromptLabel> mPromptLabels = new ArrayList<>();
+    /** Per-label emphasis in [0, 1]; 1 is fully opaque, 0 is the 50% inactive level. */
+    private final float[] mPromptLabelEmphasis = new float[PROMPT_LABEL_MAX_COUNT];
+    private final float[] mPromptLabelEmphasisStart = new float[PROMPT_LABEL_MAX_COUNT];
+    private int mPromptLabelActiveIndex = -1;
+    @Nullable
+    private ValueAnimator mPromptLabelEmphasisAnimator;
+    @Nullable
+    private PromptMarksSnapshot mPromptLabelLayoutSnapshot;
+    private int mPromptLabelLayoutWidth = -1;
+    private int mPromptLabelLayoutHeight = -1;
+    private int mPromptLabelLayoutColumns = -1;
+    private int mPromptLabelLayoutBackgroundColor;
+    private float mPromptLabelLayoutRight;
+    private float mPromptLabelLayoutMaxWidth;
+    /** Projected mark Y coordinates for the current snapshot and view height. */
+    private float[] mScrollbarMarkProjection = new float[0];
+    private int mScrollbarMarkProjectionCount;
+    @Nullable
+    private PromptMarksSnapshot mScrollbarMarkProjectionSnapshot;
+    private int mScrollbarMarkProjectionHeight = -1;
     private final float mPromptLabelTextSizePx;
     private final float mPromptLabelPaddingHorizontalPx;
     private final float mPromptLabelPaddingVerticalPx;
-    private final float mPromptLabelGapPx;
+    private final float mPromptLabelScrollbarGapPx;
     private final float mPromptLabelVerticalOverlapPx;
     private final float mPromptLabelEdgeFadePx;
 
@@ -873,9 +909,10 @@ public final class TerminalView extends View {
             context.getResources().getDisplayMetrics());
         mPromptLabelPaddingHorizontalPx = dpToPx(PROMPT_LABEL_PADDING_HORIZONTAL_DP, mDensity);
         mPromptLabelPaddingVerticalPx = dpToPx(PROMPT_LABEL_PADDING_VERTICAL_DP, mDensity);
-        mPromptLabelGapPx = dpToPx(PROMPT_LABEL_GAP_DP, mDensity);
+        mPromptLabelScrollbarGapPx = dpToPx(PROMPT_LABEL_SCROLLBAR_GAP_DP, mDensity);
         mPromptLabelVerticalOverlapPx = dpToPx(PROMPT_LABEL_VERTICAL_OVERLAP_DP, mDensity);
         mPromptLabelEdgeFadePx = dpToPx(PROMPT_LABEL_EDGE_FADE_DP, mDensity);
+        mScrollbarMarkRearmPx = dpToPx(SCROLLBAR_MARK_REARM_DP, mDensity);
         mPromptLabelTextPaint.setTextSize(mPromptLabelTextSizePx);
         mPromptLabelTextPaint.setTypeface(Typeface.MONOSPACE);
         mPromptLabelBackgroundPaint.setStyle(Paint.Style.FILL);
@@ -961,6 +998,15 @@ public final class TerminalView extends View {
         }
         mCombiningAccent = 0;
         mKittyPressedKeys.clear();
+        mPromptLabelCache.clear();
+        mPromptLabelCacheGeneration = Long.MIN_VALUE;
+        mPromptLabelCacheColumns = -1;
+        mPromptLabelLayoutSnapshot = null;
+        mPromptLabels.clear();
+        resetPromptLabelEmphasis();
+        mScrollbarMarkProjectionSnapshot = null;
+        mScrollbarMarkProjectionCount = 0;
+        mScrollbarMarkProjectionHeight = -1;
         mLastCursorRow = Integer.MIN_VALUE;
         mLastCursorCol = -1;
         // E1a: the anchor belongs to a specific buffer — a value carried over from the previous
@@ -2974,6 +3020,7 @@ public final class TerminalView extends View {
         // auto-scroll is on and new lines snap the view back to the bottom mid-drag.
         mEmulator.setAutoScrollDisabled(mTopRow != 0);
         updateScrollbarThumbView();
+        updatePromptLabelEmphasis(true);
         invalidate();
     }
 
@@ -2982,48 +3029,98 @@ public final class TerminalView extends View {
      *
      * <p>Marks are a miniature of the whole transcript, so their Y coordinates are fixed while
      * the finger moves. The thumb is not pulled towards them; crossing one only produces the same
-     * feedback as hovering a session-overview card. The last ticked mark is remembered so a
-     * finger jittering around one mark does not repeat the tick.</p>
+     * feedback as hovering a session-overview card. The finger is clamped to the thumb-centre
+     * travel, and the last ticked mark is only re-armed after the finger leaves a small deadband:
+     * jitter around one mark does not repeat, while crossing it back in the other direction does
+     * tick again.</p>
      */
     private void performScrollbarMarkFeedback(float previousCenterY, float centerY) {
         if (mTermSession == null || previousCenterY == centerY) {
             return;
         }
-        float viewHeight = getHeight();
-        if (viewHeight <= 0f) {
+        int viewHeight = getHeight();
+        if (viewHeight <= 0) {
             return;
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
-        int transcriptRows = snapshot.getTranscriptRows();
-        int screenRows = snapshot.getScreenRows();
-        int rowCount = snapshot.getRowCount();
-        if (transcriptRows <= 0 || screenRows <= 0 || rowCount == 0) {
+        if (snapshot.getRowCount() == 0
+                || snapshot.getTranscriptRows() <= 0
+                || snapshot.getScreenRows() <= 0) {
             return;
         }
-        float minCenter = Math.min(previousCenterY, centerY);
-        float maxCenter = Math.max(previousCenterY, centerY);
+        float thumbHeight = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewHeight);
+        float minCenter = Math.min(thumbHeight / 2f, viewHeight / 2f);
+        float maxCenter = Math.max(viewHeight - thumbHeight / 2f, minCenter);
+        float previous = Math.max(minCenter, Math.min(maxCenter, previousCenterY));
+        float current = Math.max(minCenter, Math.min(maxCenter, centerY));
+        if (previous == current) {
+            return;
+        }
+
+        ensureScrollbarMarkProjection(snapshot, viewHeight);
+        float min = Math.min(previous, current);
+        float max = Math.max(previous, current);
         float nearestY = Float.NaN;
         float nearestDistance = Float.MAX_VALUE;
-        int rowOffset = snapshot.getRowOffset();
-        for (int index = 0; index < rowCount; index++) {
-            float markY = ScrollbarMarksGeometry.markerY(
-                snapshot.getRow(index) + rowOffset, transcriptRows, screenRows, viewHeight);
-            if (Float.isNaN(markY) || markY < minCenter || markY > maxCenter) {
+        for (int index = 0; index < mScrollbarMarkProjectionCount; index++) {
+            float markY = mScrollbarMarkProjection[index];
+            if (Float.isNaN(markY) || markY < min || markY > max) {
                 continue;
             }
-            float distance = Math.abs(markY - centerY);
+            float distance = Math.abs(markY - current);
             if (distance < nearestDistance) {
                 nearestDistance = distance;
                 nearestY = markY;
             }
         }
-        if (Float.isNaN(nearestY)
-                || (!Float.isNaN(mScrollbarLastFeedbackMarkY)
-                    && Math.abs(nearestY - mScrollbarLastFeedbackMarkY) < 0.5f)) {
+
+        boolean tick = false;
+        if (!Float.isNaN(nearestY)) {
+            boolean sameMark = !Float.isNaN(mScrollbarLastFeedbackMarkY)
+                && Math.abs(nearestY - mScrollbarLastFeedbackMarkY) < 0.5f;
+            if (!sameMark || mScrollbarMarkFeedbackArmed) {
+                mScrollbarLastFeedbackMarkY = nearestY;
+                mScrollbarMarkFeedbackArmed = false;
+                tick = true;
+            }
+        }
+        if (tick) {
+            performHapticFeedback(SCROLLBAR_MARK_FEEDBACK);
+        }
+        // Arm only after the current move has been classified, so leaving a mark never
+        // produces a second tick for the segment that starts on that mark.
+        if (!Float.isNaN(mScrollbarLastFeedbackMarkY)
+                && Math.abs(current - mScrollbarLastFeedbackMarkY) >= mScrollbarMarkRearmPx) {
+            mScrollbarMarkFeedbackArmed = true;
+        }
+    }
+
+    private void resetScrollbarMarkFeedback() {
+        mScrollbarLastFeedbackMarkY = Float.NaN;
+        mScrollbarMarkFeedbackArmed = false;
+    }
+
+    /** Projects the immutable mark rows once per snapshot and track height. */
+    private void ensureScrollbarMarkProjection(PromptMarksSnapshot snapshot, int viewHeight) {
+        if (mScrollbarMarkProjectionSnapshot == snapshot
+                && mScrollbarMarkProjectionHeight == viewHeight) {
             return;
         }
-        mScrollbarLastFeedbackMarkY = nearestY;
-        performHapticFeedback(SCROLLBAR_MARK_FEEDBACK);
+        int rowCount = snapshot.getRowCount();
+        if (mScrollbarMarkProjection.length < rowCount) {
+            mScrollbarMarkProjection = new float[rowCount];
+        }
+        int transcriptRows = snapshot.getTranscriptRows();
+        int screenRows = snapshot.getScreenRows();
+        int rowOffset = snapshot.getRowOffset();
+        for (int index = 0; index < rowCount; index++) {
+            int effectiveRow = snapshot.getRow(index) + rowOffset;
+            mScrollbarMarkProjection[index] = ScrollbarMarksGeometry.markerY(
+                effectiveRow, transcriptRows, screenRows, viewHeight);
+        }
+        mScrollbarMarkProjectionCount = rowCount;
+        mScrollbarMarkProjectionSnapshot = snapshot;
+        mScrollbarMarkProjectionHeight = viewHeight;
     }
 
     /**
@@ -3035,15 +3132,23 @@ public final class TerminalView extends View {
      * cannot fit one line per mark, so labels are laid out from the top down and overlapping ones
      * are skipped. The chosen set depends only on the snapshot, never on the thumb position:
      * scrolling the handle does not reshuffle the visible labels.</p>
+     *
+     * <p>Only the last label at or above the handle is fully opaque; the rest stay at 50% opacity.
+     * That label marks the command whose output is currently being viewed. The emphasis
+     * cross-fades when the handle moves between labels.</p>
+     *
+     * <p>The layout and the per-label background shader are immutable while the snapshot and
+     * view geometry stay unchanged, so the fade animation, emphasis and thumb movement only
+     * change the paint alpha.</p>
      */
     private void drawScrollbarPromptLabels(Canvas canvas) {
         if (mPromptLabelVisibility <= 0f || mTermSession == null || mEmulator == null) {
             return;
         }
-        float viewWidth = getWidth();
-        float viewHeight = getHeight();
+        int viewWidth = getWidth();
+        int viewHeight = getHeight();
         int columns = mEmulator.mColumns;
-        if (viewWidth <= 0f || viewHeight <= 0f || columns <= 0) {
+        if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0) {
             return;
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
@@ -3053,9 +3158,8 @@ public final class TerminalView extends View {
         if (rowCount == 0 || transcriptRows <= 0 || screenRows <= 0) {
             return;
         }
-        ensurePromptLabelCache(snapshot);
 
-        float labelRight = viewWidth - mScrollbarWidth - mPromptLabelGapPx;
+        float labelRight = viewWidth - mScrollbarWidth - mPromptLabelScrollbarGapPx;
         float maxLabelWidth = Math.min(
             labelRight - dpToPx(8f, mDensity),
             viewWidth * PROMPT_LABEL_MAX_WIDTH_FRACTION);
@@ -3067,73 +3171,135 @@ public final class TerminalView extends View {
             mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]);
         mPromptLabelBackgroundPaint.setColor(labelBackgroundColor(
             mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]));
+        ensurePromptLabelLayout(snapshot, viewWidth, viewHeight, columns, labelRight,
+            maxLabelWidth, mPromptLabelBackgroundPaint.getColor());
+        if (mPromptLabels.isEmpty()) {
+            mPromptLabelBackgroundPaint.setShader(null);
+            return;
+        }
 
-        int rowOffset = snapshot.getRowOffset();
-        mPromptLabelOccupiedCount = 0;
-        int drawn = 0;
-        for (int index = 0; index < rowCount && drawn < PROMPT_LABEL_MAX_COUNT; index++) {
-            int snapshotRow = snapshot.getRow(index);
-            int effectiveRow = snapshotRow + rowOffset;
-            float markY = ScrollbarMarksGeometry.markerY(
-                effectiveRow, transcriptRows, screenRows, viewHeight);
-            if (Float.isNaN(markY)) {
+        int baseAlpha = scaledPromptLabelAlpha(255);
+        if (baseAlpha <= 0) {
+            mPromptLabelBackgroundPaint.setShader(null);
+            return;
+        }
+        for (int index = 0; index < mPromptLabels.size(); index++) {
+            PromptLabel label = mPromptLabels.get(index);
+            float emphasis = Math.max(0f, Math.min(1f, mPromptLabelEmphasis[index]));
+            float opacity = PROMPT_LABEL_INACTIVE_ALPHA
+                + (1f - PROMPT_LABEL_INACTIVE_ALPHA) * emphasis;
+            int alpha = Math.round(baseAlpha * opacity);
+            if (alpha <= 0) {
                 continue;
             }
-            if (drawScrollbarPromptLabel(canvas, snapshotRow, effectiveRow, markY, labelRight,
-                    maxLabelWidth, viewHeight, columns)) {
-                drawn++;
-            }
+            mPromptLabelTextPaint.setAlpha(alpha);
+            mPromptLabelBackgroundPaint.setAlpha(alpha);
+            mPromptLabelBackgroundPaint.setShader(label.backgroundShader);
+            canvas.drawRect(label.left, label.top, label.right, label.bottom,
+                mPromptLabelBackgroundPaint);
+            canvas.drawText(label.text, 0, label.textLength, label.textX, label.baseline,
+                mPromptLabelTextPaint);
         }
+        mPromptLabelBackgroundPaint.setShader(null);
     }
 
-    /** Draws one preview label if it does not collide with an already placed label. */
-    private boolean drawScrollbarPromptLabel(Canvas canvas, int cacheKey, int effectiveRow,
-                                             float markY, float labelRight, float maxLabelWidth,
-                                             float viewHeight, int columns) {
+    /**
+     * Rebuilds the deterministic label list when its inputs change. The background colour is the
+     * stable base colour (including its fixed 0xE6 alpha), not the animated draw alpha.
+     */
+    private void ensurePromptLabelLayout(PromptMarksSnapshot snapshot, int viewWidth, int viewHeight,
+                                         int columns, float labelRight, float maxLabelWidth,
+                                         int backgroundColor) {
+        if (ensurePromptLabelCache(snapshot, columns)) {
+            mPromptLabelLayoutSnapshot = null;
+        }
+        if (mPromptLabelLayoutSnapshot == snapshot
+                && mPromptLabelLayoutWidth == viewWidth
+                && mPromptLabelLayoutHeight == viewHeight
+                && mPromptLabelLayoutColumns == columns
+                && mPromptLabelLayoutBackgroundColor == backgroundColor
+                && mPromptLabelLayoutRight == labelRight
+                && mPromptLabelLayoutMaxWidth == maxLabelWidth) {
+            return;
+        }
+        mPromptLabelLayoutSnapshot = snapshot;
+        mPromptLabelLayoutWidth = viewWidth;
+        mPromptLabelLayoutHeight = viewHeight;
+        mPromptLabelLayoutColumns = columns;
+        mPromptLabelLayoutBackgroundColor = backgroundColor;
+        mPromptLabelLayoutRight = labelRight;
+        mPromptLabelLayoutMaxWidth = maxLabelWidth;
+
+        mPromptLabels.clear();
+        mPromptLabelOccupiedCount = 0;
         mPromptLabelTextPaint.getFontMetrics(mPromptLabelFontMetrics);
         float labelHeight = mPromptLabelFontMetrics.descent - mPromptLabelFontMetrics.ascent
             + mPromptLabelPaddingVerticalPx * 2f;
         if (labelHeight > viewHeight) {
-            return false;
+            resetPromptLabelEmphasisForLayout();
+            return;
         }
+
+        ensureScrollbarMarkProjection(snapshot, viewHeight);
+        int rowOffset = snapshot.getRowOffset();
+        int rowCount = snapshot.getRowCount();
+        for (int index = 0; index < rowCount
+                && mPromptLabels.size() < PROMPT_LABEL_MAX_COUNT; index++) {
+            float markY = mScrollbarMarkProjection[index];
+            if (Float.isNaN(markY)) {
+                continue;
+            }
+            int snapshotRow = snapshot.getRow(index);
+            PromptLabel label = buildScrollbarPromptLabel(snapshotRow, snapshotRow + rowOffset,
+                markY, labelRight, maxLabelWidth, viewHeight, labelHeight, columns, backgroundColor);
+            if (label != null) {
+                mPromptLabels.add(label);
+            }
+        }
+        resetPromptLabelEmphasisForLayout();
+    }
+
+    /** Builds one cached preview label if it does not collide with an already placed label. */
+    @Nullable
+    private PromptLabel buildScrollbarPromptLabel(int cacheKey, int effectiveRow, float markY,
+                                                  float labelRight, float maxLabelWidth,
+                                                  float viewHeight, float labelHeight, int columns,
+                                                  int backgroundColor) {
         float top = markY - labelHeight / 2f;
         top = Math.max(0f, Math.min(viewHeight - labelHeight, top));
         float bottom = top + labelHeight;
         if (promptLabelOverlaps(top, bottom)) {
-            return false;
+            return null;
         }
 
         String text = promptLabelText(cacheKey, effectiveRow, columns);
         if (text == null) {
-            return false;
+            return null;
         }
         float maxTextWidth = maxLabelWidth - mPromptLabelPaddingHorizontalPx * 2f;
         CharSequence label = TextUtils.ellipsize(
             text, mPromptLabelTextPaint, maxTextWidth, TextUtils.TruncateAt.END);
         int labelLength = label.length();
         if (labelLength == 0) {
-            return false;
+            return null;
         }
         float textWidth = mPromptLabelTextPaint.measureText(label, 0, labelLength);
         float labelWidth = Math.min(maxLabelWidth,
             textWidth + mPromptLabelPaddingHorizontalPx * 2f);
         float left = labelRight - labelWidth;
         if (left < 0f) {
-            return false;
+            return null;
         }
 
-        drawPromptLabelBackground(canvas, left, top, labelRight, bottom,
-            mPromptLabelBackgroundPaint.getColor());
         float baseline = top + mPromptLabelPaddingVerticalPx - mPromptLabelFontMetrics.ascent;
-        mPromptLabelTextPaint.setAlpha(scaledPromptLabelAlpha(255));
-        canvas.drawText(label, 0, labelLength, left + mPromptLabelPaddingHorizontalPx,
-            baseline, mPromptLabelTextPaint);
-
+        Shader background = buildPromptLabelBackgroundShader(left, top, labelRight, bottom,
+            backgroundColor);
         int pair = mPromptLabelOccupiedCount * 2;
         mPromptLabelOccupied[pair] = top;
         mPromptLabelOccupied[pair + 1] = bottom;
         mPromptLabelOccupiedCount++;
-        return true;
+        return new PromptLabel(label, labelLength, markY, left, top, labelRight, bottom,
+            left + mPromptLabelPaddingHorizontalPx, baseline, background);
     }
 
     /** Returns true when the new label would overlap an existing one by more than allowed. */
@@ -3170,17 +3336,23 @@ public final class TerminalView extends View {
         return selected.isEmpty() ? null : selected;
     }
 
-    private void ensurePromptLabelCache(PromptMarksSnapshot snapshot) {
+    /**
+     * Returns true when the prompt text cache was invalidated by a new snapshot generation or
+     * column count. Reflow can change the text on a row without changing the mark set.
+     */
+    private boolean ensurePromptLabelCache(PromptMarksSnapshot snapshot, int columns) {
         long generation = snapshot.getGeneration();
-        if (generation == mPromptLabelCacheGeneration) {
-            return;
+        if (generation == mPromptLabelCacheGeneration && columns == mPromptLabelCacheColumns) {
+            return false;
         }
         mPromptLabelCache.clear();
         mPromptLabelCacheGeneration = generation;
+        mPromptLabelCacheColumns = columns;
+        return true;
     }
 
     private int labelBackgroundColor(int color) {
-        return Color.argb(scaledPromptLabelAlpha(0xE6),
+        return Color.argb(PROMPT_LABEL_BACKGROUND_ALPHA,
             Color.red(color), Color.green(color), Color.blue(color));
     }
 
@@ -3188,20 +3360,160 @@ public final class TerminalView extends View {
         return Math.round(alpha * mPromptLabelVisibility);
     }
 
+    private void updatePromptLabelEmphasis(boolean animate) {
+        int target = findActivePromptLabelIndex();
+        if (target == mPromptLabelActiveIndex) {
+            if (!animate) {
+                setPromptLabelEmphasisImmediately(target);
+            }
+            return;
+        }
+        mPromptLabelActiveIndex = target;
+        animatePromptLabelEmphasisTo(target, animate);
+    }
+
     /**
-     * Draws the terminal-background backing with a soft alpha falloff on all four sides.
+     * Returns the last visible label at or above the handle centre, or -1 when no label is
+     * painted.
+     *
+     * <p>A label marks the prompt line where a command starts, and that command's output runs
+     * below it. The output currently being viewed is therefore the one started by the latest
+     * prompt at or above the handle, not the label that happens to be nearest to it: a label
+     * just below the handle belongs to the next command, whose output has not been reached yet.
+     * Labels are laid out top-down and dense marks are skipped, so the latest painted label
+     * above the handle is the best available match. At the top of history every label can be
+     * below the handle; the first label is then the command that owns the visible output.</p>
+     */
+    private int findActivePromptLabelIndex() {
+        int count = mPromptLabels.size();
+        if (count == 0 || mEmulator == null || getHeight() <= 0 || getScrollbarRange() <= 0) {
+            return -1;
+        }
+        RectF thumbRect = computeThumbRect();
+        if (thumbRect.isEmpty() || thumbRect.height() <= 0f) {
+            return -1;
+        }
+        float center = (thumbRect.top + thumbRect.bottom) / 2f;
+        int activeIndex = -1;
+        float activeMarkY = -Float.MAX_VALUE;
+        int firstIndex = -1;
+        float firstMarkY = Float.MAX_VALUE;
+        for (int index = 0; index < count; index++) {
+            float markY = mPromptLabels.get(index).markY;
+            if (Float.isNaN(markY)) {
+                continue;
+            }
+            if (markY <= center && markY > activeMarkY) {
+                activeMarkY = markY;
+                activeIndex = index;
+            }
+            if (markY < firstMarkY) {
+                firstMarkY = markY;
+                firstIndex = index;
+            }
+        }
+        return activeIndex >= 0 ? activeIndex : firstIndex;
+    }
+
+    private void resetPromptLabelEmphasisForLayout() {
+        cancelPromptLabelEmphasisAnimator();
+        for (int index = 0; index < PROMPT_LABEL_MAX_COUNT; index++) {
+            mPromptLabelEmphasis[index] = 0f;
+        }
+        mPromptLabelActiveIndex = findActivePromptLabelIndex();
+        if (mPromptLabelActiveIndex >= 0) {
+            mPromptLabelEmphasis[mPromptLabelActiveIndex] = 1f;
+        }
+    }
+
+    private void resetPromptLabelEmphasis() {
+        cancelPromptLabelEmphasisAnimator();
+        for (int index = 0; index < PROMPT_LABEL_MAX_COUNT; index++) {
+            mPromptLabelEmphasis[index] = 0f;
+        }
+        mPromptLabelActiveIndex = -1;
+        invalidate();
+    }
+
+    private void setPromptLabelEmphasisImmediately(int activeIndex) {
+        int count = mPromptLabels.size();
+        for (int index = 0; index < count; index++) {
+            mPromptLabelEmphasis[index] = index == activeIndex ? 1f : 0f;
+        }
+    }
+
+    private void animatePromptLabelEmphasisTo(int target, boolean animate) {
+        cancelPromptLabelEmphasisAnimator();
+        int count = mPromptLabels.size();
+        if (!animate || count == 0 || !isAttachedToWindow()) {
+            setPromptLabelEmphasisImmediately(target);
+            invalidate();
+            return;
+        }
+
+        System.arraycopy(mPromptLabelEmphasis, 0, mPromptLabelEmphasisStart, 0, count);
+        if (target < 0 && !hasAnyPromptLabelEmphasis()) {
+            return;
+        }
+
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(PROMPT_LABEL_EMPHASIS_FADE_DURATION_MS);
+        animator.addUpdateListener(animation -> {
+            float fraction = (float) animation.getAnimatedValue();
+            for (int index = 0; index < count; index++) {
+                float targetValue = index == target ? 1f : 0f;
+                mPromptLabelEmphasis[index] = mPromptLabelEmphasisStart[index]
+                    + (targetValue - mPromptLabelEmphasisStart[index]) * fraction;
+            }
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mPromptLabelEmphasisAnimator == animation) {
+                    setPromptLabelEmphasisImmediately(target);
+                    mPromptLabelEmphasisAnimator = null;
+                    invalidate();
+                }
+            }
+        });
+        mPromptLabelEmphasisAnimator = animator;
+        animator.start();
+    }
+
+    private boolean hasAnyPromptLabelEmphasis() {
+        int count = mPromptLabels.size();
+        for (int index = 0; index < count; index++) {
+            if (mPromptLabelEmphasis[index] > PROMPT_LABEL_EMPHASIS_EPSILON) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cancelPromptLabelEmphasisAnimator() {
+        if (mPromptLabelEmphasisAnimator == null) {
+            return;
+        }
+        mPromptLabelEmphasisAnimator.removeAllUpdateListeners();
+        mPromptLabelEmphasisAnimator.removeAllListeners();
+        mPromptLabelEmphasisAnimator.cancel();
+        mPromptLabelEmphasisAnimator = null;
+    }
+
+    /**
+     * Builds the terminal-background backing with a soft alpha falloff on all four sides.
      *
      * <p>A horizontal {@link LinearGradient} carries the fill colour and its left/right fade;
      * a vertical gradient supplies only an alpha mask through {@link PorterDuff.Mode#DST_IN}.
-     * The result has no stroke or hard boundary: each edge reaches zero alpha.</p>
+     * The result has no stroke or hard boundary: each edge reaches zero alpha. The animation
+     * alpha is applied by the paint at draw time, so the shader can be cached for the whole
+     * label lifetime.</p>
      */
-    private void drawPromptLabelBackground(Canvas canvas, float left, float top, float right,
-                                           float bottom, int backgroundColor) {
+    private Shader buildPromptLabelBackgroundShader(float left, float top, float right,
+                                                    float bottom, int backgroundColor) {
         float width = right - left;
         float height = bottom - top;
-        if (width <= 0f || height <= 0f) {
-            return;
-        }
         float fadeX = Math.min(mPromptLabelEdgeFadePx, width / 3f);
         float fadeY = Math.min(mPromptLabelEdgeFadePx, height / 3f);
         int transparentBackground = backgroundColor & 0x00FFFFFF;
@@ -3216,15 +3528,41 @@ public final class TerminalView extends View {
             new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
             new float[]{0f, fadeY / height, 1f - fadeY / height, 1f},
             Shader.TileMode.CLAMP);
-        mPromptLabelBackgroundPaint.setShader(
-            new ComposeShader(horizontal, verticalAlpha, PorterDuff.Mode.DST_IN));
-        canvas.drawRect(left, top, right, bottom, mPromptLabelBackgroundPaint);
-        mPromptLabelBackgroundPaint.setShader(null);
+        return new ComposeShader(horizontal, verticalAlpha, PorterDuff.Mode.DST_IN);
+    }
+
+    private static final class PromptLabel {
+        final CharSequence text;
+        final int textLength;
+        /** Projected Y of the prompt mark this label is centred on. */
+        final float markY;
+        final float left;
+        final float top;
+        final float right;
+        final float bottom;
+        final float textX;
+        final float baseline;
+        final Shader backgroundShader;
+
+        PromptLabel(CharSequence text, int textLength, float markY, float left, float top,
+                    float right, float bottom, float textX, float baseline,
+                    Shader backgroundShader) {
+            this.text = text;
+            this.textLength = textLength;
+            this.markY = markY;
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+            this.textX = textX;
+            this.baseline = baseline;
+            this.backgroundShader = backgroundShader;
+        }
     }
 
     private void endScrollbarDrag() {
         mScrollbarDragging = false;
-        mScrollbarLastFeedbackMarkY = Float.NaN;
+        resetScrollbarMarkFeedback();
         requestParentDisallowIntercept(false);
         animatePromptLabelVisibility(0f);
         updateScrollbarMarks();
@@ -3239,12 +3577,11 @@ public final class TerminalView extends View {
         requestParentDisallowIntercept(true);
         this.mScrollbarDragging = true;
         this.mScrollbarDragCenterY = fingerY;
-        this.mScrollbarLastFeedbackMarkY = Float.NaN;
-        this.mPromptLabelCache.clear();
-        this.mPromptLabelCacheGeneration = Long.MIN_VALUE;
+        resetScrollbarMarkFeedback();
         animatePromptLabelVisibility(1f);
         updateScrollbarMarks();
         updateScrollbarThumbView();
+        updatePromptLabelEmphasis(mPromptLabelVisibility > 0f);
         invalidate();
     }
 
@@ -3266,6 +3603,9 @@ public final class TerminalView extends View {
             public void onAnimationEnd(Animator animation) {
                 if (mPromptLabelFadeAnimator == animation) {
                     mPromptLabelFadeAnimator = null;
+                    if (target <= 0f) {
+                        resetPromptLabelEmphasis();
+                    }
                 }
             }
         });
@@ -3555,6 +3895,15 @@ public final class TerminalView extends View {
     }
 
     public boolean handleKeyCode(int keyCode, int keyMod, int action) {
+        return handleKeyCode(keyCode, keyMod, action, false);
+    }
+
+    /**
+     * Sends one key code. {@code syntheticTap} is used by the long-press arrow gesture: it has
+     * no matching physical key-up, so a Kitty press is paired with an immediate release instead
+     * of being remembered in {@link #mKittyPressedKeys}.
+     */
+    private boolean handleKeyCode(int keyCode, int keyMod, int action, boolean syntheticTap) {
         if (this.mEmulator != null) {
             this.mEmulator.setCursorBlinkState(true);
         }
@@ -3576,7 +3925,16 @@ public final class TerminalView extends View {
         }
         if (this.mTermSession.isKittyKeyboardExplicit()
                 && this.mTermSession.getKittyKeyboardFlags() != 0) {
-            mKittyPressedKeys.add(keyCode);
+            if (syntheticTap) {
+                int kittyFlags = this.mTermSession.getKittyKeyboardFlags();
+                if (reportsKeyRelease(keyCode, kittyFlags)) {
+                    this.mTermSession.sendInputSequence(Collections.singletonList(
+                            TerminalInputItem.key(keyCode, keyMod, TerminalInputItem.ACTION_RELEASE,
+                                    unshifted, null)));
+                }
+            } else {
+                mKittyPressedKeys.add(keyCode);
+            }
         }
         return true;
     }
@@ -3989,11 +4347,11 @@ public final class TerminalView extends View {
         if (marks == null) {
             return;
         }
+        marks.setDragging(mScrollbarDragging);
         if (mTermSession == null) {
             marks.clear();
             return;
         }
-        marks.setDragging(mScrollbarDragging);
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
         marks.setMarks(snapshot, scrollbarMarksBaseColor());
     }
@@ -4743,7 +5101,7 @@ public final class TerminalView extends View {
         }
         int count = Math.abs(delta);
         for (int index = 0; index < count; index++) {
-            handleKeyCode(keyCode, 0);
+            handleKeyCode(keyCode, 0, TerminalInputItem.ACTION_PRESS, true);
         }
         mLongPressArrowStep = step;
         mLongPressArrowSent = true;
@@ -4805,9 +5163,25 @@ public final class TerminalView extends View {
         stopTerminalCursorBlinker();
         stopFlingAndClear();
         resetOverdrag();
+        boolean wasDragging = mScrollbarDragging;
+        mScrollbarDragging = false;
+        mScrollbarDragCenterY = 0f;
+        resetScrollbarMarkFeedback();
+        clearLongPressArrowGesture();
+        mGestureRecognizer.reset();
+        mScrollAxis = SCROLL_AXIS_UNDECIDED;
+        requestParentDisallowIntercept(false);
+        ScrollbarMarksView marks = mScrollbarMarksView;
+        if (marks != null) {
+            marks.resetForDetach();
+        }
+        if (wasDragging) {
+            updateScrollbarThumbView();
+        }
         cancelAnimator(mPromptLabelFadeAnimator);
         mPromptLabelFadeAnimator = null;
         mPromptLabelVisibility = 0f;
+        resetPromptLabelEmphasis();
         if (this.mRenderer != null) {
             this.mRenderer.clearRowCache();
         }

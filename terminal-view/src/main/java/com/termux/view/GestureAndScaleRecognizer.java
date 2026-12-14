@@ -159,4 +159,11 @@ final class GestureAndScaleRecognizer {
         return mScaleDetector.isInProgress();
     }
 
+    /** Drops per-gesture state when the owning view is detached mid-gesture. */
+    void reset() {
+        isAfterLongPress = false;
+        mDoubleTapPending = false;
+        mDoubleTapUp = false;
+    }
+
 }

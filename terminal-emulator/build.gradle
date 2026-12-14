@@ -6,9 +6,9 @@ def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
 // libghostty-vt only builds for the 64-bit ABIs plus 32-bit ARM. Keep the
 // Gradle module filters in sync with what the Zig project can produce.
 def termuxGhosttyAbis = [
-    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', cpuProperty: 'Arm64', defaultCpu: 'baseline', target: 'aarch64-linux-android'],
-    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', cpuProperty: 'Armv7', defaultCpu: 'baseline', target: 'arm-linux-androideabi'],
-    [abi: 'x86_64', taskSuffix: 'X86_64', cpuProperty: 'X8664', defaultCpu: null, target: 'x86_64-linux-android'],
+    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', cpuProperty: 'Arm64', defaultCpu: 'baseline', target: 'aarch64-linux-android', sharedCpu: true],
+    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', cpuProperty: 'Armv7', defaultCpu: 'baseline', target: 'arm-linux-androideabi', sharedCpu: false],
+    [abi: 'x86_64', taskSuffix: 'X86_64', cpuProperty: 'X8664', defaultCpu: null, target: 'x86_64-linux-android', sharedCpu: false],
 ].findAll { termuxSelectedAbis.contains(it.abi) }
 
 android {
@@ -185,8 +185,9 @@ def resolveTermuxGhosttyLogEnabled = { variantConfig ->
 //   armv8   -> baseline      (ARMv8.0-A; software CRC32C)
 //   armv8.1 -> generic+v8_1a (ARMv8.1-A; hardware CRC32C + LSE)
 // A per-ABI property overrides the target; the shared property applies only
-// when no named target is selected, so a stale TERMUX_GHOSTTY_CPU cannot
-// silently turn the v8.1 CRC build back into a baseline build.
+// when no named target is selected and only to arm64-v8a, so a stale
+// TERMUX_GHOSTTY_CPU cannot silently turn the v8.1 CRC build back into a
+// baseline build or leak an ARM CPU model into another ABI.
 def resolveTermuxGhosttyCpu = { abiConfig ->
     def perAbiProperty = project.findProperty("termuxGhostty${abiConfig.cpuProperty}Cpu")
     def perAbiEnvironment = System.getenv(
@@ -200,7 +201,13 @@ def resolveTermuxGhosttyCpu = { abiConfig ->
         return buildTarget.cpu.toString()
     }
 
-    def sharedCpu = project.findProperty('termuxGhosttyCpu') ?: System.getenv('TERMUX_GHOSTTY_CPU')
+    // The shared property predates per-ABI CPU selection and is commonly set to an
+    // ARMv8 model. Applying that model to x86_64 or 32-bit ARM makes Zig resolve the
+    // wrong feature set, so only arm64-v8a uses the shared override; the other ABIs
+    // have their own -PtermuxGhostty...Cpu property.
+    def sharedCpu = abiConfig.sharedCpu
+        ? (project.findProperty('termuxGhosttyCpu') ?: System.getenv('TERMUX_GHOSTTY_CPU'))
+        : null
     if (sharedCpu) return sharedCpu.toString()
 
     return abiConfig.defaultCpu
@@ -245,7 +252,9 @@ termuxGhosttyVariants.each { variantConfig ->
             inputs.property('zigExecutable', project.providers.provider { resolveTermuxGhosttyZigExecutablePath() })
             inputs.property('zigBuildRunnerTarget', buildRunnerTarget ?: '')
             inputs.property('zigCpu', zigCpu ?: '')
+            inputs.property('zigArgs', zigArgs.join('\n'))
             inputs.property('androidNdkHome', project.providers.provider { resolveTermuxGhosttyNdkHome() })
+            inputs.file(project.buildFile)
             outputs.file(stagedLibrary)
             outputs.cacheIf('libtermux-ghostty.so is reproducible for identical inputs') { true }
 

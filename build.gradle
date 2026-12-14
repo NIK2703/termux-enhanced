@@ -70,11 +70,31 @@ ext.resolveTermuxBuildTarget = {
         ? rootProject.ext.normalizeTermuxBuildTargetName(configuredValue)
         : null
 
-    def taskTargetNames = rootProject.gradle.startParameter.taskNames
+    def requestedTaskTokens = rootProject.gradle.startParameter.taskNames
         .collect { it.tokenize(':').last() }
+    def taskTargetNames = requestedTaskTokens
         .findAll { rootProject.ext.termuxBuildTargetTaskNames.containsKey(it) }
         .collect { rootProject.ext.termuxBuildTargetTaskNames[it] }
         .unique()
+
+    if (!configuredTargetName && taskTargetNames.isEmpty()) {
+        def abbreviatedTargetTask = requestedTaskTokens.find { token ->
+            def lower = token.toLowerCase(Locale.ROOT)
+            !rootProject.ext.termuxBuildTargetTaskNames.containsKey(token)
+                && (lower.startsWith('assemblearm')
+                    || lower.startsWith('assemblev7')
+                    || lower.startsWith('assemblev8')
+                    || lower.contains('armv7')
+                    || lower.contains('armv8'))
+        }
+        if (abbreviatedTargetTask != null) {
+            throw new GradleException(
+                "ARM build target task '${abbreviatedTargetTask}' must be written in full: " +
+                    "${rootProject.ext.termuxBuildTargetTaskNames.keySet().join(', ')}. " +
+                    "Alternatively pass -PtermuxBuildTarget=armv7|armv8|armv8.1."
+            )
+        }
+    }
 
     if (taskTargetNames.size() > 1) {
         throw new GradleException(
@@ -104,10 +124,18 @@ ext.resolveTermuxAbis = {
             def configuredAbis = normalizedValue == 'all'
                 ? rootProject.ext.termuxSupportedAbis
                 : normalizedValue.split(',')*.trim().findAll { it }.unique()
-            if (!configuredAbis.contains(buildTarget.abi)) {
+            def unsupportedAbis = configuredAbis - rootProject.ext.termuxSupportedAbis
+            if (configuredAbis.isEmpty() || unsupportedAbis) {
                 throw new GradleException(
-                    "termuxBuildTarget '${buildTarget.name}' requires ABI '${buildTarget.abi}', " +
-                        "but termuxTargetAbis is '${configuredValue}'."
+                    "Unsupported termuxTargetAbis value '${configuredValue}'. " +
+                        "Expected a comma-separated list of: ${rootProject.ext.termuxSupportedAbis.join(', ')}"
+                )
+            }
+            if (normalizedValue != 'all'
+                    && (configuredAbis.size() != 1 || configuredAbis.first() != buildTarget.abi)) {
+                throw new GradleException(
+                    "termuxBuildTarget '${buildTarget.name}' fixes ABI '${buildTarget.abi}' " +
+                        "and cannot be combined with termuxTargetAbis '${configuredValue}'."
                 )
             }
         }

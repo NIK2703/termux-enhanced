@@ -3655,7 +3655,7 @@ public final class SessionOverviewController {
             }
         }
 
-        // The prompt marks and scrollbar thumb are siblings of the terminal, not part of its
+        // The prompt marks and scrollbar thumb are overlays on the live terminal, not part of its
         // live frame. Give each a flying copy so it fades with the opening flight instead of
         // disappearing in the frame the live content is hidden. The mark copy goes into the
         // ghost layer before the strip copy, so chrome still paints over the bottom ticks; the
@@ -3750,9 +3750,10 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Copy the prompt marks into the opening flight. Like the thumb, the marks are a sibling of
-     * the terminal and would otherwise vanish the moment the live content is hidden. The copy
-     * fades to full transparency over the first half, then leaves the overview grid alone.
+     * Copy the prompt marks into the opening flight. The marks are an overlay of the live
+     * terminal, not part of its rendered frame, so they would otherwise vanish the moment the
+     * live content is hidden. The copy fades to full transparency over the first half, then
+     * leaves the overview grid alone.
      */
     private void installOpeningScrollbarMarksGhost(@NonNull Transition transition,
                                                    @NonNull int[] origin) {
@@ -3899,7 +3900,7 @@ public final class SessionOverviewController {
                 * mHost.getResources().getDisplayMetrics().density);
     }
 
-    /** A scrollbar overlay copy is a sibling of the ghost layer, so removing the layer misses it. */
+    /** A scrollbar overlay copy can live outside the ghost layer, so removing the layer is not enough. */
     private static void removeScrollbarGhost(@Nullable View ghost) {
         if (ghost == null) {
             return;

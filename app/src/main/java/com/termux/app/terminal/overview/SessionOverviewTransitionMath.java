@@ -394,7 +394,7 @@ public final class SessionOverviewTransitionMath {
      * visible on the first frame, gone by the midpoint, and invisible while the grid settles.
      */
     public static float openingScrollbarMarksAlpha(float progress) {
-        return 1f - scrollbarThumbFadeOutFraction(progress);
+        return openingScrollbarThumbAlpha(progress);
     }
 
     /**
@@ -402,7 +402,7 @@ public final class SessionOverviewTransitionMath {
      * half and return from full transparency over the second half, landing with the terminal.
      */
     public static float closingScrollbarMarksAlpha(float progress) {
-        return scrollbarThumbFadeInFraction(progress);
+        return closingScrollbarThumbAlpha(progress);
     }
 
     /** Progress through the opening fade, which ends at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
