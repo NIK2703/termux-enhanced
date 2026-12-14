@@ -474,13 +474,30 @@ public final class TerminalView extends View {
     private static final int SCROLLBAR_CORNER_RADIUS = 12;
     /** Extra touch tolerance (px) around the thumb on each side for finger targeting. */
     private final int mScrollbarThumbTouchSlop;
+    /** How close (dp) the thumb centre must get to a mark before it snaps. */
+    private static final float SCROLLBAR_SNAP_ACQUIRE_DP = 10f;
+    /** How far (dp) the finger must pull away from a snapped mark before it releases. */
+    private static final float SCROLLBAR_SNAP_RELEASE_DP = 18f;
+    /**
+     * Softest tick available, identical to the overview card-hover feedback
+     * ({@code TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK}). API 34 has a dedicated very soft
+     * segment tick; API 27+ has the text-handle tick; older devices fall back to a virtual key.
+     */
+    private static final int SCROLLBAR_SNAP_FEEDBACK =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                    ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                    : Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
+                            ? HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                            : HapticFeedbackConstants.VIRTUAL_KEY;
     /** Sentinel for "no scrollbar thumb was painted", used by {@link #mLastThumbTop}. */
     public static final int NO_THUMB = Integer.MIN_VALUE;
 
     /** Whether the user is currently dragging the scrollbar thumb. */
     private boolean mScrollbarDragging;
-    /** Finger Y of the previous drag event (incremental delta tracking). */
-    private float mScrollbarDragStartRawY;
+    /** Thumb-centre Y used for the active drag: the snapped mark centre or the raw finger. */
+    private float mScrollbarDragCenterY;
+    /** Y of the mark the thumb centre is currently stuck to, or NaN when free. */
+    private float mScrollbarSnappedMarkY = Float.NaN;
 
     /** Paint for the scrollbar track (a thin vertical strip). */
     private final Paint mScrollbarTrackPaint;
@@ -1071,7 +1088,7 @@ public final class TerminalView extends View {
             // mTopRow by the scroll counter and slide the thumb out from under the
             // finger (drift). Keep mTopRow locked to the finger position so the thumb
             // stays put and new lines simply scroll under it.
-            mTopRow = fingerYtoTopRowCentered(mScrollbarDragStartRawY);
+            mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
             mEmulator.setAutoScrollDisabled(mTopRow != 0);
             return true;
         }
@@ -2845,12 +2862,12 @@ public final class TerminalView extends View {
         if (getScrollbarRange() <= 0) {
             return;
         }
-        // Absolute mapping: lock the thumb centre to the current finger position. Identical to
-        // the old incremental delta while the range is stable, but also stays glued to the finger
-        // when the transcript grows under us — onScreenUpdated() recomputes mTopRow the same way
-        // for held, stationary drags.
-        mScrollbarDragStartRawY = fingerY;
-        mTopRow = fingerYtoTopRowCentered(fingerY);
+        // Absolute mapping: lock the thumb centre to the finger (or to a snapped prompt mark).
+        // While the range is stable this is identical to an incremental delta, but it also stays
+        // glued to the finger when the transcript grows under us — onScreenUpdated() recomputes
+        // mTopRow from the same centre for held, stationary drags.
+        mScrollbarDragCenterY = resolveScrollbarDragCenterY(fingerY);
+        mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
         // Ask the worker for this viewport before the invalidate below, so the drag can draw the
         // matching frame in the same vsync when the worker is keeping up.
         mEmulator.ensureViewportTopRow(mTopRow);
@@ -2863,8 +2880,68 @@ public final class TerminalView extends View {
         invalidate();
     }
 
+    /**
+     * Magnetise the thumb centre to a prompt mark while dragging the scrollbar.
+     *
+     * <p>Marks are a miniature of the whole transcript, so their Y coordinates are fixed while
+     * the finger moves. The thumb snaps when its centre comes within
+     * {@link #SCROLLBAR_SNAP_ACQUIRE_DP} and keeps that mark until the finger pulls
+     * {@link #SCROLLBAR_SNAP_RELEASE_DP} away, which gives a stable detent instead of vibrating
+     * on every dense mark. Only marks whose Y lies inside the thumb-centre travel are eligible;
+     * marks at the extreme ends cannot be centred. A new snap fires the same soft tick as
+     * hovering a session-overview card.</p>
+     */
+    private float resolveScrollbarDragCenterY(float fingerY) {
+        float viewHeight = getHeight();
+        float thumbHeight = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewHeight);
+        float minCenter = thumbHeight / 2f;
+        float maxCenter = viewHeight - thumbHeight / 2f;
+        if (!Float.isNaN(mScrollbarSnappedMarkY)) {
+            float releasePx = dpToPx(SCROLLBAR_SNAP_RELEASE_DP, mDensity);
+            if (Math.abs(fingerY - mScrollbarSnappedMarkY) <= releasePx
+                    && mScrollbarSnappedMarkY >= minCenter
+                    && mScrollbarSnappedMarkY <= maxCenter) {
+                return mScrollbarSnappedMarkY;
+            }
+            mScrollbarSnappedMarkY = Float.NaN;
+        }
+        if (mTermSession == null || viewHeight <= 0f) {
+            return fingerY;
+        }
+        PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
+        int transcriptRows = snapshot.getTranscriptRows();
+        int screenRows = snapshot.getScreenRows();
+        int rowCount = snapshot.getRowCount();
+        if (transcriptRows <= 0 || screenRows <= 0 || rowCount == 0) {
+            return fingerY;
+        }
+        float acquirePx = dpToPx(SCROLLBAR_SNAP_ACQUIRE_DP, mDensity);
+        float nearestY = Float.NaN;
+        float nearestDistance = acquirePx;
+        int rowOffset = snapshot.getRowOffset();
+        for (int index = 0; index < rowCount; index++) {
+            float markY = ScrollbarMarksGeometry.markerY(
+                snapshot.getRow(index) + rowOffset, transcriptRows, screenRows, viewHeight);
+            if (Float.isNaN(markY) || markY < minCenter || markY > maxCenter) {
+                continue;
+            }
+            float distance = Math.abs(markY - fingerY);
+            if (distance <= nearestDistance) {
+                nearestDistance = distance;
+                nearestY = markY;
+            }
+        }
+        if (Float.isNaN(nearestY)) {
+            return fingerY;
+        }
+        mScrollbarSnappedMarkY = nearestY;
+        performHapticFeedback(SCROLLBAR_SNAP_FEEDBACK);
+        return nearestY;
+    }
+
     private void endScrollbarDrag() {
         mScrollbarDragging = false;
+        mScrollbarSnappedMarkY = Float.NaN;
         requestParentDisallowIntercept(false);
         updateScrollbarThumbView();
         invalidate();
@@ -2876,7 +2953,8 @@ public final class TerminalView extends View {
         resetOverdrag();
         requestParentDisallowIntercept(true);
         this.mScrollbarDragging = true;
-        this.mScrollbarDragStartRawY = fingerY;
+        this.mScrollbarDragCenterY = fingerY;
+        this.mScrollbarSnappedMarkY = Float.NaN;
         updateScrollbarThumbView();
         invalidate();
     }
