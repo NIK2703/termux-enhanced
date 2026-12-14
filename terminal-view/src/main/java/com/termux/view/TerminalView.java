@@ -466,10 +466,10 @@ public final class TerminalView extends View {
 
     /** Width of the interactive scrollbar touch region in pixels. */
     private final int mScrollbarWidth;
-    /** Minimum visible scrollbar thumb height in dp. The real height is proportional to content. */
-    private static final int SCROLLBAR_THUMB_MIN_SIZE_DP = 4;
-    /** Minimum scrollbar thumb height in pixels (inited once from {@link #SCROLLBAR_THUMB_MIN_SIZE_DP}). */
-    private final int mScrollbarThumbMinSizePx;
+    /** Fixed scrollbar thumb height in dp. */
+    private static final int SCROLLBAR_THUMB_SIZE_DP = 64;
+    /** Scrollbar thumb height in pixels (inited once from {@link #SCROLLBAR_THUMB_SIZE_DP}). */
+    private final int mScrollbarThumbSizePx;
     /** Radius for the rounded corners of the scrollbar track and thumb. */
     private static final int SCROLLBAR_CORNER_RADIUS = 12;
     /** Extra touch tolerance (px) around the thumb on each side for finger targeting. */
@@ -546,8 +546,9 @@ public final class TerminalView extends View {
     /** Optional overlay that paints OSC 133 prompt marks beside the thumb. */
     @Nullable private ScrollbarMarksView mScrollbarMarksView;
     /**
-     * Background of the thumb View. The View keeps the rest height and the drawable paints the
-     * squashed capsule inside it, so a pull repaints the thumb without relayouting the pager.
+     * Background of the thumb View. The View spans the track and the drawable paints the
+     * fixed-height capsule at the computed top, so a pull repaints the thumb without relayouting
+     * the pager.
      */
     private final ScrollbarThumbDrawable mScrollbarThumbDrawable = new ScrollbarThumbDrawable();
 
@@ -760,7 +761,7 @@ public final class TerminalView extends View {
 
         // Interactive scrollbar paint
         mScrollbarWidth = (int) dpToPx(24f, mDensity);
-        mScrollbarThumbMinSizePx = (int) dpToPx(SCROLLBAR_THUMB_MIN_SIZE_DP, mDensity);
+        mScrollbarThumbSizePx = (int) dpToPx(SCROLLBAR_THUMB_SIZE_DP, mDensity);
         mScrollbarThumbTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop() + 8;
         mScrollbarTrackPaint = filledPaint(0x33FFFFFF);
         mScrollbarThumbPaint = filledPaint(0x88FFFFFF);
@@ -2761,9 +2762,7 @@ public final class TerminalView extends View {
         float viewH = getHeight();
         float trackLeft = viewW - this.mScrollbarWidth;
         float thumbW = this.mScrollbarWidth - 4;
-        float restH = ScrollbarThumbGeometry.contentRestHeight(
-            mEmulator == null ? 0 : mEmulator.getRows(), range, viewH,
-            mScrollbarThumbMinSizePx);
+        float restH = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewH);
         float diameter = ScrollbarThumbGeometry.circleDiameter(thumbW, restH);
         float squash = ScrollbarThumbGeometry.squashFraction(this.mOverdragPx, maxOverdragPx());
         float thumbH = ScrollbarThumbGeometry.height(restH, diameter, squash);
@@ -2781,9 +2780,7 @@ public final class TerminalView extends View {
             return 0;
         }
         float viewH = getHeight();
-        float thumbH = ScrollbarThumbGeometry.contentRestHeight(
-            mEmulator == null ? 0 : mEmulator.getRows(), range, viewH,
-            mScrollbarThumbMinSizePx);
+        float thumbH = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewH);
         float maxOffset = Math.max(viewH - thumbH, 1.0f);
         float center = fingerY - (thumbH / 2.0f);
         float scrollFraction = clamp01(center / maxOffset);
@@ -3583,13 +3580,7 @@ public final class TerminalView extends View {
             return;
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
-        float thumbHeight = ScrollbarThumbGeometry.contentRestHeight(
-            snapshot.getScreenRows(), snapshot.getTranscriptRows(), getHeight(),
-            mScrollbarThumbMinSizePx);
-        marks.setMarks(
-            snapshot,
-            Math.round(thumbHeight),
-            scrollbarMarksBaseColor());
+        marks.setMarks(snapshot, scrollbarMarksBaseColor());
     }
 
     /**
@@ -3616,14 +3607,14 @@ public final class TerminalView extends View {
         RectF thumbRect = computeThumbRect();
         float viewHeight = getHeight();
         int width = Math.round(thumbRect.width());
-        int boxHeight = Math.round(viewHeight);
-        if (!hasVisibleThumbSize(width, boxHeight, thumbRect)) {
+        if (!hasVisibleThumbSize(width, Math.round(viewHeight), thumbRect)) {
             hideThumb(thumb);
             return;
         }
-        // Keep the thumb View as tall as the track and draw the proportional handle inside it.
-        // Its height then never changes with output, so moving the handle does not trigger layout.
-        applyThumbLayoutParams(thumb, width, boxHeight);
+        // Let the page own the View's height (match_parent). An explicit height equal to the
+        // current track was one layout pass behind after the keyboard hid: the drawable was
+        // clipped at the old window bottom until something forced a second measure pass.
+        applyThumbLayoutParams(thumb, width);
         this.mScrollbarThumbDrawable.setDragging(this.mScrollbarDragging);
         this.mScrollbarThumbDrawable.setShape(
             Math.round(thumbRect.top), Math.round(thumbRect.height()));
@@ -3643,8 +3634,8 @@ public final class TerminalView extends View {
                 && getScrollbarRange() > 0 && thumb.getParent() == getParent();
     }
 
-    private static boolean hasVisibleThumbSize(int width, int boxHeight, RectF thumbRect) {
-        return width > 0 && boxHeight > 0 && thumbRect.height() > 0f;
+    private static boolean hasVisibleThumbSize(int width, int trackHeight, RectF thumbRect) {
+        return width > 0 && trackHeight > 0 && thumbRect.height() > 0f;
     }
 
     private static void hideThumb(View thumb) {
@@ -3659,13 +3650,15 @@ public final class TerminalView extends View {
         }
     }
 
-    private static void applyThumbLayoutParams(View thumb, int width, int boxHeight) {
+    private static void applyThumbLayoutParams(View thumb, int width) {
         ViewGroup.LayoutParams params = thumb.getLayoutParams();
         if (params == null) {
-            thumb.setLayoutParams(new ViewGroup.LayoutParams(width, boxHeight));
-        } else if (params.width != width || params.height != boxHeight) {
+            thumb.setLayoutParams(new ViewGroup.LayoutParams(
+                width, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else if (params.width != width
+            || params.height != ViewGroup.LayoutParams.MATCH_PARENT) {
             params.width = width;
-            params.height = boxHeight;
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             thumb.setLayoutParams(params);
         }
     }
@@ -3899,8 +3892,7 @@ public final class TerminalView extends View {
         float viewHeight = getHeight();
         float trackLeft = viewWidth - this.mScrollbarWidth;
         float thumbWidth = this.mScrollbarWidth - 4;
-        float restHeight = ScrollbarThumbGeometry.contentRestHeight(
-            emulator.getRows(), liveRows, viewHeight, mScrollbarThumbMinSizePx);
+        float restHeight = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewHeight);
         float scrollFraction = (liveRows + row) / (float) liveRows;
         float thumbTop = ScrollbarThumbGeometry.top(scrollFraction, viewHeight, restHeight);
         out.set(trackLeft + 2.0f, thumbTop, trackLeft + 2.0f + thumbWidth, thumbTop + restHeight);

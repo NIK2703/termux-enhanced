@@ -3,9 +3,11 @@
 # Manual OSC 133 scrollbar-marks exercise for termux-enhanced.
 #
 # The script emits many synthetic prompt starts (OSC 133;A) and enough output
-# between them to push nearly all of those prompt rows into scrollback. All
-# prompts use one row scale on the track, so gaps between marks are proportional
-# to the number of output rows between commands.
+# between them to push nearly all of those prompt rows into scrollback. The marks
+# are a miniature of the whole transcript: one row-to-pixel scale for history and
+# the live screen, so gaps between marks are exactly proportional to the number of
+# output rows between commands. The handle has a fixed height, as before, and does
+# not move or compress the marks.
 #
 # It only prints text. It does not execute the commands it displays and it does
 # not modify the shell.
@@ -31,7 +33,7 @@ Usage: osc133-scrollbar-marks.sh [--marks N] [--lines N]
 
 Each prompt becomes one tick on the scrollbar. Every tick uses the same
 rows-to-pixels scale, so equal command spacing gives equal mark spacing. The run
-ends with a normal shell prompt on the thumb's top edge.
+ends with a normal shell prompt on the first live row's minimap position.
 EOF
 }
 
@@ -125,7 +127,7 @@ for ((i = 1; i <= MARKS; i++)); do
     command_end 0
 done
 
-# Leave a final prompt in the live screen so its thumb-top mark is visible.
+# Leave a final prompt in the live screen so its first live-row mark is visible.
 prompt_start
 printf 'demo$ '
 input_start

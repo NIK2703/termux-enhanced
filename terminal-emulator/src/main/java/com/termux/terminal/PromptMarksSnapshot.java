@@ -9,9 +9,9 @@ package com.termux.terminal;
  * both values; the UI must not apply the session scroll counter again.</p>
  *
  * <p>{@link #getScreenRows()} is the live screen height at the same fill. The
- * scrollbar maps history into the track above the thumb and the live screen into
- * the thumb-height band at the bottom, so it needs that height to place marks in
- * the visible part of the output.</p>
+ * scrollbar draws the marks as a miniature of the whole transcript
+ * ({@code transcriptRows + screenRows} rows), so it needs that height to know
+ * how many rows the live part contributes.</p>
  */
 public final class PromptMarksSnapshot {
 

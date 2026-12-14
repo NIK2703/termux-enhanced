@@ -16,10 +16,15 @@ import com.termux.terminal.PromptMarksSnapshot;
  * Non-interactive overlay that paints OSC 133 prompt starts as short ticks on
  * the scrollbar track.
  *
- * <p>It is a separate view from {@link TerminalView} on purpose: new output moves
- * the marks, and invalidating this narrow strip must not repaint the terminal
- * text underneath. The thumb is a later sibling in the layout, so it always
- * paints above these marks without any culling during a drag.</p>
+ * <p>The ticks are a miniature of the whole transcript: one row-to-pixel scale
+ * covers retained history and the live screen, so the distance between two
+ * ticks matches the number of output rows between their prompts. The thumb has
+ * a fixed height and is independent of these ticks.</p>
+ *
+ * <p>It is a separate view from {@link TerminalView} on purpose: new output
+ * changes the snapshot, and invalidating this narrow strip must not repaint the
+ * terminal text underneath. The thumb is a later sibling in the layout, so it
+ * always paints above these marks without any culling during a drag.</p>
  */
 public final class ScrollbarMarksView extends View {
 
@@ -36,7 +41,6 @@ public final class ScrollbarMarksView extends View {
     private int mPointCount;
 
     private PromptMarksSnapshot mMarks = PromptMarksSnapshot.empty();
-    private int mThumbHeightPx;
     private int mMarkerColor;
 
     private final float mMarkerLengthPx;
@@ -67,18 +71,15 @@ public final class ScrollbarMarksView extends View {
      * geometry changed, so scrolling the thumb or repainting text does not cause
      * mark damage.
      */
-    public void setMarks(@Nullable PromptMarksSnapshot marks, int thumbHeightPx, int markColor) {
+    public void setMarks(@Nullable PromptMarksSnapshot marks, int markColor) {
         PromptMarksSnapshot nextMarks = marks == null ? PromptMarksSnapshot.empty() : marks;
         int nextMarkerColor = markerColorFor(markColor);
-        if (mMarks == nextMarks
-            && mThumbHeightPx == thumbHeightPx
-            && mMarkerColor == nextMarkerColor) {
+        if (mMarks == nextMarks && mMarkerColor == nextMarkerColor) {
             return;
         }
 
-        boolean needsRebuild = mMarks != nextMarks || mThumbHeightPx != thumbHeightPx;
+        boolean needsRebuild = mMarks != nextMarks;
         mMarks = nextMarks;
-        mThumbHeightPx = thumbHeightPx;
         mMarkerColor = nextMarkerColor;
         if (needsRebuild) {
             rebuildPoints();
@@ -87,7 +88,7 @@ public final class ScrollbarMarksView extends View {
     }
 
     public void clear() {
-        setMarks(PromptMarksSnapshot.empty(), mThumbHeightPx, 0);
+        setMarks(PromptMarksSnapshot.empty(), 0);
     }
 
     private static int markerColorFor(int baseColor) {
@@ -106,8 +107,8 @@ public final class ScrollbarMarksView extends View {
         int transcriptRows = mMarks.getTranscriptRows();
         int screenRows = mMarks.getScreenRows();
         float viewHeight = getHeight();
-        float restHeight = Math.min(mThumbHeightPx, viewHeight);
-        if (rowCount == 0 || transcriptRows <= 0 || restHeight <= 0f || getWidth() <= 0) {
+        if (rowCount == 0 || transcriptRows <= 0 || screenRows <= 0
+            || viewHeight <= 0f || getWidth() <= 0) {
             return;
         }
 
@@ -126,7 +127,7 @@ public final class ScrollbarMarksView extends View {
         for (int index = 0; index < rowCount; index++) {
             int effectiveRow = mMarks.getRow(index) + rowOffset;
             float y = ScrollbarMarksGeometry.markerY(
-                effectiveRow, transcriptRows, screenRows, viewHeight, restHeight);
+                effectiveRow, transcriptRows, screenRows, viewHeight);
             if (Float.isNaN(y)) {
                 continue;
             }

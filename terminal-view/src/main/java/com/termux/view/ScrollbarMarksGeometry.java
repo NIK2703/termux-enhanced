@@ -3,26 +3,16 @@ package com.termux.view;
 /**
  * Pure geometry for OSC 133 prompt marks on the scrollbar track.
  *
- * <p>Every row uses one pixel-per-row scale. The scrollbar thumb height is
- * proportional to {@code screenRows / (screenRows + historyRows)}, so normally
- * the history and live-screen scales are equal. Taking the smaller scale also
- * keeps every mark inside the track when a minimum visible thumb makes the
- * handle taller than its proportional height:</p>
+ * <p>Marks are a miniature of the whole transcript: retained history and the
+ * live screen share one row-to-pixel scale. A prompt at external row
+ * {@code r} (history {@code -transcriptRows .. -1}, live {@code 0 .. screenRows - 1})
+ * lands at {@code (r + transcriptRows) * height / (transcriptRows + screenRows)}.
+ * The gap between two marks is therefore exactly the number of rows between
+ * them, in the same proportion as in the terminal output.</p>
  *
- * <pre>
- *   historyScale = (height - thumbHeight) / historyRows
- *   screenScale  = thumbHeight / screenRows
- *   rowHeight    = min(historyScale, screenScale)
- *   y            = height - thumbHeight + effectiveRow * rowHeight
- * </pre>
- *
- * <p>History fills the track above the thumb, the live screen starts on the
- * thumb's top edge, and the gap between any two prompts is proportional to the
- * number of rows between them. With a minimum-height thumb the live rows occupy
- * only the upper part of the handle; they never spill past the track.</p>
- *
- * <p>Rows are mapped by their top edge. Out-of-range rows return
- * {@link Float#NaN} instead of being clamped to the ends of the track.</p>
+ * <p>The mapping is independent of the thumb height. The handle can be sized
+ * for a usable grip without compressing or shifting the marks. Rows are mapped
+ * by their top edge; out-of-range rows return {@link Float#NaN}.</p>
  */
 final class ScrollbarMarksGeometry {
 
@@ -34,24 +24,18 @@ final class ScrollbarMarksGeometry {
      * row is outside the transcript or the live screen.
      */
     static float markerY(int effectiveRow, int transcriptRows, int screenRows,
-                         float viewHeight, float thumbRestHeight) {
-        if (transcriptRows <= 0 || screenRows <= 0
-            || !(viewHeight > 0f) || !(thumbRestHeight > 0f)) {
+                         float viewHeight) {
+        if (transcriptRows <= 0 || screenRows <= 0 || !(viewHeight > 0f)) {
             return Float.NaN;
         }
         if (effectiveRow < -transcriptRows || effectiveRow >= screenRows) {
             return Float.NaN;
         }
 
-        float liveHeight = Math.min(thumbRestHeight, viewHeight);
-        float historyHeight = viewHeight - liveHeight;
-        if (!(historyHeight > 0f)) {
+        long totalRows = (long) transcriptRows + screenRows;
+        if (totalRows <= 0) {
             return Float.NaN;
         }
-
-        float historyScale = historyHeight / transcriptRows;
-        float screenScale = liveHeight / screenRows;
-        float rowHeight = Math.min(historyScale, screenScale);
-        return historyHeight + effectiveRow * rowHeight;
+        return (effectiveRow + transcriptRows) * (viewHeight / (float) totalRows);
     }
 }
