@@ -389,6 +389,22 @@ public final class SessionOverviewTransitionMath {
         return scrollbarThumbFadeInFraction(progress);
     }
 
+    /**
+     * Prompt-mark opacity during the opening flight. The marks leave with the thumb: fully
+     * visible on the first frame, gone by the midpoint, and invisible while the grid settles.
+     */
+    public static float openingScrollbarMarksAlpha(float progress) {
+        return 1f - scrollbarThumbFadeOutFraction(progress);
+    }
+
+    /**
+     * Prompt-mark opacity during the closing flight. The marks stay invisible through the first
+     * half and return from full transparency over the second half, landing with the terminal.
+     */
+    public static float closingScrollbarMarksAlpha(float progress) {
+        return scrollbarThumbFadeInFraction(progress);
+    }
+
     /** Progress through the opening fade, which ends at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
     private static float scrollbarThumbFadeOutFraction(float progress) {
         final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);

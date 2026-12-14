@@ -10,10 +10,13 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ComposeShader;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -465,6 +468,29 @@ public final class TerminalView extends View {
     /** Minimum total displacement (px) before the scroll axis is locked. */
     private final int mScrollAxisSlop;
 
+    // ── Long-press arrow gestures ───────────────────────────────────────────────────────────
+    //
+    // A long press alone still starts text selection, but only when the finger is lifted
+    // without moving by one terminal cell. Dragging after recognition sends arrow keys instead:
+    // one arrow per full glyph height vertically or per full glyph width horizontally. The
+    // first axis to reach a whole cell wins, so a slightly diagonal drag cannot alternate
+    // between two arrows.
+
+    private static final int LONG_PRESS_AXIS_NONE = 0;
+    private static final int LONG_PRESS_AXIS_HORIZONTAL = 1;
+    private static final int LONG_PRESS_AXIS_VERTICAL = 2;
+    /** True between a recognized long press and its release. */
+    private boolean mLongPressArrowGesture;
+    /** Finger position captured when the long press was recognized. */
+    private float mLongPressAnchorX;
+    private float mLongPressAnchorY;
+    /** Direction family locked by the first whole-cell displacement. */
+    private int mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
+    /** Last signed number of glyph steps emitted along the locked axis. */
+    private int mLongPressArrowStep;
+    /** True once at least one arrow was sent; release then keeps the drag instead of selecting. */
+    private boolean mLongPressArrowSent;
+
     // ── Interactive scrollbar (draggable thumb) ──
 
     /** Width of the interactive scrollbar touch region in pixels. */
@@ -477,16 +503,12 @@ public final class TerminalView extends View {
     private static final int SCROLLBAR_CORNER_RADIUS = 12;
     /** Extra touch tolerance (px) around the thumb on each side for finger targeting. */
     private final int mScrollbarThumbTouchSlop;
-    /** How close (dp) the thumb centre must get to a mark before it snaps. */
-    private static final float SCROLLBAR_SNAP_ACQUIRE_DP = 10f;
-    /** How far (dp) the finger must pull away from a snapped mark before it releases. */
-    private static final float SCROLLBAR_SNAP_RELEASE_DP = 18f;
     /**
      * Softest tick available, identical to the overview card-hover feedback
      * ({@code TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK}). API 34 has a dedicated very soft
      * segment tick; API 27+ has the text-handle tick; older devices fall back to a virtual key.
      */
-    private static final int SCROLLBAR_SNAP_FEEDBACK =
+    private static final int SCROLLBAR_MARK_FEEDBACK =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                     ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
                     : Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
@@ -497,26 +519,41 @@ public final class TerminalView extends View {
 
     /** Whether the user is currently dragging the scrollbar thumb. */
     private boolean mScrollbarDragging;
-    /** Thumb-centre Y used for the active drag: the snapped mark centre or the raw finger. */
+    /** Thumb-centre Y used for the active drag: the raw finger position. */
     private float mScrollbarDragCenterY;
-    /** Y of the mark the thumb centre is currently stuck to, or NaN when free. */
-    private float mScrollbarSnappedMarkY = Float.NaN;
+    /** Y of the mark that last fired feedback, so jitter around one mark does not repeat it. */
+    private float mScrollbarLastFeedbackMarkY = Float.NaN;
 
     /** Font size of the prompt previews shown beside the marks during a drag. */
     private static final float PROMPT_LABEL_TEXT_SIZE_SP = 12f;
-    private static final float PROMPT_LABEL_PADDING_HORIZONTAL_DP = 8f;
-    private static final float PROMPT_LABEL_PADDING_VERTICAL_DP = 3f;
+    private static final float PROMPT_LABEL_PADDING_HORIZONTAL_DP = 12f;
+    private static final float PROMPT_LABEL_PADDING_VERTICAL_DP = 5f;
     private static final float PROMPT_LABEL_GAP_DP = 2f;
-    private static final float PROMPT_LABEL_CORNER_RADIUS_DP = 6f;
+    /**
+     * Allowed overlap between two label boxes. The backing fades to zero alpha at every edge,
+     * so neighbouring translucent edges can share space without touching their text; this lets
+     * dense transcripts show more labels instead of leaving large transparent gaps.
+     */
+    private static final float PROMPT_LABEL_VERTICAL_OVERLAP_DP = 6f;
+    /**
+     * Width of the soft alpha falloff on every side of a label backing. The backing has no
+     * stroke: its terminal-background fill reaches zero alpha on all four edges.
+     */
+    private static final float PROMPT_LABEL_EDGE_FADE_DP = 8f;
+    /** Time for the label layer to reach full opacity when a thumb drag starts, or zero when it ends. */
+    private static final long PROMPT_LABEL_FADE_DURATION_MS = 180L;
     /** Do not let a single label cover more than this fraction of the terminal width. */
     private static final float PROMPT_LABEL_MAX_WIDTH_FRACTION = 0.62f;
     /** Upper bound on previews painted per frame; dense histories cannot show thousands. */
     private static final int PROMPT_LABEL_MAX_COUNT = 64;
     private static final int PROMPT_LABEL_MAX_SOURCE_CHARS = 512;
+    /** 0 when the prompt labels are hidden, 1 when they are fully visible. */
+    private float mPromptLabelVisibility;
+    @Nullable
+    private ValueAnimator mPromptLabelFadeAnimator;
     private final TextPaint mPromptLabelTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mPromptLabelBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics mPromptLabelFontMetrics = new Paint.FontMetrics();
-    private final RectF mPromptLabelRect = new RectF();
     /** Interspersed top/bottom pairs of already placed labels, in pixels. */
     private final float[] mPromptLabelOccupied = new float[PROMPT_LABEL_MAX_COUNT * 2];
     private int mPromptLabelOccupiedCount;
@@ -527,7 +564,8 @@ public final class TerminalView extends View {
     private final float mPromptLabelPaddingHorizontalPx;
     private final float mPromptLabelPaddingVerticalPx;
     private final float mPromptLabelGapPx;
-    private final float mPromptLabelCornerRadiusPx;
+    private final float mPromptLabelVerticalOverlapPx;
+    private final float mPromptLabelEdgeFadePx;
 
     /** Paint for the scrollbar track (a thin vertical strip). */
     private final Paint mScrollbarTrackPaint;
@@ -743,6 +781,7 @@ public final class TerminalView extends View {
             @Override
             public boolean onDown(float x, float y) {
                 interruptFlingForNewTouch();
+                clearLongPressArrowGesture();
                 scrolledWithFinger = false;
                 mOverdragEngaged = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
@@ -772,8 +811,18 @@ public final class TerminalView extends View {
                 }
                 if (!isSelectingText()) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    startTextSelectionMode(event);
+                    beginLongPressArrowGesture(event);
                 }
+            }
+
+            @Override
+            public void onLongPressMove(MotionEvent event) {
+                handleLongPressArrowMove(event);
+            }
+
+            @Override
+            public void onLongPressUp(MotionEvent event) {
+                finishLongPressArrowGesture(event);
             }
 
             @Override
@@ -782,6 +831,7 @@ public final class TerminalView extends View {
                 releaseOverdrag();
                 scrolledWithFinger = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
+                clearLongPressArrowGesture();
                 requestParentDisallowIntercept(false);
             }
         });
@@ -824,7 +874,8 @@ public final class TerminalView extends View {
         mPromptLabelPaddingHorizontalPx = dpToPx(PROMPT_LABEL_PADDING_HORIZONTAL_DP, mDensity);
         mPromptLabelPaddingVerticalPx = dpToPx(PROMPT_LABEL_PADDING_VERTICAL_DP, mDensity);
         mPromptLabelGapPx = dpToPx(PROMPT_LABEL_GAP_DP, mDensity);
-        mPromptLabelCornerRadiusPx = dpToPx(PROMPT_LABEL_CORNER_RADIUS_DP, mDensity);
+        mPromptLabelVerticalOverlapPx = dpToPx(PROMPT_LABEL_VERTICAL_OVERLAP_DP, mDensity);
+        mPromptLabelEdgeFadePx = dpToPx(PROMPT_LABEL_EDGE_FADE_DP, mDensity);
         mPromptLabelTextPaint.setTextSize(mPromptLabelTextSizePx);
         mPromptLabelTextPaint.setTypeface(Typeface.MONOSPACE);
         mPromptLabelBackgroundPaint.setStyle(Paint.Style.FILL);
@@ -2842,7 +2893,10 @@ public final class TerminalView extends View {
         float maxOffset = Math.max(viewH - thumbH, 1.0f);
         float center = fingerY - (thumbH / 2.0f);
         float scrollFraction = clamp01(center / maxOffset);
-        return (int) ((scrollFraction * range) - range);
+        // Rounding, not truncation: a negative float cast to int rounds toward zero, which
+        // moved the top row by up to one row and made some prompt-marks land one row off
+        // centre while their neighbours landed correctly.
+        return Math.round(scrollFraction * range) - range;
     }
 
     @Override
@@ -2903,12 +2957,14 @@ public final class TerminalView extends View {
         if (getScrollbarRange() <= 0) {
             return;
         }
-        // Absolute mapping: lock the thumb centre to the finger (or to a snapped prompt mark).
-        // While the range is stable this is identical to an incremental delta, but it also stays
-        // glued to the finger when the transcript grows under us — onScreenUpdated() recomputes
-        // mTopRow from the same centre for held, stationary drags.
-        mScrollbarDragCenterY = resolveScrollbarDragCenterY(fingerY);
+        // Absolute mapping: lock the thumb centre to the finger. While the range is stable this is
+        // identical to an incremental delta, but it also stays glued to the finger when the
+        // transcript grows under us — onScreenUpdated() recomputes mTopRow from the same centre
+        // for held, stationary drags. Marks only provide haptic feedback; they never pull the thumb.
+        float previousCenterY = mScrollbarDragCenterY;
+        mScrollbarDragCenterY = fingerY;
         mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
+        performScrollbarMarkFeedback(previousCenterY, mScrollbarDragCenterY);
         // Ask the worker for this viewport before the invalidate below, so the drag can draw the
         // matching frame in the same vsync when the worker is keeping up.
         mEmulator.ensureViewportTopRow(mTopRow);
@@ -2922,43 +2978,32 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Magnetise the thumb centre to a prompt mark while dragging the scrollbar.
+     * Fires the soft mark tick when the thumb centre crosses a prompt mark.
      *
      * <p>Marks are a miniature of the whole transcript, so their Y coordinates are fixed while
-     * the finger moves. The thumb snaps when its centre comes within
-     * {@link #SCROLLBAR_SNAP_ACQUIRE_DP} and keeps that mark until the finger pulls
-     * {@link #SCROLLBAR_SNAP_RELEASE_DP} away, which gives a stable detent instead of vibrating
-     * on every dense mark. Only marks whose Y lies inside the thumb-centre travel are eligible;
-     * marks at the extreme ends cannot be centred. A new snap fires the same soft tick as
-     * hovering a session-overview card.</p>
+     * the finger moves. The thumb is not pulled towards them; crossing one only produces the same
+     * feedback as hovering a session-overview card. The last ticked mark is remembered so a
+     * finger jittering around one mark does not repeat the tick.</p>
      */
-    private float resolveScrollbarDragCenterY(float fingerY) {
-        float viewHeight = getHeight();
-        float thumbHeight = ScrollbarThumbGeometry.restHeight(mScrollbarThumbSizePx, viewHeight);
-        float minCenter = thumbHeight / 2f;
-        float maxCenter = viewHeight - thumbHeight / 2f;
-        if (!Float.isNaN(mScrollbarSnappedMarkY)) {
-            float releasePx = dpToPx(SCROLLBAR_SNAP_RELEASE_DP, mDensity);
-            if (Math.abs(fingerY - mScrollbarSnappedMarkY) <= releasePx
-                    && mScrollbarSnappedMarkY >= minCenter
-                    && mScrollbarSnappedMarkY <= maxCenter) {
-                return mScrollbarSnappedMarkY;
-            }
-            mScrollbarSnappedMarkY = Float.NaN;
+    private void performScrollbarMarkFeedback(float previousCenterY, float centerY) {
+        if (mTermSession == null || previousCenterY == centerY) {
+            return;
         }
-        if (mTermSession == null || viewHeight <= 0f) {
-            return fingerY;
+        float viewHeight = getHeight();
+        if (viewHeight <= 0f) {
+            return;
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
         int transcriptRows = snapshot.getTranscriptRows();
         int screenRows = snapshot.getScreenRows();
         int rowCount = snapshot.getRowCount();
         if (transcriptRows <= 0 || screenRows <= 0 || rowCount == 0) {
-            return fingerY;
+            return;
         }
-        float acquirePx = dpToPx(SCROLLBAR_SNAP_ACQUIRE_DP, mDensity);
+        float minCenter = Math.min(previousCenterY, centerY);
+        float maxCenter = Math.max(previousCenterY, centerY);
         float nearestY = Float.NaN;
-        float nearestDistance = acquirePx;
+        float nearestDistance = Float.MAX_VALUE;
         int rowOffset = snapshot.getRowOffset();
         for (int index = 0; index < rowCount; index++) {
             float markY = ScrollbarMarksGeometry.markerY(
@@ -2966,18 +3011,19 @@ public final class TerminalView extends View {
             if (Float.isNaN(markY) || markY < minCenter || markY > maxCenter) {
                 continue;
             }
-            float distance = Math.abs(markY - fingerY);
-            if (distance <= nearestDistance) {
+            float distance = Math.abs(markY - centerY);
+            if (distance < nearestDistance) {
                 nearestDistance = distance;
                 nearestY = markY;
             }
         }
-        if (Float.isNaN(nearestY)) {
-            return fingerY;
+        if (Float.isNaN(nearestY)
+                || (!Float.isNaN(mScrollbarLastFeedbackMarkY)
+                    && Math.abs(nearestY - mScrollbarLastFeedbackMarkY) < 0.5f)) {
+            return;
         }
-        mScrollbarSnappedMarkY = nearestY;
-        performHapticFeedback(SCROLLBAR_SNAP_FEEDBACK);
-        return nearestY;
+        mScrollbarLastFeedbackMarkY = nearestY;
+        performHapticFeedback(SCROLLBAR_MARK_FEEDBACK);
     }
 
     /**
@@ -2987,10 +3033,11 @@ public final class TerminalView extends View {
      * of the terminal canvas rather than in the narrow marks overlay: a drag already triggers a
      * full grid repaint, and labels need far more width than the 24 dp track. Dense histories
      * cannot fit one line per mark, so labels are laid out from the top down and overlapping ones
-     * are skipped; the mark nearest the thumb always gets the first chance to draw.</p>
+     * are skipped. The chosen set depends only on the snapshot, never on the thumb position:
+     * scrolling the handle does not reshuffle the visible labels.</p>
      */
     private void drawScrollbarPromptLabels(Canvas canvas) {
-        if (!mScrollbarDragging || mTermSession == null || mEmulator == null) {
+        if (mPromptLabelVisibility <= 0f || mTermSession == null || mEmulator == null) {
             return;
         }
         float viewWidth = getWidth();
@@ -3022,24 +3069,9 @@ public final class TerminalView extends View {
             mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]));
 
         int rowOffset = snapshot.getRowOffset();
-        int priorityIndex = nearestPromptMarkIndex(snapshot, transcriptRows, screenRows,
-            viewHeight, mScrollbarDragCenterY);
         mPromptLabelOccupiedCount = 0;
         int drawn = 0;
-        if (priorityIndex >= 0) {
-            int snapshotRow = snapshot.getRow(priorityIndex);
-            int effectiveRow = snapshotRow + rowOffset;
-            float markY = ScrollbarMarksGeometry.markerY(
-                effectiveRow, transcriptRows, screenRows, viewHeight);
-            if (!Float.isNaN(markY) && drawScrollbarPromptLabel(canvas, snapshotRow,
-                    effectiveRow, markY, labelRight, maxLabelWidth, viewHeight, columns)) {
-                drawn++;
-            }
-        }
         for (int index = 0; index < rowCount && drawn < PROMPT_LABEL_MAX_COUNT; index++) {
-            if (index == priorityIndex) {
-                continue;
-            }
             int snapshotRow = snapshot.getRow(index);
             int effectiveRow = snapshotRow + rowOffset;
             float markY = ScrollbarMarksGeometry.markerY(
@@ -3052,28 +3084,6 @@ public final class TerminalView extends View {
                 drawn++;
             }
         }
-    }
-
-    /** Index of the mark closest to {@code centerY}, or {@code -1} when there is none. */
-    private static int nearestPromptMarkIndex(PromptMarksSnapshot snapshot, int transcriptRows,
-                                              int screenRows, float viewHeight, float centerY) {
-        int rowCount = snapshot.getRowCount();
-        int rowOffset = snapshot.getRowOffset();
-        int nearestIndex = -1;
-        float nearestDistance = Float.MAX_VALUE;
-        for (int index = 0; index < rowCount; index++) {
-            float markY = ScrollbarMarksGeometry.markerY(
-                snapshot.getRow(index) + rowOffset, transcriptRows, screenRows, viewHeight);
-            if (Float.isNaN(markY)) {
-                continue;
-            }
-            float distance = Math.abs(markY - centerY);
-            if (distance < nearestDistance) {
-                nearestDistance = distance;
-                nearestIndex = index;
-            }
-        }
-        return nearestIndex;
     }
 
     /** Draws one preview label if it does not collide with an already placed label. */
@@ -3112,10 +3122,10 @@ public final class TerminalView extends View {
             return false;
         }
 
-        mPromptLabelRect.set(left, top, labelRight, bottom);
-        canvas.drawRoundRect(mPromptLabelRect, mPromptLabelCornerRadiusPx,
-            mPromptLabelCornerRadiusPx, mPromptLabelBackgroundPaint);
+        drawPromptLabelBackground(canvas, left, top, labelRight, bottom,
+            mPromptLabelBackgroundPaint.getColor());
         float baseline = top + mPromptLabelPaddingVerticalPx - mPromptLabelFontMetrics.ascent;
+        mPromptLabelTextPaint.setAlpha(scaledPromptLabelAlpha(255));
         canvas.drawText(label, 0, labelLength, left + mPromptLabelPaddingHorizontalPx,
             baseline, mPromptLabelTextPaint);
 
@@ -3126,12 +3136,13 @@ public final class TerminalView extends View {
         return true;
     }
 
+    /** Returns true when the new label would overlap an existing one by more than allowed. */
     private boolean promptLabelOverlaps(float top, float bottom) {
         for (int index = 0; index < mPromptLabelOccupiedCount; index++) {
             float otherTop = mPromptLabelOccupied[index * 2];
             float otherBottom = mPromptLabelOccupied[index * 2 + 1];
-            if (top < otherBottom + mPromptLabelGapPx
-                    && bottom > otherTop - mPromptLabelGapPx) {
+            if (top < otherBottom - mPromptLabelVerticalOverlapPx
+                    && bottom > otherTop + mPromptLabelVerticalOverlapPx) {
                 return true;
             }
         }
@@ -3168,14 +3179,55 @@ public final class TerminalView extends View {
         mPromptLabelCacheGeneration = generation;
     }
 
-    private static int labelBackgroundColor(int color) {
-        return Color.argb(0xE6, Color.red(color), Color.green(color), Color.blue(color));
+    private int labelBackgroundColor(int color) {
+        return Color.argb(scaledPromptLabelAlpha(0xE6),
+            Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private int scaledPromptLabelAlpha(int alpha) {
+        return Math.round(alpha * mPromptLabelVisibility);
+    }
+
+    /**
+     * Draws the terminal-background backing with a soft alpha falloff on all four sides.
+     *
+     * <p>A horizontal {@link LinearGradient} carries the fill colour and its left/right fade;
+     * a vertical gradient supplies only an alpha mask through {@link PorterDuff.Mode#DST_IN}.
+     * The result has no stroke or hard boundary: each edge reaches zero alpha.</p>
+     */
+    private void drawPromptLabelBackground(Canvas canvas, float left, float top, float right,
+                                           float bottom, int backgroundColor) {
+        float width = right - left;
+        float height = bottom - top;
+        if (width <= 0f || height <= 0f) {
+            return;
+        }
+        float fadeX = Math.min(mPromptLabelEdgeFadePx, width / 3f);
+        float fadeY = Math.min(mPromptLabelEdgeFadePx, height / 3f);
+        int transparentBackground = backgroundColor & 0x00FFFFFF;
+        Shader horizontal = new LinearGradient(
+            left, top, right, top,
+            new int[]{transparentBackground, backgroundColor, backgroundColor,
+                transparentBackground},
+            new float[]{0f, fadeX / width, 1f - fadeX / width, 1f},
+            Shader.TileMode.CLAMP);
+        Shader verticalAlpha = new LinearGradient(
+            left, top, left, bottom,
+            new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
+            new float[]{0f, fadeY / height, 1f - fadeY / height, 1f},
+            Shader.TileMode.CLAMP);
+        mPromptLabelBackgroundPaint.setShader(
+            new ComposeShader(horizontal, verticalAlpha, PorterDuff.Mode.DST_IN));
+        canvas.drawRect(left, top, right, bottom, mPromptLabelBackgroundPaint);
+        mPromptLabelBackgroundPaint.setShader(null);
     }
 
     private void endScrollbarDrag() {
         mScrollbarDragging = false;
-        mScrollbarSnappedMarkY = Float.NaN;
+        mScrollbarLastFeedbackMarkY = Float.NaN;
         requestParentDisallowIntercept(false);
+        animatePromptLabelVisibility(0f);
+        updateScrollbarMarks();
         updateScrollbarThumbView();
         invalidate();
     }
@@ -3187,11 +3239,38 @@ public final class TerminalView extends View {
         requestParentDisallowIntercept(true);
         this.mScrollbarDragging = true;
         this.mScrollbarDragCenterY = fingerY;
-        this.mScrollbarSnappedMarkY = Float.NaN;
+        this.mScrollbarLastFeedbackMarkY = Float.NaN;
         this.mPromptLabelCache.clear();
         this.mPromptLabelCacheGeneration = Long.MIN_VALUE;
+        animatePromptLabelVisibility(1f);
+        updateScrollbarMarks();
         updateScrollbarThumbView();
         invalidate();
+    }
+
+    /** Fades the prompt labels in when a drag starts and back out to full transparency when it ends. */
+    private void animatePromptLabelVisibility(float target) {
+        cancelAnimator(mPromptLabelFadeAnimator);
+        mPromptLabelFadeAnimator = null;
+        if (mPromptLabelVisibility == target) {
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(mPromptLabelVisibility, target);
+        animator.setDuration(PROMPT_LABEL_FADE_DURATION_MS);
+        animator.addUpdateListener(animation -> {
+            mPromptLabelVisibility = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mPromptLabelFadeAnimator == animation) {
+                    mPromptLabelFadeAnimator = null;
+                }
+            }
+        });
+        mPromptLabelFadeAnimator = animator;
+        animator.start();
     }
 
     private boolean handleMouseTouch(MotionEvent event, int action) {
@@ -3873,6 +3952,27 @@ public final class TerminalView extends View {
         return mScrollbarThumbView;
     }
 
+    /** Returns the prompt-mark overlay, or null before the pager binds this terminal page. */
+    @Nullable
+    public ScrollbarMarksView getScrollbarMarksView() {
+        return mScrollbarMarksView;
+    }
+
+    /**
+     * Copies the prompt-mark state for {@code session} into {@code target}. The overview
+     * transition uses this to build a ghost from the same snapshot, colour and drag emphasis as
+     * the live strip without exposing the mark view's internal state.
+     */
+    public void copyScrollbarMarksTo(@NonNull TerminalSession session,
+                                     @NonNull ScrollbarMarksView target) {
+        TerminalEmulator emulator = session.getEmulator();
+        int markColor = emulator != null
+            ? emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]
+            : scrollbarMarksBaseColor();
+        target.setMarks(session.getGhosttyPromptMarks(), markColor);
+        target.setDragging(mScrollbarDragging);
+    }
+
     /**
      * Attaches the non-interactive overlay that paints OSC 133 prompt marks.
      * The overlay is a sibling of the thumb in the page layout; it deliberately
@@ -3893,6 +3993,7 @@ public final class TerminalView extends View {
             marks.clear();
             return;
         }
+        marks.setDragging(mScrollbarDragging);
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
         marks.setMarks(snapshot, scrollbarMarksBaseColor());
     }
@@ -4561,6 +4662,108 @@ public final class TerminalView extends View {
         return null;
     }
 
+    /**
+     * Arms the long-press arrow gesture at the position where the press was recognized.
+     *
+     * <p>Text selection is deliberately deferred: it only starts on release when the finger
+     * never travelled a whole terminal cell. Moving by a cell turns the same held gesture into
+     * arrow-key input instead.</p>
+     */
+    private void beginLongPressArrowGesture(MotionEvent event) {
+        // The held gesture now belongs to the terminal, not to the session pager. Without this
+        // the ViewPager2 would intercept the first horizontal move after the long press and
+        // cancel the stream, so dragging left/right to send arrows would page sessions instead.
+        requestParentDisallowIntercept(true);
+        mLongPressArrowGesture = true;
+        mLongPressAnchorX = event.getX();
+        mLongPressAnchorY = event.getY();
+        mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
+        mLongPressArrowStep = 0;
+        mLongPressArrowSent = false;
+    }
+
+    private void clearLongPressArrowGesture() {
+        mLongPressArrowGesture = false;
+        mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
+        mLongPressArrowStep = 0;
+        mLongPressArrowSent = false;
+    }
+
+    /**
+     * Sends one arrow for every whole glyph cell the finger crossed in the locked direction.
+     *
+     * <p>The grid metrics are the visual cell width and row height, so the step matches the
+     * glyphs actually painted on screen, including stretched terminal modes. The first axis to
+     * reach a cell locks the gesture; the other axis is ignored until the finger is lifted so a
+     * diagonal drag cannot produce two conflicting arrows.</p>
+     */
+    private void handleLongPressArrowMove(MotionEvent event) {
+        if (!mLongPressArrowGesture) {
+            return;
+        }
+        if (event.getPointerCount() != 1) {
+            clearLongPressArrowGesture();
+            return;
+        }
+        float cellWidth = visualCellWidth();
+        float rowHeight = visualRowHeight();
+        if (cellWidth <= 0f || rowHeight <= 0f) {
+            return;
+        }
+        float dx = event.getX() - mLongPressAnchorX;
+        float dy = event.getY() - mLongPressAnchorY;
+        if (mLongPressArrowAxis == LONG_PRESS_AXIS_NONE) {
+            boolean horizontalReady = Math.abs(dx) >= cellWidth;
+            boolean verticalReady = Math.abs(dy) >= rowHeight;
+            if (!horizontalReady && !verticalReady) {
+                return;
+            }
+            if (horizontalReady && verticalReady) {
+                mLongPressArrowAxis = Math.abs(dx) / cellWidth >= Math.abs(dy) / rowHeight
+                    ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
+            } else {
+                mLongPressArrowAxis = horizontalReady
+                    ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
+            }
+        }
+
+        boolean horizontal = mLongPressArrowAxis == LONG_PRESS_AXIS_HORIZONTAL;
+        float offset = horizontal ? dx : dy;
+        float stepSize = horizontal ? cellWidth : rowHeight;
+        int step = (int) (offset / stepSize);
+        int delta = step - mLongPressArrowStep;
+        if (delta == 0) {
+            return;
+        }
+        int keyCode;
+        if (horizontal) {
+            keyCode = delta > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+        } else {
+            keyCode = delta > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+        }
+        int count = Math.abs(delta);
+        for (int index = 0; index < count; index++) {
+            handleKeyCode(keyCode, 0);
+        }
+        mLongPressArrowStep = step;
+        mLongPressArrowSent = true;
+    }
+
+    /** Falls back to text selection on release only when the drag never sent an arrow. */
+    private void finishLongPressArrowGesture(MotionEvent event) {
+        // The lift can be the first event that reports a whole-cell displacement on a quick
+        // flick, so give it the same chance to turn into an arrow as an ordinary move.
+        handleLongPressArrowMove(event);
+        boolean shouldSelectText = mLongPressArrowGesture && !mLongPressArrowSent;
+        clearLongPressArrowGesture();
+        // The terminal no longer owns the touch stream: a new gesture must be able to page
+        // sessions again (the disallow flag is also reset by the next ACTION_DOWN).
+        requestParentDisallowIntercept(false);
+        if (shouldSelectText) {
+            startTextSelectionMode(event);
+        }
+    }
+
     public void startTextSelectionMode(MotionEvent event) {
         stopFlingAndClear();
 
@@ -4602,6 +4805,9 @@ public final class TerminalView extends View {
         stopTerminalCursorBlinker();
         stopFlingAndClear();
         resetOverdrag();
+        cancelAnimator(mPromptLabelFadeAnimator);
+        mPromptLabelFadeAnimator = null;
+        mPromptLabelVisibility = 0f;
         if (this.mRenderer != null) {
             this.mRenderer.clearRowCache();
         }

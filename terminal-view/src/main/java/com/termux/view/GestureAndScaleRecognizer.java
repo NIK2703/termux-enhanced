@@ -25,6 +25,12 @@ final class GestureAndScaleRecognizer {
 
         void onLongPress(MotionEvent e);
 
+        /** Called for every move while the finger stays down after a long press. */
+        void onLongPressMove(MotionEvent e);
+
+        /** Called when the finger is lifted after a long press instead of {@link #onUp}. */
+        void onLongPressUp(MotionEvent e);
+
         /** Called when the gesture is cancelled (e.g. parent View intercepts via ACTION_CANCEL). */
         void onCancel(MotionEvent e);
     }
@@ -117,10 +123,17 @@ final class GestureAndScaleRecognizer {
             case MotionEvent.ACTION_DOWN:
                 isAfterLongPress = false;
                 break;
+            case MotionEvent.ACTION_MOVE:
+                if (isAfterLongPress) {
+                    mListener.onLongPressMove(event);
+                }
+                break;
             case MotionEvent.ACTION_UP:
-                if (!isAfterLongPress) {
-                    // This behaviour is desired when in e.g. vim with mouse events, where we do not
-                    // want to move the cursor when lifting finger after a long press.
+                if (isAfterLongPress) {
+                    // The long-press gesture owns the release: it either turns the drag into
+                    // arrow keys or starts text selection at the lifted position.
+                    mListener.onLongPressUp(event);
+                } else {
                     mListener.onUp(event);
                     if (mDoubleTapPending && mDoubleTapUp) {
                         // Delivered after onUp() so the second tap's mouse click (if mouse events
@@ -128,6 +141,7 @@ final class GestureAndScaleRecognizer {
                         mListener.onDoubleTap(event);
                     }
                 }
+                isAfterLongPress = false;
                 mDoubleTapPending = false;
                 mDoubleTapUp = false;
                 break;

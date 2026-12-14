@@ -55,9 +55,11 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.view.KeyboardUtils;
+import com.termux.terminal.PromptMarksSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
+import com.termux.view.ScrollbarMarksView;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.view.TerminalPreviewRenderer.ViewportGrid;
@@ -3412,6 +3414,7 @@ public final class SessionOverviewController {
         final com.termux.app.terminal.overview.SessionOverviewController.Transition transition = new com.termux.app.terminal.overview.SessionOverviewController.Transition();
         final com.termux.view.TerminalView terminal = this.mHost.getActiveTerminalView();
         captureOpeningTerminalSource(transition, terminal);
+        captureOpeningScrollbarMarksSource(transition, terminal);
         captureOpeningScrollbarThumbSource(transition, terminal);
         captureOpeningTabSources(transition, service);
         return transition;
@@ -3652,13 +3655,16 @@ public final class SessionOverviewController {
             }
         }
 
+        // The prompt marks and scrollbar thumb are siblings of the terminal, not part of its
+        // live frame. Give each a flying copy so it fades with the opening flight instead of
+        // disappearing in the frame the live content is hidden. The mark copy goes into the
+        // ghost layer before the strip copy, so chrome still paints over the bottom ticks; the
+        // thumb stays in the overlay and keeps its existing strip-occlusion check.
+        installOpeningScrollbarMarksGhost(transition, origin);
         // Keep every tab in the first frame. The opening scroll is restored only after the grid
         // has a real layout, so the set of cards that will be visible is not known yet. Removing
         // a tab from this copy before its target is known would make it vanish prematurely.
         installOpeningTabStripGhost(transition, origin);
-        // The scrollbar thumb is a sibling of the terminal, not part of its live frame. Give it a
-        // flying copy above that copy so it slides out and fades with the opening flight
-        // instead of disappearing in the frame the live content is hidden.
         installOpeningScrollbarThumbGhost(transition, origin);
         if (transition.activeCard != null) {
             // The terminal ghost owns the active slot from the first frame; its real pill must
@@ -3678,6 +3684,25 @@ public final class SessionOverviewController {
 
     private static boolean hasThumbSize(@NonNull View thumb) {
         return thumb.getWidth() > 0 && thumb.getHeight() > 0;
+    }
+
+    /**
+     * Remember where the live prompt-mark overlay sits before the keyboard/panel hide can
+     * relayout the terminal. The marks are a sibling of the terminal frame, so the opening copy
+     * needs its own rectangle just like the scrollbar thumb.
+     */
+    private void captureOpeningScrollbarMarksSource(@NonNull Transition transition,
+                                                    @Nullable TerminalView terminal) {
+        if (terminal == null) {
+            return;
+        }
+        final View marks = terminal.getScrollbarMarksView();
+        if (marks == null || marks.getVisibility() != View.VISIBLE
+                || !marks.isAttachedToWindow() || marks.getWidth() <= 0
+                || marks.getHeight() <= 0) {
+            return;
+        }
+        transition.scrollbarMarksSourceWindow = OverviewGhostGeometry.windowRectOf(marks);
     }
 
     /**
@@ -3722,6 +3747,51 @@ public final class SessionOverviewController {
         }
         transition.scrollbarThumbSourceWindow = capsule;
         transition.scrollbarThumbDragging = terminal.isScrollbarDragging();
+    }
+
+    /**
+     * Copy the prompt marks into the opening flight. Like the thumb, the marks are a sibling of
+     * the terminal and would otherwise vanish the moment the live content is hidden. The copy
+     * fades to full transparency over the first half, then leaves the overview grid alone.
+     */
+    private void installOpeningScrollbarMarksGhost(@NonNull Transition transition,
+                                                   @NonNull int[] origin) {
+        if (mViews.ghostLayer == null || transition.scrollbarMarksSourceWindow == null
+                || transition.session == null) {
+            return;
+        }
+        final TerminalView terminal = mHost.getActiveTerminalView();
+        if (terminal == null) {
+            return;
+        }
+        final Rect rect = OverviewGhostGeometry.offsetRect(
+                transition.scrollbarMarksSourceWindow, origin);
+        final ScrollbarMarksView ghost =
+                createScrollbarMarksGhost(terminal, transition.session, rect);
+        if (ghost == null) {
+            return;
+        }
+        ghost.setAlpha(1f);
+        mViews.ghostLayer.addView(ghost);
+        transition.scrollbarMarksGhost = ghost;
+    }
+
+    /**
+     * Build a mark overlay from the target session's snapshot and the live view's paint state.
+     * Returns null when the session has no prompt marks, so an empty strip never gets a ghost.
+     */
+    @Nullable
+    private ScrollbarMarksView createScrollbarMarksGhost(@NonNull TerminalView source,
+                                                         @NonNull TerminalSession session,
+                                                         @NonNull Rect rect) {
+        final PromptMarksSnapshot snapshot = session.getGhosttyPromptMarks();
+        if (snapshot.getRowCount() == 0) {
+            return null;
+        }
+        final ScrollbarMarksView ghost = new ScrollbarMarksView(mHost.getContext());
+        source.copyScrollbarMarksTo(session, ghost);
+        ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
+        return ghost;
     }
 
     /**
@@ -3829,8 +3899,8 @@ public final class SessionOverviewController {
                 * mHost.getResources().getDisplayMetrics().density);
     }
 
-    /** The thumb copy is a sibling of the ghost layer, so removing the layer does not remove it. */
-    private static void removeScrollbarThumbGhost(@Nullable View ghost) {
+    /** A scrollbar overlay copy is a sibling of the ghost layer, so removing the layer misses it. */
+    private static void removeScrollbarGhost(@Nullable View ghost) {
         if (ghost == null) {
             return;
         }
@@ -3972,6 +4042,7 @@ public final class SessionOverviewController {
 
     private boolean transitionTargetsReady(@NonNull Transition transition) {
         return gridTargetsReady() && activeCardTargetsReady(transition)
+                && scrollbarMarksTargetReady(transition)
                 && scrollbarThumbTargetReady(transition) && tabGhostTargetsReady(transition);
     }
 
@@ -3990,6 +4061,11 @@ public final class SessionOverviewController {
 
     private static boolean viewHasSize(@NonNull View view) {
         return view.isLaidOut() && view.getWidth() > 0 && view.getHeight() > 0;
+    }
+
+    private static boolean scrollbarMarksTargetReady(@NonNull Transition transition) {
+        return transition.scrollbarMarksGhost == null
+                || viewHasSize(transition.scrollbarMarksGhost);
     }
 
     private static boolean scrollbarThumbTargetReady(@NonNull Transition transition) {
@@ -4086,7 +4162,12 @@ public final class SessionOverviewController {
 
     private void applyTransitionScrollbarThumb(@NonNull Transition transition, float p) {
         // The scrollbar thumb keeps moving right for the whole flight, but its fade finishes at
-        // the midpoint so it does not compete with the terminal frame on the way in.
+        // the midpoint so it does not compete with the terminal frame on the way in. The marks
+        // follow the same fade split, staying put while the handle slides away.
+        if (transition.scrollbarMarksGhost != null) {
+            transition.scrollbarMarksGhost.setAlpha(
+                    SessionOverviewTransitionMath.openingScrollbarMarksAlpha(p));
+        }
         if (transition.scrollbarThumbGhost == null) {
             return;
         }
@@ -4457,7 +4538,9 @@ public final class SessionOverviewController {
         transition.terminalGhost = null;
         transition.terminalOutline = null;
         transition.tabPanelGhost = null;
-        removeScrollbarThumbGhost(transition.scrollbarThumbGhost);
+        removeScrollbarGhost(transition.scrollbarMarksGhost);
+        transition.scrollbarMarksGhost = null;
+        removeScrollbarGhost(transition.scrollbarThumbGhost);
         transition.scrollbarThumbGhost = null;
     }
 
@@ -4658,8 +4741,10 @@ public final class SessionOverviewController {
 
     private void installClosingChrome(@NonNull ClosingTransition transition,
                                       @NonNull int[] origin) {
-        // The terminal frame has no thumb; reverse the opening copy above it during the
-        // expansion. A target without a scrollbar has no thumb to bring back.
+        // The terminal frame has no marks or thumb; reverse the opening copies above it during
+        // the expansion. A target without a scrollbar has nothing to bring back. The thumb is
+        // installed second so it paints above the marks.
+        installClosingScrollbarMarksGhost(transition, origin);
         installClosingScrollbarThumbGhost(transition, origin);
         // Install the flying pills first: each one hides its real target tab, so the panel
         // copy built afterwards has an empty slot for every ghost to land in instead of
@@ -4773,6 +4858,63 @@ public final class SessionOverviewController {
         transition.tabBaseAlpha = transition.card.views.tab.getAlpha();
         transition.closeBaseAlpha = transition.card.views.close.getAlpha();
         return true;
+    }
+
+    /**
+     * The reverse of the opening mark copy: start fully transparent and fade in over the second
+     * half while the terminal expands back into place.
+     */
+    private void installClosingScrollbarMarksGhost(@NonNull ClosingTransition transition,
+                                                   @NonNull int[] origin) {
+        if (mViews.ghostLayer == null) {
+            return;
+        }
+        final TerminalView terminal = mHost.getActiveTerminalView();
+        if (terminal == null) {
+            return;
+        }
+        final Rect rect = new Rect();
+        if (!resolveScrollbarMarksRect(transition.session, origin, rect)) {
+            return;
+        }
+        final ScrollbarMarksView ghost =
+                createScrollbarMarksGhost(terminal, transition.session, rect);
+        if (ghost == null) {
+            return;
+        }
+        ghost.setAlpha(0f);
+        mViews.ghostLayer.addView(ghost);
+        transition.scrollbarMarksGhost = ghost;
+    }
+
+    /**
+     * Window rectangle of the target terminal's mark strip. Every pager page shares the same
+     * content-slot geometry, so the active page's strip is the right frame even while the target
+     * page is still off-screen; only the target's mark snapshot is copied into the ghost.
+     */
+    private boolean resolveScrollbarMarksRect(@NonNull TerminalSession session,
+                                              @NonNull int[] origin,
+                                              @NonNull Rect out) {
+        final TerminalView geometryView = mHost.getActiveTerminalView();
+        if (geometryView == null) {
+            return false;
+        }
+        View marks = geometryView.getScrollbarMarksView();
+        if (!hasScrollbarMarksSize(marks)) {
+            final TerminalView targetView = resolveBoundTerminalView(session);
+            marks = targetView != null ? targetView.getScrollbarMarksView() : null;
+        }
+        if (!hasScrollbarMarksSize(marks)) {
+            return false;
+        }
+        OverviewGhostGeometry.windowRectOf(marks, mScratchLocation, out);
+        OverviewGhostGeometry.offsetRect(out, origin, out);
+        return !out.isEmpty();
+    }
+
+    private static boolean hasScrollbarMarksSize(@Nullable View marks) {
+        return marks != null && marks.isAttachedToWindow()
+                && marks.getWidth() > 0 && marks.getHeight() > 0;
     }
 
     /**
@@ -5404,7 +5546,12 @@ public final class SessionOverviewController {
                     transition.backgroundStart, transition.backgroundEnd, p));
         }
         // The reverse thumb copy slides back left across the whole expansion and fades in during
-        // the second half, landing fully visible as the terminal reaches its final frame.
+        // the second half, landing fully visible as the terminal reaches its final frame. The
+        // marks return from full transparency over the same second half.
+        if (transition.scrollbarMarksGhost != null) {
+            transition.scrollbarMarksGhost.setAlpha(
+                    SessionOverviewTransitionMath.closingScrollbarMarksAlpha(p));
+        }
         if (transition.scrollbarThumbGhost != null) {
             transition.scrollbarThumbGhost.setTranslationX(
                     SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
@@ -6017,7 +6164,9 @@ public final class SessionOverviewController {
         transition.terminalGhost = null;
         transition.terminalOutline = null;
         transition.tabPanelGhost = null;
-        removeScrollbarThumbGhost(transition.scrollbarThumbGhost);
+        removeScrollbarGhost(transition.scrollbarMarksGhost);
+        transition.scrollbarMarksGhost = null;
+        removeScrollbarGhost(transition.scrollbarThumbGhost);
         transition.scrollbarThumbGhost = null;
     }
 
@@ -7938,6 +8087,8 @@ public final class SessionOverviewController {
         /** Flying copy of the target scrollbar thumb; slides back and fades in with the expansion. */
         @Nullable View scrollbarThumbGhost;
         int scrollbarThumbShiftPx;
+        /** Flying copy of the target prompt marks; fades in during the second half. */
+        @Nullable View scrollbarMarksGhost;
         ClosingTransition(SessionOverviewCardView.Card card, @Nullable TerminalFrameSource frame,
                          @NonNull Rect cardStartLocal, @NonNull Rect terminalTargetLocal,
                          boolean stretchGlyphGrid) {
@@ -7988,6 +8139,10 @@ public final class SessionOverviewController {
         /** Thumb capsule captured with the terminal frame, in window coordinates. */
         @Nullable Rect scrollbarThumbSourceWindow;
         boolean scrollbarThumbDragging;
+        /** Flying copy of the live prompt marks; fades out over the first half. */
+        @Nullable View scrollbarMarksGhost;
+        /** Mark-strip rectangle captured with the terminal frame, in window coordinates. */
+        @Nullable Rect scrollbarMarksSourceWindow;
         private Transition() {}
     }
 

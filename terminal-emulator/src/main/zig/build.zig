@@ -5,6 +5,21 @@ const translate_c = @import("translate_c");
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+
+    // Dependency build scripts compile helper executables (translate-c,
+    // uucode_generate, props-unigen) for b.graph.host. On heterogeneous
+    // Android SoCs, Zig's native CPU detection can enable SVE/SVE2 when it
+    // runs on a big core, but the same process can later be scheduled on a
+    // little core without those features, which crashes the helpers with
+    // SIGILL. Build host helpers for the baseline CPU instead. The Android
+    // target selected above keeps its own CPU model and features.
+    const native_host = b.graph.host.result;
+    var host_query = std.Target.Query.fromTarget(&native_host);
+    host_query.cpu_model = .baseline;
+    host_query.cpu_features_add = .empty;
+    host_query.cpu_features_sub = .empty;
+    b.graph.host = b.resolveTargetQuery(host_query);
+
     const enable_logging = b.option(bool, "ghostty-log", "Enable verbose Ghostty JNI logging") orelse (optimize == .debug);
     const test_filters = b.option(
         [][]const u8,

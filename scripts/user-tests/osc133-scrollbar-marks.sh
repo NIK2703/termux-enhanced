@@ -10,8 +10,8 @@
 # not move or compress the marks.
 #
 # While the handle is dragged, the prompt line behind each mark is shown beside
-# the track. Overlapping labels are skipped on dense histories; the mark nearest
-# the handle is always placed first.
+# the track. Overlapping labels are skipped on dense histories; the visible set
+# is laid out top-down and does not change as the handle moves.
 #
 # It only prints text. It does not execute the commands it displays and it does
 # not modify the shell.

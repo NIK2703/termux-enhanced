@@ -2,6 +2,9 @@ plugins {
     id "com.android.application"
 }
 
+def termuxBuildTarget = rootProject.ext.resolveTermuxBuildTarget()
+def termuxBuildTargetSuffix = termuxBuildTarget ? "_" + termuxBuildTarget.suffix : ""
+
 ext {
     // The packageVariant defines the default bootstrap variant. Used as fallback when
     // no runtime variant has been downloaded yet. Must be supported by
@@ -9,8 +12,11 @@ ext {
     // Currently supported values are: [ "apt-android-7" "apt-android-5" ]
     packageVariant = System.getenv("TERMUX_PACKAGE_VARIANT") ?: "apt-android-7" // Default: "apt-android-7"
 
-    // Target ABIs for this build. arm64-v8a only by default.
-    abiList = (System.getenv("TERMUX_ARCH") ?: project.properties.termuxBuildAbis ?: "arm64-v8a").split(',').collect { it.trim() }
+    // Target ABIs for this build. An ARM build target fixes the ABI; otherwise
+    // keep the legacy TERMUX_ARCH/termuxBuildAbis selection.
+    abiList = termuxBuildTarget
+        ? [termuxBuildTarget.abi]
+        : (System.getenv("TERMUX_ARCH") ?: project.properties.termuxBuildAbis ?: "arm64-v8a").split(',').collect { it.trim() }
 }
 
 android {
@@ -183,10 +189,10 @@ android {
         variant.outputs.all { output ->
             if (variant.buildType.name == "debug") {
                 def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "debug") + "_" + (abi ? abi : "universal") + ".apk")
+                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "debug") + "_" + (abi ? abi : "universal") + termuxBuildTargetSuffix + ".apk")
             } else if (variant.buildType.name == "release") {
                 def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "release") + "_" + (abi ? abi : "universal") + ".apk")
+                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "release") + "_" + (abi ? abi : "universal") + termuxBuildTargetSuffix + ".apk")
             }
         }
     }

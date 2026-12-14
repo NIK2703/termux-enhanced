@@ -6,9 +6,9 @@ def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
 // libghostty-vt only builds for the 64-bit ABIs plus 32-bit ARM. Keep the
 // Gradle module filters in sync with what the Zig project can produce.
 def termuxGhosttyAbis = [
-    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', target: 'aarch64-linux-android'],
-    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', target: 'arm-linux-androideabi'],
-    [abi: 'x86_64', taskSuffix: 'X86_64', target: 'x86_64-linux-android'],
+    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', cpuProperty: 'Arm64', defaultCpu: 'baseline', target: 'aarch64-linux-android'],
+    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', cpuProperty: 'Armv7', defaultCpu: 'baseline', target: 'arm-linux-androideabi'],
+    [abi: 'x86_64', taskSuffix: 'X86_64', cpuProperty: 'X8664', defaultCpu: null, target: 'x86_64-linux-android'],
 ].findAll { termuxSelectedAbis.contains(it.abi) }
 
 android {
@@ -30,8 +30,7 @@ android {
         ndk {
             def splitForRelease = (System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "1").toBoolean()
             if (!splitForRelease) {
-                def termuxAbis = (System.getenv("TERMUX_ARCH") ?: project.properties.termuxBuildAbis ?: "arm64-v8a").split(',').collect { it.trim() }
-                abiFilters(*termuxAbis)
+                abiFilters(*termuxSelectedAbis)
             }
         }
     }
@@ -114,6 +113,20 @@ def resolveTermuxGhosttyZigExecutable = {
     return configuredExecutable ?: 'zig'
 }
 
+// Zig's native CPU detection can enable SVE/SVE2 on aarch64 Termux even when
+// the kernel does not expose SVE (HWCAP_SVE=0). The build runner (configurer)
+// then crashes with SIGILL before build.zig can pin host helpers to baseline.
+// Compile the configurer for the Android host triple so it uses the baseline
+// CPU model as well; build.zig handles the remaining host helper binaries.
+def resolveTermuxGhosttyBuildRunnerTarget = {
+    def configuredTarget = project.findProperty('termuxGhosttyBuildRunnerTarget') ?: System.getenv('TERMUX_GHOSTTY_BUILD_RUNNER_TARGET')
+    if (configuredTarget) return configuredTarget.toString()
+
+    def isTermux = System.getenv('TERMUX_VERSION') || (System.getenv('PREFIX') ?: '').contains('com.termux')
+    def isAarch64 = ['aarch64', 'arm64'].contains(System.getProperty('os.arch'))
+    return (isTermux && isAarch64) ? 'aarch64-linux-android' : null
+}
+
 // Resolve to the real binary so toolchain upgrades change the task's cache key
 // instead of silently reusing a stale library.
 def resolveTermuxGhosttyZigExecutablePath = {
@@ -166,6 +179,33 @@ def resolveTermuxGhosttyLogEnabled = { variantConfig ->
     return variantProperty ?: sharedProperty ?: variantConfig.logEnabled
 }
 
+// Ghostty has no runtime ISA dispatch. Its CRC32C backend is selected from the
+// compile-time CPU feature set, so each ABI needs an explicit model:
+//   armv7   -> baseline      (ARMv7-A; no CRC32 instructions)
+//   armv8   -> baseline      (ARMv8.0-A; software CRC32C)
+//   armv8.1 -> generic+v8_1a (ARMv8.1-A; hardware CRC32C + LSE)
+// A per-ABI property overrides the target; the shared property applies only
+// when no named target is selected, so a stale TERMUX_GHOSTTY_CPU cannot
+// silently turn the v8.1 CRC build back into a baseline build.
+def resolveTermuxGhosttyCpu = { abiConfig ->
+    def perAbiProperty = project.findProperty("termuxGhostty${abiConfig.cpuProperty}Cpu")
+    def perAbiEnvironment = System.getenv(
+        "TERMUX_GHOSTTY_${abiConfig.cpuProperty.toUpperCase(Locale.ROOT)}_CPU"
+    )
+    def perAbiCpu = perAbiProperty ?: perAbiEnvironment
+    if (perAbiCpu) return perAbiCpu.toString()
+
+    def buildTarget = rootProject.ext.resolveTermuxBuildTarget()
+    if (buildTarget && buildTarget.abi == abiConfig.abi && buildTarget.cpu) {
+        return buildTarget.cpu.toString()
+    }
+
+    def sharedCpu = project.findProperty('termuxGhosttyCpu') ?: System.getenv('TERMUX_GHOSTTY_CPU')
+    if (sharedCpu) return sharedCpu.toString()
+
+    return abiConfig.defaultCpu
+}
+
 def buildTermuxGhosttyVariantTasks = [:]
 termuxGhosttyVariants.each { variantConfig ->
     def abiTasks = termuxGhosttyAbis.collect { abiConfig ->
@@ -178,14 +218,33 @@ termuxGhosttyVariants.each { variantConfig ->
             description = "Build libtermux-ghostty.so for ${variantConfig.name}/${abiConfig.abi}"
             workingDir termuxGhosttyZigProjectDir
             executable resolveTermuxGhosttyZigExecutable()
-            args 'build',
-                "-Dtarget=${abiConfig.target}",
+
+            def buildRunnerTarget = resolveTermuxGhosttyBuildRunnerTarget()
+            def zigArgs = ['build']
+            if (buildRunnerTarget) {
+                zigArgs.addAll(['--debug-target', buildRunnerTarget])
+            }
+            // Pin the Zig Android target to the app's minSdk instead of letting
+            // Zig detect the build device's API level. Otherwise a build run on
+            // a newer Android phone produces a native library that advertises
+            // (and may require) a newer API than the APK's minSdkVersion.
+            def zigAndroidApi = android.defaultConfig.minSdkVersion.apiLevel
+            zigArgs.addAll([
+                "-Dtarget=${abiConfig.target}.${zigAndroidApi}",
                 "-Doptimize=${resolveTermuxGhosttyOptimize(variantConfig)}",
                 "-Dghostty-log=${resolveTermuxGhosttyLogEnabled(variantConfig)}",
-                '--prefix', installDir.absolutePath
+                '--prefix', installDir.absolutePath,
+            ])
+            def zigCpu = resolveTermuxGhosttyCpu(abiConfig)
+            if (zigCpu) {
+                zigArgs.add("-Dcpu=${zigCpu}")
+            }
+            args(*zigArgs)
 
             inputs.files(termuxGhosttyInputs)
             inputs.property('zigExecutable', project.providers.provider { resolveTermuxGhosttyZigExecutablePath() })
+            inputs.property('zigBuildRunnerTarget', buildRunnerTarget ?: '')
+            inputs.property('zigCpu', zigCpu ?: '')
             inputs.property('androidNdkHome', project.providers.provider { resolveTermuxGhosttyNdkHome() })
             outputs.file(stagedLibrary)
             outputs.cacheIf('libtermux-ghostty.so is reproducible for identical inputs') { true }

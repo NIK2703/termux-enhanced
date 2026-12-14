@@ -1,5 +1,8 @@
 package com.termux.view;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -31,17 +34,27 @@ public final class ScrollbarMarksView extends View {
     private static final float MARKER_LENGTH_DP = 12f;
     private static final float MARKER_THICKNESS_DP = 1f;
     /**
-     * 80% transparent (20% opaque): the mark uses the terminal text colour, so its alpha is
-     * independent of the scrollbar fill and of the controls-transparency setting.
+     * Idle marks are 80% transparent (20% opaque). While the thumb is being dragged they
+     * become 50% transparent (50% opaque), so the mark under the handle is easier to read.
+     * The mark uses the terminal text colour, so its alpha is independent of the scrollbar
+     * fill and of the controls-transparency setting.
      */
-    private static final int MARKER_ALPHA = 0x33;
+    private static final int MARKER_ALPHA_IDLE = 0x33;
+    private static final int MARKER_ALPHA_DRAGGING = 0x80;
+    /** Matches the prompt-label fade so the ticks and their labels move together. */
+    private static final long MARKER_ALPHA_FADE_DURATION_MS = 180L;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float[] mPoints = new float[0];
     private int mPointCount;
 
     private PromptMarksSnapshot mMarks = PromptMarksSnapshot.empty();
+    private int mMarkerBaseColor;
     private int mMarkerColor;
+    private float mMarkerAlpha = MARKER_ALPHA_IDLE;
+    @Nullable
+    private ValueAnimator mMarkerAlphaAnimator;
+    private boolean mDragging;
 
     private final float mMarkerLengthPx;
 
@@ -73,13 +86,15 @@ public final class ScrollbarMarksView extends View {
      */
     public void setMarks(@Nullable PromptMarksSnapshot marks, int markColor) {
         PromptMarksSnapshot nextMarks = marks == null ? PromptMarksSnapshot.empty() : marks;
-        int nextMarkerColor = markerColorFor(markColor);
-        if (mMarks == nextMarks && mMarkerColor == nextMarkerColor) {
+        int nextMarkerColor = markerColorFor(markColor, Math.round(mMarkerAlpha));
+        if (mMarks == nextMarks && mMarkerBaseColor == markColor
+                && mMarkerColor == nextMarkerColor) {
             return;
         }
 
         boolean needsRebuild = mMarks != nextMarks;
         mMarks = nextMarks;
+        mMarkerBaseColor = markColor;
         mMarkerColor = nextMarkerColor;
         if (needsRebuild) {
             rebuildPoints();
@@ -87,15 +102,58 @@ public final class ScrollbarMarksView extends View {
         invalidate();
     }
 
+    /** Fades the marks between the idle 20% opacity and the 50% opacity used while dragging. */
+    void setDragging(boolean dragging) {
+        if (mDragging == dragging) {
+            return;
+        }
+        mDragging = dragging;
+        animateMarkerAlpha(dragging ? MARKER_ALPHA_DRAGGING : MARKER_ALPHA_IDLE);
+    }
+
+    private void animateMarkerAlpha(float target) {
+        cancelMarkerAlphaAnimator();
+        if (mMarkerAlpha == target) {
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(mMarkerAlpha, target);
+        animator.setDuration(MARKER_ALPHA_FADE_DURATION_MS);
+        animator.addUpdateListener(animation -> {
+            mMarkerAlpha = (float) animation.getAnimatedValue();
+            mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mMarkerAlphaAnimator == animation) {
+                    mMarkerAlphaAnimator = null;
+                }
+            }
+        });
+        mMarkerAlphaAnimator = animator;
+        animator.start();
+    }
+
+    private void cancelMarkerAlphaAnimator() {
+        if (mMarkerAlphaAnimator == null) {
+            return;
+        }
+        mMarkerAlphaAnimator.removeAllUpdateListeners();
+        mMarkerAlphaAnimator.removeAllListeners();
+        mMarkerAlphaAnimator.cancel();
+        mMarkerAlphaAnimator = null;
+    }
+
     public void clear() {
         setMarks(PromptMarksSnapshot.empty(), 0);
     }
 
-    private static int markerColorFor(int baseColor) {
+    private static int markerColorFor(int baseColor, int alpha) {
         if (Color.alpha(baseColor) == 0) {
             return 0;
         }
-        return Color.argb(MARKER_ALPHA,
+        return Color.argb(Math.max(0, Math.min(255, alpha)),
             Color.red(baseColor),
             Color.green(baseColor),
             Color.blue(baseColor));
@@ -144,6 +202,14 @@ public final class ScrollbarMarksView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         rebuildPoints();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        cancelMarkerAlphaAnimator();
+        mMarkerAlpha = mDragging ? MARKER_ALPHA_DRAGGING : MARKER_ALPHA_IDLE;
+        mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
     }
 
     @Override
