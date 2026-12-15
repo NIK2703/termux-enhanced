@@ -947,18 +947,22 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /**
      * Command status for the tab and overview chrome.
      *
-     * <p>A running command is hidden once it clears terminal output. Fish sends
-     * {@code OSC 133;C} before it starts an external program and only sends {@code D}
-     * when that program exits, so interactive terminal apps would otherwise spin the
-     * tab indicator for their entire lifetime. The stored status stays {@code RUNNING}
-     * for OSC 133 consumers; this is only a display filter.</p>
+     * <p>A running command is hidden while a terminal application owns the screen: alternate
+     * buffer ({@code opencode}, {@code vim}, {@code less}), mouse capture, or a hidden cursor
+     * ({@code top}). Fish sends {@code OSC 133;C} before it starts an external program and only
+     * sends {@code D} when that program exits, so those apps would otherwise spin the tab
+     * indicator for their entire lifetime. The stored status stays {@code RUNNING} for OSC 133
+     * consumers; this is only a display filter.</p>
      */
     public int getGhosttyCommandStatusForDisplay() {
-        if (mGhosttyCommandStatus == GHOSTTY_COMMAND_STATUS_RUNNING
-                && (mGhosttyModeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0) {
+        final int status = mGhosttyCommandStatus;
+        if (status == GHOSTTY_COMMAND_STATUS_RUNNING
+                && (mGhosttyAlternateBufferActive
+                    || !mGhosttyCursorVisible
+                    || (mGhosttyModeBits & GhosttyNative.MODE_MOUSE_TRACKING) != 0)) {
             return GHOSTTY_COMMAND_STATUS_UNKNOWN;
         }
-        return mGhosttyCommandStatus;
+        return status;
     }
 
     /**

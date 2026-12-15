@@ -593,6 +593,7 @@ final class GhosttySessionWorker extends Thread {
 
     private void updateCachedState() {
         int previousModeBits = mSession.mGhosttyModeBits;
+        boolean previousCursorVisible = mSession.mGhosttyCursorVisible;
         mSession.mLastKnownGhosttyTranscriptRows = mContent.getActiveTranscriptRows();
         mSession.mLastKnownActiveRows = mContent.getActiveRows();
         int modeBits = mContent.getModeBits();
@@ -601,7 +602,8 @@ final class GhosttySessionWorker extends Thread {
         mSession.mGhosttyKittyKeyboardExplicit = mContent.isKittyKeyboardExplicit();
         mSession.mGhosttyAlternateBufferActive = mContent.isAlternateBufferActive();
         mSession.mGhosttyReverseVideo = mContent.isReverseVideo();
-        mSession.mGhosttyCursorVisible = mContent.isCursorEnabled();
+        final boolean cursorVisible = mContent.isCursorEnabled();
+        mSession.mGhosttyCursorVisible = cursorVisible;
         mSession.mGhosttyCursorRow = mContent.getCursorRow();
         mSession.mGhosttyCursorCol = mContent.getCursorCol();
         mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
@@ -628,12 +630,12 @@ final class GhosttySessionWorker extends Thread {
             // entering yields an empty list, leaving restores the primary prompts.
             mPromptRowsDirty = true;
         }
-        boolean outputCleared = (modeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0;
-        boolean previousOutputCleared =
-            (previousModeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0;
-        if (outputCleared != previousOutputCleared) {
-            // The chrome hides a running command's spinner once the command clears
-            // terminal output. Painted on the main thread like the OSC 133 callbacks.
+        final int changedModeBits = modeBits ^ previousModeBits;
+        if (alternate != previousAlternate
+                || (changedModeBits & GhosttyNative.MODE_MOUSE_TRACKING) != 0
+                || cursorVisible != previousCursorVisible) {
+            // The chrome hides a running command's spinner while a terminal app owns the
+            // screen through alternate buffer, mouse capture or a hidden cursor.
             mMainThreadHandler.post(mSession::dispatchCommandStatusDisplayChanged);
         }
         boolean synchronizedOutputSet =

@@ -35,7 +35,6 @@ pub const mode_alternate_buffer: u32 = 1 << 5;
 pub const mode_synchronized_output: u32 = 1 << 6;
 pub const mode_cursor_at_prompt: u32 = 1 << 7;
 pub const mode_prompt_click: u32 = 1 << 8;
-pub const mode_output_cleared: u32 = 1 << 9;
 
 const ProgressState = enum(i32) {
     none = 0,
@@ -307,9 +306,6 @@ pub const Session = struct {
     command_ended: bool = false,
     /// True between OSC 133;C and the matching OSC 133;D, or a new prompt.
     command_running: bool = false,
-    /// True when the running command cleared terminal output. Interactive programs
-    /// clear the display on startup and redraw, which hides their RUNNING indicator.
-    command_output_cleared: bool = false,
     /// True once OSC 133;C has been seen for the current command. It lets the
     /// Java layer distinguish a real command from a bare OSC 133;D.
     command_started_by_shell: bool = false,
@@ -514,9 +510,6 @@ pub const Session = struct {
         }
         if (self.promptClickActive()) {
             bits |= mode_prompt_click;
-        }
-        if (self.command_output_cleared) {
-            bits |= mode_output_cleared;
         }
         return bits;
     }
@@ -1765,7 +1758,6 @@ pub const Session = struct {
     /// Used by terminal reset and state restore.
     fn resetCommandState(self: *Session) void {
         self.command_running = false;
-        self.command_output_cleared = false;
         self.command_started_by_shell = false;
         self.last_command_had_start = false;
         self.command_start_generation = 0;
@@ -1784,7 +1776,6 @@ pub const Session = struct {
         self.last_command_had_start = self.command_started_by_shell;
         self.command_running = false;
         self.command_started_by_shell = false;
-        self.command_output_cleared = false;
         self.last_command_exit_code = std.math.minInt(i32);
         self.last_command_generation +%= 1;
         self.command_ended = true;
@@ -1795,7 +1786,6 @@ pub const Session = struct {
     fn startCommand(self: *Session) void {
         self.cancelRunningCommand();
         self.command_running = true;
-        self.command_output_cleared = false;
         self.command_started_by_shell = true;
         self.command_start_generation +%= 1;
         const io = std.Io.Threaded.global_single_threaded.io();
@@ -1808,7 +1798,6 @@ pub const Session = struct {
         self.last_command_had_start = self.command_started_by_shell;
         self.command_running = false;
         self.command_started_by_shell = false;
-        self.command_output_cleared = false;
         self.completeCommand(cmd);
         self.last_command_exit_code = cmd.readOption(.exit_code) orelse std.math.minInt(i32);
         self.last_command_generation +%= 1;
@@ -1819,12 +1808,6 @@ pub const Session = struct {
         self.current_command_line.clearRetainingCapacity();
         self.last_command_line.clearRetainingCapacity();
         self.last_command_error.clearRetainingCapacity();
-    }
-
-    /// Remember that the running command cleared terminal output. This is a
-    /// display-only latch; the stored OSC 133 command status stays intact.
-    fn noteDisplayCleared(self: *Session) void {
-        if (self.command_running) self.command_output_cleared = true;
     }
 
     fn lastCommandLine(self: *const Session) ?[:0]u8 {
@@ -2042,25 +2025,14 @@ const Handler = struct {
                 self.session.terminal.screens.active.cursor.x + 1,
             ),
             .cursor_style => self.setCursorStyle(value),
-            .erase_display_below => {
-                self.session.noteDisplayCleared();
-                self.session.terminal.eraseDisplay(.below, value);
-            },
-            .erase_display_above => {
-                self.session.noteDisplayCleared();
-                self.session.terminal.eraseDisplay(.above, value);
-            },
-            .erase_display_complete => {
-                self.session.noteDisplayCleared();
-                self.session.terminal.eraseDisplay(.complete, value);
-            },
+            .erase_display_below => self.session.terminal.eraseDisplay(.below, value),
+            .erase_display_above => self.session.terminal.eraseDisplay(.above, value),
+            .erase_display_complete => self.session.terminal.eraseDisplay(.complete, value),
             .erase_display_scrollback => {
-                self.session.noteDisplayCleared();
                 self.session.terminal.eraseDisplay(.scrollback, value);
                 self.session.markPromptRowsChanged();
             },
             .erase_display_scroll_complete => {
-                self.session.noteDisplayCleared();
                 self.session.terminal.eraseDisplay(.scroll_complete, value);
                 self.session.markPromptRowsChanged();
             },
@@ -4176,24 +4148,18 @@ test "osc 9;4 set stores progress state and value" {
     try testing.expectEqual(@as(u64, 1), termux_ghostty_session_get_progress_generation(session));
 }
 
-test "osc 133 running command hides after display erase until next command" {
+test "terminal modes expose alternate screen and hidden cursor" {
     const session = termux_ghostty_session_create(10, 5, 100, 10, 20) orelse return error.OutOfMemory;
     defer termux_ghostty_session_destroy(session);
 
-    _ = appendTestBytes(session, "\x1B]133;C\x07");
-    try testing.expectEqual(@as(u32, 0), termux_ghostty_session_get_mode_bits(session) & mode_output_cleared);
+    try testing.expect(termux_ghostty_session_is_cursor_visible(session));
+    try testing.expectEqual(@as(u32, 0), termux_ghostty_session_get_mode_bits(session) & mode_alternate_buffer);
 
-    _ = appendTestBytes(session, "\x1B[2J");
-    try testing.expect((termux_ghostty_session_get_mode_bits(session) & mode_output_cleared) != 0);
+    _ = appendTestBytes(session, "\x1B[?1049h");
+    try testing.expect((termux_ghostty_session_get_mode_bits(session) & mode_alternate_buffer) != 0);
 
-    _ = appendTestBytes(session, "\x1B]133;D;0\x07");
-    try testing.expectEqual(@as(u32, 0), termux_ghostty_session_get_mode_bits(session) & mode_output_cleared);
-
-    _ = appendTestBytes(session, "\x1B]133;C\x07");
-    try testing.expectEqual(@as(u32, 0), termux_ghostty_session_get_mode_bits(session) & mode_output_cleared);
-
-    _ = appendTestBytes(session, "\x1B[J");
-    try testing.expect((termux_ghostty_session_get_mode_bits(session) & mode_output_cleared) != 0);
+    _ = appendTestBytes(session, "\x1B[?25l");
+    try testing.expect(!termux_ghostty_session_is_cursor_visible(session));
 }
 
 test "osc 9;4 remove clears progress state" {

@@ -132,41 +132,16 @@ public final class ProgramStatusSummary {
     }
 
     /**
-     * True for states acknowledged when switching to their tab: completions (done/error), a
-     * blocked request waiting for the user and idle. A newer report of any of these appears
-     * again.
-     */
-    public static boolean isDismissibleState(@Nullable String state) {
-        return "blocked".equals(state) || "idle".equals(state) || isCompletionState(state);
-    }
-
-    /**
      * True when any known OSC 7501 completion record has not been acknowledged yet.
      */
     public static boolean hasUnseenCompletion(@Nullable List<ProgramStatusRecord> records,
                                               long seenThrough) {
-        return hasUnseenState(records, seenThrough, false);
-    }
-
-    /**
-     * True when any known OSC 7501 state dismissed on selection (done, error, blocked or idle)
-     * has not been acknowledged yet. Selecting a tab advances the seen watermark so these clear
-     * together while working state remains.
-     */
-    public static boolean hasUnseenDismissibleStatus(@Nullable List<ProgramStatusRecord> records,
-                                                     long seenThrough) {
-        return hasUnseenState(records, seenThrough, true);
-    }
-
-    private static boolean hasUnseenState(@Nullable List<ProgramStatusRecord> records,
-                                          long seenThrough, boolean includeBlocked) {
         if (records == null) {
             return false;
         }
         for (ProgramStatusRecord record : records) {
             if (record != null && record.updated > seenThrough
-                && (includeBlocked ? isDismissibleState(record.state)
-                                   : isCompletionState(record.state))) {
+                && isCompletionState(record.state)) {
                 return true;
             }
         }

@@ -35,22 +35,22 @@ public final class TabStatusResolver {
         public final boolean ring;
         public final boolean visible;
         /**
-         * True for a completion report that is dismissed when its tab is selected:
-         * OSC 7501 done/error and a finished OSC 133 command. Working stays put; blocked and
-         * idle are also acknowledged by selecting their tab.
+         * True when selecting the tab acknowledges this resolved status. This is derived from
+         * the shared {@link TabStatusKind}: every visible kind except {@link TabStatusKind#WORKING}
+         * is dismissible, so both protocols follow one rule.
          */
-        public final boolean completion;
+        public final boolean dismissible;
         /** Accessibility description resource, or 0 when the status has no label. */
         @StringRes public final int descriptionResId;
 
         private Status(@NonNull TabStatusKind kind, int color, boolean running, boolean ring,
-                       boolean visible, boolean completion, @StringRes int descriptionResId) {
+                       boolean visible, boolean dismissible, @StringRes int descriptionResId) {
             this.kind = kind;
             this.color = color;
             this.running = running;
             this.ring = ring;
             this.visible = visible;
-            this.completion = completion;
+            this.dismissible = dismissible;
             this.descriptionResId = descriptionResId;
         }
     }
@@ -76,66 +76,50 @@ public final class TabStatusResolver {
             session.getProgramStatusRecords(), session.getProgramStatusSeenThrough());
         if (program != null) {
             return create(TabStatusKind.fromProgramState(program.state),
-                programDescription(program), colors,
-                ProgramStatusSummary.isCompletionState(program.state));
+                programDescription(program), colors);
         }
 
         final int commandStatus = session.getGhosttyCommandStatusForDisplay();
         return create(TabStatusKind.fromCommandStatus(commandStatus),
-            commandDescription(commandStatus), colors,
-            commandStatus == TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS
-                || commandStatus == TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR
-                || commandStatus == TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED);
+            commandDescription(commandStatus), colors);
     }
 
     /**
-     * True when selecting this session should dismiss a status report through
+     * True when selecting this session should acknowledge the resolved status through
      * {@link #dismissDismissibleStatuses(TerminalSession)}.
      */
     public static boolean hasDismissibleStatus(@Nullable TerminalSession session) {
-        if (session == null) {
-            return false;
-        }
-        if (ProgramStatusSummary.hasUnseenDismissibleStatus(session.getProgramStatusRecords(),
-                session.getProgramStatusSeenThrough())) {
-            return true;
-        }
-        final int status = session.getGhosttyCommandStatus();
-        return status == TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS
-            || status == TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR
-            || status == TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED;
+        return resolve(session).dismissible;
     }
 
     /**
-     * Dismiss every dismissible report this session currently carries when its tab is selected.
-     * Both protocols share this lifecycle path: OSC 7501 done/error, blocked and idle records
-     * advance the seen watermark and a finished OSC 133 command resets to unknown. Working state
-     * is left alone, and a newer report from either protocol becomes visible again.
+     * Dismiss the resolved status when its tab is selected. The same resolved-status rule gates
+     * both protocols, so a working OSC 7501 status can never cause an underlying finished
+     * OSC 133 status to fade the working ink. Both stores are acknowledged so a dismissed
+     * OSC 7501 completion cannot fall back to an older finished shell command; OSC 7501 advances
+     * its seen watermark and OSC 133 resets its finished command status. Working state stays
+     * untouched, and a newer report from either protocol becomes visible again.
      *
      * @return true when session state changed and callers should re-resolve the status
      */
     public static boolean dismissDismissibleStatuses(@Nullable TerminalSession session) {
-        if (session == null) {
+        if (!hasDismissibleStatus(session)) {
             return false;
         }
-        boolean dismissed = false;
-        if (ProgramStatusSummary.hasUnseenDismissibleStatus(session.getProgramStatusRecords(),
-                session.getProgramStatusSeenThrough())) {
-            dismissed |= session.markProgramStatusSeen();
-        }
+        boolean dismissed = session.markProgramStatusSeen();
         dismissed |= session.dismissFinishedCommandStatus();
         return dismissed;
     }
 
     @NonNull
     private static Status create(@NonNull TabStatusKind kind, @StringRes int descriptionResId,
-                                 @Nullable TerminalColors colors, boolean completion) {
+                                 @Nullable TerminalColors colors) {
         if (kind == TabStatusKind.NONE) {
             return NONE;
         }
         return new Status(kind, TerminalColors.getTabStatusColor(kind, colors),
-            kind == TabStatusKind.WORKING, kind == TabStatusKind.BLOCKED, true, completion,
-            descriptionResId);
+            kind == TabStatusKind.WORKING, kind == TabStatusKind.BLOCKED, true,
+            kind != TabStatusKind.WORKING, descriptionResId);
     }
 
     @StringRes

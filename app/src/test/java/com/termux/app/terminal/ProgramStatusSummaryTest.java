@@ -163,23 +163,6 @@ public final class ProgramStatusSummaryTest {
     }
 
     @Test
-    public void dismissibleDetectionIncludesBlockedOnlyWhileUnseen() {
-        final java.util.List<ProgramStatusRecord> records = Arrays.asList(
-            record("blocked", "blocked", "question", 30L),
-            record("busy", "working", null, 40L)
-        );
-
-        assertTrue(ProgramStatusSummary.hasUnseenDismissibleStatus(records, 0L));
-        assertTrue(ProgramStatusSummary.hasUnseenDismissibleStatus(records, 29L));
-        assertFalse(ProgramStatusSummary.hasUnseenDismissibleStatus(records, 30L));
-        assertTrue(ProgramStatusSummary.isDismissibleState("blocked"));
-        assertTrue(ProgramStatusSummary.isDismissibleState("done"));
-        assertTrue(ProgramStatusSummary.isDismissibleState("error"));
-        assertTrue(ProgramStatusSummary.isDismissibleState("idle"));
-        assertFalse(ProgramStatusSummary.isDismissibleState("working"));
-    }
-
-    @Test
     public void newestRecordWinsWithinTheSameUrgency() {
         final ProgramStatusSummary.Status status = ProgramStatusSummary.mostUrgent(Arrays.asList(
             record("old", "blocked", "permission", 20L),
