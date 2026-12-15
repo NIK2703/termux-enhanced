@@ -532,13 +532,23 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return mProgramStatusSeenThrough;
     }
 
-    /** Mark every record currently known to the session as seen. */
-    public void markProgramStatusSeen() {
+    /**
+     * Mark every record currently known to the session as seen and notify clients when the
+     * watermark advances. Completion states stay suppressed until a newer report arrives.
+     *
+     * @return true when the seen watermark changed
+     */
+    public boolean markProgramStatusSeen() {
         long newest = mProgramStatusSeenThrough;
         for (ProgramStatusRecord record : mProgramStatusRecords) {
             newest = Math.max(newest, record.updated);
         }
+        if (newest <= mProgramStatusSeenThrough) {
+            return false;
+        }
         mProgramStatusSeenThrough = newest;
+        mClient.onTerminalProgramStatusChanged(this);
+        return true;
     }
 
     public int getGhosttyProgressState() {
@@ -937,15 +947,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /**
      * Command status for the tab and overview chrome.
      *
-     * <p>A running command is hidden while a full-screen app owns the alternate screen. Fish
-     * sends {@code OSC 133;C} before it starts an external program and only sends {@code D}
-     * when that program exits, so {@code opencode}, {@code vim} or {@code less} would otherwise
-     * spin the tab indicator for their entire lifetime. The stored status stays {@code RUNNING}
+     * <p>A running command is hidden once it clears terminal output. Fish sends
+     * {@code OSC 133;C} before it starts an external program and only sends {@code D}
+     * when that program exits, so interactive terminal apps would otherwise spin the
+     * tab indicator for their entire lifetime. The stored status stays {@code RUNNING}
      * for OSC 133 consumers; this is only a display filter.</p>
      */
     public int getGhosttyCommandStatusForDisplay() {
         if (mGhosttyCommandStatus == GHOSTTY_COMMAND_STATUS_RUNNING
-                && mGhosttyAlternateBufferActive) {
+                && (mGhosttyModeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0) {
             return GHOSTTY_COMMAND_STATUS_UNKNOWN;
         }
         return mGhosttyCommandStatus;
@@ -954,16 +964,19 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /**
      * Clear a finished command status once its tab has been selected. A running command or an
      * unknown shell status is left alone; the command line and duration stay available.
+     *
+     * @return true when the stored status was cleared and clients were notified
      */
-    public void dismissFinishedCommandStatus() {
+    public boolean dismissFinishedCommandStatus() {
         final int status = mGhosttyCommandStatus;
         if (status != GHOSTTY_COMMAND_STATUS_SUCCESS
                 && status != GHOSTTY_COMMAND_STATUS_ERROR
                 && status != GHOSTTY_COMMAND_STATUS_CANCELLED) {
-            return;
+            return false;
         }
         mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
         mClient.onTerminalCommandStatusReset(this);
+        return true;
     }
 
     /** Counter changed for each OSC 133;C; resets to zero with the terminal state. */

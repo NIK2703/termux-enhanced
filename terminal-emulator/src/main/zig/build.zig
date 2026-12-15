@@ -3,8 +3,23 @@ const builtin = @import("builtin");
 const translate_c = @import("translate_c");
 
 pub fn build(b: *std.Build) !void {
-    const target = b.standardTargetOptions(.{});
+    var target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+
+    // The Android armeabi-v7a ABI is softfp: hardware VFP/NEON instructions
+    // with the soft-float calling convention. Zig's `androideabi` target
+    // defaults to the pure soft-float feature, which disables NEON even when
+    // the CPU model requests it. Remove that feature so the armv7 baseline
+    // build can use the ABI's NEON/VFPv3-D16 instructions while keeping the
+    // Android calling convention.
+    switch (target.result.cpu.arch) {
+        .arm, .armeb, .thumb, .thumbeb => if (target.result.abi.isAndroid()) {
+            target.result.cpu.features.removeFeature(
+                @intFromEnum(std.Target.arm.Feature.soft_float),
+            );
+        },
+        else => {},
+    }
 
     // Dependency build scripts compile helper executables (translate-c,
     // uucode_generate, props-unigen) for b.graph.host. On heterogeneous
@@ -63,7 +78,9 @@ pub fn build(b: *std.Build) !void {
     if (b.lazyDependency("ghostty", .{
         .target = target,
         .optimize = optimize,
-        .simd = false,
+        // Keep Ghostty's SIMD paths enabled. The app links libc anyway, so the
+        // static-only no-SIMD variant would only cost performance.
+        .simd = true,
     })) |ghostty_dep| {
         const ghostty_module = ghostty_dep.module("ghostty-vt");
         root_module.addImport("ghostty-vt", ghostty_module);
@@ -376,6 +393,7 @@ fn ndkTriple(target: std.Target) ?[]const u8 {
     return switch (target.cpu.arch) {
         .arm => "arm-linux-androideabi",
         .aarch64 => "aarch64-linux-android",
+        .x86 => "i686-linux-android",
         .x86_64 => "x86_64-linux-android",
         else => null,
     };

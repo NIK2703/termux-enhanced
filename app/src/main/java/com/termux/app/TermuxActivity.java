@@ -4301,13 +4301,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
-     * Refresh the overview when OSC 7501 records change.
+     * Refresh the tab strip and overview when OSC 7501 records change.
      */
     public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
+        TermuxSessionTabsController tabs = getTermuxSessionTabsController();
+        if (tabs != null) {
+            // OSC 7501 overrides OSC 133 in the same leading slot, so a report can add, replace
+            // or clear the tab indicator even when the shell status did not move.
+            tabs.ops.refreshSessionStatus(session);
+        }
         if (isSessionOverviewShowing()) {
             onSessionOverviewTitlesChanged();
-        } else if (mSessionOverviewController != null) {
-            mSessionOverviewController.refreshProgramStatusSheet();
         }
     }
 

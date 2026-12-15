@@ -3,12 +3,15 @@ apply plugin: 'maven-publish'
 
 def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
 
-// libghostty-vt only builds for the 64-bit ABIs plus 32-bit ARM. Keep the
-// Gradle module filters in sync with what the Zig project can produce.
+// Keep the Gradle module filters in sync with the Android ABIs the Zig
+// project produces. Materialized dependency sources are patched for the strict
+// ISA profiles (optional ISA backends disabled, 32-bit x86 alignment) by
+// patchTermuxGhosttySources before any Ghostty ABI build starts.
 def termuxGhosttyAbis = [
-    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', cpuProperty: 'Arm64', defaultCpu: 'baseline', target: 'aarch64-linux-android', sharedCpu: true],
-    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', cpuProperty: 'Armv7', defaultCpu: 'baseline', target: 'arm-linux-androideabi', sharedCpu: false],
-    [abi: 'x86_64', taskSuffix: 'X86_64', cpuProperty: 'X8664', defaultCpu: null, target: 'x86_64-linux-android', sharedCpu: false],
+    [abi: 'arm64-v8a', taskSuffix: 'Arm64V8a', cpuProperty: 'Arm64', defaultCpu: rootProject.ext.termuxDefaultArm64Cpu, target: 'aarch64-linux-android', sharedCpu: true],
+    [abi: 'armeabi-v7a', taskSuffix: 'ArmeabiV7a', cpuProperty: 'Armv7', defaultCpu: rootProject.ext.termuxArmV7Cpu, target: 'arm-linux-androideabi', sharedCpu: false],
+    [abi: 'x86', taskSuffix: 'X86', cpuProperty: 'X86', defaultCpu: rootProject.ext.termuxX86Cpu, target: 'x86-linux-android', sharedCpu: false],
+    [abi: 'x86_64', taskSuffix: 'X86_64', cpuProperty: 'X8664', defaultCpu: rootProject.ext.termuxX8664Cpu, target: 'x86_64-linux-android', sharedCpu: false],
 ].findAll { termuxSelectedAbis.contains(it.abi) }
 
 android {
@@ -40,6 +43,11 @@ android {
             minifyEnabled false
             buildConfigField "boolean", "TERMUX_GHOSTTY_DEBUG_LOG", "false"
         }
+        armv84 {
+            initWith release
+            matchingFallbacks = ['release']
+            buildConfigField "boolean", "TERMUX_GHOSTTY_DEBUG_LOG", "false"
+        }
         debug {
             minifyEnabled false
             buildConfigField "boolean", "TERMUX_GHOSTTY_DEBUG_LOG", "true"
@@ -62,6 +70,9 @@ android {
         }
         release {
             jniLibs.srcDir("$buildDir/generated/zigJniLibs/release/jni")
+        }
+        armv84 {
+            jniLibs.srcDir("$buildDir/generated/zigJniLibs/armv84/jni")
         }
         test {
             // Reuse the canonical Unicode data from scripts/data instead of
@@ -91,6 +102,7 @@ android {
 def termuxGhosttyVariants = [
     [name: 'debug', taskSuffix: 'Debug', optimize: 'Debug', logEnabled: 'true'],
     [name: 'release', taskSuffix: 'Release', optimize: 'ReleaseSmall', logEnabled: 'false'],
+    [name: 'armv84', taskSuffix: 'ArmV84', optimize: 'ReleaseSmall', logEnabled: 'false'],
 ]
 
 def termuxGhosttyZigProjectDir = file('src/main/zig')
@@ -180,26 +192,40 @@ def resolveTermuxGhosttyLogEnabled = { variantConfig ->
 }
 
 // Ghostty has no runtime ISA dispatch. Its CRC32C backend is selected from the
-// compile-time CPU feature set, so each ABI needs an explicit model:
-//   armv7   -> baseline      (ARMv7-A; no CRC32 instructions)
-//   armv8   -> baseline      (ARMv8.0-A; software CRC32C)
-//   armv8.1 -> generic+v8_1a (ARMv8.1-A; hardware CRC32C + LSE)
-// A per-ABI property overrides the target; the shared property applies only
-// when no named target is selected and only to arm64-v8a, so a stale
-// TERMUX_GHOSTTY_CPU cannot silently turn the v8.1 CRC build back into a
-// baseline build or leak an ARM CPU model into another ABI.
-def resolveTermuxGhosttyCpu = { abiConfig ->
+// compile-time CPU feature set, so each ABI needs an explicit model containing
+// only the instructions guaranteed by its target architecture/ABI:
+//   armv7   -> generic+v7a   (Android armeabi-v7a baseline: ARMv7-A, Thumb-2,
+//                              NEON, VFPv3-D16, DSP; no optional VFPv4/v7ve)
+//   armv8   -> generic+v8a   (ARMv8.0-A baseline; no optional CRC32/crypto)
+//   armv8.4 -> generic+v8_4a (ARMv8.4-A mandatory: CRC32, LSE, LSE2, DotProd,
+//                              RDM, FlagM; no optional crypto/FP16/SHA3/SM4)
+//   x86     -> x86_64_v2     (Android x86 ABI: 32-bit subset of x86-64-v2,
+//                              SSE2/3, SSSE3, SSE4.1/4.2, POPCNT; no AVX/FMA)
+//   x86_64  -> x86_64_v2     (Android x86_64 ABI: x86-64-v2; no AVX/FMA/BMI2)
+// A full release builds two separate arm64 variants: release uses the
+// ARMv8.0-A baseline (armv8a), and the dedicated armv84 variant uses the
+// ARMv8.4-A mandatory feature set (armv8.4). The explicit target and variant
+// checks run before per-ABI overrides so a stale environment cannot silently
+// turn the armv8.4 split into a lower-feature build. The shared property
+// applies only to arm64-v8a, so it cannot leak an ARM CPU model into x86_64 or
+// 32-bit ARM. 32-bit ARM is built as softfp (the Android armeabi-v7a ABI) so
+// NEON/VFP code is usable; build.zig removes Zig's pure soft-float feature.
+def resolveTermuxGhosttyCpu = { abiConfig, variantConfig = null ->
+    if (variantConfig?.name == 'armv84' && abiConfig.abi == 'arm64-v8a') {
+        return rootProject.ext.termuxArmV84Cpu.toString()
+    }
+
+    def buildTarget = rootProject.ext.resolveTermuxBuildTarget()
+    if (buildTarget && buildTarget.abi == abiConfig.abi && buildTarget.cpu) {
+        return buildTarget.cpu.toString()
+    }
+
     def perAbiProperty = project.findProperty("termuxGhostty${abiConfig.cpuProperty}Cpu")
     def perAbiEnvironment = System.getenv(
         "TERMUX_GHOSTTY_${abiConfig.cpuProperty.toUpperCase(Locale.ROOT)}_CPU"
     )
     def perAbiCpu = perAbiProperty ?: perAbiEnvironment
     if (perAbiCpu) return perAbiCpu.toString()
-
-    def buildTarget = rootProject.ext.resolveTermuxBuildTarget()
-    if (buildTarget && buildTarget.abi == abiConfig.abi && buildTarget.cpu) {
-        return buildTarget.cpu.toString()
-    }
 
     // The shared property predates per-ABI CPU selection and is commonly set to an
     // ARMv8 model. Applying that model to x86_64 or 32-bit ARM makes Zig resolve the
@@ -213,9 +239,269 @@ def resolveTermuxGhosttyCpu = { abiConfig ->
     return abiConfig.defaultCpu
 }
 
+// Ghostty and its C/C++ dependencies can emit optional ISA extensions from
+// runtime-dispatched backends or target attributes even when the Zig target
+// CPU profile excludes them. Patch the materialized package sources after
+// `zig build --help` (which fetches packages without compiling anything) so a
+// clean checkout gets the strict profiles without modifying the global cache:
+//   - mbedTLS: disable AES-NI, ARMv8 crypto AES and VIA PadLock backends.
+//   - Highway: disable optional runtime targets and x86 AES/PCLMUL attributes.
+//   - simdutf: disable the AVX2 Haswell backend.
+//   - Wuffs: use portable paths instead of optional x86 CPU target attributes.
+// Also force Ghostty 1.3.2-dev's MetaLayout alignment to usize; it is inferred
+// as a u3 on 32-bit x86, which cannot hold an 8-byte alignment.
+def termuxGhosttyMaterializeTask = tasks.register('materializeTermuxGhosttySources', Exec) {
+    group = 'build'
+    description = 'Materialize Zig package sources without compiling them'
+    workingDir termuxGhosttyZigProjectDir
+    executable resolveTermuxGhosttyZigExecutable()
+    args 'build'
+    def runnerTarget = resolveTermuxGhosttyBuildRunnerTarget()
+    if (runnerTarget) args '--debug-target', runnerTarget
+    args '--help'
+    standardOutput = new ByteArrayOutputStream()
+    outputs.upToDateWhen { false }
+    doFirst {
+        environment 'ANDROID_NDK_HOME', resolveTermuxGhosttyNdkHome()
+    }
+}
+
+def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
+    group = 'build'
+    description = 'Patch materialized Ghostty dependency sources for strict ISA profiles'
+    dependsOn termuxGhosttyMaterializeTask
+    outputs.upToDateWhen { false }
+
+    doLast {
+        def patchExact = { File file, String oldText, String newText, String label ->
+            def text = file.getText('UTF-8')
+            if (text.contains(newText)) return
+            if (!text.contains(oldText)) {
+                throw new GradleException(
+                    "Cannot apply ${label} patch in ${file}: expected source not found"
+                )
+            }
+            file.setText(text.replace(oldText, newText), 'UTF-8')
+        }
+
+        def ghosttyFiles = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/ghostty-*/src/terminal/page.zig'
+        }.files
+        if (ghosttyFiles.isEmpty()) {
+            throw new GradleException(
+                "Ghostty source was not materialized under ${termuxGhosttyZigProjectDir}/zig-pkg"
+            )
+        }
+
+        ghosttyFiles.each { page ->
+            def text = page.getText('UTF-8')
+            def oldLine = '        pub const alignment = @max('
+            def newLine = '        pub const alignment: usize = @max('
+            if (text.contains(oldLine)) {
+                page.setText(text.replace(oldLine, newLine), 'UTF-8')
+            }
+        }
+
+        // Wuffs: disable all CPU-architecture-specific code (SSE/AVX targets).
+        def wuffsBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/ghostty-*/pkg/wuffs/build.zig'
+        }.files
+        if (wuffsBuilds.isEmpty()) throw new GradleException('Wuffs build.zig was not materialized')
+        wuffsBuilds.each { buildFile ->
+            patchExact(
+                buildFile,
+                '''const defines = [_][]const u8{
+    "WUFFS_CONFIG__MODULES",''',
+                '''const defines = [_][]const u8{
+    // Strict ISA profiles: portable paths only, no optional x86 CPU targets.
+    "WUFFS_CONFIG__AVOID_CPU_ARCH",
+    "WUFFS_CONFIG__MODULES",''',
+                'Wuffs CPU arch'
+            )
+        }
+
+        // simdutf: do not compile the optional AVX2 Haswell backend.
+        def simdutfBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/ghostty-*/pkg/simdutf/build.zig'
+        }.files
+        if (simdutfBuilds.isEmpty()) throw new GradleException('simdutf build.zig was not materialized')
+        simdutfBuilds.each { buildFile ->
+            patchExact(
+                buildFile,
+                '''    // Zig 0.13 bug: https://github.com/ziglang/zig/issues/20414
+    // (See root Ghostty build.zig on why we do this)
+    try flags.append(b.allocator, "-DSIMDUTF_IMPLEMENTATION_ICELAKE=0");''',
+                '''    // Zig 0.13 bug: https://github.com/ziglang/zig/issues/20414
+    // (See root Ghostty build.zig on why we do this)
+    try flags.appendSlice(b.allocator, &.{
+        "-DSIMDUTF_IMPLEMENTATION_ICELAKE=0",
+        // Strict ISA profiles never include AVX2, so exclude Haswell codegen.
+        "-DSIMDUTF_IMPLEMENTATION_HASWELL=0",
+    });''',
+                'simdutf Haswell'
+            )
+        }
+
+        // Highway: disable optional runtime targets and optional x86 AES/PCLMUL
+        // target attributes in the vendored runtime library build.
+        def highwayBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/ghostty-*/pkg/highway/build.zig'
+        }.files
+        if (highwayBuilds.isEmpty()) throw new GradleException('Highway build.zig was not materialized')
+        highwayBuilds.each { buildFile ->
+            patchExact(
+                buildFile,
+                '''    var flags: std.ArrayList([]const u8) = .empty;
+    defer flags.deinit(b.allocator);
+    try flags.appendSlice(b.allocator, &.{
+        // Highway can avoid libc++ entirely as long as all users compile''',
+                '''    var flags: std.ArrayList([]const u8) = .empty;
+    defer flags.deinit(b.allocator);
+
+    // Strict ISA profiles: compile only targets whose instructions are
+    // guaranteed by every CPU for the target ABI. Disable optional
+    // runtime-dispatched targets so they cannot be emitted into the binary.
+    switch (target.result.cpu.arch) {
+        .x86, .x86_64 => {
+            // AVX10.2/AVX3 family + AVX2; keep SSE2/SSSE3/SSE4.2.
+            try flags.append(b.allocator, "-DHWY_DISABLED_TARGETS=1016");
+            // HWY_SSE4 otherwise enables AES/PCLMUL target attributes.
+            try flags.append(b.allocator, "-DHWY_DISABLE_PCLMUL_AES");
+        },
+        .arm, .armeb, .thumb, .thumbeb, .aarch64, .aarch64_be => {
+            // SVE/SVE2 variants, NEON_BF16 and AES-capable NEON; keep
+            // baseline NEON_WITHOUT_AES.
+            try flags.append(b.allocator, "-DHWY_DISABLED_TARGETS=361496576");
+        },
+        else => {},
+    }
+
+    try flags.appendSlice(b.allocator, &.{
+        // Highway can avoid libc++ entirely as long as all users compile''',
+                'Highway strict targets'
+            )
+        }
+
+        // SharedDeps (Ghostty): pass the same Highway target flags to the
+        // Ghostty C++ translation units and match simdutf's Haswell exclusion.
+        def sharedDepsFiles = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/ghostty-*/src/build/SharedDeps.zig'
+        }.files
+        if (sharedDepsFiles.isEmpty()) throw new GradleException('Ghostty SharedDeps.zig was not materialized')
+        sharedDepsFiles.each { sharedDepsFile ->
+            patchExact(
+                sharedDepsFile,
+                '''        // From hwy/detect_targets.h
+        const HWY_AVX10_2: c_int = 1 << 3;
+        const HWY_AVX3_SPR: c_int = 1 << 4;
+        const HWY_AVX3_ZEN4: c_int = 1 << 6;
+        const HWY_AVX3_DL: c_int = 1 << 7;
+        const HWY_AVX3: c_int = 1 << 8;
+
+        var flags: std.ArrayListUnmanaged([]const u8) = .empty;
+
+        // Zig 0.13 bug: https://github.com/ziglang/zig/issues/20414
+        // To workaround this we just disable AVX512 support completely.
+        // The performance difference between AVX2 and AVX512 is not
+        // significant for our use case and AVX512 is very rare on consumer
+        // hardware anyways.
+        const HWY_DISABLED_TARGETS: c_int = HWY_AVX10_2 | HWY_AVX3_SPR | HWY_AVX3_ZEN4 | HWY_AVX3_DL | HWY_AVX3;
+        if (target.result.cpu.arch == .x86_64) try flags.append(
+            b.allocator,
+            b.fmt("-DHWY_DISABLED_TARGETS={}", .{HWY_DISABLED_TARGETS}),
+        );''',
+                '''        // From hwy/detect_targets.h. Strict ISA profiles compile only the
+        // targets guaranteed by the selected ABI; optional runtime-dispatched
+        // targets are disabled so no optional instructions are emitted.
+        var flags: std.ArrayListUnmanaged([]const u8) = .empty;
+
+        switch (target.result.cpu.arch) {
+            .x86, .x86_64 => {
+                // Disable AVX10.2/AVX3 family and AVX2; keep SSE2/SSSE3/SSE4.2.
+                try flags.appendSlice(b.allocator, &.{
+                    "-DHWY_DISABLED_TARGETS=1016",
+                    // HWY_SSE4 otherwise enables optional AES/PCLMUL attributes.
+                    "-DHWY_DISABLE_PCLMUL_AES",
+                });
+            },
+            .arm, .armeb, .thumb, .thumbeb, .aarch64, .aarch64_be => {
+                // Disable SVE/SVE2 variants, NEON BF16 and AES-capable NEON;
+                // keep baseline NEON_WITHOUT_AES.
+                try flags.append(b.allocator, "-DHWY_DISABLED_TARGETS=361496576");
+            },
+            else => {},
+        }''',
+                'SharedDeps Highway targets'
+            )
+            patchExact(
+                sharedDepsFile,
+                '''        // When using the vendored simdutf, build its headers in no-libcxx
+        // mode so we don't need C++ standard library headers at all.
+        // System simdutf headers may not support this define.
+        if (!b.systemIntegrationOption("simdutf", .{})) try flags.append(
+            b.allocator,
+            "-DSIMDUTF_NO_LIBCXX",
+        );''',
+                '''        // When using the vendored simdutf, build its headers in no-libcxx
+        // mode so we don't need C++ standard library headers at all.
+        // System simdutf headers may not support this define. Keep the backend
+        // set identical to the vendored library, excluding optional AVX2 Haswell.
+        if (!b.systemIntegrationOption("simdutf", .{})) try flags.appendSlice(
+            b.allocator,
+            &.{
+                "-DSIMDUTF_IMPLEMENTATION_HASWELL=0",
+                "-DSIMDUTF_NO_LIBCXX",
+            },
+        );''',
+                'SharedDeps simdutf Haswell'
+            )
+        }
+
+        // mbedTLS: disable optional hardware AES backends in the upstream
+        // source config header. The package still compiles the translation
+        // units, which become empty when the macros are undefined.
+        def mbedtlsConfigs = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/*/include/mbedtls/mbedtls_config.h'
+        }.files
+        if (mbedtlsConfigs.isEmpty()) {
+            throw new GradleException('mbedTLS mbedtls_config.h was not materialized')
+        }
+        mbedtlsConfigs.each { configFile ->
+            def text = configFile.getText('UTF-8')
+            def original = text
+            [
+                'MBEDTLS_AESNI_C': 'optional x86 AES-NI',
+                'MBEDTLS_AESCE_C': 'optional ARMv8 crypto AES',
+                'MBEDTLS_PADLOCK_C': 'optional VIA PadLock',
+            ].each { macro, description ->
+                def oldLine = "#define ${macro}\n"
+                if (text.contains(oldLine)) {
+                    text = text.replace(
+                        oldLine,
+                        "//#define ${macro} // disabled: ${description} not guaranteed by profile\n"
+                    )
+                }
+            }
+            if (text.contains('\n#define MBEDTLS_AESNI_C\n')
+                    || text.contains('\n#define MBEDTLS_AESCE_C\n')
+                    || text.contains('\n#define MBEDTLS_PADLOCK_C\n')) {
+                throw new GradleException("mbedTLS optional ISA macros still enabled in ${configFile}")
+            }
+            if (text != original) {
+                configFile.setText(text, 'UTF-8')
+            }
+        }
+    }
+}
+
 def buildTermuxGhosttyVariantTasks = [:]
 termuxGhosttyVariants.each { variantConfig ->
-    def abiTasks = termuxGhosttyAbis.collect { abiConfig ->
+    // The armv84 app variant only enables the arm64 split, so do not spend
+    // time building Ghostty for the other ABIs in that variant.
+    def variantAbis = variantConfig.name == 'armv84'
+        ? termuxGhosttyAbis.findAll { it.abi == 'arm64-v8a' }
+        : termuxGhosttyAbis
+    def abiTasks = variantAbis.collect { abiConfig ->
         tasks.register("buildTermuxGhostty${variantConfig.taskSuffix}${abiConfig.taskSuffix}", Exec) {
             def installDir = file("$buildDir/intermediates/zigInstall/${variantConfig.name}/${abiConfig.abi}")
             def abiJniDir = file("$buildDir/generated/zigJniLibs/${variantConfig.name}/jni/${abiConfig.abi}")
@@ -223,6 +509,9 @@ termuxGhosttyVariants.each { variantConfig ->
 
             group = 'build'
             description = "Build libtermux-ghostty.so for ${variantConfig.name}/${abiConfig.abi}"
+            // Patch before any Ghostty ABI starts, so a parallel build never
+            // sees the dependency source change halfway through compilation.
+            dependsOn termuxGhosttyPatchTask
             workingDir termuxGhosttyZigProjectDir
             executable resolveTermuxGhosttyZigExecutable()
 
@@ -242,7 +531,7 @@ termuxGhosttyVariants.each { variantConfig ->
                 "-Dghostty-log=${resolveTermuxGhosttyLogEnabled(variantConfig)}",
                 '--prefix', installDir.absolutePath,
             ])
-            def zigCpu = resolveTermuxGhosttyCpu(abiConfig)
+            def zigCpu = resolveTermuxGhosttyCpu(abiConfig, variantConfig)
             if (zigCpu) {
                 zigArgs.add("-Dcpu=${zigCpu}")
             }
@@ -282,7 +571,7 @@ termuxGhosttyVariants.each { variantConfig ->
 
 tasks.register('buildTermuxGhosttyJni') {
     group = 'build'
-    description = 'Build libtermux-ghostty.so for debug and release Android variants'
+    description = 'Build libtermux-ghostty.so for the debug, release and armv84 Android variants'
     dependsOn(buildTermuxGhosttyVariantTasks.values())
 }
 
@@ -293,6 +582,10 @@ afterEvaluate {
 
     tasks.named('preReleaseBuild').configure {
         dependsOn(buildTermuxGhosttyVariantTasks.release)
+    }
+
+    tasks.named('preArmv84Build').configure {
+        dependsOn(buildTermuxGhosttyVariantTasks.armv84)
     }
 }
 

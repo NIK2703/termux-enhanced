@@ -11,6 +11,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.shared.TextFade;
 import com.termux.terminal.TerminalSession;
@@ -51,16 +52,16 @@ public final class OverviewCardTabMetrics {
         return mTabCornerRadius;
     }
 
-    /** Left inset of the card's command-status ink, matching the tab strip. */
-    public int tabStatusInset(boolean running) {
+    /** Left inset of the card's status ink, matching the tab strip. */
+    public int tabStatusInset(boolean large) {
         final TabStripMetrics.Ops tabs = mHost.tabs();
         if (tabs != null) {
-            return running
+            return large
                     ? tabs.getTabStatusInsetPx()
                     : tabs.getTabFinishedStatusInsetPx();
         }
         final Resources res = mHost.resources();
-        final int size = res.getDimensionPixelSize(running
+        final int size = res.getDimensionPixelSize(large
                 ? R.dimen.terminal_tab_status_size
                 : R.dimen.terminal_tab_status_finished_size);
         final int closeWidth = res.getDimensionPixelSize(R.dimen.terminal_tab_close_size);
@@ -68,15 +69,15 @@ public final class OverviewCardTabMetrics {
                 + Math.max(0, closeWidth - size) / 2;
     }
 
-    /** Radius of the card's command-status ink, matching the tab strip. */
-    public int tabStatusRadius(boolean running) {
+    /** Radius of the card's status ink, matching the tab strip. */
+    public int tabStatusRadius(boolean large) {
         final TabStripMetrics.Ops tabs = mHost.tabs();
         if (tabs != null) {
-            return running
+            return large
                     ? tabs.getTabStatusRadiusPx()
                     : tabs.getTabFinishedStatusRadiusPx();
         }
-        final int size = mHost.resources().getDimensionPixelSize(running
+        final int size = mHost.resources().getDimensionPixelSize(large
                 ? R.dimen.terminal_tab_status_size
                 : R.dimen.terminal_tab_status_finished_size);
         return Math.max(1, size / 2);
@@ -98,7 +99,7 @@ public final class OverviewCardTabMetrics {
         final int margin = res.getDimensionPixelSize(R.dimen.session_overview_tab_margin);
         final int padStart = res.getDimensionPixelSize(
                 R.dimen.session_overview_tab_padding_horizontal);
-        // The OSC 133 slot is added only while the session actually has a status. The dot is
+        // The status slot is added only while the session actually has a status. The dot is
         // centred in a close-width slot, so an active status keeps the same visible gap to the
         // card title as the cross glyph has on the selected strip tab.
         final int closeWidth = res.getDimensionPixelSize(R.dimen.terminal_tab_close_size);
@@ -139,22 +140,12 @@ public final class OverviewCardTabMetrics {
         // Keep the same 8dp inner padding on the close side as the title has on the start side.
         closeParams.setMarginEnd(margin + padStart);
         card.views.close.setLayoutParams(closeParams);
-
-        final ViewGroup.MarginLayoutParams statusParams =
-                (ViewGroup.MarginLayoutParams) card.views.status.getLayoutParams();
-        statusParams.topMargin = margin + height
-                + res.getDimensionPixelSize(R.dimen.session_overview_program_status_gap);
-        statusParams.setMarginStart(margin + padStart);
-        statusParams.setMarginEnd(margin + padStart);
-        card.views.status.setLayoutParams(statusParams);
-        card.views.status.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-                res.getDimension(R.dimen.session_overview_program_status_text_size));
     }
 
     /**
-     * Reserve the leading OSC 133 slot only while the card's session has a status. A shell
-     * without integration reports {@code UNKNOWN}, so its card starts at the same inset as a
-     * plain pill instead of carrying an empty status gutter.
+     * Reserve the leading status slot only while the card's session has an OSC 7501 or OSC 133
+     * status. A shell without integration reports {@code UNKNOWN}, so its card starts at the same
+     * inset as a plain pill instead of carrying an empty status gutter.
      */
     public void applyTabStatusPadding(@NonNull SessionOverviewCardView.Card card) {
         final Resources res = mHost.resources();
@@ -170,7 +161,7 @@ public final class OverviewCardTabMetrics {
         final int statusSlot = statusSize
                 + res.getDimensionPixelSize(R.dimen.terminal_tab_status_gap)
                 + Math.max(0, closeWidth - statusSize) / 2;
-        final boolean statusVisible = hasCommandStatus(card.model.session);
+        final boolean statusVisible = hasTabStatus(card.model.session);
         final int desiredPadStart = padStart + (statusVisible ? statusSlot : 0);
         if (card.render.tabPaddingStart == desiredPadStart) {
             return;
@@ -180,11 +171,9 @@ public final class OverviewCardTabMetrics {
         card.views.tab.refreshTitle();
     }
 
-    /** True when the session has real OSC 133 ink to reserve room for. */
-    public static boolean hasCommandStatus(@Nullable TerminalSession session) {
-        return session != null
-                && session.getGhosttyCommandStatusForDisplay()
-                    != TerminalSession.GHOSTTY_COMMAND_STATUS_UNKNOWN;
+    /** True when the session has real OSC 7501 or OSC 133 ink to reserve room for. */
+    public static boolean hasTabStatus(@Nullable TerminalSession session) {
+        return TabStatusResolver.resolve(session).visible;
     }
 
     /**

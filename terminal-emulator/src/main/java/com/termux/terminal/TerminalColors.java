@@ -16,8 +16,8 @@ public final class TerminalColors {
     private static final int COLOR_INDEX_PROGRESS_ERROR = 1;
     /** Standard palette slot used for the OSC 9;4 paused/warning ink. */
     private static final int COLOR_INDEX_PROGRESS_PAUSE = 8;
-    /** Standard palette slot used for a successfully completed OSC 133 command. */
-    private static final int COLOR_INDEX_COMMAND_SUCCESS = 2;
+    /** Standard palette slot used for a successfully completed tab status. */
+    private static final int COLOR_INDEX_STATUS_SUCCESS = 2;
 
     /**
      * The current terminal colors, which are normally set from the color theme, but may be set dynamically with the OSC
@@ -143,22 +143,27 @@ public final class TerminalColors {
     }
 
     /**
-     * Resolve the OSC 133 command-status dot from the same palette as the progress ink.
+     * Resolve the shared tab-status ink from the live terminal palette.
      *
-     * <p>Success uses the standard green slot, error reuses the progress error slot, running uses
-     * the foreground, and a cancelled/unknown finish uses the neutral pause slot. A completely
-     * unknown state is transparent so a shell without integration draws no dot.</p>
+     * <p>Both OSC 133 command status and OSC 7501 program status use this one colour mapping:
+     * working uses the foreground, blocked and error use the error slot, done uses the success
+     * slot, and idle uses the neutral pause slot. {@link TabStatusKind#NONE} is transparent.</p>
      */
-    public static int getCommandStatusColor(int status, @Nullable TerminalColors colors) {
+    public static int getTabStatusColor(@Nullable TabStatusKind kind,
+                                        @Nullable TerminalColors colors) {
+        if (kind == null || kind == TabStatusKind.NONE) {
+            return Color.TRANSPARENT;
+        }
         final int[] palette = colors == null ? COLOR_SCHEME.mDefaultColors : colors.mCurrentColors;
-        switch (status) {
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING:
+        switch (kind) {
+            case WORKING:
                 return palette[TextStyle.COLOR_INDEX_FOREGROUND];
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS:
-                return palette[COLOR_INDEX_COMMAND_SUCCESS];
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR:
+            case DONE:
+                return palette[COLOR_INDEX_STATUS_SUCCESS];
+            case BLOCKED:
+            case ERROR:
                 return palette[COLOR_INDEX_PROGRESS_ERROR];
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED:
+            case IDLE:
                 return palette[COLOR_INDEX_PROGRESS_PAUSE];
             default:
                 return Color.TRANSPARENT;

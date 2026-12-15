@@ -3,8 +3,8 @@
 # Manual OSC 7501 program status exercise for termux-enhanced.
 #
 # This script only prints OSC 7501 reports. The user watches the overview
-# card, the per-session agent sheet, the global Agents sheet and the
-# key-bar robot button. See docs/OSC7501_USER_TESTING.md.
+# card, the per-session agent sheet and the leading status indicator in the
+# session tab. See docs/OSC7501_USER_TESTING.md.
 #
 # Usage:
 #   ./scripts/user-tests/osc7501-status.sh            # pause after every case
@@ -31,12 +31,12 @@ Usage: osc7501-status.sh [--auto] [--case N] [--hold]
   -h, --help  Show this help.
 
 Expected visuals:
-  working      card line and key-bar ring
-  blocked      error-coloured line/row, red icon and dot on the key-bar button
-  error        error-coloured line/row, red icon, no dot
-  done         secondary-coloured sheet row, dot on the key-bar button until seen
-  idle         dimmed card line, neutral key-bar button
-  clear        card line and key-bar button disappear
+  working      card line and working spinner in the session tab
+  blocked      error-coloured line/row and a red ring in the session tab
+  error        error-coloured line/row and a red dot in the session tab
+  done         secondary-coloured sheet row and a green tab dot until seen
+  idle         dimmed card line and a neutral tab dot
+  clear        card line and tab indicator disappear (or OSC 133 returns)
 EOF
 }
 
@@ -162,7 +162,7 @@ if [ "$HOLD" -eq 1 ]; then
     trap 'printf "\nStopped.\n"; exit 0' INT TERM
     clear_all
     printf '\033[1mHolding one working OSC 7501 record\033[0m\n'
-    printf 'Switch sessions or inspect the overview and Agents sheet now.\n'
+    printf 'Switch sessions or inspect the overview, tab indicator and sheet now.\n'
     printf 'Press Ctrl-C to stop.\n'
     value=10
     while :; do
@@ -170,7 +170,7 @@ if [ "$HOLD" -eq 1 ]; then
             "app=demo" \
             "progress=$value" \
             "title=$(b64 'Agent hold')" \
-            "msg=$(b64 'This session stays in the Agents list')"
+            "msg=$(b64 'This session keeps a working tab indicator')"
         sleep 2
         value=$((value + 10))
         if [ "$value" -gt 90 ]; then
@@ -188,8 +188,8 @@ clear_all
 if case_enabled 1; then
     header 1 "Root working record with progress"
     note "Expected card line: Build workspace · Compiling 18 of 32 crates 42% · Working"
-    note "Expected key-bar button: primary ring, no dot."
-    note "Per-session and global sheets show the same title, message, 42% and Working."
+    note "Expected tab indicator: working spinner."
+    note "The per-session sheet shows the same title, message, 42% and Working."
     report working \
         "app=cargo" \
         "progress=42" \
@@ -203,7 +203,7 @@ if case_enabled 2; then
     header 2 "Working record with app only"
     note "Expected card line: python · Working"
     note "Expected sheet row: headline python, no supporting line, no progress bar."
-    note "Expected key-bar button: primary ring."
+    note "Expected tab indicator: working spinner."
     report working "app=python"
     pause
 fi
@@ -212,7 +212,7 @@ if case_enabled 3; then
     clear_all
     header 3 "Blocked for permission, with progress"
     note "Expected card line ends with 60% · Needs approval in the error colour."
-    note "Expected key-bar button: red icon and a dot."
+    note "Expected tab indicator: red ring (blocked)."
     note "Expected sheet row: red status, 60% progress."
     report blocked \
         "kind=permission" \
@@ -228,7 +228,7 @@ if case_enabled 4; then
     header 4 "Blocked for an answer, no progress"
     note "Expected card line: Confirm · Continue with the current plan? · Needs an answer"
     note "Expected sheet row: no progress bar; state label Needs an answer."
-    note "Expected key-bar button: red icon and a dot."
+    note "Expected tab indicator: red ring (blocked)."
     report blocked \
         "kind=question" \
         "app=claude-code" \
@@ -241,7 +241,7 @@ if case_enabled 5; then
     clear_all
     header 5 "Blocked for authentication"
     note "Expected card line ends with Needs sign-in."
-    note "Expected key-bar button: red icon and a dot."
+    note "Expected tab indicator: red ring (blocked)."
     report blocked \
         "kind=auth" \
         "app=gh" \
@@ -255,6 +255,7 @@ if case_enabled 6; then
     header 6 "Blocked with an unknown kind"
     note "Expected card line ends with Needs you, not Needs approval."
     note "Unknown kinds are treated as absent; the report itself is still valid."
+    note "Expected tab indicator: red ring (blocked)."
     report blocked \
         "kind=approval" \
         "app=deployer" \
@@ -266,8 +267,9 @@ fi
 if case_enabled 7; then
     clear_all
     header 7 "Done and seen-through lifecycle"
-    note "Step 1: open the overview, tap the card status line, then close the sheet."
-    note "Expected: after the per-session sheet opens, the key-bar Done dot clears."
+    note "Step 1: an inactive tab shows a green Done dot."
+    note "Open the overview, tap the card status line, then close the sheet."
+    note "Expected: after the per-session sheet opens, the tab Done dot clears."
     report done \
         "app=git" \
         "title=$(b64 'Commit created')" \
@@ -275,15 +277,15 @@ if case_enabled 7; then
     pause
 
     note "Step 2: the script sends the same Done record again."
-    note "Expected: the dot returns, because this is a newer update."
+    note "Expected: the green tab dot returns, because this is a newer update."
     report done \
         "app=git" \
         "title=$(b64 'Commit created')" \
         "msg=$(b64 '3 files changed')"
     pause
 
-    note "Step 3: open the global Agents sheet from the key-bar robot button, then close it."
-    note "Expected: the dot clears for every session."
+    note "Step 3: open the per-session sheet again."
+    note "Expected: the dot clears for this session only."
     pause
 fi
 
@@ -291,7 +293,7 @@ if case_enabled 8; then
     clear_all
     header 8 "Failed record"
     note "Expected card line ends with Failed in the error colour."
-    note "Expected key-bar button: red icon, no dot."
+    note "Expected tab indicator: red filled dot (error)."
     note "Expected sheet row: red status; state label Failed."
     report error \
         "app=cargo" \
@@ -304,7 +306,7 @@ if case_enabled 9; then
     clear_all
     header 9 "Idle record"
     note "Expected card line: Ready · Idle, dimmed."
-    note "Expected key-bar button: visible, neutral icon, no ring and no dot."
+    note "Expected tab indicator: neutral idle dot."
     report idle \
         "app=shell" \
         "title=$(b64 'Ready')" \
@@ -316,7 +318,7 @@ if case_enabled 10; then
     clear_all
     header 10 "Record tree and urgency order"
     note "Expected card line stays on the root: Release · Pipeline running · Working."
-    note "Expected key-bar button: red icon and a dot from the blocked Deploy record."
+    note "Expected tab indicator: red ring from the blocked Deploy record."
     note "Expected sheet order: Deploy first (blocked), then Build, then Release."
     note "Under Build: Tests (blocked) before Unit tests (unseen done) and Compile."
     note "US East inherits Deploy's app; root and Build are siblings, not parent/child."
@@ -364,9 +366,8 @@ fi
 if case_enabled 11; then
     clear_all
     header 11 "Child record without a root record"
-    note "Expected: the overview card has no status line, because only the root is shown."
-    note "Expected: the key-bar button is visible with a red icon and a dot."
-    note "Expected: the global Agents sheet lists Approve build."
+    note "Expected: the overview card has no text line, because only the root is shown."
+    note "Expected: the tab indicator is a red ring (blocked)."
     note "Current edge: the per-session sheet has no card tap target in this case."
     report blocked \
         "id=build" \
@@ -380,7 +381,7 @@ fi
 if case_enabled 12; then
     clear_all
     header 12 "A report replaces the whole record"
-    note "Before: Uploading · Sending chunks 70% · Working."
+    note "Before: Uploading · Sending chunks 70% · Working; tab spinner."
     report working \
         "app=uploader" \
         "progress=70" \
@@ -389,7 +390,7 @@ if case_enabled 12; then
     pause
 
     note "After: uploader · Done."
-    note "Expected: Uploading, Sending chunks and 70% are all gone."
+    note "Expected: Uploading, Sending chunks and 70% are all gone; tab shows a green Done dot."
     report done "app=uploader"
     pause
 fi
@@ -397,7 +398,7 @@ fi
 if case_enabled 13; then
     clear_all
     header 13 "Clear one subtree, then everything"
-    note "Before: card Pipeline · Idle; key-bar red because Tests is blocked."
+    note "Before: card Pipeline · Idle; tab indicator is a red ring because Tests is blocked."
     note "The sheet has Pipeline, Build (Compile, Tests), and Deploy."
     report idle \
         "app=demo" \
@@ -418,12 +419,12 @@ if case_enabled 13; then
     pause
 
     note "Now state=clear:id=build removes Build, Compile and Tests."
-    note "Expected: Pipeline and Deploy remain; the key-bar button turns neutral."
+    note "Expected: Pipeline and Deploy remain; the tab indicator turns into an idle dot."
     clear_id build
     pause
 
     note "Now state=clear removes every record."
-    note "Expected: the card status line and the key-bar button disappear."
+    note "Expected: the card status line and the tab indicator disappear."
     clear_all
     pause
 fi
@@ -435,6 +436,7 @@ if case_enabled 14; then
     long_msg=$(printf '%*s' 300 '' | tr ' ' 'M')
     note "Expected: card line is bounded to 96 code points and ellipsized."
     note "Expected: each sheet line is one ellipsized line; the card does not grow."
+    note "Expected tab indicator: working spinner."
     report working \
         "app=demo" \
         "progress=50" \
@@ -458,6 +460,7 @@ if case_enabled 15; then
     clear_all
     header 15 "Malformed reports are discarded as a whole"
     note "Baseline: Keep me · Invalid reports must not replace this record · Needs approval."
+    note "Expected tab indicator: red ring (blocked)."
     report blocked \
         "kind=permission" \
         "app=demo" \
@@ -481,14 +484,14 @@ if case_enabled 15; then
     note "Optional BEL check: the next valid Working report must use the BEL terminator."
     osc7501_bel "state=working:app=demo:title=$(b64 'BEL report')"
     printf '\n'
-    note "Expected: BEL report · Working, same as an ST-terminated report."
+    note "Expected: BEL report · Working and a tab spinner, same as an ST-terminated report."
     pause
 fi
 
 if case_enabled 16; then
     clear_all
     header 16 "Fresh prompt drops transient records"
-    note "Before: root working; key-bar red for the blocked child."
+    note "Before: root working; tab indicator is a red ring for the blocked child."
     note "The sheet has five records: working, done, error, blocked and idle."
     report working \
         "app=demo" \
@@ -523,8 +526,8 @@ if case_enabled 16; then
     sleep 0.3
     note "After: working and blocked records are gone; done, error and idle remain."
     note "The card line is gone because there is no root record."
-    note "The key-bar button remains visible and turns red for the error record."
-    note "The global Agents sheet should list Completed, Failed and Idle task."
+    note "The tab indicator turns into a red dot for the error record."
+    note "The per-session sheet should list Completed, Failed and Idle task."
     pause
 fi
 

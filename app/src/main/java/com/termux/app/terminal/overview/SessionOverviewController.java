@@ -104,9 +104,6 @@ public final class SessionOverviewController {
     private final List<SessionOverviewCardView.Card> mCards = new ArrayList<>();
     @Nullable
     private final SessionOverviewDragController mDragController;
-    /** OSC 7501 agent list opened from a card's status line; null until first tapped. */
-    @Nullable
-    private ProgramStatusSheet mProgramStatusSheet;
     /** Owns the single card+scroll structural transition for add/remove while the grid is open. */
     @Nullable
     private final SessionOverviewLayoutTransitionController mLayoutTransition;
@@ -1988,7 +1985,6 @@ public final class SessionOverviewController {
         if (!mShowing) {
             return false;
         }
-        dismissProgramStatusSheet();
         final boolean consumedAddButton = mTerminalAddConsumedClose;
         mOpeningBackgroundPending = false;
         cancelAddButtonFlights(animateAddButton, consumedAddButton);
@@ -2427,6 +2423,7 @@ public final class SessionOverviewController {
         if (index < 0) {
             return;
         }
+        tabs.releaseOverviewStatusHold(false);
         tabs.restoreSelectionForOverview(index);
     }
 
@@ -2466,9 +2463,6 @@ public final class SessionOverviewController {
         }
         if (!closeAnimationFinished && card.render.closing || this.mClosingTransition != null || this.mPendingClosingCard != null || this.mClosingCardAnimation != null) {
             return false;
-        }
-        if (mProgramStatusSheet != null && mProgramStatusSheet.isShowingFor(card.model.session)) {
-            dismissProgramStatusSheet();
         }
         card.render.closing = true;
         if (card.model.session.isRunning()) {
@@ -3299,9 +3293,6 @@ public final class SessionOverviewController {
                 }
                 this.mCardBinder.bindTab(card, card.model.session == current);
             }
-            if (mProgramStatusSheet != null) {
-                mProgramStatusSheet.refresh();
-            }
         }
     }
 
@@ -3310,7 +3301,6 @@ public final class SessionOverviewController {
     }
 
     public void onActivityStopped() {
-        dismissProgramStatusSheet();
         if (this.mOpeningPreparation.isPending()) {
             cancelOpeningPreparation(false);
             return;
@@ -3382,7 +3372,6 @@ public final class SessionOverviewController {
     }
 
     public void onActivityDestroyed() {
-        dismissProgramStatusSheet();
         this.mRasterizer.shutdown();
         this.mTabAddFlight.cancel();
         cancelAddTabFlight(false, false);
@@ -5514,6 +5503,14 @@ public final class SessionOverviewController {
             return;
         }
         final float p = SessionOverviewTransitionMath.clamp01(progress);
+        if (!transition.statusHoldReleased
+                && p >= SessionOverviewTransitionMath.TAB_MOTION_SPLIT) {
+            transition.statusHoldReleased = true;
+            final TabStripMetrics.Ops tabs = mHost.getTabsStripOps();
+            if (tabs != null) {
+                tabs.releaseOverviewStatusHold(true);
+            }
+        }
         if (!transition.progressRevealStarted
                 && p >= SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_SPLIT) {
             transition.progressRevealStarted = true;
@@ -6056,7 +6053,12 @@ public final class SessionOverviewController {
         // owns the screen, so pin it back to its hidden state.
         mHost.keepExtraKeysPanelHiddenForOverview();
         // The strip was pre-positioned for the target before the flight. A cancelled flight must
-        // leave the highlight on the session that is still current.
+        // leave the highlight on the session that is still current and keep any held status.
+        final TabStripMetrics.Ops tabs = mHost.getTabsStripOps();
+        if (tabs != null) {
+            tabs.releaseOverviewStatusHold(false);
+        }
+        endClosingStripFreeze();
         restoreTabSelectionToCurrentSession();
         mPreviewScheduler.requestVisible();
         applyPendingStretchGridRefresh();
@@ -7112,42 +7114,17 @@ public final class SessionOverviewController {
         final SessionOverviewTabTitleView tab =
                 root.findViewById(R.id.session_overview_tab);
         final ImageButton close = root.findViewById(R.id.session_overview_close);
-        final TextView status = root.findViewById(R.id.session_overview_program_status);
-        final SessionOverviewCardView.Card card = new SessionOverviewCardView.Card(root, preview, tab, close, status, session);
+        final SessionOverviewCardView.Card card = new SessionOverviewCardView.Card(root, preview, tab, close, session);
         root.setOnClickListener(v -> selectSession(card.model.session));
         if (mDragController != null) {
             root.setOnTouchListener((view, event) -> mDragController.onTouch(root, event));
         }
         root.setOnSwipeDismissListener((view, direction) -> closeSession(card));
         close.setOnClickListener(v -> closeSessionFromButton(card));
-        // The line is gone when there are no records, so this cannot swallow a tap on an idle
-        // card. Tapping opens the full record tree without selecting the card first.
-        status.setOnClickListener(v -> showProgramStatusSheet(card.model.session));
         mCardTabMetrics.apply(card);
         mCardBinder.applyCardAppearance(card);
         mCardBinder.bindTab(card, session == mHost.getCurrentSession());
         return card;
-    }
-
-    /** Open the shared agent sheet from a card line. */
-    public void showProgramStatusSheet(@NonNull TerminalSession session) {
-        if (mProgramStatusSheet == null) {
-            mProgramStatusSheet = new ProgramStatusSheet(mHost.getContext());
-        }
-        mProgramStatusSheet.show(session);
-    }
-
-    /** Re-read the open sheet even when the overview itself is closed. */
-    public void refreshProgramStatusSheet() {
-        if (mProgramStatusSheet != null) {
-            mProgramStatusSheet.refresh();
-        }
-    }
-
-    private void dismissProgramStatusSheet() {
-        if (mProgramStatusSheet != null) {
-            mProgramStatusSheet.dismiss();
-        }
     }
 
     private void reloadDimensions() {
@@ -8063,6 +8040,8 @@ public final class SessionOverviewController {
         boolean started;
         /** True after the second half began and the status-bar progress hand-off was armed. */
         boolean progressRevealStarted;
+        /** True once the overview completion-status hold has been released at the midpoint. */
+        boolean statusHoldReleased;
         /** True when the expansion was selected from a lifted card. */
         boolean liftedStart;
         /** Transform/opacity frozen from that card; 1/0 for a normal tap. */

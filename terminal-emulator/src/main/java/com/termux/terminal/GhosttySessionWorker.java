@@ -627,8 +627,13 @@ final class GhosttySessionWorker extends Thread {
             // The marks list belongs to the primary screen. Refill on either edge:
             // entering yields an empty list, leaving restores the primary prompts.
             mPromptRowsDirty = true;
-            // The chrome hides a running command's spinner while a full-screen app owns
-            // the alternate screen. Painted on the main thread like the OSC 133 callbacks.
+        }
+        boolean outputCleared = (modeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0;
+        boolean previousOutputCleared =
+            (previousModeBits & GhosttyNative.MODE_OUTPUT_CLEARED) != 0;
+        if (outputCleared != previousOutputCleared) {
+            // The chrome hides a running command's spinner once the command clears
+            // terminal output. Painted on the main thread like the OSC 133 callbacks.
             mMainThreadHandler.post(mSession::dispatchCommandStatusDisplayChanged);
         }
         boolean synchronizedOutputSet =

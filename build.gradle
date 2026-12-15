@@ -14,23 +14,70 @@ apply plugin: 'de.aaschmid.cpd'
 
 // libghostty-vt currently supports these ABIs. Keep the list here so the
 // terminal-emulator Zig tasks and the APK splits agree on one source of truth.
-ext.termuxSupportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+ext.termuxSupportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']
 
-// Optional ARM ISA targets. These are deliberately separate from the ABI:
-// armv8 and armv8.1 both use arm64-v8a, but they need different Zig CPU
-// models. The target also gives each APK a distinct target-tagged file name.
-// AGP removes stale outputs from its variant directory, so copy the APK out
-// if you need to keep several target builds side by side.
+// Instruction-set models for each target. Each profile contains only the
+// features guaranteed by the target architecture/ABI on every conforming CPU,
+// so the build cannot emit an optional extension that is absent on some
+// devices:
+//   armv7   -> Android armeabi-v7a baseline: ARMv7-A, Thumb-2, NEON,
+//               VFPv3-D16, DSP (no optional VFPv4/v7ve/hardware divide)
+//   armv8   -> ARMv8.0-A baseline: AArch64, FP/Advanced SIMD
+//               (no optional CRC32 or crypto/AES/SHA)
+//   armv8.4 -> ARMv8.4-A mandatory features: CRC32, LSE, LSE2, DotProd, RDM,
+//               FlagM and earlier mandatory levels; no optional crypto,
+//               FP16/FHM, SHA3/SM4, or SVE/SVE2
+//   x86     -> Android x86 ABI (32-bit subset of x86-64-v2): SSE2/3, SSSE3,
+//               SSE4.1/4.2, POPCNT (no AVX/FMA/BMI)
+//   x86_64  -> Android x86_64 ABI (x86-64-v2): SSE2/3, SSSE3, SSE4.1/4.2,
+//               POPCNT, CMPXCHG16B, LAHF-SAHF (no AVX/FMA/BMI2)
+ext.termuxArmV7Cpu = 'generic+v7a'
+ext.termuxArmV8Cpu = 'generic+v8a'
+ext.termuxArmV84Cpu = 'generic+v8_4a'
+ext.termuxX86Cpu = 'x86_64_v2'
+ext.termuxX8664Cpu = 'x86_64_v2'
+
+// A non-target build still needs a concrete CPU model for each ABI. ARM64
+// defaults to the ARMv8.0-A baseline so the armv8a APK uses only instructions
+// guaranteed at that level. ARMv8.4 is an equal arm64 target; the full-release
+// task builds both and collects all five APKs together.
+ext.termuxDefaultArm64Cpu = rootProject.ext.termuxArmV8Cpu
+
+// File-name label for a non-target ABI split. Keep the label honest: if the
+// ARM64 CPU model is overridden to ARMv8.4, call it armv8.4; the ARMv8.0-A
+// build is armv8a. The 32-bit x86 split keeps the x86 label; x86_64 stays
+// distinct.
+ext.termuxAbiFileLabel = { abi ->
+    if (abi == 'arm64-v8a') {
+        def cpu = rootProject.findProperty('termuxGhosttyArm64Cpu') ?: System.getenv('TERMUX_GHOSTTY_ARM64_CPU') ?: rootProject.findProperty('termuxGhosttyCpu') ?: System.getenv('TERMUX_GHOSTTY_CPU') ?: rootProject.ext.termuxDefaultArm64Cpu
+        def cpuText = cpu.toString()
+        if (cpuText.contains('v8_4')) return 'armv8.4'
+        if (cpuText.contains('v8_1')) return 'armv8.1'
+        return 'armv8a'
+    }
+    if (abi == 'armeabi-v7a') return 'armv7'
+    return abi
+}
+
+// ARM ISA targets are equal peers. armv8a and armv8.4 both use arm64-v8a,
+// but they need different Zig CPU models. fileLabel is used in the APK file
+// name, so the ARMv8.0-A build is ..._armv8a.apk and the optimized build is
+// ..._armv8.4.apk instead of the ambiguous ..._arm64-v8a.apk. The armv84
+// build type and the normal release variant are built by one Gradle
+// invocation; collectFullRelease puts all five APKs in one directory.
 ext.termuxBuildTargets = [
-    'armv7'  : [name: 'armv7',   abi: 'armeabi-v7a', cpu: 'baseline',      suffix: 'v7',   description: 'ARMv7-A'],
-    'armv8'  : [name: 'armv8',   abi: 'arm64-v8a',   cpu: 'baseline',      suffix: 'v8',   description: 'ARMv8.0-A'],
-    'armv8.1': [name: 'armv8.1', abi: 'arm64-v8a',   cpu: 'generic+v8_1a', suffix: 'crc',  description: 'ARMv8.1-A (CRC + LSE)'],
+    'armv7'  : [name: 'armv7',   fileLabel: 'armv7',   abi: 'armeabi-v7a',
+                cpu: rootProject.ext.termuxArmV7Cpu,  description: 'ARMv7-A Android baseline (NEON, VFPv3-D16, DSP)'],
+    'armv8'  : [name: 'armv8',   fileLabel: 'armv8a',  abi: 'arm64-v8a',
+                cpu: rootProject.ext.termuxArmV8Cpu,  description: 'ARMv8.0-A baseline (NEON, no optional CRC/crypto)'],
+    'armv8.4': [name: 'armv8.4', fileLabel: 'armv8.4', abi: 'arm64-v8a',
+                cpu: rootProject.ext.termuxArmV84Cpu, description: 'ARMv8.4-A mandatory (CRC, LSE, LSE2, DOTPROD, RDM, FlagM)'],
 ]
 
 ext.termuxBuildTargetTaskNames = [
     'assembleArmV7Release' : 'armv7',
     'assembleArmV8Release' : 'armv8',
-    'assembleArmV81Release': 'armv8.1',
+    'assembleArmV84Release': 'armv8.4',
 ]
 
 ext.normalizeTermuxBuildTargetName = { value ->
@@ -40,16 +87,17 @@ ext.normalizeTermuxBuildTargetName = { value ->
         'v7'         : 'armv7',
         'armeabi-v7a': 'armv7',
         'armv8'      : 'armv8',
+        'armv8a'     : 'armv8',
         'v8'         : 'armv8',
+        'v8a'        : 'armv8',
         'armv8.0'    : 'armv8',
         'v8.0'       : 'armv8',
         'arm64-v8a'  : 'armv8',
-        'armv8.1'    : 'armv8.1',
-        'v8.1'       : 'armv8.1',
-        'armv81'     : 'armv8.1',
-        'v81'        : 'armv8.1',
-        'arm64-v8.1' : 'armv8.1',
-        'crc'        : 'armv8.1',
+        'armv8.4'    : 'armv8.4',
+        'v8.4'       : 'armv8.4',
+        'armv84'     : 'armv8.4',
+        'v84'        : 'armv8.4',
+        'arm64-v8.4' : 'armv8.4',
     ]
     def normalized = aliases[key]
     if (normalized == null) {
@@ -63,7 +111,7 @@ ext.normalizeTermuxBuildTargetName = { value ->
 
 // Resolve the ARM target from -PtermuxBuildTarget/TERMUX_BUILD_TARGET or from
 // one of the named assemble tasks. Reading the task name here is what lets
-// `./gradlew assembleArmV81Release` select the arm64-v8a ABI and the v8.1
+// `./gradlew assembleArmV84Release` select the arm64-v8a ABI and the v8.4
 // Ghostty CPU before the Android variants are configured.
 ext.resolveTermuxBuildTarget = {
     def configuredValue = rootProject.findProperty('termuxBuildTarget') ?: System.getenv('TERMUX_BUILD_TARGET')
@@ -92,7 +140,7 @@ ext.resolveTermuxBuildTarget = {
             throw new GradleException(
                 "ARM build target task '${abbreviatedTargetTask}' must be written in full: " +
                     "${rootProject.ext.termuxBuildTargetTaskNames.keySet().join(', ')}. " +
-                    "Alternatively pass -PtermuxBuildTarget=armv7|armv8|armv8.1|crc."
+                    "Alternatively pass -PtermuxBuildTarget=armv7|armv8a|armv8.4."
             )
         }
     }
@@ -164,6 +212,7 @@ ext.resolveTermuxAbis = {
     if (taskNames.any { it.contains('arm64') }) requestedAbis << 'arm64-v8a'
     if (taskNames.any { it.contains('armeabi') }) requestedAbis << 'armeabi-v7a'
     if (taskNames.any { it.contains('x86_64') }) requestedAbis << 'x86_64'
+    else if (taskNames.any { it.contains('x86') }) requestedAbis << 'x86'
 
     return requestedAbis ?: rootProject.ext.termuxSupportedAbis
 }
@@ -437,6 +486,85 @@ tasks.register('lintAll') {
     dependsOn 'ktlintCheck', 'cppLint', 'cppFormatCheck', 'checkstyleAll',
             'pmdAll', 'cpdCheck', 'architectureCheck', 'duplicationCheck',
             'emojiGeneratedCheck'
+}
+
+// Full release: the normal release variant builds the shared app payload for
+// every ABI, then packageFullReleaseArmV84Apk replaces the ARM64 Ghostty
+// library with the ARMv8.4-A build and signs it. All five APKs are written to
+// app/build/outputs/apk/release; there is no separate armv84 APK directory.
+def fullReleaseDir = file('app/build/outputs/apk/release')
+def fullReleaseBuildLabel = System.getenv('TERMUX_APK_VERSION_TAG') ?: 'release'
+def fullReleaseApks = [
+    "termux-enhanced_${fullReleaseBuildLabel}_armv8a.apk",
+    "termux-enhanced_${fullReleaseBuildLabel}_armv8.4.apk",
+    "termux-enhanced_${fullReleaseBuildLabel}_armv7.apk",
+    "termux-enhanced_${fullReleaseBuildLabel}_x86.apk",
+    "termux-enhanced_${fullReleaseBuildLabel}_x86_64.apk",
+].collect { it.toString() }
+
+def prepareFullRelease = tasks.register('prepareFullRelease') {
+    group = 'build'
+    description = 'Remove stale APKs before building the five full-release targets'
+    doLast {
+        delete fileTree(fullReleaseDir) {
+            include 'termux-enhanced_*.apk', 'termux-enhanced_*.apk.idsig'
+        }
+        // Remove the old armv84 variant directory left by earlier builds. The
+        // current release no longer creates it.
+        delete file('app/build/outputs/apk/armv84')
+    }
+}
+
+gradle.projectsEvaluated {
+    // prepareFullRelease is only in the graph for the full release. The
+    // ordering constraint keeps a direct :app:assembleRelease build untouched.
+    project(':app').tasks.named('assembleRelease').configure {
+        mustRunAfter prepareFullRelease
+    }
+    project(':app').tasks.named('packageRelease').configure {
+        mustRunAfter prepareFullRelease
+    }
+    project(':app').tasks.named('packageFullReleaseArmV84Apk').configure {
+        mustRunAfter prepareFullRelease
+    }
+}
+
+def collectFullRelease = tasks.register('collectFullRelease') {
+    group = 'build'
+    description = 'Build and verify armv8a, armv8.4, armv7, x86 and x86_64 release APKs in one directory'
+    dependsOn prepareFullRelease, ':app:assembleRelease', ':app:packageFullReleaseArmV84Apk'
+
+    doLast {
+        def present = fullReleaseApks.findAll { new File(fullReleaseDir, it).isFile() }
+        def missing = fullReleaseApks - present
+        if (missing) {
+            throw new GradleException("Full release is incomplete; missing: ${missing.join(', ')}")
+        }
+
+        def extra = (fullReleaseDir.listFiles() ?: []).findAll {
+            it.isFile() && it.name.startsWith('termux-enhanced_') &&
+                (it.name.endsWith('.apk') || it.name.endsWith('.apk.idsig')) &&
+                !fullReleaseApks.contains(it.name)
+        }*.name
+        if (extra) {
+            throw new GradleException("Unexpected APKs in the full-release directory: ${extra.join(', ')}")
+        }
+        logger.lifecycle("Full release APKs: ${fullReleaseApks.join(', ')}")
+    }
+}
+
+// The normal release command now builds every target, including both arm64
+// variants. assembleFullRelease remains an explicit alias for CI and scripts.
+tasks.register('assembleRelease') {
+    group = 'build'
+    description = 'Build all five release APKs: armv8a, armv8.4, armv7, x86, x86_64'
+    dependsOn collectFullRelease
+}
+
+tasks.register('assembleFullRelease') {
+    group = 'build'
+    description = 'Alias for assembleRelease'
+    dependsOn collectFullRelease
 }
 
 // `./gradlew check` keeps running the Android module checks and also runs the

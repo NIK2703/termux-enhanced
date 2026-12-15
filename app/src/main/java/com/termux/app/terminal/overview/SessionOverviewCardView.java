@@ -17,7 +17,6 @@ import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -684,11 +683,6 @@ public class SessionOverviewCardView extends FrameLayout {
             public boolean running;
             public int exitStatus;
             public int textColor;
-            /** OSC 7501 root summary currently shown under the tab, or empty when there is none. */
-            public String programStatusText = "";
-            public String programStatusState = "";
-            public int programStatusColor;
-            public boolean programStatusValid;
 
             public Model(TerminalSession session) {
                 this.session = session;
@@ -734,23 +728,19 @@ public class SessionOverviewCardView extends FrameLayout {
             public RenderState() {}
         }
 
-        /** The five views one card owns. */
+        /** The four views one card owns. */
         public static final class Views {
             public final SessionOverviewCardView root;
             public final ImageView preview;
             public final SessionOverviewTabTitleView tab;
             public final ImageButton close;
-            /** OSC 7501 root summary under the tab pill; gone when the terminal has no records. */
-            public final TextView status;
 
             public Views(SessionOverviewCardView root, ImageView preview,
-                         SessionOverviewTabTitleView tab, ImageButton close,
-                         TextView status) {
+                         SessionOverviewTabTitleView tab, ImageButton close) {
                 this.root = root;
                 this.preview = preview;
                 this.tab = tab;
                 this.close = close;
-                this.status = status;
             }
         }
 
@@ -760,8 +750,8 @@ public class SessionOverviewCardView extends FrameLayout {
 
         public Card(SessionOverviewCardView root, ImageView preview,
                     SessionOverviewTabTitleView tab, ImageButton close,
-                    TextView status, TerminalSession session) {
-            this.views = new Views(root, preview, tab, close, status);
+                    TerminalSession session) {
+            this.views = new Views(root, preview, tab, close);
             this.model = new Model(session);
         }
     }

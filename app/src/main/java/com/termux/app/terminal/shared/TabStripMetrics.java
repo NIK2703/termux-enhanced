@@ -300,6 +300,9 @@ public final class TabStripMetrics {
 
         void prepareSelectionForOverview(int index, Runnable done);
 
+        /** Release the overview's status hold; true starts dismissal at the closing midpoint. */
+        void releaseOverviewStatusHold(boolean dismiss);
+
         void restoreSelectionForOverview(int index);
 
         void scrollToTabSession(@Nullable TerminalSession session, int fallbackIndex,

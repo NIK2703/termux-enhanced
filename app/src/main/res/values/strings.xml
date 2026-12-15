@@ -393,6 +393,14 @@
     <string name="tab_command_success">Command completed successfully</string>
     <string name="tab_command_error">Command failed</string>
     <string name="tab_command_cancelled">Command cancelled</string>
+    <string name="tab_program_idle">Program idle</string>
+    <string name="tab_program_working">Program working</string>
+    <string name="tab_program_done">Program finished</string>
+    <string name="tab_program_error">Program failed</string>
+    <string name="tab_program_blocked">Program needs you</string>
+    <string name="tab_program_blocked_permission">Program needs approval</string>
+    <string name="tab_program_blocked_question">Program needs an answer</string>
+    <string name="tab_program_blocked_auth">Program needs sign-in</string>
     <string name="session_default_title">Terminal</string>
     <string name="session_overview_description">All terminal sessions</string>
     <string name="session_overview_preview_throttle_title">Maximum terminal refresh rate in overview mode</string>
@@ -402,9 +410,6 @@
     <string name="session_overview_session_description">%1$s, terminal session</string>
     <string name="session_overview_session_selected_description">%1$s, terminal session, selected</string>
     <string name="session_overview_close_session_description">Close session %1$s</string>
-    <string name="session_overview_program_status_description">Show agent status</string>
-    <string name="session_overview_no_agents">No agents reporting</string>
-    <string name="session_overview_program_fallback">Program</string>
     <string name="swipe_rightmost_new_tab_title">Swipe the rightmost tab to create a new session</string>
     <string name="gesture_directory_history_title">Show directory history in the swipe gesture</string>
     <string name="new_tab_in_active_session_directory_title">Open a new tab in the current session\'s directory</string>

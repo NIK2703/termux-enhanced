@@ -96,7 +96,7 @@ public final class TabTitleLayoutRenderer {
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         final TabWidthPolicy.Geometry geometry = TabWidthPolicy.measure(rtl, titleTruncated,
                 naturalWidth, baseMaxWidth, mHost.padStartPx(), mHost.padEndPx(), gap, closeWidth,
-                state.commandStatusVisible);
+                state.tabStatusVisible);
         final int desiredTitleWidth = geometry.desiredTitleWidth(closeVisible);
         // Truncated titles need a maxWidth wider than the base cap in the inactive state;
         // short titles keep the base cap because their exact width is already below it.
@@ -144,7 +144,7 @@ public final class TabTitleLayoutRenderer {
         if (!TabTitleRenderer.sameTitleText(titleView.getText(), render.text)) {
             titleView.setText(render.text, TextView.BufferType.SPANNABLE);
         }
-        // Keep the full title and any OSC 133 status available to screen readers.
+        // Keep the full title and any resolved tab status available to screen readers.
         TabStripRenderer.applyTitleContentDescription(state);
     }
 
@@ -603,12 +603,12 @@ public final class TabTitleLayoutRenderer {
 
     /**
      * Apply start/end insets. A selected tab keeps the close footprint on the right. An inactive
-     * tab mirrors the start inset on the end; when it carries a command-status dot, the dot's
+     * tab mirrors the start inset on the end; when it carries a tab-status dot, the dot's
      * close-width bookend and 4dp gap move the title start instead of adding width to the tab.
      */
     public void applySidePadding(View tabView, TabStripRenderer.State state, boolean closeVisible) {
         mHost.ensureDimens();
-        final boolean statusVisible = !closeVisible && state.commandStatusVisible;
+        final boolean statusVisible = !closeVisible && state.tabStatusVisible;
         final int desiredPadStart;
         final int desiredPadEnd;
         final int desiredGravity;

@@ -484,7 +484,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (tabs != null) {
             tabs.ops.refreshSessionProgress(changedSession);
-            tabs.ops.refreshSessionCommandStatus(changedSession);
+            tabs.ops.refreshSessionStatus(changedSession);
         }
         // A palette change also changes the progress ink and the status-bar base used by the
         // overview pill. refreshTitles() is a no-op while the overview is closed.
@@ -538,11 +538,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         refreshCommandStatus(session);
     }
 
-    /** Repaint the tab dot and the overview card for one OSC 133 transition. */
+    /** Repaint the tab status and the overview card for one OSC 133 transition. */
     private void refreshCommandStatus(@NonNull TerminalSession session) {
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (tabs != null) {
-            tabs.ops.refreshSessionCommandStatus(session);
+            tabs.ops.refreshSessionStatus(session);
         }
         // The overview card mirrors the same status. refreshTitles() is a no-op while it is closed.
         runIfVisible(mActivity::onSessionOverviewTitlesChanged);

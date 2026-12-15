@@ -13,10 +13,10 @@ import androidx.core.content.ContextCompat;
 
 import com.termux.R;
 import com.termux.app.terminal.shared.FloatingShadow;
-import com.termux.app.terminal.shared.ProgramStatusSummary;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
@@ -176,7 +176,6 @@ public final class OverviewCardBinder {
             applyCardBorder(card);
         }
         updateStateStyling(card, session, colors.getButtonText());
-        updateProgramStatus(card, session, colors.getButtonText());
         updateProgress(card, session);
         mTabMetrics.applyTabStatusPadding(card);
     }
@@ -195,54 +194,14 @@ public final class OverviewCardBinder {
         if (card.render.tabBackground != null) {
             card.render.tabBackground.setProgress(state, value, color,
                 mHost.progressBaseColor(session));
-            final int commandStatus = session.getGhosttyCommandStatusForDisplay();
-            final boolean commandRunning =
-                commandStatus == TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING;
-            final int commandColor = TerminalColors.getCommandStatusColor(commandStatus, colors);
-            card.render.tabBackground.setCommandStatus(commandColor,
-                mTabMetrics.tabStatusInset(commandRunning),
-                mTabMetrics.tabStatusRadius(commandRunning), commandRunning);
+            // The card pill uses the same leading status slot and the same OSC 7501-over-OSC 133
+            // priority as the session tab strip.
+            final TabStatusResolver.Status status = TabStatusResolver.resolve(session);
+            final boolean large = status.running || status.ring;
+            card.render.tabBackground.setTabStatus(status.color,
+                mTabMetrics.tabStatusInset(large),
+                mTabMetrics.tabStatusRadius(large), status.running, status.ring);
         }
-    }
-
-    /**
-     * OSC 7501 root summary, styled like the reference agent list: blocked and failed records
-     * use the error colour, idle is dimmed, and the rest use the scheme foreground. The status
-     * text is already sanitized and bounded by {@link ProgramStatusSummary}.
-     */
-    private void updateProgramStatus(@NonNull SessionOverviewCardView.Card card,
-                                     @NonNull TerminalSession session, int textColor) {
-        final ProgramStatusSummary.Summary summary =
-                ProgramStatusSummary.root(session.getProgramStatusRecords());
-        final String text = summary == null ? "" : summary.text;
-        final String state = summary == null ? "" : summary.state;
-        final int color = summary == null ? textColor : programStatusColor(state, textColor);
-        final boolean changed = !card.model.programStatusValid
-                || !TextUtils.equals(card.model.programStatusText, text)
-                || !TextUtils.equals(card.model.programStatusState, state)
-                || card.model.programStatusColor != color;
-        if (!changed) {
-            return;
-        }
-        card.model.programStatusValid = true;
-        card.model.programStatusText = text;
-        card.model.programStatusState = state;
-        card.model.programStatusColor = color;
-        card.views.status.setText(text);
-        card.views.status.setTextColor(color);
-        card.views.status.setVisibility(text.isEmpty()
-                ? android.view.View.GONE : android.view.View.VISIBLE);
-    }
-
-    private int programStatusColor(@NonNull String state, int textColor) {
-        if ("blocked".equals(state) || "error".equals(state)) {
-            return ContextCompat.getColor(mHost.context(),
-                    com.termux.shared.R.color.terminal_tab_text_error);
-        }
-        if ("idle".equals(state)) {
-            return TermuxColorSchemeManager.withAlpha(textColor, 0xB0);
-        }
-        return textColor;
     }
 
     private void updateContentDescriptions(@NonNull SessionOverviewCardView.Card card,

@@ -30,6 +30,7 @@ import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
+import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabStripMetrics;
 
 public class TermuxSessionTabsController {
@@ -50,6 +51,7 @@ public class TermuxSessionTabsController {
     private boolean mSwipeCommitted;
     private boolean mPagerOwnsVisuals;
     private boolean mAllowCloseHeirSelectionAnimation;
+
 
     /** Right-edge pin state for a newly added tab. */
     private boolean mPinned;
@@ -168,6 +170,8 @@ public class TermuxSessionTabsController {
     private final TabStripOverviewBridge mOverviewBridge;
     /** True while applying selection under an opaque overview snapshot. */
     private boolean mSuppressSelectionAnimations;
+    /** Selected tab whose completion status stays on screen until the closing midpoint. */
+    private int mOverviewStatusHoldIndex = -1;
     /** Paints and animates tab backgrounds from the current scheme or overlay palette. */
     private final TabBackgroundRenderer mTabBackground;
     /** Lays out and animates each tab's title and close button. */
@@ -1065,6 +1069,7 @@ public class TermuxSessionTabsController {
         // Hide the (+) add-tab button once the terminal session limit is reached,
         // and restore it whenever a slot frees up (a tab is closed).
         updateAddButtonVisibility(sessions.size());
+        dismissSelectedCompletionStatus();
     }
 
     private void applySelectionScroll(int selectedIndexForLayout, int sessionCount, int newCount) {
@@ -1163,6 +1168,7 @@ public class TermuxSessionTabsController {
         }
         mReconciler.populateAllTabs(sessions, currentSessionIndex);
         mScroller.clampActiveTabVisibleWhenLive();
+        dismissSelectedCompletionStatus();
     }
 
     /**
@@ -1178,14 +1184,37 @@ public class TermuxSessionTabsController {
     }
 
     /**
-     * Repaint one tab's OSC 133 command-status dot without touching its title or geometry. Called
-     * for the session that reported the start or finish, including background sessions.
+     * Repaint one tab's leading status ink without touching its title or geometry. This resolves
+     * OSC 7501 before OSC 133, so either protocol's update can change the same slot. Called for
+     * the reporting session, including background sessions.
      */
-    void refreshSessionCommandStatus(@androidx.annotation.NonNull TerminalSession session) {
+    void refreshSessionStatus(@androidx.annotation.NonNull TerminalSession session) {
         final View tabView = mReconciler.findTabForSession(session);
-        if (tabView != null) {
-            mStripRenderer.applyCommandStatus(tabView, session);
+        if (tabView == null) {
+            return;
         }
+        mStripRenderer.applySessionStatus(tabView, session);
+        if (mCurrentIndex >= 0 && session == getSelectedSession()) {
+            // A completion reported while this tab is already selected is dismissed at once.
+            dismissSelectedCompletionStatus();
+        }
+    }
+
+    /**
+     * Fade done/error/blocked/idle status reports for the selected tab to transparent over the
+     * switch animation, then dismiss them. Working state is left intact; switching away never
+     * dismisses anything.
+     */
+    private void dismissSelectedCompletionStatus() {
+        if (mTabsContainer == null || mCurrentIndex < 0
+                || mOverviewStatusHoldIndex == mCurrentIndex) {
+            return;
+        }
+        final TerminalSession selected = getSelectedSession();
+        if (!TabStatusResolver.hasDismissibleStatus(selected)) {
+            return;
+        }
+        mStripRenderer.fadeOutCompletionStatusAt(mCurrentIndex);
     }
 
     /** Replay a title refresh that arrived while a drag owned the strip. */
@@ -1507,7 +1536,25 @@ public class TermuxSessionTabsController {
     /** Land the overview's target selection before the strip is revealed. */
     void prepareSelectionForOverview(int index,
                                             @androidx.annotation.NonNull Runnable done) {
+        TerminalSession target = mReconciler.sessionAt(index);
+        mOverviewStatusHoldIndex = mTabsContainer != null
+                && TabStatusResolver.hasDismissibleStatus(target) ? index : -1;
         mOverviewBridge.prepareSelection(index, done);
+    }
+
+    /**
+     * Release the overview completion-status hold. False keeps the records for a cancelled
+     * flight; true starts the normal dismissal at the closing midpoint.
+     */
+    void releaseOverviewStatusHold(boolean dismiss) {
+        if (mOverviewStatusHoldIndex < 0) {
+            return;
+        }
+        final int index = mOverviewStatusHoldIndex;
+        mOverviewStatusHoldIndex = -1;
+        if (dismiss && mTabsContainer != null && mCurrentIndex == index) {
+            dismissSelectedCompletionStatus();
+        }
     }
 
     /** Restore a highlight while the overview still covers the strip. */
@@ -1740,6 +1787,7 @@ public class TermuxSessionTabsController {
         }
         applyTabSelectionState(-1);
         mCurrentIndex = -1;
+        dismissSelectedCompletionStatus();
     }
 
     /**
@@ -1782,6 +1830,7 @@ public class TermuxSessionTabsController {
         applyTabSelectionState(index);
 
         mCurrentIndex = index;
+        dismissSelectedCompletionStatus();
         // Keep the pin while the just-added tab is active. A real switch releases it so the
         // strip can follow the pager again.
         if (mPinned) {
@@ -1850,6 +1899,7 @@ public class TermuxSessionTabsController {
      */
     public void resetPageSelection(int currentIndex) {
         mSwipeController.resetPageSelection(currentIndex);
+        dismissSelectedCompletionStatus();
     }
 
     /** Public surface for callers outside the tabs package. */
@@ -1913,8 +1963,8 @@ public class TermuxSessionTabsController {
             TermuxSessionTabsController.this.refreshSessionProgress(session);
         }
 
-        public void refreshSessionCommandStatus(@androidx.annotation.NonNull TerminalSession session) {
-            TermuxSessionTabsController.this.refreshSessionCommandStatus(session);
+        public void refreshSessionStatus(@androidx.annotation.NonNull TerminalSession session) {
+            TermuxSessionTabsController.this.refreshSessionStatus(session);
         }
 
         public void scrollStripToEnd() {
@@ -1935,6 +1985,10 @@ public class TermuxSessionTabsController {
 
         public void prepareSelectionForOverview(int index, @androidx.annotation.NonNull Runnable done) {
             TermuxSessionTabsController.this.prepareSelectionForOverview(index, done);
+        }
+
+        public void releaseOverviewStatusHold(boolean dismiss) {
+            TermuxSessionTabsController.this.releaseOverviewStatusHold(dismiss);
         }
 
         public void restoreSelectionForOverview(int index) {

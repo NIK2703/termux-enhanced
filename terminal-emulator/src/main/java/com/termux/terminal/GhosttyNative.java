@@ -30,6 +30,7 @@ public final class GhosttyNative {
     static final int MODE_SYNCHRONIZED_OUTPUT = 1 << 6;
     static final int MODE_CURSOR_AT_PROMPT = 1 << 7;
     static final int MODE_PROMPT_CLICK = 1 << 8;
+    static final int MODE_OUTPUT_CLEARED = 1 << 9;
 
     static final int NO_PROMPT_START_ROW = Integer.MIN_VALUE;
     static final int NO_COMMAND_EXIT_CODE = Integer.MIN_VALUE;

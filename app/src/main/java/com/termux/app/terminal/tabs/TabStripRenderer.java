@@ -16,9 +16,11 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabTitleRenderer;
 import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
@@ -48,16 +50,16 @@ public final class TabStripRenderer {
 
         int tabHeightPx();
 
-        /** Left inset of the running OSC 133 spinner inside a tab. */
+        /** Left inset of the large status ink (spinner or blocked ring) inside a tab. */
         int statusInsetPx();
 
-        /** Radius of the running OSC 133 spinner. */
+        /** Radius of the large status ink. */
         int statusRadiusPx();
 
-        /** Left inset of the smaller finished-status dot. */
+        /** Left inset of the smaller finished/error/idle dot. */
         int finishedStatusInsetPx();
 
-        /** Radius of the smaller finished-status dot. */
+        /** Radius of the smaller finished/error/idle dot. */
         int finishedStatusRadiusPx();
 
         boolean singleLineMode();
@@ -172,7 +174,7 @@ public final class TabStripRenderer {
                 needsTitleLayout(state, titleChanged, linesChanged),
                 continueTitleShift, shouldApplyBackground());
         applyProgress(tabView, terminalSession);
-        applyCommandStatus(tabView, terminalSession, isSelected);
+        applySessionStatus(tabView, terminalSession, isSelected);
     }
 
     /**
@@ -193,112 +195,141 @@ public final class TabStripRenderer {
     }
 
     /**
-     * Bind the session's OSC 133 command status to the tab background's leading ink. A running
-     * command uses the rotating loading arc; a finished command uses the smaller dot. Both use
-     * the close button's outer inset, slot width and gap, so an inactive title moves only far
-     * enough to leave that bookend in the already-freed close footprint. A selected tab keeps
-     * the old close geometry; its terminally-finished status is dismissed rather than carried
-     * over.
+     * Bind the session's leading status ink to the tab background. {@link TabStatusResolver}
+     * resolves both OSC 7501 program status and OSC 133 command status into one state, so the
+     * renderer draws the same working arc, blocked ring, or finished/error/idle dot regardless of
+     * which protocol supplied it.
+     *
+     * <p>All styles use the close button's outer inset, slot width and gap, so an inactive title
+     * moves only far enough to leave that bookend in the already-freed close footprint. The
+     * selected tab hides live ink under the selection tint. Completion reports (success or
+     * failure) stay resolved here until the controller calls {@link #fadeOutCompletionStatusAt}
+     * when the tab is selected, so the dot is gone before the tab can be left again.</p>
      */
-    public void applyCommandStatus(@NonNull View tabView, @Nullable TerminalSession terminalSession) {
-        applyCommandStatus(tabView, terminalSession, State.forView(tabView).selected);
+    public void applySessionStatus(@NonNull View tabView,
+                                   @Nullable TerminalSession terminalSession) {
+        applySessionStatus(tabView, terminalSession, State.forView(tabView).selected);
     }
 
-    private void applyCommandStatus(@NonNull View tabView,
+    private void applySessionStatus(@NonNull View tabView,
                                     @Nullable TerminalSession terminalSession,
                                     boolean selected) {
         mHost.ensureDimens();
         final State state = State.forView(tabView);
-        final boolean wasVisible = state.commandStatusVisible;
-        updateCommandStatusState(state, terminalSession, selected);
-        final TabProgressDrawable drawable = commandStatusDrawable(tabView, state);
+        final boolean wasVisible = state.tabStatusVisible;
+        updateSessionStatusState(state, terminalSession, selected);
+        final TabProgressDrawable drawable = tabStatusDrawable(tabView, state);
         if (drawable != null) {
-            final boolean running = state.commandStatusRunning;
-            drawable.setCommandStatus(state.commandStatusColor,
-                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
-                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
-                running);
+            final boolean running = state.tabStatusRunning;
+            final boolean ring = state.tabStatusRing;
+            final boolean large = running || ring;
+            drawable.setTabStatus(state.tabStatusColor,
+                large ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
+                large ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
+                running, ring);
         }
         applyTitleContentDescription(state);
 
-        if (shouldRelayoutForCommandStatus(state, wasVisible, selected, tabView)) {
-            // An inactive tab gained or lost its dot. Re-apply the title's status-aware slot
-            // instead of reserving that space permanently on every tab.
-            mTitleLayout.applySidePadding(tabView, state, false);
-            mTitleLayout.applyTitleLayoutWithShift(state, false,
-                mHost.canAnimateSelection(true));
+        if (shouldRelayoutForStatus(state, wasVisible, tabView)) {
+            // A tab gained or lost its ink. Re-apply the title's status-aware slot instead of
+            // reserving that space permanently on every tab. While selected, only refresh the
+            // cached inactive geometry used by pager swipe frames: the selected title geometry
+            // itself does not include the status footprint, so keeping the cache current here
+            // lets the next swipe interpolate the title to its final slot with the pager instead
+            // of snapping after the page has settled.
+            if (selected) {
+                final boolean closeVisible = state.closeButton != null;
+                mTitleLayout.applySidePadding(tabView, state, closeVisible);
+                mTitleLayout.applyTitleLayout(state, closeVisible);
+            } else {
+                mTitleLayout.applySidePadding(tabView, state, false);
+                mTitleLayout.applyTitleLayoutWithShift(state, false,
+                    mHost.canAnimateSelection(true));
+            }
         }
     }
 
-    /** Resolve the session's status into the tab's cached dot state. */
-    private void updateCommandStatusState(State state, @Nullable TerminalSession session,
+    /**
+     * Fade done/error/blocked/idle ink to transparent over the tab-switch animation, then clear
+     * the session's dismissible status records. If the tab is left before the fade finishes its
+     * drawable cancels the fade and the records stay, so switching away never dismisses them.
+     */
+    public void fadeOutCompletionStatusAt(int index) {
+        final ViewGroup container = mHost.tabsContainer();
+        if (container == null) {
+            return;
+        }
+        final int tabCount = container.getChildCount() - 1;
+        if (index < 0 || index >= tabCount) {
+            return;
+        }
+        final View tabView = container.getChildAt(index);
+        if (tabView == null) {
+            return;
+        }
+        final State state = State.forView(tabView);
+        final TerminalSession session = state.session;
+        if (session == null || !TabStatusResolver.hasDismissibleStatus(session)) {
+            return;
+        }
+        final TabProgressDrawable drawable = tabStatusDrawable(tabView, state);
+        if (drawable == null) {
+            dismissCompletionStatus(tabView, state, session);
+            return;
+        }
+        drawable.fadeOutTabStatus(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS,
+            () -> {
+                if (state.selected && state.session == session) {
+                    dismissCompletionStatus(tabView, state, session);
+                }
+            });
+    }
+
+    private void dismissCompletionStatus(@NonNull View tabView, @NonNull State state,
+                                         @NonNull TerminalSession session) {
+        if (state.session != session) {
+            return;
+        }
+        if (TabStatusResolver.dismissDismissibleStatuses(session)) {
+            // Dismissal notifies clients synchronously; re-apply explicitly so the state is
+            // final even when no listener repainted the tab during the callback.
+            applySessionStatus(tabView, session, true);
+        }
+    }
+
+    /** Resolve the session's unified status into the tab's cached ink state. */
+    private void updateSessionStatusState(State state, @Nullable TerminalSession session,
                                           boolean selected) {
-        int status = session == null
-            ? TerminalSession.GHOSTTY_COMMAND_STATUS_UNKNOWN
-            : session.getGhosttyCommandStatusForDisplay();
-        final TerminalColors colors = session == null || session.getEmulator() == null
-            ? null : session.getEmulator().mColors;
-        final int statusColor = TerminalColors.getCommandStatusColor(status, colors);
-        if (selected && session != null && isFinishedCommandStatus(status)) {
-            // Keep the dot's colour behind the selection fade, but drop the session status now
-            // so switching away cannot bring the finished marker back.
-            state.commandStatusFadingOut = true;
-            state.commandStatusFadeColor = statusColor;
-            state.commandStatusVisible = false;
-            state.commandStatusRunning = false;
-            state.commandStatusDescription = null;
-            state.commandStatusColor = statusColor;
-            session.dismissFinishedCommandStatus();
-            // The reset callback may have repainted with the unknown colour; keep the old ink
-            // for the selection fade that is already running.
-            state.commandStatusVisible = false;
-            state.commandStatusDescription = null;
-            state.commandStatusColor = state.commandStatusFadeColor;
-        } else if (status != TerminalSession.GHOSTTY_COMMAND_STATUS_UNKNOWN) {
-            state.commandStatusFadingOut = false;
-            state.commandStatusColor = statusColor;
-            state.commandStatusVisible = true;
-            state.commandStatusRunning =
-                status == TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING;
-            state.commandStatusDescription = commandStatusDescription(status);
-        } else if (selected && state.commandStatusFadingOut) {
-            // The dismissal callback repaints while the selection tint is still fading. Keep
-            // the old colour until the dot is fully transparent.
-            state.commandStatusColor = state.commandStatusFadeColor;
-            state.commandStatusRunning = false;
-            state.commandStatusDescription = null;
-        } else {
-            state.commandStatusFadingOut = false;
-            state.commandStatusColor = statusColor;
-            state.commandStatusVisible = false;
-            state.commandStatusRunning = false;
-            state.commandStatusDescription = null;
-        }
+        final TabStatusResolver.Status resolved = TabStatusResolver.resolve(session);
+        // A selected tab still lays out the surviving status slot (working/blocked) in the
+        // inactive geometry cache; the drawable hides the ink through the selection tint, like the
+        // old OSC 133 running status. Dropping visibility while selected would leave the cached
+        // swipe target without the status footprint and make the title jump after a pager swipe
+        // lands.
+        state.tabStatusColor = resolved.color;
+        state.tabStatusRunning = resolved.running;
+        state.tabStatusRing = resolved.ring;
+        state.tabStatusVisible = resolved.visible;
+        state.tabStatusDescription = !selected && resolved.visible
+            && resolved.descriptionResId != 0
+            ? mHost.activity().getString(resolved.descriptionResId) : null;
     }
 
-    private static TabProgressDrawable commandStatusDrawable(View tabView, State state) {
+    private static TabProgressDrawable tabStatusDrawable(View tabView, State state) {
         if (state.bgDrawable == null && tabView.getBackground() instanceof TabProgressDrawable) {
             state.bgDrawable = (TabProgressDrawable) tabView.getBackground();
         }
         return state.bgDrawable;
     }
 
-    private boolean shouldRelayoutForCommandStatus(State state, boolean wasVisible,
-                                                   boolean selected, View tabView) {
-        return wasVisible != state.commandStatusVisible
-            && !selected
+    private boolean shouldRelayoutForStatus(State state, boolean wasVisible, View tabView) {
+        return wasVisible != state.tabStatusVisible
             && state.title != null
             && !mHost.pagerOwnsVisuals()
             && !isClosingTab(tabView);
     }
 
-    private static boolean isFinishedCommandStatus(int status) {
-        return status == TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS
-            || status == TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR
-            || status == TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED;
-    }
-
-    /** Keep the full title and the command status in one screen-reader description. */
+    /** Keep the full title and the resolved status in one screen-reader description. */
     static void applyTitleContentDescription(@NonNull State state) {
         if (state.titleView == null) {
             return;
@@ -306,31 +337,15 @@ public final class TabStripRenderer {
         final String title = state.title != null
             ? state.title : state.titleView.getText().toString();
         final String description;
-        if (state.commandStatusDescription == null) {
+        if (state.tabStatusDescription == null) {
             description = title;
         } else if (TextUtils.isEmpty(title)) {
-            description = state.commandStatusDescription;
+            description = state.tabStatusDescription;
         } else {
-            description = title + ", " + state.commandStatusDescription;
+            description = title + ", " + state.tabStatusDescription;
         }
         if (!TextUtils.equals(state.titleView.getContentDescription(), description)) {
             state.titleView.setContentDescription(description);
-        }
-    }
-
-    @Nullable
-    private String commandStatusDescription(int status) {
-        switch (status) {
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING:
-                return mHost.activity().getString(R.string.tab_command_running);
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS:
-                return mHost.activity().getString(R.string.tab_command_success);
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR:
-                return mHost.activity().getString(R.string.tab_command_error);
-            case TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED:
-                return mHost.activity().getString(R.string.tab_command_cancelled);
-            default:
-                return null;
         }
     }
 
@@ -594,7 +609,13 @@ public final class TabStripRenderer {
             final boolean forceTitle = !pagerOwnsVisuals && state.swipeTitleShifted;
             applyTabVisualState(tabView, state, i == index, animateSelection,
                     forceTitle, false, !pagerOwnsVisuals);
-            applyCommandStatus(tabView, state.session, i == index);
+            if (i != index) {
+                final TabProgressDrawable statusDrawable = tabStatusDrawable(tabView, state);
+                if (statusDrawable != null) {
+                    statusDrawable.cancelTabStatusFade();
+                }
+            }
+            applySessionStatus(tabView, state.session, i == index);
         }
         if (pagerOwnsVisuals) {
             return;
@@ -677,12 +698,14 @@ public final class TabStripRenderer {
             TabTitleLayoutRenderer.cancelTruncationTransition(state);
             state.titleTransition = null;
             state.titleFadeFraction = 0f;
-            state.commandStatusColor = 0;
-            state.commandStatusVisible = false;
-            state.commandStatusRunning = false;
-            state.commandStatusFadingOut = false;
-            state.commandStatusFadeColor = 0;
-            state.commandStatusDescription = null;
+            state.tabStatusColor = 0;
+            state.tabStatusVisible = false;
+            state.tabStatusRunning = false;
+            state.tabStatusRing = false;
+            state.tabStatusDescription = null;
+            if (state.bgDrawable != null) {
+                state.bgDrawable.cancelTabStatusFade();
+            }
             if (state.titleView != null) {
                 state.titleView.setTranslationX(0f);
             }
@@ -733,15 +756,14 @@ public final class TabStripRenderer {
         public int progressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
         public int progressValue = -1;
         public int progressColor;
-        public int commandStatusColor = 0;
-        public boolean commandStatusVisible;
-        /** True while the command is still running and should use the loading arc. */
-        public boolean commandStatusRunning;
-        /** True while a finished dot is fading out under a newly selected tab. */
-        public boolean commandStatusFadingOut;
-        public int commandStatusFadeColor = 0;
+        public int tabStatusColor = 0;
+        public boolean tabStatusVisible;
+        /** True while a command or program is still running and should use the loading arc. */
+        public boolean tabStatusRunning;
+        /** True while a blocked program should use a ring instead of a filled dot. */
+        public boolean tabStatusRing;
         /** Status suffix kept in the title's accessibility description. */
-        @Nullable public String commandStatusDescription;
+        @Nullable public String tabStatusDescription;
         public boolean surfaceOverlay;
         public int surfaceElevation = -1;
         public int surfaceShadowColor;

@@ -3,7 +3,7 @@ plugins {
 }
 
 def termuxBuildTarget = rootProject.ext.resolveTermuxBuildTarget()
-def termuxBuildTargetSuffix = termuxBuildTarget ? "_" + termuxBuildTarget.suffix : ""
+def termuxApkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
 
 ext {
     // The packageVariant defines the default bootstrap variant. Used as fallback when
@@ -25,7 +25,6 @@ android {
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
-    def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "1" // per-ABI split APKs requested for this fork
 
     dependencies {
@@ -187,18 +186,202 @@ android {
 
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            if (variant.buildType.name == "debug") {
-                def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "debug") + "_" + (abi ? abi : "universal") + termuxBuildTargetSuffix + ".apk")
-            } else if (variant.buildType.name == "release") {
-                def abi = output.getFilter(com.android.build.OutputFile.ABI)
-                outputFileName = new File("termux-app_" + (apkVersionTag ? apkVersionTag : project.ext.packageVariant + "-" + "release") + "_" + (abi ? abi : "universal") + termuxBuildTargetSuffix + ".apk")
-            }
+            def abi = output.getFilter(com.android.build.OutputFile.ABI)
+            // Prefer the ISA target name (armv8.4) over the shared ABI name
+            // (arm64-v8a) so the file says which instruction set it needs.
+            def targetLabel = termuxBuildTarget
+                ? (termuxBuildTarget.fileLabel ?: termuxBuildTarget.name)
+                : (abi ? rootProject.ext.termuxAbiFileLabel(abi) : "universal")
+            def buildLabel = termuxApkVersionTag ?: variant.buildType.name
+            outputFileName = new File("termux-enhanced_" + buildLabel + "_" + targetLabel + ".apk")
         }
     }
 
     buildFeatures {
         buildConfig = true
+    }
+}
+
+// The normal release variant builds one shared app payload per ABI. ARMv8.4
+// is the same app payload with a Ghostty library compiled for ARMv8.4-A, so
+// the release task below replaces only that library and signs the result.
+// This keeps every release APK in app/build/outputs/apk/release; there is no
+// second app variant and no app/build/outputs/apk/armv84 directory.
+def termuxFullReleaseBuildLabel = termuxApkVersionTag ?: "release"
+def termuxReleaseApkDir = file("$buildDir/outputs/apk/release")
+def termuxArmV8aReleaseApk = new File(
+    termuxReleaseApkDir,
+    "termux-enhanced_${termuxFullReleaseBuildLabel}_armv8a.apk"
+)
+def termuxArmV84ReleaseApk = new File(
+    termuxReleaseApkDir,
+    "termux-enhanced_${termuxFullReleaseBuildLabel}_armv8.4.apk"
+)
+def termuxArmV84StrippedLib = project(':terminal-emulator').file(
+    "build/intermediates/stripped_native_libs/armv84/stripArmv84DebugSymbols/out/lib/arm64-v8a/libtermux-ghostty.so"
+)
+
+def resolveTermuxHostTool = { String name ->
+    def prefix = System.getenv('PREFIX')
+    if (prefix) {
+        def termuxTool = new File(prefix, "bin/${name}")
+        if (termuxTool.canExecute()) {
+            return termuxTool
+        }
+    }
+
+    def buildToolsRoot = new File(android.sdkDirectory, 'build-tools')
+    def versionKey = { dir ->
+        dir.name.tokenize('.').collect { it.isInteger() ? it.toInteger() : 0 }
+    }
+    def buildTools = (buildToolsRoot.listFiles() ?: [])
+        .findAll { it.isDirectory() && new File(it, name).canExecute() }
+        .sort { a, b -> versionKey(a) <=> versionKey(b) }
+    if (!buildTools.isEmpty()) {
+        return new File(buildTools.last(), name)
+    }
+
+    def onPath = (System.getenv('PATH') ?: '').split(File.pathSeparator).findResult { dir ->
+        def candidate = new File(dir, name)
+        candidate.canExecute() ? candidate : null
+    }
+    if (onPath != null) {
+        return onPath
+    }
+
+    throw new GradleException(
+        "Cannot find '${name}'. Set PREFIX to a Termux prefix or install Android SDK build-tools."
+    )
+}
+
+// Gradle 9 removed Project.exec(), so run the packaging tools directly. The
+// command is logged without password arguments if it fails.
+def runTermuxTool = { Map options, List<String> command ->
+    def printable = command.collect { it.toString().startsWith('pass:') ? 'pass:***' : it }
+    def builder = new ProcessBuilder(command.collect { it.toString() })
+    if (options.workingDir != null) {
+        builder.directory(options.workingDir as File)
+    }
+    builder.redirectErrorStream(true)
+    def process = builder.start()
+    def output = process.inputStream.getText('UTF-8')
+    def exitCode = process.waitFor()
+    if (output) {
+        logger.info(output)
+    }
+    if (exitCode != 0 && !(options.ignoreFailure ?: false)) {
+        throw new GradleException("Command failed (${exitCode}): ${printable.join(' ')}\n${output}")
+    }
+    return output
+}
+
+def packageFullReleaseArmV84Apk = tasks.register('packageFullReleaseArmV84Apk') {
+    group = 'build'
+    description = 'Package the armv8.4 APK in the release output directory from the armv8a payload and the v8.4 Ghostty library'
+
+    dependsOn ':app:packageRelease'
+    dependsOn ':terminal-emulator:stripArmv84DebugSymbols'
+    mustRunAfter ':app:packageRelease'
+
+    def releaseSigning = android.signingConfigs.release
+    inputs.file(termuxArmV8aReleaseApk)
+    inputs.file(termuxArmV84StrippedLib)
+    inputs.property('apkBuildLabel', termuxFullReleaseBuildLabel)
+    inputs.property('keyAlias', releaseSigning.keyAlias ?: '')
+    inputs.property('keystorePath', releaseSigning.storeFile?.absolutePath ?: '')
+    outputs.file(termuxArmV84ReleaseApk)
+
+    doFirst {
+        if (termuxBuildTarget != null) {
+            throw new GradleException(
+                "packageFullReleaseArmV84Apk is only part of the full release; " +
+                    "use assembleArmV84Release for a single armv8.4 target build."
+            )
+        }
+        if (!termuxArmV8aReleaseApk.isFile()) {
+            throw new GradleException(
+                "Missing armv8a release APK: ${termuxArmV8aReleaseApk}. " +
+                    "The full release requires per-ABI splits."
+            )
+        }
+        if (!termuxArmV84StrippedLib.isFile()) {
+            throw new GradleException("Missing ARMv8.4 Ghostty library: ${termuxArmV84StrippedLib}")
+        }
+    }
+
+    doLast {
+        def signing = android.signingConfigs.release
+        def storeFile = signing.storeFile
+        def storePassword = signing.storePassword
+        def keyAlias = signing.keyAlias
+        def keyPassword = signing.keyPassword ?: storePassword
+        if (storeFile == null || !storeFile.isFile()) {
+            throw new GradleException("Release signing keystore is not configured: ${storeFile}")
+        }
+        if (!storePassword || !keyAlias) {
+            throw new GradleException("Release signing password/alias is not configured.")
+        }
+
+        def zipTool = resolveTermuxHostTool('zip')
+        def zipalignTool = resolveTermuxHostTool('zipalign')
+        def apksignerTool = resolveTermuxHostTool('apksigner')
+
+        def workDir = new File(temporaryDir, 'repack')
+        delete workDir
+        workDir.mkdirs()
+        def workApk = new File(workDir, 'work.apk')
+        copy {
+            from termuxArmV8aReleaseApk
+            into workDir
+            rename { 'work.apk' }
+        }
+
+        runTermuxTool([ignoreFailure: true], [
+            zipTool.absolutePath, '-q', '-d', workApk.absolutePath,
+            'lib/arm64-v8a/libtermux-ghostty.so',
+            'META-INF/MANIFEST.MF'
+        ])
+        runTermuxTool([ignoreFailure: true], [
+            zipTool.absolutePath, '-q', '-d', workApk.absolutePath,
+            'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
+        ])
+
+        def libDir = new File(workDir, 'lib/arm64-v8a')
+        libDir.mkdirs()
+        copy {
+            from termuxArmV84StrippedLib
+            into libDir
+        }
+        runTermuxTool([workingDir: workDir], [
+            zipTool.absolutePath, '-q', '-X', '-r', workApk.absolutePath,
+            'lib/arm64-v8a/libtermux-ghostty.so'
+        ])
+
+        def alignedApk = new File(workDir, 'aligned.apk')
+        runTermuxTool([:], [
+            zipalignTool.absolutePath, '-f', '-p', '4',
+            workApk.absolutePath, alignedApk.absolutePath
+        ])
+
+        def signatureFile = new File("${termuxArmV84ReleaseApk.absolutePath}.idsig")
+        delete termuxArmV84ReleaseApk
+        delete signatureFile
+        runTermuxTool([:], [
+            apksignerTool.absolutePath, 'sign',
+            '--ks', storeFile.absolutePath,
+            '--ks-pass', "pass:${storePassword}".toString(),
+            '--ks-key-alias', keyAlias,
+            '--key-pass', "pass:${keyPassword}".toString(),
+            '--v1-signing-enabled', 'true',
+            '--v2-signing-enabled', 'true',
+            '--v3-signing-enabled', 'false',
+            '--v4-signing-enabled', 'false',
+            '--out', termuxArmV84ReleaseApk.absolutePath,
+            alignedApk.absolutePath
+        ])
+        delete signatureFile
+
+        logger.lifecycle("Packaged ARMv8.4 release APK: ${termuxArmV84ReleaseApk}")
     }
 }
 

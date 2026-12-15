@@ -7,85 +7,115 @@ import com.termux.terminal.ProgramStatusRecord;
 import java.util.List;
 
 /**
- * Shared OSC 7501 presentation rules: the card summary, display-safe text, state labels and the
- * urgency ordering used by the agent sheet.
+ * Shared OSC 7501 urgency rules used by the tab status indicator.
  *
- * <p>Only the root record (empty id) is used for the card line: a program can publish a tree of
- * sub-tasks under ids such as {@code build/compile}, and showing every one of them would make the
- * tab summary depend on whichever sub-task happened to update last. The root record is the
- * program's own summary of itself.</p>
- *
- * <p>All strings come from the program and are therefore sanitized here: control characters are
- * replaced with spaces, runs of whitespace are collapsed, and the result is bounded to one short
- * line. The text is plain data, never markup.</p>
+ * <p>The whole record tree matters: a blocked child must not be hidden by a working root. The
+ * state and kind are display-safe before they reach a label or accessibility description.</p>
  */
 public final class ProgramStatusSummary {
 
-    /** Hard limit for the card line, before the TextView's own ellipsis. */
-    private static final int MAX_CHARS = 96;
-
-    public static final class Summary {
-        public final String text;
+    /** State/kind/progress resolved for the leading status indicator. */
+    public static final class Status {
         public final String state;
-        public final String kind;
+        @Nullable public final String kind;
         public final int progress;
 
-        Summary(String text, String state, String kind, int progress) {
-            this.text = text;
+        Status(String state, @Nullable String kind, int progress) {
             this.state = state;
             this.kind = kind;
             this.progress = progress;
         }
     }
+
     private ProgramStatusSummary() {
     }
 
-    /** The root record's one-line summary, or {@code null} when there is nothing to show. */
+    /**
+     * The state a session's tab should carry, using the shared OSC 7501 urgency order.
+     *
+     * <p>The whole tree is considered. Seen completion records ({@code done} and {@code error}),
+     * a seen {@code blocked} request and a seen {@code idle} record have no urgency and are
+     * ignored. An unseen {@code idle} is the fallback when nothing more urgent remains. When
+     * only seen dismissible records remain, {@code null} lets the tab fall back to its OSC 133
+     * command status.</p>
+     */
     @Nullable
-    public static Summary root(@Nullable List<ProgramStatusRecord> records) {
+    public static Status mostUrgent(@Nullable List<ProgramStatusRecord> records, long seenThrough) {
         if (records == null || records.isEmpty()) {
             return null;
         }
-        ProgramStatusRecord root = null;
+        final UrgentStatus urgent = new UrgentStatus(seenThrough);
         for (ProgramStatusRecord record : records) {
-            if (record.id.isEmpty()) {
-                root = record;
-                break;
-            }
+            urgent.accept(record);
         }
-        if (root == null || root.state == null || root.state.isEmpty()) {
-            return null;
-        }
-
-        final String app = clean(root.app);
-        final String title = clean(root.title);
-        final String message = clean(root.msg);
-        // The reference agent list makes the title the headline and falls back to app, then a
-        // generic label. Keep the same order on the one line the card has.
-        final String headline = title != null ? title : app != null ? app : "Program";
-        String text = headline;
-        if (message != null && !message.equals(headline)) {
-            text = text + " · " + message;
-        }
-        if (root.progress >= 0
-            && ("working".equals(root.state) || "blocked".equals(root.state))) {
-            text = text + " " + root.progress + "%";
-        }
-        text = text + " · " + statusLabel(root.state, clean(root.kind));
-        text = bound(text);
-        if (text.isEmpty()) {
-            return null;
-        }
-        return new Summary(text, root.state, clean(root.kind), root.progress);
+        return urgent.result();
     }
 
-    /** Higher ranks need attention first. Done records only rank while unseen. */
+    /** Mutable accumulator for {@link #mostUrgent(List, long)}. */
+    private static final class UrgentStatus {
+        private final long mSeenThrough;
+        @Nullable private ProgramStatusRecord mUrgent;
+        private int mUrgentRank;
+        @Nullable private ProgramStatusRecord mNewestIdle;
+
+        UrgentStatus(long seenThrough) {
+            mSeenThrough = seenThrough;
+        }
+
+        void accept(@Nullable ProgramStatusRecord record) {
+            if (record == null || record.state == null || record.state.isEmpty()) {
+                return;
+            }
+            final int rank = urgencyRank(record.state, record.updated, mSeenThrough);
+            if (rank > 0) {
+                if (isMoreUrgent(record, rank)) {
+                    mUrgent = record;
+                    mUrgentRank = rank;
+                }
+            } else if ("idle".equals(record.state) && record.updated > mSeenThrough
+                && isNewer(record, mNewestIdle)) {
+                mNewestIdle = record;
+            }
+        }
+
+        @Nullable
+        Status result() {
+            if (mUrgent != null) {
+                return statusOf(mUrgent);
+            }
+            if (mNewestIdle != null) {
+                return statusOf(mNewestIdle);
+            }
+            return null;
+        }
+
+        private boolean isMoreUrgent(ProgramStatusRecord candidate, int candidateRank) {
+            if (mUrgent == null) {
+                return true;
+            }
+            if (candidateRank != mUrgentRank) {
+                return candidateRank > mUrgentRank;
+            }
+            return candidate.updated > mUrgent.updated;
+        }
+    }
+
+    private static boolean isNewer(@Nullable ProgramStatusRecord candidate,
+                                   @Nullable ProgramStatusRecord current) {
+        return candidate != null && (current == null || candidate.updated > current.updated);
+    }
+
+    private static Status statusOf(ProgramStatusRecord record) {
+        return new Status(record.state, clean(record.kind), record.progress);
+    }
+
+    /** Higher ranks need attention first. Completion records only rank while unseen. */
     public static int urgencyRank(@Nullable String state, long updated, long seenThrough) {
         if ("blocked".equals(state)) {
-            return 4;
+            return updated > seenThrough ? 4 : 0;
         }
         if ("error".equals(state)) {
-            return 3;
+            return updated > seenThrough ? 3 : 0;
         }
         if ("done".equals(state)) {
             return updated > seenThrough ? 2 : 0;
@@ -96,46 +126,51 @@ public final class ProgramStatusSummary {
         return 0;
     }
 
-    /** The same labels the reference agent sheet uses. */
-    public static String statusLabel(@Nullable String state, @Nullable String kind) {
-        if (state == null || state.isEmpty()) {
-            return "";
-        }
-        if ("idle".equals(state)) {
-            return "Idle";
-        }
-        if ("working".equals(state)) {
-            return "Working";
-        }
-        if ("done".equals(state)) {
-            return "Done";
-        }
-        if ("error".equals(state)) {
-            return "Failed";
-        }
-        if ("blocked".equals(state)) {
-            if ("permission".equals(kind)) {
-                return "Needs approval";
-            }
-            if ("question".equals(kind)) {
-                return "Needs an answer";
-            }
-            if ("auth".equals(kind)) {
-                return "Needs sign-in";
-            }
-            return "Needs you";
-        }
-        return state;
+    /** True for OSC 7501 completion states: successful done and unsuccessful error. */
+    public static boolean isCompletionState(@Nullable String state) {
+        return "done".equals(state) || "error".equals(state);
     }
 
     /**
-     * Sanitize one field for display without the card line's length bound. The reference strips
-     * bidi overrides and isolates, which the OSC 7501 spec says terminals MUST disarm, and
-     * replaces other control characters and runs of whitespace.
+     * True for states acknowledged when switching to their tab: completions (done/error), a
+     * blocked request waiting for the user and idle. A newer report of any of these appears
+     * again.
      */
-    @Nullable
-    public static String displaySafe(@Nullable String value) {
-        return clean(value);
+    public static boolean isDismissibleState(@Nullable String state) {
+        return "blocked".equals(state) || "idle".equals(state) || isCompletionState(state);
+    }
+
+    /**
+     * True when any known OSC 7501 completion record has not been acknowledged yet.
+     */
+    public static boolean hasUnseenCompletion(@Nullable List<ProgramStatusRecord> records,
+                                              long seenThrough) {
+        return hasUnseenState(records, seenThrough, false);
+    }
+
+    /**
+     * True when any known OSC 7501 state dismissed on selection (done, error, blocked or idle)
+     * has not been acknowledged yet. Selecting a tab advances the seen watermark so these clear
+     * together while working state remains.
+     */
+    public static boolean hasUnseenDismissibleStatus(@Nullable List<ProgramStatusRecord> records,
+                                                     long seenThrough) {
+        return hasUnseenState(records, seenThrough, true);
+    }
+
+    private static boolean hasUnseenState(@Nullable List<ProgramStatusRecord> records,
+                                          long seenThrough, boolean includeBlocked) {
+        if (records == null) {
+            return false;
+        }
+        for (ProgramStatusRecord record : records) {
+            if (record != null && record.updated > seenThrough
+                && (includeBlocked ? isDismissibleState(record.state)
+                                   : isCompletionState(record.state))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Replace bidi overrides, control characters and runs of whitespace, then trim. */
@@ -150,7 +185,7 @@ public final class ProgramStatusSummary {
             final int codePoint = value.codePointAt(index);
             index += Character.charCount(codePoint);
             // U+202A..U+202E (embedding/override) and U+2066..U+2069 (isolates) can reorder the
-            // surrounding UI, so they never reach a TextView.
+            // surrounding UI, so they never reach accessibility text.
             if ((codePoint >= 0x202A && codePoint <= 0x202E)
                 || (codePoint >= 0x2066 && codePoint <= 0x2069)) {
                 continue;
@@ -166,13 +201,5 @@ public final class ProgramStatusSummary {
             cleaned.appendCodePoint(codePoint);
         }
         return cleaned.length() == 0 ? null : cleaned.toString();
-    }
-
-    private static String bound(String value) {
-        if (value.codePointCount(0, value.length()) <= MAX_CHARS) {
-            return value;
-        }
-        final int end = value.offsetByCodePoints(0, MAX_CHARS - 1);
-        return value.substring(0, end) + "…";
     }
 }

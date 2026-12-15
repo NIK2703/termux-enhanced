@@ -47,35 +47,6 @@
         android:focusable="false"
         android:importantForAccessibility="no" />
 
-    <!-- OSC 7501 root summary. It sits under the compact tab pill, over the live preview, and is
-         one line so it cannot change the card's measured size. It is the tap target for the full
-         agent sheet and is gone when the terminal has no records, so an idle card still selects
-         normally. -->
-    <TextView
-        android:id="@+id/session_overview_program_status"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_marginTop="33dp"
-        android:layout_marginStart="@dimen/session_overview_tab_margin"
-        android:layout_marginEnd="@dimen/session_overview_tab_margin"
-        android:paddingStart="@dimen/session_overview_tab_padding_horizontal"
-        android:paddingEnd="@dimen/session_overview_tab_padding_horizontal"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textSize="@dimen/session_overview_program_status_text_size"
-        android:textColor="?attr/colorOnSurface"
-        android:shadowColor="#99000000"
-        android:shadowRadius="3"
-        android:shadowDx="0"
-        android:shadowDy="1"
-        android:visibility="gone"
-        android:background="?attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true"
-        android:contentDescription="@string/session_overview_program_status_description"
-        android:importantForAccessibility="yes" />
-
     <!-- The same close affordance as a selected strip tab. It is a sibling of the title so the
          title's background can stay under the close button while the icon gets a real click
          target. It is inset by the tab's own horizontal padding, not the card edge. The
