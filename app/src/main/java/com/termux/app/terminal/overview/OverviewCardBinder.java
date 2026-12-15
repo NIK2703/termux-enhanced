@@ -178,6 +178,7 @@ public final class OverviewCardBinder {
         updateStateStyling(card, session, colors.getButtonText());
         updateProgramStatus(card, session, colors.getButtonText());
         updateProgress(card, session);
+        mTabMetrics.applyTabStatusPadding(card);
     }
 
     /**
@@ -194,6 +195,13 @@ public final class OverviewCardBinder {
         if (card.render.tabBackground != null) {
             card.render.tabBackground.setProgress(state, value, color,
                 mHost.progressBaseColor(session));
+            final int commandStatus = session.getGhosttyCommandStatusForDisplay();
+            final boolean commandRunning =
+                commandStatus == TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING;
+            final int commandColor = TerminalColors.getCommandStatusColor(commandStatus, colors);
+            card.render.tabBackground.setCommandStatus(commandColor,
+                mTabMetrics.tabStatusInset(commandRunning),
+                mTabMetrics.tabStatusRadius(commandRunning), commandRunning);
         }
     }
 

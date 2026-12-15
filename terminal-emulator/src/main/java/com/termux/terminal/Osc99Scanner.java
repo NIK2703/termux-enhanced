@@ -1,7 +1,6 @@
 package com.termux.terminal;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import java.nio.charset.StandardCharsets;
 

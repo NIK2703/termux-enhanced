@@ -470,6 +470,30 @@ public class TermuxSessionTabsController {
             public int overlayShadowColor() {
                 return mPalette.overlayShadowColor();
             }
+
+            @Override
+            public int statusInsetPx() {
+                mMetrics.ensureDimens();
+                return mMetrics.statusInsetPx();
+            }
+
+            @Override
+            public int statusRadiusPx() {
+                mMetrics.ensureDimens();
+                return mMetrics.statusRadiusPx();
+            }
+
+            @Override
+            public int finishedStatusInsetPx() {
+                mMetrics.ensureDimens();
+                return mMetrics.finishedStatusInsetPx();
+            }
+
+            @Override
+            public int finishedStatusRadiusPx() {
+                mMetrics.ensureDimens();
+                return mMetrics.finishedStatusRadiusPx();
+            }
         });
 
         mAppearance = new Appearance(new Appearance.Host() {
@@ -670,6 +694,26 @@ public class TermuxSessionTabsController {
             @Override
             public int tabHeightPx() {
                 return mMetrics.tabHeightPx();
+            }
+
+            @Override
+            public int statusInsetPx() {
+                return mMetrics.statusInsetPx();
+            }
+
+            @Override
+            public int statusRadiusPx() {
+                return mMetrics.statusRadiusPx();
+            }
+
+            @Override
+            public int finishedStatusInsetPx() {
+                return mMetrics.finishedStatusInsetPx();
+            }
+
+            @Override
+            public int finishedStatusRadiusPx() {
+                return mMetrics.finishedStatusRadiusPx();
             }
 
             @Override
@@ -1130,6 +1174,17 @@ public class TermuxSessionTabsController {
         final View tabView = mReconciler.findTabForSession(session);
         if (tabView != null) {
             mStripRenderer.applyProgress(tabView, session);
+        }
+    }
+
+    /**
+     * Repaint one tab's OSC 133 command-status dot without touching its title or geometry. Called
+     * for the session that reported the start or finish, including background sessions.
+     */
+    void refreshSessionCommandStatus(@androidx.annotation.NonNull TerminalSession session) {
+        final View tabView = mReconciler.findTabForSession(session);
+        if (tabView != null) {
+            mStripRenderer.applyCommandStatus(tabView, session);
         }
     }
 
@@ -1814,6 +1869,30 @@ public class TermuxSessionTabsController {
             return TermuxSessionTabsController.this.getTabMaxLines();
         }
 
+        @Override
+        public int getTabStatusInsetPx() {
+            mMetrics.ensureDimens();
+            return mMetrics.statusInsetPx();
+        }
+
+        @Override
+        public int getTabStatusRadiusPx() {
+            mMetrics.ensureDimens();
+            return mMetrics.statusRadiusPx();
+        }
+
+        @Override
+        public int getTabFinishedStatusInsetPx() {
+            mMetrics.ensureDimens();
+            return mMetrics.finishedStatusInsetPx();
+        }
+
+        @Override
+        public int getTabFinishedStatusRadiusPx() {
+            mMetrics.ensureDimens();
+            return mMetrics.finishedStatusRadiusPx();
+        }
+
         public void expectSelectedNewTab() {
             TermuxSessionTabsController.this.expectSelectedNewTab();
         }
@@ -1832,6 +1911,10 @@ public class TermuxSessionTabsController {
 
         public void refreshSessionProgress(@androidx.annotation.NonNull TerminalSession session) {
             TermuxSessionTabsController.this.refreshSessionProgress(session);
+        }
+
+        public void refreshSessionCommandStatus(@androidx.annotation.NonNull TerminalSession session) {
+            TermuxSessionTabsController.this.refreshSessionCommandStatus(session);
         }
 
         public void scrollStripToEnd() {

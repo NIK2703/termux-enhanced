@@ -2,7 +2,5 @@
   <string name="paste_text">Paste</string>
   <string name="copy_text">Copy</string>
   <string name="copy_text_one_line">Copy as one line</string>
-  <string name="select_line">Select line</string>
-  <string name="select_output">Select output</string>
   <string name="text_selection_more">More…</string>
 </resources>

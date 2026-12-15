@@ -24,6 +24,7 @@ pub const append_result_program_status: u32 = 1 << 9;
 pub const append_result_pwd_changed: u32 = 1 << 10;
 pub const append_result_command_end: u32 = 1 << 11;
 pub const append_result_prompt_rows_changed: u32 = 1 << 12;
+pub const append_result_command_start: u32 = 1 << 13;
 
 pub const mode_cursor_keys_application: u32 = 1 << 0;
 pub const mode_keypad_application: u32 = 1 << 1;
@@ -34,9 +35,6 @@ pub const mode_alternate_buffer: u32 = 1 << 5;
 pub const mode_synchronized_output: u32 = 1 << 6;
 pub const mode_cursor_at_prompt: u32 = 1 << 7;
 pub const mode_prompt_click: u32 = 1 << 8;
-
-pub const semantic_selection_line: i32 = 0;
-pub const semantic_selection_output: i32 = 1;
 
 const ProgressState = enum(i32) {
     none = 0,
@@ -306,6 +304,20 @@ pub const Session = struct {
     last_command_exit_code: i32 = std.math.minInt(i32),
     last_command_generation: u64 = 0,
     command_ended: bool = false,
+    /// True between OSC 133;C and the matching OSC 133;D, or a new prompt.
+    command_running: bool = false,
+    /// True once OSC 133;C has been seen for the current command. It lets the
+    /// Java layer distinguish a real command from a bare OSC 133;D.
+    command_started_by_shell: bool = false,
+    /// Whether the command completed by the last OSC 133;D (or cancelled by a
+    /// new prompt) had a matching OSC 133;C.
+    last_command_had_start: bool = false,
+    /// Incremented for every OSC 133;C. Java uses it to discard stale starts.
+    command_start_generation: u64 = 0,
+    /// Wall-clock start time for OSC 133;C, in milliseconds since the epoch.
+    command_start_time_millis: i64 = 0,
+    /// Dirty flag for the COMMAND_START append result.
+    command_started: bool = false,
     /// Command line reported by OSC 133;C, decoded from the cmdline or
     /// cmdline_url option. It is promoted to last_command_line on OSC 133;D.
     current_command_line: std.ArrayListUnmanaged(u8) = .empty,
@@ -461,10 +473,7 @@ pub const Session = struct {
 
         self.render_state = .empty;
         self.viewport_top_row = 0;
-        self.last_command_exit_code = std.math.minInt(i32);
-        self.last_command_generation = 0;
-        self.command_ended = false;
-        self.clearCommandText();
+        self.resetCommandState();
         self.render_state_needs_update = true;
         self.serialized_metadata_valid = false;
         self.resetTransientState();
@@ -1745,6 +1754,56 @@ pub const Session = struct {
         }
     }
 
+    /// Reset every OSC 133 command lifecycle field and cached command text.
+    /// Used by terminal reset and state restore.
+    fn resetCommandState(self: *Session) void {
+        self.command_running = false;
+        self.command_started_by_shell = false;
+        self.last_command_had_start = false;
+        self.command_start_generation = 0;
+        self.command_start_time_millis = 0;
+        self.command_started = false;
+        self.last_command_exit_code = std.math.minInt(i32);
+        self.last_command_generation = 0;
+        self.command_ended = false;
+        self.clearCommandText();
+    }
+
+    /// A new prompt arrived before OSC 133;D. Treat the running command as
+    /// cancelled, but still emit a finish event so the UI cannot keep spinning.
+    fn cancelRunningCommand(self: *Session) void {
+        if (!self.command_running) return;
+        self.last_command_had_start = self.command_started_by_shell;
+        self.command_running = false;
+        self.command_started_by_shell = false;
+        self.last_command_exit_code = std.math.minInt(i32);
+        self.last_command_generation +%= 1;
+        self.command_ended = true;
+    }
+
+    /// OSC 133;C starts a command. A repeated C without D cancels the previous
+    /// command first, so the UI sees a finish before the new start.
+    fn startCommand(self: *Session) void {
+        self.cancelRunningCommand();
+        self.command_running = true;
+        self.command_started_by_shell = true;
+        self.command_start_generation +%= 1;
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.command_start_time_millis = std.Io.Clock.real.now(io).toMilliseconds();
+        self.command_started = true;
+    }
+
+    /// OSC 133;D completes the running command and records its exit status.
+    fn finishCommand(self: *Session, cmd: ghostty.osc.Command.SemanticPrompt) void {
+        self.last_command_had_start = self.command_started_by_shell;
+        self.command_running = false;
+        self.command_started_by_shell = false;
+        self.completeCommand(cmd);
+        self.last_command_exit_code = cmd.readOption(.exit_code) orelse std.math.minInt(i32);
+        self.last_command_generation +%= 1;
+        self.command_ended = true;
+    }
+
     fn clearCommandText(self: *Session) void {
         self.current_command_line.clearRetainingCapacity();
         self.last_command_line.clearRetainingCapacity();
@@ -1876,49 +1935,6 @@ pub const Session = struct {
         return copyOwnedUtf8(self.alloc, text);
     }
 
-    /// Resolve a prompt-aware selection at an external (viewport/transcript)
-    /// cell. Line selection stops at semantic-content boundaries; output
-    /// selection spans the OSC 133 output region under the cell. The result is
-    /// stored as {startColumn, startRow, endColumn, endRow}, using the same
-    /// inclusive external coordinates as Termux's existing range selection.
-    fn semanticSelection(
-        self: *Session,
-        column: i32,
-        external_row: i32,
-        mode: i32,
-        out: *[4]i32,
-    ) bool {
-        if (self.alternateBufferActive()) return false;
-
-        const point = self.transcriptPoint(column, external_row) orelse return false;
-        const screen = self.terminal.screens.active;
-        const pin = screen.pages.pin(point) orelse return false;
-        const selection = switch (mode) {
-            semantic_selection_line => screen.selectLine(.{ .pin = pin }),
-            semantic_selection_output => screen.selectOutput(pin),
-            else => null,
-        } orelse return false;
-
-        const top_left = selection.topLeft(screen);
-        const bottom_right = selection.bottomRight(screen);
-        const top_point = screen.pages.pointFromPin(.screen, top_left) orelse return false;
-        const bottom_point = screen.pages.pointFromPin(.screen, bottom_right) orelse return false;
-
-        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
-        const top_row = std.math.cast(i32, top_point.screen.y) orelse return false;
-        const bottom_row = std.math.cast(i32, bottom_point.screen.y) orelse return false;
-        const top_column = std.math.cast(i32, top_point.screen.x) orelse return false;
-        const bottom_column = std.math.cast(i32, bottom_point.screen.x) orelse return false;
-
-        out.* = .{
-            top_column,
-            top_row - history,
-            bottom_column,
-            bottom_row - history,
-        };
-        return true;
-    }
-
     fn transcriptText(self: *Session, join_lines: bool, trim: bool) ?[:0]u8 {
         var writer: std.Io.Writer.Allocating = .init(self.alloc);
         defer writer.deinit();
@@ -2045,11 +2061,8 @@ const Handler = struct {
                 self.session.terminal.fullReset();
                 // RIS restores ghostty's default prompt-clearing behavior.
                 self.session.terminal.flags.shell_redraws_prompt = .false;
-                self.session.last_command_exit_code = std.math.minInt(i32);
-                self.session.last_command_generation = 0;
-                self.session.command_ended = false;
+                self.session.resetCommandState();
                 self.session.prompt_rows_seen = false;
-                self.session.clearCommandText();
                 self.session.clearProgramRecords(null);
                 self.session.markPromptRowsChanged();
             },
@@ -2130,17 +2143,20 @@ const Handler = struct {
             .kitty_color_report, .kitty_clipboard, .kitty_dnd => {},
             .color_operation => try self.colorOperation(value.op, &value.requests, value.terminator),
             .semantic_prompt => {
-                if (value.action == .fresh_line_new_prompt) {
-                    self.session.prompt_rows_seen = true;
-                    self.session.dropProgramRecords(false);
-                    self.session.markPromptRowsChanged();
-                }
-                if (value.action == .end_input_start_output) self.session.setCurrentCommandLine(value);
-                if (value.action == .end_command) {
-                    self.session.completeCommand(value);
-                    self.session.last_command_exit_code = value.readOption(.exit_code) orelse std.math.minInt(i32);
-                    self.session.last_command_generation +%= 1;
-                    self.session.command_ended = true;
+                switch (value.action) {
+                    .fresh_line_new_prompt => {
+                        self.session.prompt_rows_seen = true;
+                        self.session.dropProgramRecords(false);
+                        self.session.markPromptRowsChanged();
+                        self.session.cancelRunningCommand();
+                    },
+                    .new_command, .prompt_start => self.session.cancelRunningCommand(),
+                    .end_input_start_output => {
+                        self.session.startCommand();
+                        self.session.setCurrentCommandLine(value);
+                    },
+                    .end_command => self.session.finishCommand(value),
+                    else => {},
                 }
                 try self.session.terminal.semanticPrompt(value);
             },
@@ -2634,12 +2650,10 @@ pub export fn termux_ghostty_session_create(
     session.program_records = .empty;
     session.program_tick = 0;
     session.program_changed = false;
-    session.last_command_exit_code = std.math.minInt(i32);
-    session.last_command_generation = 0;
-    session.command_ended = false;
     session.current_command_line = .empty;
     session.last_command_line = .empty;
     session.last_command_error = .empty;
+    session.resetCommandState();
     session.viewport_top_row = 0;
     session.render_state_needs_update = true;
     session.serialized_metadata_valid = false;
@@ -2690,11 +2704,8 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     ghostty_log.debug("core reset session=0x{x}", .{@intFromPtr(handle)});
     handle.terminal.fullReset();
     handle.terminal.flags.shell_redraws_prompt = .false;
-    handle.last_command_exit_code = std.math.minInt(i32);
-    handle.last_command_generation = 0;
-    handle.command_ended = false;
+    handle.resetCommandState();
     handle.prompt_rows_seen = false;
-    handle.clearCommandText();
     handle.clearProgramRecords(null);
     handle.viewport_top_row = 0;
     handle.markRenderStateDirty();
@@ -2921,6 +2932,7 @@ pub export fn termux_ghostty_session_append(
     handle.progress_changed = false;
     handle.program_changed = false;
     handle.command_ended = false;
+    handle.command_started = false;
     handle.prompt_rows_changed = false;
 
     handle.stream.nextSlice(bytes[0..len]);
@@ -2977,6 +2989,9 @@ pub export fn termux_ghostty_session_append(
     }
     if (handle.command_ended) {
         result |= append_result_command_end;
+    }
+    if (handle.command_started) {
+        result |= append_result_command_start;
     }
     if (handle.prompt_rows_changed) {
         result |= append_result_prompt_rows_changed;
@@ -3129,6 +3144,26 @@ pub export fn termux_ghostty_session_last_command_exit_code(session: ?*const Ses
 pub export fn termux_ghostty_session_last_command_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
     return handle.last_command_generation;
+}
+
+pub export fn termux_ghostty_session_is_command_running(session: ?*const Session) bool {
+    const handle = session orelse return false;
+    return handle.command_running;
+}
+
+pub export fn termux_ghostty_session_command_start_generation(session: ?*const Session) u64 {
+    const handle = session orelse return 0;
+    return handle.command_start_generation;
+}
+
+pub export fn termux_ghostty_session_command_start_time_millis(session: ?*const Session) i64 {
+    const handle = session orelse return 0;
+    return handle.command_start_time_millis;
+}
+
+pub export fn termux_ghostty_session_last_command_had_start(session: ?*const Session) bool {
+    const handle = session orelse return false;
+    return handle.last_command_had_start;
 }
 
 pub fn termux_ghostty_session_last_command_line(session: ?*const Session) ?[:0]u8 {
@@ -3518,21 +3553,6 @@ pub fn termux_ghostty_session_get_word_at_location(
 ) ?[:0]u8 {
     const handle = session orelse return null;
     return handle.wordAtLocation(column, row);
-}
-
-pub fn termux_ghostty_session_semantic_selection(
-    session: ?*Session,
-    column: i32,
-    external_row: i32,
-    mode: i32,
-    out: ?[*]i32,
-) i32 {
-    const handle = session orelse return 0;
-    const buffer = out orelse return 0;
-    var result: [4]i32 = undefined;
-    if (!handle.semanticSelection(column, external_row, mode, &result)) return 0;
-    @memcpy(buffer[0..4], result[0..]);
-    return 1;
 }
 
 pub fn termux_ghostty_session_get_transcript_text(

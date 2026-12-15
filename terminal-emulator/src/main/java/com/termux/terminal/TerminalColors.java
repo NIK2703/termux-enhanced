@@ -16,6 +16,8 @@ public final class TerminalColors {
     private static final int COLOR_INDEX_PROGRESS_ERROR = 1;
     /** Standard palette slot used for the OSC 9;4 paused/warning ink. */
     private static final int COLOR_INDEX_PROGRESS_PAUSE = 8;
+    /** Standard palette slot used for a successfully completed OSC 133 command. */
+    private static final int COLOR_INDEX_COMMAND_SUCCESS = 2;
 
     /**
      * The current terminal colors, which are normally set from the color theme, but may be set dynamically with the OSC
@@ -138,6 +140,29 @@ public final class TerminalColors {
             return palette[COLOR_INDEX_PROGRESS_PAUSE];
         }
         return palette[TextStyle.COLOR_INDEX_FOREGROUND];
+    }
+
+    /**
+     * Resolve the OSC 133 command-status dot from the same palette as the progress ink.
+     *
+     * <p>Success uses the standard green slot, error reuses the progress error slot, running uses
+     * the foreground, and a cancelled/unknown finish uses the neutral pause slot. A completely
+     * unknown state is transparent so a shell without integration draws no dot.</p>
+     */
+    public static int getCommandStatusColor(int status, @Nullable TerminalColors colors) {
+        final int[] palette = colors == null ? COLOR_SCHEME.mDefaultColors : colors.mCurrentColors;
+        switch (status) {
+            case TerminalSession.GHOSTTY_COMMAND_STATUS_RUNNING:
+                return palette[TextStyle.COLOR_INDEX_FOREGROUND];
+            case TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS:
+                return palette[COLOR_INDEX_COMMAND_SUCCESS];
+            case TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR:
+                return palette[COLOR_INDEX_PROGRESS_ERROR];
+            case TerminalSession.GHOSTTY_COMMAND_STATUS_CANCELLED:
+                return palette[COLOR_INDEX_PROGRESS_PAUSE];
+            default:
+                return Color.TRANSPARENT;
+        }
     }
 
 }

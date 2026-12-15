@@ -58,6 +58,17 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     public static final int GHOSTTY_PROGRESS_STATE_INDETERMINATE = GhosttyNative.PROGRESS_STATE_INDETERMINATE;
     public static final int GHOSTTY_PROGRESS_STATE_PAUSE = GhosttyNative.PROGRESS_STATE_PAUSE;
 
+    /** No OSC 133 command state is known for this session. */
+    public static final int GHOSTTY_COMMAND_STATUS_UNKNOWN = 0;
+    /** OSC 133;C was received and the shell has not reported a finish yet. */
+    public static final int GHOSTTY_COMMAND_STATUS_RUNNING = 1;
+    /** OSC 133;D reported exit code 0 and no error text. */
+    public static final int GHOSTTY_COMMAND_STATUS_SUCCESS = 2;
+    /** OSC 133;D reported a non-zero exit code or non-empty error text. */
+    public static final int GHOSTTY_COMMAND_STATUS_ERROR = 3;
+    /** The command ended without a matching OSC 133;C, or a new prompt cancelled it. */
+    public static final int GHOSTTY_COMMAND_STATUS_CANCELLED = 4;
+
     public final String mHandle = UUID.randomUUID().toString();
 
     private volatile GhosttyTerminalContent mGhosttyTerminalContent;
@@ -159,6 +170,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mGhosttyPromptStartRow = GhosttyNative.NO_PROMPT_START_ROW;
     volatile int mGhosttyLastCommandExitCode = GhosttyNative.NO_COMMAND_EXIT_CODE;
     volatile long mGhosttyLastCommandGeneration;
+    /** Whether the last finished command had a matching OSC 133;C. */
+    volatile boolean mGhosttyLastCommandHadStart;
+    /** OSC 133 command lifecycle state, one of the GHOSTTY_COMMAND_STATUS_* values. */
+    volatile int mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
+    volatile long mGhosttyCommandStartGeneration;
+    volatile long mGhosttyCommandStartTimeMillis;
+    volatile long mGhosttyLastCommandDurationMillis;
     /**
      * Incremented when the native command generation moves backwards. A reset or state restore
      * resets the generation to zero, so a completion posted before it could otherwise match a
@@ -901,31 +919,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return CompletableFuture.completedFuture(null);
     }
 
-    /**
-     * Selects the OSC 133 output region containing the given external cell.
-     * Completes with {startColumn, startRow, endColumn, endRow} or null when
-     * the cell is not output or the shell did not provide semantic prompts.
-     */
-    public CompletableFuture<int[]> selectSemanticOutput(int column, int externalRow) {
-        return semanticSelection(column, externalRow, GhosttyNative.SEMANTIC_SELECTION_OUTPUT);
-    }
-
-    /** Selects the semantic line containing the given external cell. */
-    public CompletableFuture<int[]> selectSemanticLine(int column, int externalRow) {
-        return semanticSelection(column, externalRow, GhosttyNative.SEMANTIC_SELECTION_LINE);
-    }
-
-    private CompletableFuture<int[]> semanticSelection(int column, int externalRow, int mode) {
-        if (!GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return CompletableFuture.completedFuture(null);
-        }
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            return worker.semanticSelection(column, externalRow, mode);
-        }
-        return CompletableFuture.completedFuture(null);
-    }
-
     /** Exit status from the last OSC 133;D, or {@link GhosttyNative#NO_COMMAND_EXIT_CODE}. */
     public int getLastCommandExitCode() {
         return mGhosttyLastCommandExitCode;
@@ -934,6 +927,63 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /** Counter changed for each OSC 133;D; resets to zero with the terminal state. */
     public long getLastCommandGeneration() {
         return mGhosttyLastCommandGeneration;
+    }
+
+    /** One of the {@link #GHOSTTY_COMMAND_STATUS_UNKNOWN} and related constants. */
+    public int getGhosttyCommandStatus() {
+        return mGhosttyCommandStatus;
+    }
+
+    /**
+     * Command status for the tab and overview chrome.
+     *
+     * <p>A running command is hidden while a full-screen app owns the alternate screen. Fish
+     * sends {@code OSC 133;C} before it starts an external program and only sends {@code D}
+     * when that program exits, so {@code opencode}, {@code vim} or {@code less} would otherwise
+     * spin the tab indicator for their entire lifetime. The stored status stays {@code RUNNING}
+     * for OSC 133 consumers; this is only a display filter.</p>
+     */
+    public int getGhosttyCommandStatusForDisplay() {
+        if (mGhosttyCommandStatus == GHOSTTY_COMMAND_STATUS_RUNNING
+                && mGhosttyAlternateBufferActive) {
+            return GHOSTTY_COMMAND_STATUS_UNKNOWN;
+        }
+        return mGhosttyCommandStatus;
+    }
+
+    /**
+     * Clear a finished command status once its tab has been selected. A running command or an
+     * unknown shell status is left alone; the command line and duration stay available.
+     */
+    public void dismissFinishedCommandStatus() {
+        final int status = mGhosttyCommandStatus;
+        if (status != GHOSTTY_COMMAND_STATUS_SUCCESS
+                && status != GHOSTTY_COMMAND_STATUS_ERROR
+                && status != GHOSTTY_COMMAND_STATUS_CANCELLED) {
+            return;
+        }
+        mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
+        mClient.onTerminalCommandStatusReset(this);
+    }
+
+    /** Counter changed for each OSC 133;C; resets to zero with the terminal state. */
+    public long getGhosttyCommandStartGeneration() {
+        return mGhosttyCommandStartGeneration;
+    }
+
+    /** Wall-clock time of the current or last OSC 133;C, or 0 when unknown. */
+    public long getGhosttyCommandStartTimeMillis() {
+        return mGhosttyCommandStartTimeMillis;
+    }
+
+    /** Duration of the last finished command, or 0 when no start time was recorded. */
+    public long getGhosttyLastCommandDurationMillis() {
+        return mGhosttyLastCommandDurationMillis;
+    }
+
+    /** Whether the last finished command had a matching OSC 133;C. */
+    public boolean getGhosttyLastCommandHadStart() {
+        return mGhosttyLastCommandHadStart;
     }
 
     public void sendGhosttyMouseEvent(GhosttyMouseEvent event) {
@@ -1116,13 +1166,59 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mClient.onTerminalCwdChanged(this);
     }
 
+    void dispatchCommandStarted(long dispatchEpoch, long generation, long startedAtMillis) {
+        if (mGhosttyCommandDispatchEpoch != dispatchEpoch
+                || mGhosttyCommandStartGeneration != generation) {
+            return;
+        }
+        mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_RUNNING;
+        mGhosttyCommandStartTimeMillis = startedAtMillis;
+        mGhosttyLastCommandDurationMillis = 0L;
+        mClient.onTerminalCommandStarted(this, generation, startedAtMillis);
+    }
+
     void dispatchCommandFinished(long dispatchEpoch, int exitCode, long generation,
                                  @Nullable String commandLine, @Nullable String error) {
         if (mGhosttyCommandDispatchEpoch != dispatchEpoch
                 || mGhosttyLastCommandGeneration != generation) {
             return;
         }
+        mGhosttyCommandStatus = classifyCommandStatus(exitCode, mGhosttyLastCommandHadStart, error);
+        if (mGhosttyCommandStartTimeMillis > 0L) {
+            mGhosttyLastCommandDurationMillis = Math.max(0L,
+                System.currentTimeMillis() - mGhosttyCommandStartTimeMillis);
+        } else {
+            mGhosttyLastCommandDurationMillis = 0L;
+        }
         mClient.onTerminalCommandFinished(this, exitCode, generation, commandLine, error);
+    }
+
+    void dispatchCommandReset(long dispatchEpoch, long startGeneration) {
+        if (mGhosttyCommandDispatchEpoch != dispatchEpoch
+                || mGhosttyCommandStartGeneration != startGeneration) {
+            return;
+        }
+        mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
+        mGhosttyCommandStartTimeMillis = 0L;
+        mGhosttyLastCommandDurationMillis = 0L;
+        mGhosttyLastCommandHadStart = false;
+        mClient.onTerminalCommandStatusReset(this);
+    }
+
+    /** Recompute chrome-only status visibility after a non-OSC 133 terminal mode change. */
+    void dispatchCommandStatusDisplayChanged() {
+        mClient.onTerminalCommandStatusDisplayChanged(this);
+    }
+
+    private static int classifyCommandStatus(int exitCode, boolean hadStart,
+                                             @Nullable String error) {
+        if (!hadStart || exitCode == GhosttyNative.NO_COMMAND_EXIT_CODE) {
+            return GHOSTTY_COMMAND_STATUS_CANCELLED;
+        }
+        if (exitCode != 0 || error != null && !error.isEmpty()) {
+            return GHOSTTY_COMMAND_STATUS_ERROR;
+        }
+        return GHOSTTY_COMMAND_STATUS_SUCCESS;
     }
 
     void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {

@@ -702,6 +702,8 @@ public class SessionOverviewCardView extends FrameLayout {
             public boolean bitmapAttached;
             public TabProgressDrawable tabBackground;
             public int tabBackgroundColor;
+            /** Applied start padding; includes the OSC 133 slot only when a status is present. */
+            public int tabPaddingStart = -1;
             /** Effective radius of the compact tab, reused by the thumbnail and its outline. */
             public float thumbnailCornerRadius;
             /** True while the terminal frame owns the visual during an opening/closing flight. */

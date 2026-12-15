@@ -44,6 +44,12 @@ public final class TabStripMetrics {
     private int mTabHeightPx;
     private int mPadStartPx;
     private int mPadEndPx;
+    /** Left inset of the running command-status spinner, centred in the close button's slot. */
+    private int mStatusInsetPx;
+    private int mStatusSizePx;
+    /** Smaller finished-status dot, centred on the same point as the running spinner. */
+    private int mFinishedStatusInsetPx;
+    private int mFinishedStatusSizePx;
     private int mCloseGapPx;
     private int mCloseWidthPx;
     private int mTitleMaxWidthPx;
@@ -150,6 +156,14 @@ public final class TabStripMetrics {
         mPadEndPx = Math.round(r.getDimension(R.dimen.terminal_tab_padding_end));
         mCloseGapPx = Math.round(r.getDimension(R.dimen.terminal_tab_close_gap));
         mCloseWidthPx = Math.round(r.getDimension(R.dimen.terminal_tab_close_size));
+        mStatusSizePx = Math.round(r.getDimension(R.dimen.terminal_tab_status_size));
+        mFinishedStatusSizePx =
+            Math.round(r.getDimension(R.dimen.terminal_tab_status_finished_size));
+        // Both status inks are centred in a slot as wide as the close button. The running
+        // spinner keeps the full close-size footprint, while the finished dot is 1.5x smaller
+        // and therefore shares the same centre with more air around it.
+        mStatusInsetPx = statusInsetForSize(mStatusSizePx);
+        mFinishedStatusInsetPx = statusInsetForSize(mFinishedStatusSizePx);
         mTitleMaxWidthPx = Math.round(r.getDimension(R.dimen.terminal_tab_title_max_width));
         mCornerRadiusPx = r.getDimension(R.dimen.terminal_tab_corner_radius);
     }
@@ -173,6 +187,40 @@ public final class TabStripMetrics {
 
     public int padEndPx() {
         return mPadEndPx;
+    }
+
+    private int statusInsetForSize(int sizePx) {
+        return mPadEndPx + Math.max(0, mCloseWidthPx - sizePx) / 2;
+    }
+
+    /** Left inset of the OSC 133 running spinner inside the tab. */
+    public int statusInsetPx() {
+        return mStatusInsetPx;
+    }
+
+    /** Diameter of the running command-status spinner. */
+    public int statusSizePx() {
+        return mStatusSizePx;
+    }
+
+    /** Radius used to paint the running status spinner. */
+    public int statusRadiusPx() {
+        return Math.max(1, Math.round(mStatusSizePx / 2f));
+    }
+
+    /** Left inset of the smaller finished-status dot inside the tab. */
+    public int finishedStatusInsetPx() {
+        return mFinishedStatusInsetPx;
+    }
+
+    /** Diameter of the smaller success/error/cancelled status dot. */
+    public int finishedStatusSizePx() {
+        return mFinishedStatusSizePx;
+    }
+
+    /** Radius used to paint the smaller finished-status dot. */
+    public int finishedStatusRadiusPx() {
+        return Math.max(1, Math.round(mFinishedStatusSizePx / 2f));
     }
 
     public int closeGapPx() {
@@ -221,6 +269,18 @@ public final class TabStripMetrics {
         int getTabCornerRadiusPx();
 
         int getTabMaxLines();
+
+        /** Left inset of the running command-status spinner, in pixels. */
+        int getTabStatusInsetPx();
+
+        /** Radius of the running command-status spinner, in pixels. */
+        int getTabStatusRadiusPx();
+
+        /** Left inset of the smaller finished-status dot, in pixels. */
+        int getTabFinishedStatusInsetPx();
+
+        /** Radius of the smaller finished-status dot, in pixels. */
+        int getTabFinishedStatusRadiusPx();
 
         void expectSelectedNewTab();
 

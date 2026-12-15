@@ -166,6 +166,34 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeGetLastCommandGeneration(mNativeHandle);
     }
 
+    public synchronized boolean isCommandRunning() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return false;
+        }
+        return GhosttyNative.nativeIsCommandRunning(mNativeHandle);
+    }
+
+    public synchronized long getCommandStartGeneration() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return 0L;
+        }
+        return GhosttyNative.nativeGetCommandStartGeneration(mNativeHandle);
+    }
+
+    public synchronized long getCommandStartTimeMillis() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return 0L;
+        }
+        return GhosttyNative.nativeGetCommandStartTimeMillis(mNativeHandle);
+    }
+
+    public synchronized boolean getLastCommandHadStart() {
+        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
+            return false;
+        }
+        return GhosttyNative.nativeGetLastCommandHadStart(mNativeHandle);
+    }
+
     @Nullable
     public synchronized String getLastCommandLine() {
         if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
@@ -558,20 +586,6 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             return null;
         }
         return GhosttyNative.nativeGetWordAtLocation(mNativeHandle, column, row);
-    }
-
-    /**
-     * Resolves a prompt-aware selection at an external cell. On success
-     * {@code out} contains {startColumn, startRow, endColumn, endRow}; rows use
-     * the same external coordinates as the rest of the terminal, where 0 is the
-     * top row of the live screen, negative values are transcript rows, and the
-     * viewport's top row is tracked separately.
-     */
-    public synchronized boolean getSemanticSelection(int column, int row, int mode, int[] out) {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE || out == null || out.length < 4) {
-            return false;
-        }
-        return GhosttyNative.nativeGetSemanticSelection(mNativeHandle, column, row, mode, out) != 0;
     }
 
     @Nullable

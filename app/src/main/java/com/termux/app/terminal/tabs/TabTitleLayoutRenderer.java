@@ -3,11 +3,12 @@ package com.termux.app.terminal.tabs;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
-import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.termux.R;
@@ -94,7 +95,8 @@ public final class TabTitleLayoutRenderer {
                 : TabTitleRenderer.naturalTitleWidth(titleView, state.title, baseMaxWidth);
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         final TabWidthPolicy.Geometry geometry = TabWidthPolicy.measure(rtl, titleTruncated,
-                naturalWidth, baseMaxWidth, mHost.padStartPx(), mHost.padEndPx(), gap, closeWidth);
+                naturalWidth, baseMaxWidth, mHost.padStartPx(), mHost.padEndPx(), gap, closeWidth,
+                state.commandStatusVisible);
         final int desiredTitleWidth = geometry.desiredTitleWidth(closeVisible);
         // Truncated titles need a maxWidth wider than the base cap in the inactive state;
         // short titles keep the base cap because their exact width is already below it.
@@ -142,10 +144,8 @@ public final class TabTitleLayoutRenderer {
         if (!TabTitleRenderer.sameTitleText(titleView.getText(), render.text)) {
             titleView.setText(render.text, TextView.BufferType.SPANNABLE);
         }
-        // Keep the full title available to screen readers.
-        if (!TextUtils.equals(titleView.getContentDescription(), state.title)) {
-            titleView.setContentDescription(state.title);
-        }
+        // Keep the full title and any OSC 133 status available to screen readers.
+        TabStripRenderer.applyTitleContentDescription(state);
     }
 
     /**
@@ -222,13 +222,16 @@ public final class TabTitleLayoutRenderer {
         // title width changes its layout position.
         final float oldVisualLeft = titleView.getLeft() + titleView.getTranslationX();
         applyTitleLayout(state, closeVisible);
-        if (state.titleTruncated) {
+        final float targetFade = closeVisible ? 1f : 0f;
+        if (state.titleTruncated && canAnimateTruncation(state)
+                && Math.abs(fromFade - targetFade) >= 0.001f) {
             animateTruncation(state, closeVisible, fromFade);
             return;
         }
         cancelTruncationTransition(state);
-        // A short title has no truncation edge to animate. The layout still changes the title
-        // slot and its padding in one pass, so slide the label from where it was drawn.
+        // A short title, or a status-aware truncated title whose cut is already the selected one,
+        // has no truncation edge to animate. The layout still changes the title slot and its
+        // padding in one pass, so slide the label from where it was drawn.
         final float shift = oldVisualLeft - titleStartPx(state, closeVisible);
         startTitleShift(state, shift);
     }
@@ -598,11 +601,31 @@ public final class TabTitleLayoutRenderer {
         }
     }
 
-    /** Apply start/end insets; inactive tabs mirror the start inset on the end. */
+    /**
+     * Apply start/end insets. A selected tab keeps the close footprint on the right. An inactive
+     * tab mirrors the start inset on the end; when it carries a command-status dot, the dot's
+     * close-width bookend and 4dp gap move the title start instead of adding width to the tab.
+     */
     public void applySidePadding(View tabView, TabStripRenderer.State state, boolean closeVisible) {
         mHost.ensureDimens();
-        final int desiredPadStart = mHost.padStartPx();
-        final int desiredPadEnd = closeVisible ? mHost.padEndPx() : desiredPadStart;
+        final boolean statusVisible = !closeVisible && state.commandStatusVisible;
+        final int desiredPadStart;
+        final int desiredPadEnd;
+        final int desiredGravity;
+        if (statusVisible) {
+            desiredPadStart = TabWidthPolicy.statusFootprint(mHost.padEndPx(),
+                    mHost.closeWidthPx(), mHost.closeGapPx());
+            // Keep the same outer inset on the trailing edge as the selected close button. The
+            // leading bookend already carries the close side's whole width and gap, so adding
+            // padStart here would make a truncated single-line title overflow its frozen tab.
+            desiredPadEnd = mHost.padEndPx();
+            desiredGravity = Gravity.CENTER_VERTICAL | Gravity.START;
+        } else {
+            desiredPadStart = mHost.padStartPx();
+            desiredPadEnd = closeVisible ? mHost.padEndPx() : desiredPadStart;
+            desiredGravity = Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL;
+        }
+        applyRootGravity(tabView, desiredGravity);
         if (state.padStart == desiredPadStart && state.padEnd == desiredPadEnd) {
             return;
         }
@@ -610,6 +633,16 @@ public final class TabTitleLayoutRenderer {
         state.padEnd = desiredPadEnd;
         tabView.setPaddingRelative(desiredPadStart, tabView.getPaddingTop(),
                 desiredPadEnd, tabView.getPaddingBottom());
+    }
+
+    private static void applyRootGravity(View tabView, int gravity) {
+        if (!(tabView instanceof LinearLayout)) {
+            return;
+        }
+        final LinearLayout root = (LinearLayout) tabView;
+        if (root.getGravity() != gravity) {
+            root.setGravity(gravity);
+        }
     }
 
     /**
@@ -675,13 +708,13 @@ public final class TabTitleLayoutRenderer {
             return;
         }
         final float delta = state.inactiveTitleStartPx - state.selectedTitleStartPx;
-        // The title still has its pre-swipe layout: a selected tab starts at the selected
-        // left edge, an inactive tab at the inactive one. Translate from that edge to the
-        // other state's visual edge. Truncated titles never reach this path: their start
-        // anchor is fixed and their edge is interpolated by applySwipeTruncation().
-        final float translation = state.selected
+        // A truncated swipe is primed with the selected padding/close geometry before this
+        // method runs, so its layout start is selectedStart in both directions; translate from
+        // there towards the inactive start as the fraction falls. A short title keeps its
+        // resting layout, so an inactive tab translates the other way.
+        final float translation = state.titleTruncated
                 ? delta * (1f - fraction)
-                : -delta * fraction;
+                : (state.selected ? delta * (1f - fraction) : -delta * fraction);
         title.setTranslationX(translation);
         state.swipeTitleShifted = true;
     }

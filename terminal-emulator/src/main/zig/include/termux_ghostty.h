@@ -22,6 +22,7 @@ extern "C" {
 #define TERMUX_GHOSTTY_APPEND_RESULT_PWD_CHANGED (1u << 10)
 #define TERMUX_GHOSTTY_APPEND_RESULT_COMMAND_END (1u << 11)
 #define TERMUX_GHOSTTY_APPEND_RESULT_PROMPT_ROWS_CHANGED (1u << 12)
+#define TERMUX_GHOSTTY_APPEND_RESULT_COMMAND_START (1u << 13)
 
 #define TERMUX_GHOSTTY_MODE_CURSOR_KEYS_APPLICATION (1u << 0)
 #define TERMUX_GHOSTTY_MODE_KEYPAD_APPLICATION (1u << 1)
@@ -73,6 +74,10 @@ int32_t termux_ghostty_session_try_prompt_click(termux_ghostty_session* session,
 int32_t termux_ghostty_session_scroll_to_prompt(termux_ghostty_session* session, int32_t delta);
 int32_t termux_ghostty_session_last_command_exit_code(const termux_ghostty_session* session);
 uint64_t termux_ghostty_session_last_command_generation(const termux_ghostty_session* session);
+bool termux_ghostty_session_is_command_running(const termux_ghostty_session* session);
+uint64_t termux_ghostty_session_command_start_generation(const termux_ghostty_session* session);
+int64_t termux_ghostty_session_command_start_time_millis(const termux_ghostty_session* session);
+bool termux_ghostty_session_last_command_had_start(const termux_ghostty_session* session);
 int32_t termux_ghostty_session_fill_snapshot_current_viewport(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
 int32_t termux_ghostty_session_fill_viewport_links(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
 int32_t termux_ghostty_session_fill_snapshot(termux_ghostty_session* session, int32_t top_row, uint8_t* buffer, size_t capacity);

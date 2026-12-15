@@ -1,3 +1,5 @@
+<!-- clipToPadding=false lets a status-aware title slide back into the leading gutter during
+     selection/swipe. The status ink is part of the root background, so it stays below the text. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/session_tab_root"
     android:layout_width="wrap_content"
@@ -5,6 +7,7 @@
     android:layout_marginEnd="4dp"
     android:orientation="horizontal"
     android:gravity="center_vertical|center_horizontal"
+    android:clipToPadding="false"
     android:background="@drawable/session_tab_background"
     android:paddingStart="12dp"
     android:paddingEnd="@dimen/terminal_tab_padding_end">

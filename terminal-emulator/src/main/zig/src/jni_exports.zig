@@ -423,6 +423,46 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandGenerat
     return @intCast(core.termux_ghostty_session_last_command_generation(sessionFromHandleConst(native_handle)));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCommandRunning(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jboolean {
+    _ = env;
+    _ = clazz;
+    return toJBoolean(core.termux_ghostty_session_is_command_running(sessionFromHandleConst(native_handle)));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartGeneration(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jlong {
+    _ = env;
+    _ = clazz;
+    return @intCast(core.termux_ghostty_session_command_start_generation(sessionFromHandleConst(native_handle)));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartTimeMillis(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jlong {
+    _ = env;
+    _ = clazz;
+    return @intCast(core.termux_ghostty_session_command_start_time_millis(sessionFromHandleConst(native_handle)));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandHadStart(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jboolean {
+    _ = env;
+    _ = clazz;
+    return toJBoolean(core.termux_ghostty_session_last_command_had_start(sessionFromHandleConst(native_handle)));
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandLine(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -861,35 +901,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetWordAtLocation(
     const owned = core.termux_ghostty_session_get_word_at_location(sessionFromHandle(native_handle), column, row) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
-}
-
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetSemanticSelection(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    column: jint,
-    external_row: jint,
-    mode: jint,
-    out: c.jintArray,
-) jint {
-    _ = clazz;
-
-    const jni = env orelse return 0;
-    const length = jni.*.*.GetArrayLength.?(jni, out);
-    if (length < 4) return 0;
-
-    var result: [4]i32 = undefined;
-    if (core.termux_ghostty_session_semantic_selection(
-        sessionFromHandle(native_handle),
-        column,
-        external_row,
-        mode,
-        &result,
-    ) == 0) {
-        return 0;
-    }
-    jni.*.*.SetIntArrayRegion.?(jni, out, 0, 4, @ptrCast(&result));
-    return 1;
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetTranscriptText(

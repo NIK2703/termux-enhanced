@@ -50,6 +50,18 @@ public final class TabBackgroundRenderer {
         int overlayElevationPx();
 
         int overlayShadowColor();
+
+        /** Left inset of the running OSC 133 spinner inside a tab. */
+        int statusInsetPx();
+
+        /** Radius of the running OSC 133 spinner. */
+        int statusRadiusPx();
+
+        /** Left inset of the smaller finished-status dot. */
+        int finishedStatusInsetPx();
+
+        /** Radius of the smaller finished-status dot. */
+        int finishedStatusRadiusPx();
     }
 
     private static final AccelerateDecelerateInterpolator ACCELERATE_DECELERATE =
@@ -171,11 +183,22 @@ public final class TabBackgroundRenderer {
      */
     public void set(View view, int color, float activeRatio) {
         final TabStripRenderer.State state = TabStripRenderer.State.fromView(view);
+        final float previousRatio = state != null ? state.bgActiveRatio : activeRatio;
         if (state != null) {
             state.bgActiveRatio = activeRatio;
         }
         final TabProgressDrawable drawable = obtainDrawable(state);
         drawable.setSelectionRatio(activeRatio);
+        if (state != null && state.commandStatusFadingOut
+                && activeRatio + 0.001f < previousRatio) {
+            // The tab is leaving the selected state. Drop the finished dot's retained colour
+            // before the tint comes back, so a swipe away cannot reveal it again.
+            state.commandStatusFadingOut = false;
+            state.commandStatusColor = 0;
+            state.commandStatusFadeColor = 0;
+            state.commandStatusRunning = false;
+            drawable.setCommandStatus(0, mHost.statusInsetPx(), mHost.statusRadiusPx(), false);
+        }
         final AppearanceSpec spec = resolveAppearance(activeRatio, color);
         if (isAppearanceInstalled(state, drawable, view, spec)) {
             // Nothing to do — the drawable already carries this exact appearance and is still
@@ -249,6 +272,13 @@ public final class TabBackgroundRenderer {
         if (state != null) {
             drawable.setProgress(state.progressState, state.progressValue, state.progressColor,
                 mHost.progressBaseColor(state.session));
+            final boolean running = state.commandStatusRunning;
+            drawable.setCommandStatus(state.commandStatusColor,
+                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
+                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
+                running);
+        } else {
+            drawable.setCommandStatus(Color.TRANSPARENT, 0f, 0f, false);
         }
         if (view.getBackground() != drawable) {
             view.setBackground(drawable);

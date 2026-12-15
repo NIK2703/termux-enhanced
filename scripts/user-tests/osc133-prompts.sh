@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# Manual OSC 133 semantic-prompt exercise for termux-enhanced.
+# Manual OSC 133 prompt exercise for termux-enhanced.
 #
 # This script only prints terminal output. It does not execute the commands it
 # displays and it does not modify the shell. Run it in an interactive Termux
 # session and inspect the terminal window while the script waits.
 #
 # The script emits prompt/input/output/end markers itself, so it can exercise
-# prompt navigation and semantic selection even when the login shell has no
+# prompt navigation even when the login shell has no
 # OSC 133 integration. Prompt click and IME resize are most useful with a real
 # shell prompt; the readline case below is an approximation that uses Bash's
 # own line editor.
@@ -128,11 +128,7 @@ printf 'the commands shown. Use a disposable session if your shell also emits\n'
 printf 'OSC 133 markers.\n'
 
 if case_enabled 1; then
-    header 1 "Successful command and semantic output"
-    note "After this case, long-press the output 'hello' below the fake"
-    note "prompt and use 'Select output' from the selection menu."
-    note "Use 'Select line' on the command line and on the output; each"
-    note "selection must stay on its own line instead of the whole block."
+    header 1 "Successful command and output"
     prompt_start
     printf 'demo$ '
     input_start
@@ -158,11 +154,7 @@ if case_enabled 2; then
 fi
 
 if case_enabled 3; then
-    header 3 "Multi-line output for semantic selection"
-    note "Long-press any output row and choose 'Select output'."
-    note "The selection should cover all five output rows, not the prompt."
-    note "Choose 'Select line' on one output row and check that only that"
-    note "row is selected, not the other four rows."
+    header 3 "Multi-line output"
     prompt_start
     printf 'demo$ '
     input_start

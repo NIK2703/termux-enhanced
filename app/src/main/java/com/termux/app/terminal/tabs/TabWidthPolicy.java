@@ -53,6 +53,28 @@ public final class TabWidthPolicy {
         return Math.max(0, stableWidthPx - 2 * Math.max(0, padStartPx));
     }
 
+    /**
+     * Leading footprint of the command-status bookend when an inactive tab shows one.
+     *
+     * <p>It mirrors the close button's slot: the same outer padding, a slot as wide as the
+     * close button, and the same gap before the title. The dot is centred inside that slot by
+     * the drawable metrics, so its visible ink and its padding match the cross glyph on the
+     * other side instead of merely matching the outer dimensions.</p>
+     */
+    public static int statusFootprint(int padEndPx, int slotWidthPx, int gapPx) {
+        return Math.max(0, padEndPx) + Math.max(0, slotWidthPx) + Math.max(0, gapPx);
+    }
+
+    /** Physical start of a status-aware inactive title. It is anchored to the dot's gap. */
+    public static int statusTitleStart(boolean rtl, int stableWidthPx, int statusFootprintPx,
+                                       int titleWidthPx) {
+        if (rtl) {
+            return Math.max(0, stableWidthPx - Math.max(0, statusFootprintPx)
+                    - Math.max(0, titleWidthPx));
+        }
+        return Math.max(0, statusFootprintPx);
+    }
+
     /** Start margin of the close button in the selected state. */
     public static int selectedCloseMargin(boolean truncated, int gapPx) {
         return truncated ? 0 : Math.max(0, gapPx);
@@ -142,20 +164,39 @@ public final class TabWidthPolicy {
     public static Geometry measure(boolean rtl, boolean truncated, int naturalWidthPx,
                             int baseMaxWidthPx, int padStartPx, int padEndPx,
                             int gapPx, int closeWidthPx) {
+        return measure(rtl, truncated, naturalWidthPx, baseMaxWidthPx, padStartPx, padEndPx,
+                gapPx, closeWidthPx, false);
+    }
+
+    /**
+     * Resolve the same geometry, optionally with the command-status bookend occupying the
+     * leading edge of an inactive tab.
+     *
+     * <p>The status-aware inactive title keeps the selected width. That makes the bookend the
+     * only moving part: the title slides between the dot and the close without a second
+     * truncation cut, and the tab's outer width is still the frozen selected width.</p>
+     */
+    public static Geometry measure(boolean rtl, boolean truncated, int naturalWidthPx,
+                            int baseMaxWidthPx, int padStartPx, int padEndPx,
+                            int gapPx, int closeWidthPx, boolean statusVisible) {
         final int contentWidth = contentWidth(truncated, naturalWidthPx, baseMaxWidthPx);
         final int stableWidth = stableWidth(padStartPx, padEndPx, gapPx, closeWidthPx,
                 contentWidth);
         final int selectedTitleWidth = selectedTitleWidth(truncated, contentWidth,
                 baseMaxWidthPx, gapPx);
-        final int inactiveTitleWidth = inactiveTitleWidth(truncated, stableWidth,
-                padStartPx, contentWidth);
+        final int inactiveTitleWidth = statusVisible
+                ? selectedTitleWidth
+                : inactiveTitleWidth(truncated, stableWidth, padStartPx, contentWidth);
         final int selectedCloseMargin = selectedCloseMargin(truncated, gapPx);
-        // Inactive tabs mirror the start inset on the end, so the inactive title start uses
-        // padStart for both sides.
+        // Without a status the inactive state mirrors padStart on both sides. With a status the
+        // title sits after the close-width bookend and keeps the selected width.
         final int selectedTitleStart = titleStart(rtl, stableWidth, padStartPx, padEndPx,
                 selectedTitleWidth, selectedCloseMargin, closeWidthPx, true);
-        final int inactiveTitleStart = titleStart(rtl, stableWidth, padStartPx, padStartPx,
-                inactiveTitleWidth, 0, closeWidthPx, false);
+        final int inactiveTitleStart = statusVisible
+                ? statusTitleStart(rtl, stableWidth,
+                        statusFootprint(padEndPx, closeWidthPx, gapPx), inactiveTitleWidth)
+                : titleStart(rtl, stableWidth, padStartPx, padStartPx,
+                        inactiveTitleWidth, 0, closeWidthPx, false);
         return new Geometry(truncated, stableWidth, contentWidth, selectedTitleWidth,
                 inactiveTitleWidth, selectedCloseMargin, selectedTitleStart,
                 inactiveTitleStart);

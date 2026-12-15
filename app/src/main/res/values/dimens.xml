@@ -7,6 +7,13 @@
     <dimen name="terminal_tab_padding_start_single">8dp</dimen>
     <dimen name="terminal_tab_padding_start_double">12dp</dimen>
     <dimen name="terminal_tab_padding_end">4dp</dimen>
+    <!-- OSC 133 command-status ink. The running spinner keeps the 12dp close-size footprint
+         centred in the close button's 20dp slot; the finished success/error/cancelled dot is
+         1.5x smaller and shares the same centre. Both keep the same 4dp outer inset and 4dp
+         gap, so they mirror the cross glyph without reserving space on every tab. -->
+    <dimen name="terminal_tab_status_size">12dp</dimen>
+    <dimen name="terminal_tab_status_finished_size">8dp</dimen>
+    <dimen name="terminal_tab_status_gap">4dp</dimen>
     <!-- Long titles keep a fixed tab width: title cap + close gap + close size. The
          close footprint moves to the title when the close button is hidden. -->
     <dimen name="terminal_tab_title_max_width">100dp</dimen>

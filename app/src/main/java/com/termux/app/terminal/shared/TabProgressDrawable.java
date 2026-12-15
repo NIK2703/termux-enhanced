@@ -1,5 +1,6 @@
 package com.termux.app.terminal.shared;
 
+import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -10,6 +11,9 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+import android.view.animation.PathInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -38,6 +42,21 @@ public final class TabProgressDrawable extends Drawable {
      * without hiding the progress ink.
      */
     private static final float SELECTION_OVER_PROGRESS_SCALE = 0.5f;
+    /**
+     * Material's indeterminate circular spinner runs four grow/shrink cycles in 5.4 seconds.
+     * These values mirror CircularIndeterminateAnimatorDelegate so the tab ink reads as the
+     * platform spinner rather than a fixed arc rotating at a constant speed.
+     */
+    private static final long COMMAND_STATUS_SPIN_MS = 5400L;
+    private static final int COMMAND_STATUS_CYCLES = 4;
+    private static final int COMMAND_STATUS_SEGMENT_MS = 667;
+    private static final float COMMAND_STATUS_ROTATION_DEGREES = 1520f;
+    private static final float COMMAND_STATUS_TAIL_OFFSET_DEGREES = -20f;
+    private static final float COMMAND_STATUS_GROWTH_DEGREES = 250f;
+    private static final int[] COMMAND_STATUS_EXPAND_DELAY_MS = {0, 1350, 2700, 4050};
+    private static final int[] COMMAND_STATUS_COLLAPSE_DELAY_MS = {667, 2017, 3367, 4717};
+    /** Stroke width relative to the spinner radius, keeping the ink inside its 12dp slot. */
+    private static final float COMMAND_STATUS_STROKE_SCALE = 0.34f;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mClip = new Path();
@@ -56,9 +75,22 @@ public final class TabProgressDrawable extends Drawable {
     /** 0 = idle tab, 1 = selected tab. Used only to keep selection visible over the fill. */
     private float mSelectionRatio;
 
+    private int mCommandStatusColor = Color.TRANSPARENT;
+    private float mCommandStatusInset;
+    private float mCommandStatusRadius;
+    private boolean mCommandStatusRunning;
+    private float mCommandStatusAnimationFraction;
+    private final PathInterpolator mCommandStatusInterpolator =
+        new PathInterpolator(0.4f, 0f, 0.2f, 1f);
+    @Nullable
+    private ValueAnimator mCommandStatusAnimator;
+
     private int mAlpha = 255;
     @Nullable
     private ColorFilter mColorFilter;
+
+    public TabProgressDrawable() {
+    }
 
     public void setBaseColor(int color) {
         if (mBaseColor == color) {
@@ -120,7 +152,90 @@ public final class TabProgressDrawable extends Drawable {
             return;
         }
         mSelectionRatio = clamped;
+        updateCommandStatusAnimation();
         invalidateSelf();
+    }
+
+    @Override
+    public boolean setVisible(boolean visible, boolean restart) {
+        final boolean changed = super.setVisible(visible, restart);
+        updateCommandStatusAnimation();
+        return changed;
+    }
+
+    /**
+     * Spin only while the running ink can actually be seen. A selected tab already fades the
+     * status to transparent, so its animator can stay parked until the tab is deselected.
+     */
+    private void updateCommandStatusAnimation() {
+        final boolean shouldSpin = mCommandStatusRunning
+            && Color.alpha(mCommandStatusColor) > 0
+            && mCommandStatusRadius > 0f
+            && mSelectionRatio < 0.999f
+            && isVisible();
+        if (!shouldSpin) {
+            stopCommandStatusAnimation();
+            return;
+        }
+        if (mCommandStatusAnimator != null) {
+            return;
+        }
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(COMMAND_STATUS_SPIN_MS);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setRepeatMode(ValueAnimator.RESTART);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(animation -> {
+            mCommandStatusAnimationFraction = (float) animation.getAnimatedValue();
+            invalidateSelf();
+        });
+        mCommandStatusAnimator = animator;
+        animator.start();
+    }
+
+    private void stopCommandStatusAnimation() {
+        final ValueAnimator animator = mCommandStatusAnimator;
+        mCommandStatusAnimator = null;
+        if (animator != null) {
+            animator.cancel();
+        }
+        mCommandStatusAnimationFraction = 0f;
+    }
+
+    /**
+     * Draw the OSC 133 command-status ink at the tab's leading edge. A running command is a
+     * rotating loading arc; a finished status is a smaller filled dot. Both fade out with the
+     * selection tint, exactly like the close button on the other side, so a selected tab never
+     * shows a finished status.
+     *
+     * @param color   palette ink for the current command status
+     * @param inset   distance from the tab's leading edge to the ink's leading edge
+     * @param radius  ink radius in pixels
+     * @param running true for the animated loading arc, false for a finished dot
+     */
+    public void setCommandStatus(int color, float inset, float radius, boolean running) {
+        final float clampedRadius = Math.max(0f, radius);
+        final float clampedInset = Math.max(0f, inset);
+        if (mCommandStatusColor == color
+            && Float.compare(mCommandStatusInset, clampedInset) == 0
+            && Float.compare(mCommandStatusRadius, clampedRadius) == 0
+            && mCommandStatusRunning == running) {
+            return;
+        }
+        mCommandStatusColor = color;
+        mCommandStatusInset = clampedInset;
+        mCommandStatusRadius = clampedRadius;
+        mCommandStatusRunning = running;
+        if (!running) {
+            mCommandStatusAnimationFraction = 0f;
+        }
+        updateCommandStatusAnimation();
+        invalidateSelf();
+    }
+
+    /** Backward-compatible entry point for a finished status dot. */
+    public void setCommandStatus(int color, float inset, float radius) {
+        setCommandStatus(color, inset, radius, false);
     }
 
     /**
@@ -134,10 +249,13 @@ public final class TabProgressDrawable extends Drawable {
             setProgress(progress.mProgressState, progress.mProgressValue,
                 progress.mProgressColor, progress.mProgressBaseColor);
             setSelectionRatio(progress.mSelectionRatio);
+            setCommandStatus(progress.mCommandStatusColor, progress.mCommandStatusInset,
+                progress.mCommandStatusRadius, progress.mCommandStatusRunning);
             mTransition.copyFrom(progress.mTransition);
         } else {
             setProgress(TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, Color.TRANSPARENT);
             setSelectionRatio(0f);
+            setCommandStatus(Color.TRANSPARENT, 0f, 0f, false);
         }
     }
 
@@ -156,7 +274,13 @@ public final class TabProgressDrawable extends Drawable {
         mProgressColor = progress.mProgressColor;
         mProgressBaseColor = progress.mProgressBaseColor;
         mSelectionRatio = progress.mSelectionRatio;
+        mCommandStatusColor = progress.mCommandStatusColor;
+        mCommandStatusInset = progress.mCommandStatusInset;
+        mCommandStatusRadius = progress.mCommandStatusRadius;
+        mCommandStatusRunning = progress.mCommandStatusRunning;
+        updateCommandStatusAnimation();
         mTransition.copyFrom(progress.mTransition);
+        invalidateSelf();
     }
 
     @Override
@@ -171,6 +295,7 @@ public final class TabProgressDrawable extends Drawable {
         final int progressAlpha = (Color.alpha(mProgressBaseColor) * mAlpha + 127) / 255;
         if (progressAlpha == 0) {
             drawBase(canvas, bounds, radius, baseAlpha);
+            drawCommandStatus(canvas, bounds);
             drawStroke(canvas, bounds, radius);
             return;
         }
@@ -181,6 +306,7 @@ public final class TabProgressDrawable extends Drawable {
         final float right = bounds.left + width * mTransition.endFraction();
         if (visibility <= 0f || right <= left) {
             drawBase(canvas, bounds, radius, baseAlpha);
+            drawCommandStatus(canvas, bounds);
             drawStroke(canvas, bounds, radius);
             return;
         }
@@ -223,6 +349,7 @@ public final class TabProgressDrawable extends Drawable {
         canvas.restoreToCount(clipSave);
         canvas.restoreToCount(layer);
 
+        drawCommandStatus(canvas, bounds);
         drawStroke(canvas, bounds, radius);
     }
 
@@ -239,6 +366,65 @@ public final class TabProgressDrawable extends Drawable {
         mPaint.setColor((mBaseColor & 0x00FFFFFF) | (alpha << 24));
         canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
             radius, radius, mPaint);
+    }
+
+    /** Draw the command-status ink after the fill layer but before the border. */
+    private void drawCommandStatus(Canvas canvas, Rect bounds) {
+        final int baseAlpha = (Color.alpha(mCommandStatusColor) * mAlpha + 127) / 255;
+        final int alpha = Math.round(baseAlpha * Math.max(0f, 1f - mSelectionRatio));
+        if (alpha == 0 || mCommandStatusRadius <= 0f) {
+            return;
+        }
+        final float left = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+            ? bounds.right - mCommandStatusInset - 2f * mCommandStatusRadius
+            : bounds.left + mCommandStatusInset;
+        final float centerX = left + mCommandStatusRadius;
+        final float centerY = bounds.centerY();
+        mPaint.setColorFilter(mColorFilter);
+        mPaint.setXfermode(null);
+        mPaint.setColor((mCommandStatusColor & 0x00FFFFFF) | (alpha << 24));
+        if (mCommandStatusRunning) {
+            drawCommandStatusSpinner(canvas, centerX, centerY);
+        } else {
+            mPaint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(centerX, centerY, mCommandStatusRadius, mPaint);
+        }
+    }
+
+    /**
+     * One frame of the running-command loading arc. The stroke is inset by half its width so the
+     * outer edge stays inside the same radius as the finished dot.
+     *
+     * <p>The geometry follows Material's indeterminate circular progress: a 20-degree tail grows
+     * by 250 degrees while it rotates, then the leading edge catches up. Four cycles fill the
+     * 5.4-second loop.</p>
+     */
+    private void drawCommandStatusSpinner(Canvas canvas, float centerX, float centerY) {
+        final float stroke = Math.max(1f, mCommandStatusRadius * COMMAND_STATUS_STROKE_SCALE);
+        final float ringRadius = Math.max(0f, mCommandStatusRadius - stroke / 2f);
+        final int playtime = Math.round(mCommandStatusAnimationFraction * COMMAND_STATUS_SPIN_MS);
+        final float baseDegrees =
+            COMMAND_STATUS_ROTATION_DEGREES * mCommandStatusAnimationFraction;
+        float startDegrees = baseDegrees + COMMAND_STATUS_TAIL_OFFSET_DEGREES;
+        float endDegrees = baseDegrees;
+        for (int cycle = 0; cycle < COMMAND_STATUS_CYCLES; cycle++) {
+            final float expand = mCommandStatusInterpolator.getInterpolation(
+                (playtime - COMMAND_STATUS_EXPAND_DELAY_MS[cycle])
+                    / (float) COMMAND_STATUS_SEGMENT_MS);
+            endDegrees += expand * COMMAND_STATUS_GROWTH_DEGREES;
+            final float collapse = mCommandStatusInterpolator.getInterpolation(
+                (playtime - COMMAND_STATUS_COLLAPSE_DELAY_MS[cycle])
+                    / (float) COMMAND_STATUS_SEGMENT_MS);
+            startDegrees += collapse * COMMAND_STATUS_GROWTH_DEGREES;
+        }
+        final float sweepDegrees = Math.max(0f, endDegrees - startDegrees);
+        mPaint.setStyle(Paint.Style.STROKE);
+        mPaint.setStrokeWidth(stroke);
+        mPaint.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawArc(centerX - ringRadius, centerY - ringRadius,
+            centerX + ringRadius, centerY + ringRadius,
+            startDegrees - 90f, sweepDegrees, false, mPaint);
+        mPaint.setStrokeCap(Paint.Cap.BUTT);
     }
 
     private void drawStroke(Canvas canvas, Rect bounds, float radius) {
@@ -278,6 +464,7 @@ public final class TabProgressDrawable extends Drawable {
             return;
         }
         mAlpha = clamped;
+        updateCommandStatusAnimation();
         invalidateSelf();
     }
 

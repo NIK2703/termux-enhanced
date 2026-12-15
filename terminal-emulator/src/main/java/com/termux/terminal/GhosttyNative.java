@@ -19,6 +19,7 @@ public final class GhosttyNative {
     static final int APPEND_RESULT_PWD_CHANGED = 1 << 10;
     static final int APPEND_RESULT_COMMAND_END = 1 << 11;
     static final int APPEND_RESULT_PROMPT_ROWS_CHANGED = 1 << 12;
+    static final int APPEND_RESULT_COMMAND_START = 1 << 13;
 
     static final int MODE_CURSOR_KEYS_APPLICATION = 1;
     static final int MODE_KEYPAD_APPLICATION = 1 << 1;
@@ -32,9 +33,6 @@ public final class GhosttyNative {
 
     static final int NO_PROMPT_START_ROW = Integer.MIN_VALUE;
     static final int NO_COMMAND_EXIT_CODE = Integer.MIN_VALUE;
-
-    static final int SEMANTIC_SELECTION_LINE = 0;
-    static final int SEMANTIC_SELECTION_OUTPUT = 1;
 
     static final int PROGRESS_STATE_NONE = 0;
     static final int PROGRESS_STATE_SET = 1;
@@ -84,9 +82,12 @@ public final class GhosttyNative {
                 nativeScrollToPrompt(0L, 0);
                 nativeGetLastCommandExitCode(0L);
                 nativeGetLastCommandGeneration(0L);
+                nativeIsCommandRunning(0L);
+                nativeGetCommandStartGeneration(0L);
+                nativeGetCommandStartTimeMillis(0L);
+                nativeGetLastCommandHadStart(0L);
                 nativeGetLastCommandLine(0L);
                 nativeGetLastCommandError(0L);
-                nativeGetSemanticSelection(0L, 0, 0, SEMANTIC_SELECTION_LINE, new int[4]);
                 available = true;
             } catch (UnsatisfiedLinkError error) {
                 GhosttyLog.warn(
@@ -182,6 +183,14 @@ public final class GhosttyNative {
 
     static native long nativeGetLastCommandGeneration(long nativeHandle);
 
+    static native boolean nativeIsCommandRunning(long nativeHandle);
+
+    static native long nativeGetCommandStartGeneration(long nativeHandle);
+
+    static native long nativeGetCommandStartTimeMillis(long nativeHandle);
+
+    static native boolean nativeGetLastCommandHadStart(long nativeHandle);
+
     @Nullable
     static native String nativeGetLastCommandLine(long nativeHandle);
 
@@ -254,8 +263,6 @@ public final class GhosttyNative {
 
     @Nullable
     static native String nativeGetWordAtLocation(long nativeHandle, int column, int row);
-
-    static native int nativeGetSemanticSelection(long nativeHandle, int column, int row, int mode, int[] out);
 
     @Nullable
     static native String nativeGetTranscriptText(long nativeHandle, int flags);

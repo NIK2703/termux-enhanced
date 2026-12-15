@@ -484,6 +484,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         if (tabs != null) {
             tabs.ops.refreshSessionProgress(changedSession);
+            tabs.ops.refreshSessionCommandStatus(changedSession);
         }
         // A palette change also changes the progress ink and the status-bar base used by the
         // overview pill. refreshTitles() is a no-op while the overview is closed.
@@ -515,9 +516,41 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     @Override
+    public void onTerminalCommandStarted(@NonNull TerminalSession session, long generation,
+                                         long startedAtMillis) {
+        refreshCommandStatus(session);
+    }
+
+    @Override
+    public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
+                                          long generation, @Nullable String commandLine,
+                                          @Nullable String error) {
+        refreshCommandStatus(session);
+    }
+
+    @Override
+    public void onTerminalCommandStatusReset(@NonNull TerminalSession session) {
+        refreshCommandStatus(session);
+    }
+
+    @Override
+    public void onTerminalCommandStatusDisplayChanged(@NonNull TerminalSession session) {
+        refreshCommandStatus(session);
+    }
+
+    /** Repaint the tab dot and the overview card for one OSC 133 transition. */
+    private void refreshCommandStatus(@NonNull TerminalSession session) {
+        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+        if (tabs != null) {
+            tabs.ops.refreshSessionCommandStatus(session);
+        }
+        // The overview card mirrors the same status. refreshTitles() is a no-op while it is closed.
+        runIfVisible(mActivity::onSessionOverviewTitlesChanged);
+    }
+
+    @Override
     public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
-        // The key-bar button follows the active session even when the overview is closed; the
-        // overview card and an open agent sheet are refreshed by the same pass.
+        // The overview card and an open agent sheet are refreshed by the same pass.
         mActivity.onTerminalProgramStatusChanged(session);
     }
 
@@ -785,9 +818,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
         mPendingPostStartRecovery = false;
         applySessionExtraKeys(session, reloadExtraKeysMap);
-
-        // The floating agent button belongs to the session that is now in front.
-        mActivity.updateAgentStatusButton();
     }
 
     public void switchToSession(boolean forward) {

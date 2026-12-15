@@ -368,32 +368,6 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
-     * Resolves a prompt-aware line/output selection on the worker thread.
-     * Completes with {startColumn, startRow, endColumn, endRow} or null when
-     * the cell has no semantic selection (for example, no OSC 133 data).
-     */
-    CompletableFuture<int[]> semanticSelection(int column, int externalRow, int mode) {
-        CompletableFuture<int[]> future = new CompletableFuture<>();
-        boolean queued = getWorkerHandler().post(() -> {
-            boolean appendedOutput = false;
-            try {
-                appendedOutput = appendQueuedOutputBeforeInput();
-                int[] selection = new int[4];
-                future.complete(mContent.getSemanticSelection(column, externalRow, mode, selection)
-                    ? selection : null);
-            } catch (RuntimeException error) {
-                future.completeExceptionally(error);
-            } finally {
-                publishPredrainedOutput(appendedOutput);
-            }
-        });
-        if (!queued) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
-        }
-        return future;
-    }
-
-    /**
      * Routes a scroll through the live terminal state and reports which route it chose. The
      * session does not take the worker's absolute top row here: the view still owns output
      * compensation, so the result tells it only whether the scroll became mouse input, alternate
@@ -639,12 +613,23 @@ final class GhosttySessionWorker extends Thread {
             mSession.mGhosttyCommandDispatchEpoch++;
         }
         mSession.mGhosttyLastCommandGeneration = commandGeneration;
+        mSession.mGhosttyLastCommandHadStart = mContent.getLastCommandHadStart();
+        long previousStartGeneration = mSession.mGhosttyCommandStartGeneration;
+        long startGeneration = mContent.getCommandStartGeneration();
+        if (startGeneration < previousStartGeneration) {
+            mSession.mGhosttyCommandDispatchEpoch++;
+        }
+        mSession.mGhosttyCommandStartGeneration = startGeneration;
+        mSession.mGhosttyCommandStartTimeMillis = mContent.getCommandStartTimeMillis();
         boolean alternate = (modeBits & GhosttyNative.MODE_ALTERNATE_BUFFER) != 0;
         boolean previousAlternate = (previousModeBits & GhosttyNative.MODE_ALTERNATE_BUFFER) != 0;
         if (alternate != previousAlternate) {
             // The marks list belongs to the primary screen. Refill on either edge:
             // entering yields an empty list, leaving restores the primary prompts.
             mPromptRowsDirty = true;
+            // The chrome hides a running command's spinner while a full-screen app owns
+            // the alternate screen. Painted on the main thread like the OSC 133 callbacks.
+            mMainThreadHandler.post(mSession::dispatchCommandStatusDisplayChanged);
         }
         boolean synchronizedOutputSet =
             (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
@@ -695,6 +680,10 @@ final class GhosttySessionWorker extends Thread {
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
+        long resetEpoch = mSession.mGhosttyCommandDispatchEpoch;
+        long resetStartGeneration = mSession.mGhosttyCommandStartGeneration;
+        mMainThreadHandler.post(() -> mSession.dispatchCommandReset(
+            resetEpoch, resetStartGeneration));
         invalidatePromptMarks(false);
         handleProgressUpdate();
         handleProgramStatusUpdate();
@@ -977,6 +966,15 @@ final class GhosttySessionWorker extends Thread {
             String error = mContent.getLastCommandError();
             mMainThreadHandler.post(() -> mSession.dispatchCommandFinished(
                 dispatchEpoch, exitCode, generation, commandLine, error));
+        }
+        // Post starts after finishes: a repeated C without D cancels the old command and starts
+        // the new one in the same append, and the UI must end on RUNNING.
+        if ((result & GhosttyNative.APPEND_RESULT_COMMAND_START) != 0) {
+            long generation = mContent.getCommandStartGeneration();
+            long startedAtMillis = mContent.getCommandStartTimeMillis();
+            long dispatchEpoch = mSession.mGhosttyCommandDispatchEpoch;
+            mMainThreadHandler.post(() -> mSession.dispatchCommandStarted(
+                dispatchEpoch, generation, startedAtMillis));
         }
     }
 

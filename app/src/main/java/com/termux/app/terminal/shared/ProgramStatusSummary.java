@@ -3,13 +3,12 @@ package com.termux.app.terminal.shared;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.ProgramStatusRecord;
-import com.termux.terminal.TerminalSession;
 
 import java.util.List;
 
 /**
  * Shared OSC 7501 presentation rules: the card summary, display-safe text, state labels and the
- * urgency ordering used by the agent sheet and the key-bar button.
+ * urgency ordering used by the agent sheet.
  *
  * <p>Only the root record (empty id) is used for the card line: a program can publish a tree of
  * sub-tasks under ids such as {@code build/compile}, and showing every one of them would make the
@@ -78,37 +77,6 @@ public final class ProgramStatusSummary {
             return null;
         }
         return new Summary(text, root.state, clean(root.kind), root.progress);
-    }
-
-    /**
-     * The same state across every live terminal, for the key-bar button. It follows the global
-     * reference {@code AgentsUiState.mostUrgent}: the most urgent record wins, not the active
-     * session's record.
-     */
-    @Nullable
-    public static String mostUrgentStateAcrossSessions(@Nullable List<TerminalSession> sessions) {
-        if (sessions == null) {
-            return null;
-        }
-        String bestState = null;
-        int bestRank = 0;
-        long bestUpdated = Long.MIN_VALUE;
-        for (TerminalSession session : sessions) {
-            if (session == null) {
-                continue;
-            }
-            final long seenThrough = session.getProgramStatusSeenThrough();
-            for (ProgramStatusRecord record : session.getProgramStatusRecords()) {
-                final int rank = urgencyRank(record.state, record.updated, seenThrough);
-                if (rank > bestRank
-                    || (rank == bestRank && rank > 0 && record.updated > bestUpdated)) {
-                    bestState = record.state;
-                    bestRank = rank;
-                    bestUpdated = record.updated;
-                }
-            }
-        }
-        return bestRank > 0 ? bestState : null;
     }
 
     /** Higher ranks need attention first. Done records only rank while unseen. */

@@ -54,15 +54,12 @@ import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
 import com.termux.app.terminal.TerminalWindowBackgroundDrawable;
 import com.termux.app.terminal.overview.OverviewHost;
-import com.termux.app.terminal.agents.GlobalAgentsSheet;
-import com.termux.app.terminal.shared.ProgramStatusSummary;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.session.TermuxServiceConnectionManager;
 import com.termux.app.terminal.session.TermuxSessionSnapshotManager;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.overview.SessionOverviewController;
 import com.termux.app.terminal.panel.TabPanelOverlayController;
-import com.termux.app.terminal.shared.ProgramStatusButton;
 import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
@@ -116,9 +113,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
@@ -629,14 +624,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * The client for the {@link #mExtraKeysView}.
      */
     TermuxTerminalExtraKeys mTermuxTerminalExtraKeys;
-
-    /** Floating OSC 7501 entry point for the live session list; null until the content view is inflated. */
-    @Nullable
-    private ProgramStatusButton mAgentStatusButton;
-
-    /** Global agent list opened from the key-bar button; created lazily. */
-    @Nullable
-    private GlobalAgentsSheet mAgentsSheet;
 
     /**
      * The termux session tabs controller.
@@ -1419,7 +1406,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mMessageHistoryCtrl, mColorSchemeManager);
 
         setToggleTextInputButtonView();
-        setAgentStatusButtonView();
         setOverviewAddSessionButtonView();
 
         setToggleKeyboardView();
@@ -1820,7 +1806,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         {
             mTermuxTerminalSessionActivityClient.onResume();
         }
-        updateAgentStatusButton();
 
         if (mTermuxTerminalViewClient != null)
         {
@@ -1934,7 +1919,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         super.onStop();
 
         mStopped = true;
-        dismissAgentsSheet();
         // The strip is transient terminal chrome; a backgrounded window must not keep it or a
         // half-finished lift animation around.
         if (mTabPanelOverlayController != null) {
@@ -2030,7 +2014,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mRotationLockObserver != null) {
             mRotationLockObserver.stop();
         }
-        dismissAgentsSheet();
         super.onDestroy();
 
         // A destroyed instance cannot resume its overlay. Release card bitmaps and transition
@@ -4003,7 +3986,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int floatingAnchorId = resolveFloatingAnchorId(overTerminal, panelVisible,
                 tabsAtBottom, panel.getId());
         anchorAboveStrip(root, R.id.toggle_text_input_button, floatingAnchorId);
-        anchorAboveStrip(root, R.id.agent_status_button, floatingAnchorId);
         anchorAboveStrip(root, R.id.input_panel_actions, floatingAnchorId);
 
         if (mTabPanelOverlayController != null) {
@@ -4318,109 +4300,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         applyTabHeightMode();
     }
 
-    private void setAgentStatusButtonView() {
-        mAgentStatusButton = findViewById(R.id.agent_status_button);
-        if (mAgentStatusButton == null) {
-            return;
-        }
-        mAgentStatusButton.setOnClickListener(view -> showAgentsSheet());
-        updateAgentStatusButton();
-    }
-
     /**
-     * Keep the floating agent button in step with the live session list. It is visible only while
-     * at least one session has OSC 7501 records and the overview or the floating input panel is
-     * not already occupying the button's corner.
-     */
-    public void updateAgentStatusButton() {
-        final ProgramStatusButton button = mAgentStatusButton;
-        if (button == null) {
-            return;
-        }
-        final List<TerminalSession> sessions = collectAgentSessions();
-        boolean hasRecords = false;
-        for (TerminalSession session : sessions) {
-            if (!session.getProgramStatusRecords().isEmpty()) {
-                hasRecords = true;
-                break;
-            }
-        }
-        final boolean occluded = isSessionOverviewShowing()
-                || (isTextInputVisible() && isTextInputPanelOverTerminal());
-        button.setState(ProgramStatusSummary.mostUrgentStateAcrossSessions(sessions));
-        button.setVisibility(hasRecords && !occluded ? View.VISIBLE : View.GONE);
-    }
-
-    /** Open the global agent list; every session is marked seen, as the reference does. */
-    private void showAgentsSheet() {
-        final List<TerminalSession> sessions = collectAgentSessions();
-        if (sessions.isEmpty()) {
-            return;
-        }
-        if (mAgentsSheet == null) {
-            mAgentsSheet = new GlobalAgentsSheet(this, session -> {
-                if (mTermuxTerminalSessionActivityClient != null) {
-                    mTermuxTerminalSessionActivityClient.setCurrentSession(session);
-                }
-            });
-        }
-        final View focus = getCurrentFocus();
-        if (focus != null) {
-            KeyboardUtils.hideSoftKeyboard(this, focus);
-        }
-        mAgentsSheet.show(sessions);
-        updateAgentStatusButton();
-    }
-
-    /** Re-read an open global list; does nothing while it is closed. */
-    private void refreshAgentsSheet() {
-        if (mAgentsSheet != null && mAgentsSheet.isShowing()) {
-            mAgentsSheet.refresh(collectAgentSessions());
-        }
-    }
-
-    private void dismissAgentsSheet() {
-        if (mAgentsSheet != null) {
-            mAgentsSheet.dismiss();
-        }
-    }
-
-    /**
-     * Every live terminal in service order. The returned list is a snapshot: the service list can
-     * change while a status callback is running.
-     */
-    @NonNull
-    private List<TerminalSession> collectAgentSessions() {
-        final TermuxService service = getTermuxService();
-        if (service == null) {
-            return Collections.emptyList();
-        }
-        final int count = service.getTermuxSessionsSize();
-        if (count == 0) {
-            return Collections.emptyList();
-        }
-        final List<TerminalSession> sessions = new ArrayList<>(count);
-        for (int index = 0; index < count; index++) {
-            final com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession =
-                    service.getTermuxSession(index);
-            if (termuxSession == null) {
-                continue;
-            }
-            final TerminalSession session = termuxSession.getTerminalSession();
-            if (session != null) {
-                sessions.add(session);
-            }
-        }
-        return sessions;
-    }
-
-    /**
-     * Refresh the agent entry point when OSC 7501 records change. The global key-bar sheet and
-     * the per-card sheet are refreshed from the same callback.
+     * Refresh the overview when OSC 7501 records change.
      */
     public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
-        updateAgentStatusButton();
-        refreshAgentsSheet();
         if (isSessionOverviewShowing()) {
             onSessionOverviewTitlesChanged();
         } else if (mSessionOverviewController != null) {
@@ -5034,7 +4917,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Over the terminal the pencil is gone; drop its reserved slot so the row ends where the
         // pencil would have.
         updateInputPanelActionsEndMargin(toggleTextInputButton);
-        updateAgentStatusButton();
     }
 
     private int toggleTextInputVisibility(boolean overviewShowing, boolean panelOwnsTheButtonSpot,
@@ -5451,11 +5333,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mInputPanelActions != null) {
             mInputPanelActions.setTranslationX(translationX);
         }
-        // The agent button sits 58dp left of the pencil. The same translation keeps that gap
-        // exact while the pencil dodges the scrollbar.
-        if (mAgentStatusButton != null) {
-            mAgentStatusButton.setTranslationX(translationX);
-        }
     }
 
     /**
@@ -5503,9 +5380,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         if (mInputPanelActions != null && mInputPanelActions.getTranslationX() != 0f) {
             mInputPanelActions.setTranslationX(0f);
-        }
-        if (mAgentStatusButton != null && mAgentStatusButton.getTranslationX() != 0f) {
-            mAgentStatusButton.setTranslationX(0f);
         }
     }
 
@@ -6888,10 +6762,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         {
             mSessionOverviewController.onSessionsChanged();
         }
-
-        // A session leaving or joining can change the global agent list and the key-bar state.
-        updateAgentStatusButton();
-        refreshAgentsSheet();
 
         // Keep the open-tabs snapshot fresh while sessions are alive, so a later
         // exit (e.g. the notification's Exit action, which kills sessions before

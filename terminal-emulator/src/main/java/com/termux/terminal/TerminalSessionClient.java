@@ -61,6 +61,24 @@ public interface TerminalSessionClient {
                                            long generation, @Nullable String commandLine,
                                            @Nullable String error) {}
 
+    /**
+     * OSC 133;C reported that a command started. {@code generation} changes with every
+     * start and restarts with the terminal state, so compare it for equality to discard
+     * stale posts. {@code startedAtMillis} is the wall-clock start time.
+     */
+    default void onTerminalCommandStarted(@NonNull TerminalSession session, long generation,
+                                          long startedAtMillis) {}
+
+    /** OSC 133 command state was cleared by a terminal reset. */
+    default void onTerminalCommandStatusReset(@NonNull TerminalSession session) {}
+
+    /**
+     * The command status shown by tab/overview chrome changed without an OSC 133 transition.
+     * Today this is raised when the alternate screen is entered or left, because a foreground
+     * full-screen application suppresses the running-command spinner.
+     */
+    default void onTerminalCommandStatusDisplayChanged(@NonNull TerminalSession session) {}
+
     void onColorsChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);

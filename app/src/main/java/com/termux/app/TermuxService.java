@@ -1405,6 +1405,47 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
 
         @Override
+        public void onTerminalCommandStarted(@NonNull TerminalSession session, long generation,
+                                             long startedAtMillis) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalCommandStarted(
+                        session, generation, startedAtMillis),
+                    "onTerminalCommandStarted");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalCommandStarted(session, generation, startedAtMillis),
+                    "onTerminalCommandStarted");
+            }
+        }
+
+        @Override
+        public void onTerminalCommandStatusReset(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalCommandStatusReset(session),
+                    "onTerminalCommandStatusReset");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalCommandStatusReset(session),
+                    "onTerminalCommandStatusReset");
+            }
+        }
+
+        @Override
+        public void onTerminalCommandStatusDisplayChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalCommandStatusDisplayChanged(session),
+                    "onTerminalCommandStatusDisplayChanged");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalCommandStatusDisplayChanged(session),
+                    "onTerminalCommandStatusDisplayChanged");
+            }
+        }
+
+        @Override
         public void onColorsChanged(@NonNull TerminalSession session) {
             TermuxTerminalSessionClientBase primary = mPrimary;
             if (primary != null) {

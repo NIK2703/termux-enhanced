@@ -7129,14 +7129,12 @@ public final class SessionOverviewController {
         return card;
     }
 
-    /** Open the shared agent sheet, used by both a card line and the key-bar button. */
+    /** Open the shared agent sheet from a card line. */
     public void showProgramStatusSheet(@NonNull TerminalSession session) {
         if (mProgramStatusSheet == null) {
             mProgramStatusSheet = new ProgramStatusSheet(mHost.getContext());
         }
         mProgramStatusSheet.show(session);
-        // Opening the sheet marks the records seen, which can retire the key-bar Done dot.
-        mHost.updateAgentStatusButton();
     }
 
     /** Re-read the open sheet even when the overview itself is closed. */
