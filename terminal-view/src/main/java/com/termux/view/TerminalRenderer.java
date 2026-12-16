@@ -588,6 +588,14 @@ public final class TerminalRenderer {
     private int mBackgroundAlpha = 255;
 
     /**
+     * Font features applied to every terminal draw so programming fonts (Fira Code, JetBrains
+     * Mono, Cascadia Code, Iosevka, ...) shape their ligatures. Ghostty enables {@code liga}
+     * on top of HarfBuzz's defaults; Android's Minikin does not turn contextual alternates on
+     * without an explicit list, so {@code liga}, {@code calt} and {@code clig} are all named.
+     */
+    private static final String LIGATURE_FONT_FEATURES = "'liga' 1, 'calt' 1, 'clig' 1";
+
+    /**
      * Reusable {@link PorterDuff.Mode#SRC} xfermode for the base background fill. The canvas
      * retains the previous frame's pixels (both with Surface.lockCanvas() and with HWUI), so a
      * partially repainted region filled with a translucent colour in SRC_OVER would accumulate
@@ -796,6 +804,10 @@ public final class TerminalRenderer {
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
+        // Programming ligatures are always enabled, matching Ghostty's defaults. The cached
+        // vector paints clone this paint, so both the natural and the stretched-grid text
+        // passes inherit the feature list.
+        mTextPaint.setFontFeatureSettings(LIGATURE_FONT_FEATURES);
         if (explicitGrid) {
             // Subpixel positioning keeps glyph origins fractional when the cell pitch is not an
             // integer. Hinting and linear metrics deliberately stay at the full-screen defaults:
@@ -1808,6 +1820,9 @@ public final class TerminalRenderer {
         int runContentColumn = 0;
         boolean runHasCombining = false;
         boolean lastRunNoTrim = false;
+        // Previous cell's code point, used to split the "bad" fl/fi/st pairs exactly like
+        // Ghostty's run iterator does so ordinary word ligatures never form inside the text.
+        int previousCodePoint = 0;
 
         for (int column = 0; column < lastColumn; ) {
             final boolean inTail = column >= tailStartCol;
@@ -1951,9 +1966,15 @@ public final class TerminalRenderer {
                 mRunAllSingleColumn = false;
             }
 
+            // Ghostty breaks a run between f+l/f+i and s+t before shaping so fonts with
+            // standard text ligatures do not merge ordinary words in terminal text.
+            final boolean badLigaturePair = !tailCell
+                    && codePointWcWidth == 1 && charsForCodePoint == 1
+                    && ((previousCodePoint == 'f' && (codePoint == 'l' || codePoint == 'i'))
+                        || (previousCodePoint == 's' && codePoint == 't'));
             final boolean runStyleBoundary = emojiCluster || lastRunEmojiCluster
                     || blockFill != lastRunBlockFill || minifont != lastRunMinifont
-                    || style != lastRunStyle;
+                    || style != lastRunStyle || badLigaturePair;
             final boolean runRangeBoundary = insideCursor != lastRunInsideCursor
                     || insideSelection != lastRunInsideSelection
                     || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged;
@@ -2002,6 +2023,8 @@ public final class TerminalRenderer {
                 runHasCombining = false;
             }
             lastRunAsciiOnly &= asciiCell;
+            previousCodePoint = (!tailCell && !clusterHasContinuation
+                    && codePointWcWidth == 1 && charsForCodePoint == 1) ? codePoint : 0;
             measuredWidthForRun += measuredCodePointWidth;
             column += codePointWcWidth;
             currentCharIndex += charsForCodePoint;
