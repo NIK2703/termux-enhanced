@@ -313,6 +313,19 @@ public final class TermuxPreferenceConstants {
         public static final String DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS = "[]";
 
         /**
+         * Defines how a terminal notification (kitty OSC 99) is delivered: as an Android system
+         * notification, or as a system toast drawn over whatever is on screen. No extra
+         * permission is involved either way.
+         *
+         * <p>The toast's signal is not a setting of its own: it follows the existing bell
+         * behaviour ({@link #KEY_BELL_BEHAVIOUR}).
+         */
+        public static final String KEY_NOTIFICATION_DELIVERY_MODE = "notification_delivery_mode";
+        public static final String DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE = "notification";
+        public static final String VALUE_NOTIFICATION_DELIVERY_MODE_NOTIFICATION = "notification";
+        public static final String VALUE_NOTIFICATION_DELIVERY_MODE_TOAST = "toast";
+
+        /**
          * Defines the key for the background transparency (alpha) of inactive panel elements
          * (bottom buttons, scrollbar thumb). Stored as an integer percentage 0–10, where 5 means
          * ~5% alpha (0x0D = ~13/255). Applied ONCE when the setting changes.

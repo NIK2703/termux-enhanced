@@ -143,6 +143,15 @@
         <item>ignore</item>
     </string-array>
 
+    <string-array name="notification_delivery_mode_entries">
+        <item>@string/termux_notification_delivery_mode_notification</item>
+        <item>@string/termux_notification_delivery_mode_toast</item>
+    </string-array>
+    <string-array name="notification_delivery_mode_values">
+        <item>notification</item>
+        <item>toast</item>
+    </string-array>
+
 
     <string-array name="soft_keyboard_toggle_behaviour_entries">
         <item>@string/soft_keyboard_toggle_show_hide</item>

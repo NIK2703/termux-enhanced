@@ -869,6 +869,14 @@
     <string name="termux_notification_deduplication_title">Notification deduplication</string>
     <string name="termux_notification_deduplication_summary">Discard notifications arriving within %1$d milliseconds of the last one sent</string>
 
+    <!-- Delivery mode for OSC 99 notifications. The toast is the ordinary system popup Termux
+         already uses and needs no extra permission; the system notification is the original
+         behaviour and needs only notification permission. The toast's vibration/sound is the
+         existing "Bell behavior" setting, so no signal option is repeated here. -->
+    <string name="termux_notification_delivery_mode_title">OSC 99 notification delivery</string>
+    <string name="termux_notification_delivery_mode_notification">System notification</string>
+    <string name="termux_notification_delivery_mode_toast">Popup toast</string>
+
     <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
     <string name="termux_notification_prefix_filters_title">Exclude notifications by prefix...</string>
     <string name="termux_notification_filters_dialog_title">Prefixes of excluded notifications</string>

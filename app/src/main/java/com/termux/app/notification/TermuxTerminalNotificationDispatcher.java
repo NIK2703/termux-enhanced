@@ -151,18 +151,19 @@ public final class TermuxTerminalNotificationDispatcher {
     /**
      * Post a notification requested by a program, honouring its occasions, sound and action keys.
      *
-     * @return the notification id used, or {@code -1} if nothing was posted.
+     * <p>When the user chose the toast delivery mode, the alert is shown as a system toast instead
+     * of a notification card (see {@link TerminalNotificationToast}). A toast needs no extra
+     * permission; it is also not tappable, so no report is sent and the session is not opened.
+     * The toast path never falls back to a notification: that would deliver the same alert twice.
+     *
+     * @return the notification id used, or {@code -1} if no system notification was posted (which
+     *         includes the toast path, where no notification exists to have an id).
      */
     public static int post(@NonNull Context context, @NonNull TerminalSession session,
                            @NonNull TerminalNotification notification) {
         if (!shouldShow(notification.getOccasions())) {
             Logger.logDebug(LOG_TAG, "Suppressed notification " + notification.getId()
                 + " for " + session.mHandle + ": occasions not satisfied");
-            return -1;
-        }
-
-        NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null || !areNotificationsEnabled(manager)) {
             return -1;
         }
 
@@ -178,6 +179,33 @@ public final class TermuxTerminalNotificationDispatcher {
         if (isDropped(prefs, title, body, deduplicate, session, notification.getId())) {
             return -1;
         }
+
+        if (prefs != null && prefs.isNotificationToastMode(true)) {
+            TerminalNotificationToast.show(context, notification, prefs.getBellBehaviour());
+            // A toast is an alert too: with deduplication on, a burst must not produce a queue of
+            // toasts.
+            if (deduplicate) {
+                markPosted();
+            }
+            TermuxBubbleManager.noteSessionAskedForAttention(session.mHandle);
+            Logger.logDebug(LOG_TAG, "Showed notification toast for " + notification.getId()
+                + " in session " + session.mHandle);
+            return -1;
+        }
+
+        return postAsNotification(context, prefs, session, notification);
+    }
+
+    private static int postAsNotification(@NonNull Context context,
+                                          @Nullable TermuxAppSharedPreferences prefs,
+                                          @NonNull TerminalSession session,
+                                          @NonNull TerminalNotification notification) {
+        NotificationManager manager = NotificationUtils.getNotificationManager(context);
+        if (manager == null || !areNotificationsEnabled(manager)) {
+            return -1;
+        }
+
+        boolean deduplicate = prefs != null && prefs.isNotificationDeduplicationEnabled(true);
 
         // Normally already done at onStart; kept here so a notification raised before the activity
         // has ever run still lands on a real channel.

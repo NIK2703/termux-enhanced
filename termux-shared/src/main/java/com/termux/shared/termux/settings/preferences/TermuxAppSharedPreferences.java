@@ -656,6 +656,42 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericString(TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, value);
     }
 
+    /**
+     * The mode a terminal notification is delivered in: a system notification, or a toast. An
+     * unknown value is treated as the system notification, so a bad or future value can never
+     * silently hide notifications.
+     *
+     * @param readFromFile {@code true} to read through the multi-process preferences; the service
+     *                     posts and must see a change made in the settings screen at once.
+     */
+    public String getNotificationDeliveryMode(boolean readFromFile) {
+        String value;
+        if (readFromFile)
+        {
+            value = SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, false);
+        }
+        else
+        {
+            value = SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, false);
+        }
+        // The first build of this setting called the possibility "popup". The delivery is now a
+        // system toast under the value "toast"; keep a device that already chose it on that path
+        // instead of silently falling back to notifications.
+        if ("popup".equals(value)) {
+            return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST;
+        }
+        return value;
+    }
+
+    public boolean isNotificationToastMode(boolean readFromFile) {
+        return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST
+            .equals(getNotificationDeliveryMode(readFromFile));
+    }
+
+    public void setNotificationDeliveryMode(String value) {
+        setGenericString(TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, value);
+    }
+
     /* Settings migrated from ~/.termux/termux.properties — keys intentionally match the old
      * termux.properties keys so that values can be migrated on first launch. */
 

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The popup the OSC 99 toast delivery mode shows. A plain Toast with makeText is drawn by the
+     system in a template of its own height, which stays tall even for one short line and does not
+     keep the title visibly apart from the body. This layout is what the Toast wraps instead: it is
+     as tall as its text and nothing more. It must stay free of theme attributes, since it is
+     inflated by the service with an application context. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
+
+    <TextView
+        android:id="@+id/notification_toast_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:maxWidth="300dp"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/notification_toast_body"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:maxWidth="300dp"
+        android:maxLines="4"
+        android:ellipsize="end"
+        android:textSize="14sp" />
+
+</LinearLayout>

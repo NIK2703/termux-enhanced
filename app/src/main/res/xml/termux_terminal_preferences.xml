@@ -38,6 +38,19 @@
             android:persistent="false"
             app:iconSpaceReserved="false" />
 
+        <!-- How a program's OSC 99 notification is delivered. The toast is drawn by the system
+             (no overlay permission); the system path is the original notification card. Its
+             vibration/sound follows the existing Bell behavior above. -->
+        <ListPreference
+            app:key="notification_delivery_mode"
+            app:defaultValue="notification"
+            app:title="@string/termux_notification_delivery_mode_title"
+            app:useSimpleSummaryProvider="true"
+            app:entries="@array/notification_delivery_mode_entries"
+            app:entryValues="@array/notification_delivery_mode_values"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
         <!-- Off by default: the field types into a shell, which is the user's call, not the program's. -->
         <SwitchPreferenceCompat
             app:key="notification_inline_reply_enabled"

@@ -83,6 +83,13 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             value -> prefs.setCrashReportNotificationsEnabled(value), false);
 
         // --- Notifications a program in the terminal asked for ---
+        // Delivery mode only. The toast's signal is the existing bell behaviour ("bell-character")
+        // above, so there is no second place to configure vibration or sound.
+        configureListPreference("notification_delivery_mode",
+            prefs.getNotificationDeliveryMode(false),
+            R.array.notification_delivery_mode_values,
+            value -> prefs.setNotificationDeliveryMode(value), false);
+
         configureSwitch("notification_inline_reply_enabled", prefs.areNotificationInlineRepliesEnabled(false),
             value -> prefs.setNotificationInlineRepliesEnabled(value), false);
 
