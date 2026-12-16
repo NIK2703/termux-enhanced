@@ -25,6 +25,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Layout;
+import android.text.SpannableString;
+import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.AttributeSet;
@@ -532,9 +535,12 @@ public final class TerminalView extends View {
 
     /** Font size of the prompt previews shown beside the marks during a drag. */
     private static final float PROMPT_LABEL_TEXT_SIZE_SP = 12f;
-    private static final float PROMPT_LABEL_PADDING_HORIZONTAL_DP = 12f;
-    private static final float PROMPT_LABEL_PADDING_VERTICAL_DP = 5f;
+    /** Backing padding is 1.5x the original 12 dp / 5 dp. */
+    private static final float PROMPT_LABEL_PADDING_HORIZONTAL_DP = 18f;
+    private static final float PROMPT_LABEL_PADDING_VERTICAL_DP = 7.5f;
     private static final float PROMPT_LABEL_SCROLLBAR_GAP_DP = 2f;
+    /** A prompt label wraps to a second line before it is truncated and faded. */
+    private static final int PROMPT_LABEL_MAX_LINES = 2;
     /** Base opacity of the label backing before the drag fade is applied at draw time. */
     private static final int PROMPT_LABEL_BACKGROUND_ALPHA = 0xE6;
     /**
@@ -555,8 +561,8 @@ public final class TerminalView extends View {
     /** Cross-fade when the handle moves from one label to the next. */
     private static final long PROMPT_LABEL_EMPHASIS_FADE_DURATION_MS = 80L;
     private static final float PROMPT_LABEL_EMPHASIS_EPSILON = 0.002f;
-    /** Do not let a single label cover more than this fraction of the terminal width. */
-    private static final float PROMPT_LABEL_MAX_WIDTH_FRACTION = 0.62f;
+    /** Margin between a prompt label backing and the left screen edge. */
+    private static final float PROMPT_LABEL_SCREEN_MARGIN_DP = 8f;
     /** Upper bound on previews painted per frame; dense histories cannot show thousands. */
     private static final int PROMPT_LABEL_MAX_COUNT = 64;
     private static final int PROMPT_LABEL_MAX_SOURCE_CHARS = 512;
@@ -3189,9 +3195,8 @@ public final class TerminalView extends View {
         }
 
         float labelRight = viewWidth - mScrollbarWidth - mPromptLabelScrollbarGapPx;
-        float maxLabelWidth = Math.min(
-            labelRight - dpToPx(8f, mDensity),
-            viewWidth * PROMPT_LABEL_MAX_WIDTH_FRACTION);
+        float maxLabelWidth = labelRight
+            - dpToPx(PROMPT_LABEL_SCREEN_MARGIN_DP, mDensity);
         if (maxLabelWidth <= mPromptLabelPaddingHorizontalPx * 2f) {
             return;
         }
@@ -3226,8 +3231,13 @@ public final class TerminalView extends View {
             mPromptLabelBackgroundPaint.setShader(label.backgroundShader);
             canvas.drawRect(label.left, label.top, label.right, label.bottom,
                 mPromptLabelBackgroundPaint);
-            canvas.drawText(label.text, 0, label.textLength, label.textX, label.baseline,
-                mPromptLabelTextPaint);
+            TextPaint textPaint = label.textLayout.getPaint();
+            textPaint.setColor(mPromptLabelTextPaint.getColor());
+            textPaint.setAlpha(textAlpha);
+            canvas.save();
+            canvas.translate(label.textX, label.baseline - label.textLayout.getLineBaseline(0));
+            label.textLayout.draw(canvas);
+            canvas.restore();
         }
         mPromptLabelBackgroundPaint.setShader(null);
     }
@@ -3262,12 +3272,6 @@ public final class TerminalView extends View {
         mPromptLabels.clear();
         mPromptLabelOccupiedCount = 0;
         mPromptLabelTextPaint.getFontMetrics(mPromptLabelFontMetrics);
-        float labelHeight = mPromptLabelFontMetrics.descent - mPromptLabelFontMetrics.ascent
-            + mPromptLabelPaddingVerticalPx * 2f;
-        if (labelHeight > viewHeight) {
-            resetPromptLabelEmphasisForLayout();
-            return;
-        }
 
         ensureScrollbarMarkProjection(snapshot, viewHeight);
         int rowOffset = snapshot.getRowOffset();
@@ -3280,7 +3284,7 @@ public final class TerminalView extends View {
             }
             int snapshotRow = snapshot.getRow(index);
             PromptLabel label = buildScrollbarPromptLabel(snapshotRow, snapshotRow + rowOffset,
-                markY, labelRight, maxLabelWidth, viewHeight, labelHeight, columns, backgroundColor);
+                markY, labelRight, maxLabelWidth, viewHeight, columns, backgroundColor);
             if (label != null) {
                 mPromptLabels.add(label);
             }
@@ -3292,8 +3296,22 @@ public final class TerminalView extends View {
     @Nullable
     private PromptLabel buildScrollbarPromptLabel(int cacheKey, int effectiveRow, float markY,
                                                   float labelRight, float maxLabelWidth,
-                                                  float viewHeight, float labelHeight, int columns,
+                                                  float viewHeight, int columns,
                                                   int backgroundColor) {
+        String text = promptLabelText(cacheKey, effectiveRow, columns);
+        if (text == null) {
+            return null;
+        }
+        float maxTextWidth = maxLabelWidth - mPromptLabelPaddingHorizontalPx * 2f;
+        StaticLayout textLayout = buildPromptLabelText(text, maxTextWidth);
+        if (textLayout == null) {
+            return null;
+        }
+        float labelHeight = textLayout.getHeight() + mPromptLabelPaddingVerticalPx * 2f;
+        if (labelHeight > viewHeight) {
+            return null;
+        }
+
         float top = markY - labelHeight / 2f;
         top = Math.max(0f, Math.min(viewHeight - labelHeight, top));
         float bottom = top + labelHeight;
@@ -3301,18 +3319,7 @@ public final class TerminalView extends View {
             return null;
         }
 
-        String text = promptLabelText(cacheKey, effectiveRow, columns);
-        if (text == null) {
-            return null;
-        }
-        float maxTextWidth = maxLabelWidth - mPromptLabelPaddingHorizontalPx * 2f;
-        CharSequence label = TextUtils.ellipsize(
-            text, mPromptLabelTextPaint, maxTextWidth, TextUtils.TruncateAt.END);
-        int labelLength = label.length();
-        if (labelLength == 0) {
-            return null;
-        }
-        float textWidth = mPromptLabelTextPaint.measureText(label, 0, labelLength);
+        float textWidth = widestPromptLabelLine(textLayout);
         float labelWidth = Math.min(maxLabelWidth,
             textWidth + mPromptLabelPaddingHorizontalPx * 2f);
         float left = labelRight - labelWidth;
@@ -3327,8 +3334,65 @@ public final class TerminalView extends View {
         mPromptLabelOccupied[pair] = top;
         mPromptLabelOccupied[pair + 1] = bottom;
         mPromptLabelOccupiedCount++;
-        return new PromptLabel(label, labelLength, markY, left, top, labelRight, bottom,
+        return new PromptLabel(textLayout, markY, left, top, labelRight, bottom,
             left + mPromptLabelPaddingHorizontalPx, baseline, background);
+    }
+
+    /**
+     * Returns a layout of {@code source} wrapped to at most {@link #PROMPT_LABEL_MAX_LINES}
+     * lines. If it still does not fit, the longest fitting prefix is used and its last visible
+     * code points fade instead of ending in an ellipsis.
+     */
+    @Nullable
+    private StaticLayout buildPromptLabelText(String source, float maxTextWidth) {
+        StaticLayout full = buildPromptLabelTextLayout(
+            source, maxTextWidth, PROMPT_LABEL_MAX_LINES + 1);
+        if (full.getLineCount() <= PROMPT_LABEL_MAX_LINES) {
+            return full;
+        }
+
+        // The layout stops at the first overflowing line, so its last line end is exactly the
+        // longest prefix that still fits the allowed number of lines.
+        int end = full.getLineEnd(PROMPT_LABEL_MAX_LINES - 1);
+        if (end > 0 && end < source.length()
+                && Character.isHighSurrogate(source.charAt(end - 1))
+                && Character.isLowSurrogate(source.charAt(end))) {
+            end--;
+        }
+        while (end > 0 && Character.isWhitespace(source.charAt(end - 1))) {
+            end--;
+        }
+        if (end <= 0) {
+            return null;
+        }
+        SpannableString faded = new SpannableString(source.substring(0, end));
+        TextFade.fadeTail(faded, faded.length());
+        return buildPromptLabelTextLayout(faded, maxTextWidth, PROMPT_LABEL_MAX_LINES);
+    }
+
+    private float widestPromptLabelLine(StaticLayout layout) {
+        float width = 0f;
+        for (int line = 0; line < layout.getLineCount(); line++) {
+            width = Math.max(width, layout.getLineWidth(line));
+        }
+        return width;
+    }
+
+    private StaticLayout buildPromptLabelTextLayout(CharSequence text, float maxWidthPx,
+                                                    int maxLines) {
+        final int width = Math.max(1, (int) Math.ceil(maxWidthPx));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return StaticLayout.Builder.obtain(
+                    text, 0, text.length(), mPromptLabelTextPaint, width)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .setLineSpacing(0f, 1f)
+                .setEllipsize(null)
+                .setMaxLines(maxLines)
+                .build();
+        }
+        return new StaticLayout(text, mPromptLabelTextPaint, width,
+            Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
     }
 
     /** Returns true when the new label would overlap an existing one by more than allowed. */
@@ -3561,8 +3625,7 @@ public final class TerminalView extends View {
     }
 
     private static final class PromptLabel {
-        final CharSequence text;
-        final int textLength;
+        final StaticLayout textLayout;
         /** Projected Y of the prompt mark this label is centred on. */
         final float markY;
         final float left;
@@ -3573,11 +3636,10 @@ public final class TerminalView extends View {
         final float baseline;
         final Shader backgroundShader;
 
-        PromptLabel(CharSequence text, int textLength, float markY, float left, float top,
+        PromptLabel(StaticLayout textLayout, float markY, float left, float top,
                     float right, float bottom, float textX, float baseline,
                     Shader backgroundShader) {
-            this.text = text;
-            this.textLength = textLength;
+            this.textLayout = textLayout;
             this.markY = markY;
             this.left = left;
             this.top = top;
