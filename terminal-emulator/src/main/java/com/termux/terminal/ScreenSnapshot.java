@@ -375,6 +375,30 @@ public final class ScreenSnapshot {
         return mRowsData[rowIndex];
     }
 
+    /**
+     * Whether every visible row snapshot has the column count declared by this snapshot.
+     *
+     * <p>Partial native snapshots only overwrite dirty rows. If the grid width changed while a
+     * reused snapshot still held rows from the previous width, the untouched rows do not match
+     * the new header. Copying such a snapshot into a render cache would throw later while
+     * painting, so callers check this before treating a snapshot as a complete frame.</p>
+     */
+    public boolean hasConsistentRowColumns() {
+        if (mRows < 0 || mColumns < 0) {
+            return false;
+        }
+        if (mRowsData.length < mRows) {
+            return false;
+        }
+        for (int rowIndex = 0; rowIndex < mRows; rowIndex++) {
+            RowSnapshot row = mRowsData[rowIndex];
+            if (row == null || row.getColumns() != mColumns) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public ByteBuffer duplicateBuffer() {
         if (mCachedBuffer == null) {
             mCachedBuffer = mBuffer.duplicate().order(ByteOrder.nativeOrder());

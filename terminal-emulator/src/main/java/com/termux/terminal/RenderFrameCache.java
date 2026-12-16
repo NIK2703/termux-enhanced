@@ -73,6 +73,27 @@ public final class RenderFrameCache {
             logDroppedPartialRequiringFullRebuild(frameDelta, topRowDelta);
             return ApplyResult.REJECTED_PARTIAL_REQUIRING_FULL_REBUILD;
         }
+        if (requiresFullRebuild && !transportSnapshot.hasConsistentRowColumns()) {
+            GhosttyLog.warn("Dropping inconsistent full Ghostty frame"
+                + " frame=" + frameDelta.getFrameSequence()
+                + " rows=" + transportSnapshot.getRows()
+                + " columns=" + transportSnapshot.getColumns());
+            return ApplyResult.REJECTED_PARTIAL_REQUIRING_FULL_REBUILD;
+        }
+        if (!requiresFullRebuild) {
+            for (int index = 0; index < frameDelta.getDirtyRowCount(); index++) {
+                int row = frameDelta.getDirtyRow(index);
+                if (row < 0 || row >= transportSnapshot.getRows()
+                    || transportSnapshot.getRow(row).getColumns() != transportSnapshot.getColumns()) {
+                    GhosttyLog.warn("Dropping partial Ghostty frame with inconsistent dirty row"
+                        + " frame=" + frameDelta.getFrameSequence()
+                        + " row=" + row
+                        + " rows=" + transportSnapshot.getRows()
+                        + " columns=" + transportSnapshot.getColumns());
+                    return ApplyResult.REJECTED_PARTIAL_REQUIRING_FULL_REBUILD;
+                }
+            }
+        }
 
         if (requiresFullRebuild) {
             mSnapshot.copyFrom(transportSnapshot);
@@ -117,6 +138,14 @@ public final class RenderFrameCache {
     void replaceWithFullSnapshot(ScreenSnapshot source, long appliedFrameSequence) {
         if (source == null) {
             throw new IllegalArgumentException("source must not be null");
+        }
+        if (!source.isFullRebuild() || !source.hasConsistentRowColumns()) {
+            GhosttyLog.warn("Ignoring incomplete synchronous Ghostty resize snapshot"
+                + " rows=" + source.getRows()
+                + " columns=" + source.getColumns()
+                + " fullRebuild=" + source.isFullRebuild());
+            reset();
+            return;
         }
         mSnapshot.copyFrom(source);
         if (source.hasImageSection()) {

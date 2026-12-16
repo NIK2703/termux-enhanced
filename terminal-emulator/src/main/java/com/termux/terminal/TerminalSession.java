@@ -427,6 +427,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     if (mSynchronousResizeSnapshot == null) {
                         mSynchronousResizeSnapshot = new ScreenSnapshot();
                     }
+                    // The reused synchronous snapshot must be filled from scratch after a resize.
+                    // If the native render state is only partially dirty, the fill keeps rows from
+                    // the previous grid while writing the new columns into the header.
+                    content.requestFullSnapshotRefresh();
                     int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
                     if (filledBytes <= 0
                         || mSynchronousResizeSnapshot.getColumns() <= 0
