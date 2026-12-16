@@ -376,8 +376,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private GhosttyMouseEvent createMouseEvent(int mouseButton, int column, int row, boolean pressed) {
         final int cellWidth = Math.max(1, mSession.getCellWidthPixels());
         final int cellHeight = Math.max(1, mSession.getCellHeightPixels());
-        final float x = column * cellWidth + cellWidth * 0.5f;
-        final float y = row * cellHeight + cellHeight * 0.5f;
+        // Public coordinates are 1-based; Ghostty expects the pixel position of the cell centre.
+        final int zeroBasedColumn = Math.max(0, Math.min(mColumns - 1, column - 1));
+        final int zeroBasedRow = Math.max(0, Math.min(mRows - 1, row - 1));
+        final float x = zeroBasedColumn * cellWidth + cellWidth * 0.5f;
+        final float y = zeroBasedRow * cellHeight + cellHeight * 0.5f;
 
         int button;
         int action;
