@@ -82,16 +82,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      */
     private final Object mBackendInitLock = new Object();
     private volatile TerminalEmulator mEmulator;
-    /** Scratch frame reused by the synchronous Ghostty resize path; UI-thread only. */
-    @Nullable
-    private ScreenSnapshot mSynchronousResizeSnapshot;
-    /**
-     * Scratch link snapshot for the same resize path. The grid and its links are adopted in one
-     * layout pass, so a tap right after a keyboard/layout resize cannot combine the new grid
-     * with the previous frame's links.
-     */
-    @Nullable
-    private ViewportLinkSnapshot mSynchronousResizeViewportLinks;
     private long mSshShellHandle = 0L;
 
     private volatile TerminalSessionIO mIoHandler;
@@ -356,7 +346,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             this.mLastKnownActiveRows = rows;
             if (mGhosttySessionWorker != null) {
                 mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-                applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
             }
             if (mIoHandler != null) {
                 mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
@@ -378,113 +367,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (mGhosttySessionWorker != null) {
             GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
             mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-            applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
-    }
-
-    /**
-     * Apply a Ghostty pty resize on the calling thread, the way the Java emulator's {@code resize}
-     * does.
-     *
-     * <p>The view calls {@link #updateSize} while laying out and then immediately reads
-     * {@code mEmulator.mColumns/mRows} to build the glyph geometry. Leaving the backend resize on
-     * the worker means those fields still describe the previous grid, so the view paints the old
-     * frame with the new cell pitch for as long as the worker takes to publish — the visible
-     * wrong-size frame. Resizing the synchronized native content and adopting one complete frame
-     * here keeps content and geometry in the same layout pass.</p>
-     *
-     * <p>Only the UI thread may touch the emulator frame cache. The worker is still told about the
-     * resize and then asked for a full rebuild, so its publication sequence and partial-delta
-     * history stay aligned with the frame adopted here.</p>
-     */
-    private void applySynchronousGhosttyResize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        GhosttyTerminalContent content = mGhosttyTerminalContent;
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        TerminalEmulator emulator = mEmulator;
-        if (content == null || worker == null || emulator == null
-            || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            return;
-        }
-
-        try {
-            Object revisionLock = worker.getContentRevisionLock();
-            synchronized (revisionLock) {
-                // Mark the mutation before resizing so a snapshot build that already read the
-                // old grid cannot publish it after the frame below replaces the UI cache.
-                worker.advanceContentRevisionLocked();
-                if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
-                    return;
-                }
-                // Reflow can move every prompt; do not paint the old snapshot against the
-                // new grid while waiting for the worker's refill.
-                mGhosttyPromptMarks = PromptMarksSnapshot.empty();
-                if (mSynchronousResizeSnapshot == null) {
-                    mSynchronousResizeSnapshot = new ScreenSnapshot();
-                }
-                int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
-                if (filledBytes <= 0
-                    || mSynchronousResizeSnapshot.getColumns() <= 0
-                    || mSynchronousResizeSnapshot.getRows() <= 0) {
-                    return;
-                }
-                final long frameSequence = worker.getPublishedFrameSequenceLocked();
-                mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
-                emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot, frameSequence);
-                publishSynchronousResizeViewportLinks(content, frameSequence);
-                // The emulator's cursor and transcript getters read these session fields. Refresh
-                // the ones a reflow can change from the same native state as the frame above,
-                // instead of waiting for the worker's next publication, which would draw the new
-                // grid with an old cursor position or clamp the scroll against old dimensions.
-                // Mode and kitty flags are left to the worker so its synchronized-output
-                // transition tracking still sees the previous mode bits.
-                synchronized (content) {
-                    mLastKnownGhosttyTranscriptRows = content.getActiveTranscriptRows();
-                    mLastKnownActiveRows = content.getActiveRows();
-                    mGhosttyCursorVisible = content.isCursorEnabled();
-                    mGhosttyCursorRow = content.getCursorRow();
-                    mGhosttyCursorCol = content.getCursorCol();
-                    mGhosttyCursorStyle = content.getCursorStyle();
-                    mGhosttyPromptStartRow = content.getPromptStartRow();
-                    mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
-                    mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
-                }
-                // The frame above is complete, but the worker's next publication must also be one:
-                // a partial delta built against its older published grid cannot safely patch it.
-                content.requestFullSnapshotRefresh();
-            }
-            worker.requestFullSnapshotRefresh();
-        } catch (RuntimeException error) {
-            GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
-        }
-    }
-
-    /**
-     * Adopt the link snapshot that belongs to the frame installed by
-     * {@link #applySynchronousGhosttyResize}. Without this the new grid would be painted with
-     * the previous viewport's links until the worker's next publication, and a tap in that
-     * window would use a shifted row (wrong URL, wrong scrollback/live decision).
-     *
-     * <p>Only a snapshot that matches the adopted frame is published. A mismatch leaves the old
-     * links in place, where {@link ViewportLinkSnapshot#isCompatibleWith} rejects them instead of
-     * hit-testing them against the wrong grid.</p>
-     */
-    private void publishSynchronousResizeViewportLinks(@NonNull GhosttyTerminalContent content,
-                                                       long frameSequence) {
-        if (mSynchronousResizeSnapshot == null) {
-            return;
-        }
-        if (mSynchronousResizeViewportLinks == null) {
-            mSynchronousResizeViewportLinks = new ViewportLinkSnapshot();
-        }
-        final int filledBytes = content.fillViewportLinks(mSynchronousResizeViewportLinks);
-        if (filledBytes <= 0) {
-            return;
-        }
-        mSynchronousResizeViewportLinks.setFrameSequence(frameSequence);
-        if (!mSynchronousResizeViewportLinks.isCompatibleWith(mSynchronousResizeSnapshot)) {
-            return;
-        }
-        mGhosttyViewportLinks.copyContentFrom(mSynchronousResizeViewportLinks);
     }
 
     /** Compatibility alias for the legacy Java emulator entry point. */

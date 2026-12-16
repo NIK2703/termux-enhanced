@@ -106,30 +106,6 @@ public final class RenderFrameCache {
         mAppliedFrameSequence = -1;
     }
 
-    /**
-     * Replace the cache with a complete frame produced synchronously by a pty resize.
-     *
-     * <p>The caller resized the backend and filled this frame on the calling thread, so the view
-     * can adopt the new grid before it computes geometry. {@code appliedFrameSequence} is the
-     * worker's latest published sequence: announcements for frames at or below it are now stale
-     * and are ignored, while the next worker publication still continues the sequence.</p>
-     */
-    void replaceWithFullSnapshot(ScreenSnapshot source, long appliedFrameSequence) {
-        if (source == null) {
-            throw new IllegalArgumentException("source must not be null");
-        }
-        mSnapshot.copyFrom(source);
-        if (source.hasImageSection()) {
-            mPayloadStore.accept(source);
-        }
-        mInitialized = true;
-        if (appliedFrameSequence > mAppliedFrameSequence) {
-            mAppliedFrameSequence = appliedFrameSequence;
-        }
-        mLoggedMissingInitialFullRebuild = false;
-        mLoggedPartialRequiringFullRebuild = false;
-    }
-
     public boolean isInitialized() {
         return mInitialized;
     }

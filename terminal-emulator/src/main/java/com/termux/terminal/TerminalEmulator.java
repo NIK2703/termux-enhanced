@@ -155,40 +155,6 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
     }
 
-    /**
-     * Adopt a complete frame produced synchronously by {@link TerminalSession#updateSize}.
-     *
-     * <p>This is the Ghostty equivalent of the Java emulator's synchronous {@code resize()}: the
-     * new grid is visible before {@code updateSize()} computes geometry, so the painted rows and
-     * the cell pitch cannot disagree for a frame.</p>
-     */
-    void applySynchronousResizeFrame(@Nullable ScreenSnapshot snapshot, long appliedFrameSequence) {
-        if (snapshot == null) {
-            return;
-        }
-        mFrameCache.replaceWithFullSnapshot(snapshot, appliedFrameSequence);
-        ScreenSnapshot display = mFrameCache.getSnapshotForRender(
-            mSession.isGhosttyCursorBlinkingEnabled(), mSession.getGhosttyCursorBlinkState());
-        if (display == null) {
-            return;
-        }
-        mSnapshot = display;
-        final int columns = display.getColumns();
-        final int rows = display.getRows();
-        if (columns != mColumns || rows != mRows) {
-            mColumns = columns;
-            mRows = rows;
-            allocateRowState(columns, rows);
-        }
-        for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
-            mColors.mCurrentColors[i] = display.getPaletteColor(i);
-        }
-        mAllDirty = true;
-        for (int i = 0; i < mDirtyRows.length; i++) {
-            mDirtyRows[i] = true;
-        }
-    }
-
     private void allocateRowState(int columns, int rows) {
         if (mRowsCache.length != rows) {
             mRowsCache = new TerminalRow[rows];
