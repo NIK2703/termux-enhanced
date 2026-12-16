@@ -1948,6 +1948,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         mIsVisible = false;
+        TermuxTerminalNotificationDispatcher.clearVisibleSession(this);
 
         // Drop the resume-scoped timers: nothing they do is meaningful while backgrounded, and
         // leaving them queued meant a relayout / latch flip firing mid-backgrounding.
@@ -6784,11 +6785,31 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * reporting keys "only notify when blurred" off it.
      */
     private void publishTerminalWindowState(boolean focused) {
-        TermuxTerminalNotificationDispatcher.setWindowState(focused, mIsVisible && !mIsPaused);
+        final boolean visible = mIsVisible && !mIsPaused;
+        TermuxTerminalNotificationDispatcher.setWindowState(focused, visible);
+        if (visible) {
+            publishVisibleTerminalSession(getCurrentSession());
+        } else {
+            TermuxTerminalNotificationDispatcher.clearVisibleSession(this);
+        }
         // Every session, not just the visible one: a background tab's program can be the one asking.
         for (TerminalSession session : orderedTerminalSessions()) {
             session.setTerminalFocused(focused);
         }
+    }
+
+    /**
+     * Publish which session this window currently displays, so an OSC 133 notification is
+     * suppressed only for the terminal the user is actually looking at. A null session clears
+     * the window's entry; a paused or stopped window never holds one.
+     */
+    public void publishVisibleTerminalSession(@Nullable TerminalSession session) {
+        if (!mIsVisible || mIsPaused) {
+            TermuxTerminalNotificationDispatcher.clearVisibleSession(this);
+            return;
+        }
+        TermuxTerminalNotificationDispatcher.setVisibleSession(this,
+            session != null ? session.mHandle : null);
     }
 
     public boolean isOnResumeAfterOnCreate() {

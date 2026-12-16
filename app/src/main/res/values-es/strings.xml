@@ -668,4 +668,6 @@
     <string name="termux_notification_filter_add">Añadir</string>
     <string name="termux_notification_filter_save">Guardar</string>
     <string name="termux_notification_filter_delete">Eliminar filtro</string>
+    <string name="command_notification_success">Éxito</string>
+    <string name="command_notification_error">Error</string>
 </resources>

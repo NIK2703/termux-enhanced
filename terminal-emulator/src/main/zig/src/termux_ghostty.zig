@@ -1033,6 +1033,11 @@ pub const Session = struct {
                 continue;
             }
             if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
+                // A cell that occupies display columns but carries no text (background-only
+                // cell, empty codepoint or Kitty unicode placeholder) is serialized as spaces.
+                // The packed row text must keep one grapheme cluster per displayed column;
+                // emitting no char here shifts every later cell left in the renderer.
+                chars += snapshotCellWidth(raw_cell);
                 continue;
             }
 
@@ -1324,8 +1329,19 @@ pub const Session = struct {
             try self.scratch_cell_starts.append(self.alloc, std.math.cast(i32, self.scratch_utf16.items.len) orelse return error.InvalidSnapshotRow);
             try self.scratch_cell_widths.append(self.alloc, width);
 
-            if (width == 0 or !raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
+            if (width == 0) {
                 try self.scratch_cell_lengths.append(self.alloc, 0);
+                try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+                continue;
+            }
+            if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
+                // Serialize one space per displayed column: a background-only or placeholder
+                // cell still owns its column, and the packed text is walked sequentially by
+                // the renderer. Omitting it here shifts every following glyph left.
+                for (0..width) |_| {
+                    try self.scratch_utf16.append(self.alloc, ' ');
+                }
+                try self.scratch_cell_lengths.append(self.alloc, @intCast(width));
                 try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
                 continue;
             }

@@ -32,6 +32,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Turns a {@link TerminalNotification} — a desktop notification a program in a terminal asked for over
@@ -83,6 +85,46 @@ public final class TermuxTerminalNotificationDispatcher {
     private static void markPosted() {
         synchronized (DUPLICATE_WINDOW_LOCK) {
             sLastPostedMs = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * Session handles currently displayed by bound windows, keyed by the window that owns them.
+     * Weak keys keep a destroyed activity from being retained; {@link #isSessionOnScreen} only
+     * needs the live set of visible session handles.
+     */
+    private static final Object VISIBLE_SESSION_LOCK = new Object();
+    private static final WeakHashMap<Object, String> VISIBLE_SESSIONS = new WeakHashMap<>();
+
+    /** Identifier for terminal-generated notifications, kept separate from OSC 99 protocol ids. */
+    private static final AtomicLong COMMAND_NOTIFICATION_SEQUENCE = new AtomicLong();
+
+    /**
+     * Record which session a window is showing, or clear it when the window has no session or is
+     * not on screen. Called by the activity lifecycle and session page changes.
+     */
+    public static void setVisibleSession(@NonNull Object windowOwner,
+                                         @Nullable String sessionHandle) {
+        synchronized (VISIBLE_SESSION_LOCK) {
+            if (sessionHandle == null) {
+                VISIBLE_SESSIONS.remove(windowOwner);
+            } else {
+                VISIBLE_SESSIONS.put(windowOwner, sessionHandle);
+            }
+        }
+    }
+
+    /** Stop treating a window's session as on screen. */
+    public static void clearVisibleSession(@NonNull Object windowOwner) {
+        synchronized (VISIBLE_SESSION_LOCK) {
+            VISIBLE_SESSIONS.remove(windowOwner);
+        }
+    }
+
+    /** Whether any visible window is currently showing the given session. */
+    public static boolean isSessionOnScreen(@NonNull String sessionHandle) {
+        synchronized (VISIBLE_SESSION_LOCK) {
+            return VISIBLE_SESSIONS.containsValue(sessionHandle);
         }
     }
 
@@ -161,6 +203,11 @@ public final class TermuxTerminalNotificationDispatcher {
      */
     public static int post(@NonNull Context context, @NonNull TerminalSession session,
                            @NonNull TerminalNotification notification) {
+        return post(context, session, notification, false);
+    }
+
+    private static int post(@NonNull Context context, @NonNull TerminalSession session,
+                            @NonNull TerminalNotification notification, boolean error) {
         if (!shouldShow(notification.getOccasions())) {
             Logger.logDebug(LOG_TAG, "Suppressed notification " + notification.getId()
                 + " for " + session.mHandle + ": occasions not satisfied");
@@ -181,7 +228,8 @@ public final class TermuxTerminalNotificationDispatcher {
         }
 
         if (prefs != null && prefs.isNotificationToastMode(true)) {
-            TerminalNotificationToast.show(context, notification, prefs.getBellBehaviour());
+            TerminalNotificationToast.show(context, session, notification,
+                prefs.getBellBehaviour(), error);
             // A toast is an alert too: with deduplication on, a burst must not produce a queue of
             // toasts.
             if (deduplicate) {
@@ -194,6 +242,40 @@ public final class TermuxTerminalNotificationDispatcher {
         }
 
         return postAsNotification(context, prefs, session, notification);
+    }
+
+    /**
+     * Post an OSC 133 command completion notification through the same pipeline and channel as
+     * OSC 99 program notifications, so the same delivery mode, deduplication, prefix filters,
+     * inline reply setting and per-session limits apply unchanged.
+     *
+     * <p>The only visibility filter is the session itself: a completion is suppressed when that
+     * session is the one currently on screen, and is shown when another session is on screen or
+     * when Termux is in the background.</p>
+     */
+    public static int postCommandFinished(@NonNull Context context,
+                                          @NonNull TerminalSession session,
+                                          @Nullable String commandLine,
+                                          boolean error) {
+        if (isSessionOnScreen(session.mHandle)) {
+            Logger.logDebug(LOG_TAG, "Suppressed command notification for on-screen session "
+                + session.mHandle);
+            return -1;
+        }
+
+        CharSequence title = commandLine;
+        if (title == null || title.toString().trim().isEmpty()) {
+            title = session.getTitle();
+        }
+        if (title != null) {
+            title = title.toString().replace('\r', ' ').replace('\n', ' ').trim();
+        }
+        CharSequence body = context.getString(error
+            ? R.string.command_notification_error
+            : R.string.command_notification_success);
+        TerminalNotification notification = TerminalNotification.forTerminalEvent(
+            "133;" + COMMAND_NOTIFICATION_SEQUENCE.incrementAndGet(), title, body);
+        return post(context, session, notification, error);
     }
 
     private static int postAsNotification(@NonNull Context context,

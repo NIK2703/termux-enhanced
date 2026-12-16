@@ -652,4 +652,6 @@
     <string name="termux_notification_filter_add">Adicionar</string>
     <string name="termux_notification_filter_save">Salvar</string>
     <string name="termux_notification_filter_delete">Excluir filtro</string>
+    <string name="command_notification_success">Sucesso</string>
+    <string name="command_notification_error">Erro</string>
 </resources>

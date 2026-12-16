@@ -724,4 +724,6 @@
     <string name="termux_notification_filter_add">追加</string>
     <string name="termux_notification_filter_save">保存</string>
     <string name="termux_notification_filter_delete">フィルターを削除</string>
+    <string name="command_notification_success">成功</string>
+    <string name="command_notification_error">エラー</string>
 </resources>

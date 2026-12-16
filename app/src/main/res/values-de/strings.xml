@@ -726,4 +726,6 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_notification_filter_add">Hinzufügen</string>
     <string name="termux_notification_filter_save">Speichern</string>
     <string name="termux_notification_filter_delete">Filter löschen</string>
+    <string name="command_notification_success">Erfolg</string>
+    <string name="command_notification_error">Fehler</string>
 </resources>

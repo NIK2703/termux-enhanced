@@ -743,4 +743,6 @@
     <string name="termux_notification_filter_add">추가</string>
     <string name="termux_notification_filter_save">저장</string>
     <string name="termux_notification_filter_delete">필터 삭제</string>
+    <string name="command_notification_success">성공</string>
+    <string name="command_notification_error">오류</string>
 </resources>

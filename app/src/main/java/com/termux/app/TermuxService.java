@@ -125,6 +125,25 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         public void onNotification(@NonNull TerminalSession terminalSession, @NonNull TerminalNotification notification) {
             TermuxTerminalNotificationDispatcher.post(mService, terminalSession, notification);
         }
+
+        /**
+         * Post an OSC 133 command result notification. Only a genuinely completed command is
+         * announced: cancelled and unknown completions are ignored, while success and error use
+         * the same dispatcher, channel and notification settings as OSC 99.
+         */
+        @Override
+        public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
+                                              long generation, @Nullable String commandLine,
+                                              @Nullable String error) {
+            final int status = session.getGhosttyCommandStatus();
+            if (status != TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS
+                    && status != TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR) {
+                return;
+            }
+            TermuxTerminalNotificationDispatcher.postCommandFinished(
+                mService, session, commandLine,
+                status == TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR);
+        }
     }
 
     /**

@@ -13,6 +13,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
@@ -60,6 +61,13 @@ public final class TabProgressDrawable extends Drawable {
     private static final int[] TAB_STATUS_COLLAPSE_DELAY_MS = {667, 2017, 3367, 4717};
     /** Stroke width relative to the spinner radius, keeping the ink inside its 12dp slot. */
     private static final float TAB_STATUS_STROKE_SCALE = 0.34f;
+    /**
+     * Shared phase origin for every tab-status spinner. A live strip tab, its overview card and a
+     * flight ghost are separate drawables that are hidden and shown independently during overview
+     * transitions, so deriving the phase from one process-wide clock keeps the loading arc
+     * continuous instead of restarting from zero on each hand-off.
+     */
+    private static final long TAB_STATUS_PHASE_ORIGIN_MS = SystemClock.uptimeMillis();
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mClip = new Path();
@@ -84,7 +92,6 @@ public final class TabProgressDrawable extends Drawable {
     private boolean mTabStatusRunning;
     /** A blocked program uses a ring instead of a filled finished dot. */
     private boolean mTabStatusRing;
-    private float mTabStatusAnimationFraction;
     private final PathInterpolator mTabStatusInterpolator =
         new PathInterpolator(0.4f, 0f, 0.2f, 1f);
     @Nullable
@@ -197,10 +204,7 @@ public final class TabProgressDrawable extends Drawable {
         animator.setRepeatCount(ValueAnimator.INFINITE);
         animator.setRepeatMode(ValueAnimator.RESTART);
         animator.setInterpolator(new LinearInterpolator());
-        animator.addUpdateListener(animation -> {
-            mTabStatusAnimationFraction = (float) animation.getAnimatedValue();
-            invalidateSelf();
-        });
+        animator.addUpdateListener(animation -> invalidateSelf());
         mTabStatusAnimator = animator;
         animator.start();
     }
@@ -211,7 +215,13 @@ public final class TabProgressDrawable extends Drawable {
         if (animator != null) {
             animator.cancel();
         }
-        mTabStatusAnimationFraction = 0f;
+    }
+
+    /** Current point in the shared spinner loop, 0…1. */
+    private static float tabStatusAnimationFraction() {
+        final long elapsed = Math.max(0L,
+            SystemClock.uptimeMillis() - TAB_STATUS_PHASE_ORIGIN_MS);
+        return (elapsed % TAB_STATUS_SPIN_MS) / (float) TAB_STATUS_SPIN_MS;
     }
 
     /**
@@ -243,9 +253,6 @@ public final class TabProgressDrawable extends Drawable {
         mTabStatusRadius = clampedRadius;
         mTabStatusRunning = running;
         mTabStatusRing = ring;
-        if (!running) {
-            mTabStatusAnimationFraction = 0f;
-        }
         updateTabStatusAnimation();
         invalidateSelf();
     }
@@ -494,9 +501,9 @@ public final class TabProgressDrawable extends Drawable {
     private void drawTabStatusSpinner(Canvas canvas, float centerX, float centerY) {
         final float stroke = Math.max(1f, mTabStatusRadius * TAB_STATUS_STROKE_SCALE);
         final float ringRadius = Math.max(0f, mTabStatusRadius - stroke / 2f);
-        final int playtime = Math.round(mTabStatusAnimationFraction * TAB_STATUS_SPIN_MS);
-        final float baseDegrees =
-            TAB_STATUS_ROTATION_DEGREES * mTabStatusAnimationFraction;
+        final float fraction = tabStatusAnimationFraction();
+        final int playtime = Math.round(fraction * TAB_STATUS_SPIN_MS);
+        final float baseDegrees = TAB_STATUS_ROTATION_DEGREES * fraction;
         float startDegrees = baseDegrees + TAB_STATUS_TAIL_OFFSET_DEGREES;
         float endDegrees = baseDegrees;
         for (int cycle = 0; cycle < TAB_STATUS_CYCLES; cycle++) {

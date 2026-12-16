@@ -677,4 +677,6 @@
     <string name="termux_notification_filter_add">जोड़ें</string>
     <string name="termux_notification_filter_save">सहेजें</string>
     <string name="termux_notification_filter_delete">फ़िल्टर हटाएँ</string>
+    <string name="command_notification_success">सफलता</string>
+    <string name="command_notification_error">त्रुटि</string>
 </resources>

@@ -745,4 +745,6 @@
     <string name="termux_notification_filter_add">Ekle</string>
     <string name="termux_notification_filter_save">Kaydet</string>
     <string name="termux_notification_filter_delete">Filtreyi sil</string>
+    <string name="command_notification_success">Başarılı</string>
+    <string name="command_notification_error">Hata</string>
 </resources>

@@ -4116,9 +4116,9 @@ public final class SessionOverviewController {
     }
 
     /**
-     * Advance the opening flight. The terminal moves continuously; each tab moves and fades out
-     * at source size, is transformed once while invisible, then moves the rest of the way and
-     * fades in at card size.
+     * Advance the opening flight. The terminal moves continuously; each tab moves, scales and
+     * fades out toward the card size, is restyled once while invisible, then moves and scales
+     * the rest of the way and fades in.
      */
     private void applyTransitionProgress(@NonNull Transition transition, float progress) {
         if (mTransition != transition) {
@@ -4327,15 +4327,15 @@ public final class SessionOverviewController {
             // one captured when the target style was applied.
             final Rect liveTarget = cardTabTarget(ghost.card, origin, mScratchTargetRect)
                     ? mScratchTargetRect : ghost.targetBounds;
-            OverviewGhostGeometry.moveGhostAlongPath(ghost.view, ghost.targetBounds,
+            OverviewGhostGeometry.scaleGhostAlongPath(ghost.view, ghost.targetBounds,
                     ghost.sourceBounds, liveTarget, targetPath);
             if (companion) {
                 OverviewGhostGeometry.moveCardWithTab(ghost.card.views.root, liveTarget,
                         ghost.sourceBounds, liveTarget, targetPath);
             }
         }
-        // The cross is a child of the tab root, so the root's alpha and translation already
-        // carry it. Only its own opacity changes here.
+        // The cross is a child of the tab root, so the root's alpha, translation and scale
+        // already carry it inside the pill's right edge. Only its own opacity changes here.
         ghost.closeGhost.setAlpha(ghost.closeTargetApplied
                 ? ghost.card.views.close.getAlpha() : 0f);
     }
@@ -4345,7 +4345,7 @@ public final class SessionOverviewController {
         ghost.view.setAlpha(SessionOverviewTransitionMath.tabSourceAlpha(p));
         final float sourcePath = SessionOverviewTransitionMath.tabSourcePathFraction(p);
         if (cardTabTarget(ghost.card, origin, mScratchTargetRect)) {
-            OverviewGhostGeometry.moveGhostAlongPath(ghost.view, ghost.sourceBounds,
+            OverviewGhostGeometry.scaleGhostAlongPath(ghost.view, ghost.sourceBounds,
                     ghost.sourceBounds, mScratchTargetRect, sourcePath);
             if (companion) {
                 OverviewGhostGeometry.moveCardWithTab(ghost.card.views.root, mScratchTargetRect,
@@ -4362,9 +4362,10 @@ public final class SessionOverviewController {
      *
      * <p>This runs at most once per ghost, while the ghost is invisible. The card's already
      * rendered title is borrowed verbatim instead of being rebuilt for the ghost's padding or
-     * for an intermediate width. After this, the fade-in only changes the ghost's start edge,
-     * vertical centre and alpha. Returns false when the card has not been laid out yet, in which
-     * case the ghost stays invisible and the call is retried on the next frame.</p>
+     * for an intermediate width. After this, the fade-in only moves and scales the ghost and
+     * changes its alpha; its laid-out title is never measured again. Returns false when the card
+     * has not been laid out yet, in which case the ghost stays invisible and the call is retried
+     * on the next frame.</p>
      */
     private boolean applyOpeningTabTarget(@NonNull TabGhost ghost, @NonNull int[] origin) {
         if (!cardTabTarget(ghost.card, origin, mScratchTargetRect)
@@ -5841,21 +5842,21 @@ public final class SessionOverviewController {
         OverviewGhostGeometry.applyTabGhostZ(ghost.view, thumbnailVisible, terminalZ);
         if (ghost.targetApplied) {
             ghost.view.setAlpha(targetAlpha);
-            // The target copy is already at strip size and style. Only its start edge and
-            // vertical centre move for the rest of the expansion, so the title is never
-            // re-truncated.
-            OverviewGhostGeometry.moveGhostAlongPath(ghost.view, ghost.targetBounds, ghost.startBounds,
-                    ghost.targetBounds, targetPath);
+            // The target copy is already at strip style. Its scale and translation keep the
+            // visual rect on the continuous card-to-strip size path, so the title is never
+            // re-truncated while the expansion finishes.
+            OverviewGhostGeometry.scaleGhostAlongPath(ghost.view, ghost.targetBounds,
+                    ghost.startBounds, ghost.targetBounds, targetPath);
             if (ghost.closeGhost != null) {
-                // The cross is a child of the target pill, so it inherits the root's alpha and
-                // translation. Only its own opacity is left to update.
+                // The cross is a child of the target pill, so it inherits the root's alpha,
+                // translation and scale. Only its own opacity is left to update.
                 ghost.closeGhost.setAlpha(ghost.closeTargetApplied
                         ? ghost.targetCloseAlpha : 0f);
             }
         } else {
             ghost.view.setAlpha(sourceAlpha);
-            OverviewGhostGeometry.moveGhostAlongPath(ghost.view, ghost.startBounds, ghost.startBounds,
-                    ghost.targetBounds, sourcePath);
+            OverviewGhostGeometry.scaleGhostAlongPath(ghost.view, ghost.startBounds,
+                    ghost.startBounds, ghost.targetBounds, sourcePath);
             if (ghost.closeGhost != null) {
                 // The card's cross belongs to the source pill and fades with the root.
                 ghost.closeGhost.setAlpha(ghost.closeBaseAlpha);
@@ -5888,8 +5889,8 @@ public final class SessionOverviewController {
      *
      * <p>Like the opening target, this runs once while the ghost is invisible. The strip's
      * already rendered title is borrowed verbatim, so its line breaks are the ones the real tab
-     * will use after the hand-off. The only per-frame work left is moving the start edge and
-     * fading while the vertical centre follows the line.</p>
+     * will use after the hand-off. The only per-frame work left is scaling and moving the root
+     * while it fades; the title layout itself never changes.</p>
      */
     private boolean applyClosingTabTarget(@NonNull ClosingTabGhost ghost, @NonNull int[] origin) {
         // Use the full strip tab, not its visible intersection. The ghost may be partly
@@ -7824,13 +7825,15 @@ public final class SessionOverviewController {
 
     /** A tab as it looked in the strip before the overview covered it. */
     /**
-     * The flying copy of one strip tab. It moves and fades out at its source size, is placed at
-     * its final card size and style while invisible, then moves the rest of the way and fades
-     * in. Size and title are laid out at most twice, never once per animation frame.
+     * The flying copy of one strip tab. It moves, scales and fades out toward the card size, is
+     * placed at its final card size and style while invisible, then moves and scales the rest of
+     * the way and fades in. Size and title are laid out at most twice; the per-frame size change
+     * is a root transform, never a text measure or re-truncation.
      *
-     * <p>The close cross is a child of the tab root, exactly as it is on the live tab. It moves
-     * and fades with the pill instead of being a separate elevated sibling, so the pill's
-     * translucent surface can never paint over it.</p>
+     * <p>The close cross is a child of the tab root, exactly as it is on the live tab. It moves,
+     * scales and fades with the pill instead of being a separate elevated sibling, so the pill's
+     * translucent surface can never paint over it and the cross stays inside the scaled right
+     * edge.</p>
      *
      * <p>{@link #cardVisible} is captured from the overview viewport before the flight. A tab
      * whose card is off screen still flies to that card's real grid slot, but its thumbnail stays
@@ -7868,16 +7871,18 @@ public final class SessionOverviewController {
 
     /**
      * The reverse of one opening tab flight. Every card tab owns one of these, including tabs
-     * whose cards are outside the overview viewport. It moves and fades out at card size, is
-     * placed at strip size and style while invisible, then moves the rest of the way and fades
-     * in. Size and title are laid out at most twice, never once per animation frame.
+     * whose cards are outside the overview viewport. It moves, scales and fades out toward the
+     * strip size, is placed at strip size and style while invisible, then moves and scales the
+     * rest of the way and fades in. Size and title are laid out at most twice; the per-frame size
+     * change is a root transform, never a text measure or re-truncation.
      *
      * <p>{@link #cardVisible} is captured before the expansion. An off-screen card keeps its tab
      * ghost travelling alone from the card's real grid slot; only a visible thumbnail is carried
      * with the tab.</p>
      *
      * <p>When the target strip tab has a visible cross, the cross is a child of the tab root and
-     * stays attached to the pill end in both phases, above the root's translucent surface.</p>
+     * stays attached inside the pill's scaled right edge in both phases, above the root's
+     * translucent surface.</p>
      */
     private static final class ClosingTabGhost {
         final SessionOverviewCardView.Card card;

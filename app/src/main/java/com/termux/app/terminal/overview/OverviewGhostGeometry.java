@@ -126,26 +126,40 @@ public final class OverviewGhostGeometry {
     }
 
     /**
-     * Move a ghost's start edge along the source-to-target line without changing its laid-out
-     * size; its vertical centre still follows the line.
+     * Move and resize a ghost along the source-to-target line.
      *
-     * <p>{@code layout} is the rect the view is currently laid out at. Translation is used
-     * instead of new layout params so the title is never measured or re-truncated per frame.
-     * Keeping the start edge, rather than the centre, fixed during the invisible width change
-     * means the beginning of the title does not slide when the truncated part grows.</p>
+     * <p>{@code layout} is the rect the view is currently laid out at. Only the root's scale and
+     * translation change per frame, so the title is never measured or re-truncated and its
+     * children keep their laid-out positions relative to the pill. Scaling the root also keeps
+     * the close cross pinned inside the right edge while the pill grows or shrinks; it never
+     * lags at a fixed offset.</p>
+     *
+     * <p>The scaled rect is placed exactly on the interpolated source/target rect, so both the
+     * start edge (the title's beginning, or its right edge in RTL) and the vertical centre stay
+     * on the same path the translation-only flight used.</p>
      */
-    public static void moveGhostAlongPath(@NonNull View view, @NonNull Rect layout,
-                                   @NonNull Rect source, @NonNull Rect target,
-                                   float fraction) {
+    public static void scaleGhostAlongPath(@NonNull View view, @NonNull Rect layout,
+                                           @NonNull Rect source, @NonNull Rect target,
+                                           float fraction) {
+        if (layout.width() <= 0 || layout.height() <= 0) {
+            return;
+        }
         final float f = SessionOverviewTransitionMath.clamp01(fraction);
-        final boolean rtl = view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        final float sourceStart = rtl ? source.right : source.left;
-        final float targetStart = rtl ? target.right : target.left;
-        final float start = SessionOverviewTransitionMath.lerp(sourceStart, targetStart, f);
-        final float centerY = source.centerY()
-                + (target.centerY() - source.centerY()) * f;
-        view.setTranslationX(rtl ? start - layout.right : start - layout.left);
-        view.setTranslationY(centerY - layout.centerY());
+        // Use float interpolation so the scaled rect does not quantise to whole pixels per frame.
+        final float left = SessionOverviewTransitionMath.lerp(
+                (float) source.left, (float) target.left, f);
+        final float top = SessionOverviewTransitionMath.lerp(
+                (float) source.top, (float) target.top, f);
+        final float right = SessionOverviewTransitionMath.lerp(
+                (float) source.right, (float) target.right, f);
+        final float bottom = SessionOverviewTransitionMath.lerp(
+                (float) source.bottom, (float) target.bottom, f);
+        view.setPivotX(0f);
+        view.setPivotY(0f);
+        view.setScaleX(Math.max(0f, right - left) / layout.width());
+        view.setScaleY(Math.max(0f, bottom - top) / layout.height());
+        view.setTranslationX(left - layout.left);
+        view.setTranslationY(top - layout.top);
     }
 
     /**

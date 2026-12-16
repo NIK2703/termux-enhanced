@@ -7,6 +7,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
+    android:gravity="center_horizontal"
     android:orientation="vertical"
     android:paddingStart="16dp"
     android:paddingEnd="16dp"
@@ -20,6 +21,7 @@
         android:maxWidth="300dp"
         android:maxLines="2"
         android:ellipsize="end"
+        android:gravity="center_horizontal"
         android:textSize="14sp"
         android:textStyle="bold" />
 
@@ -31,6 +33,7 @@
         android:maxWidth="300dp"
         android:maxLines="4"
         android:ellipsize="end"
+        android:gravity="center_horizontal"
         android:textSize="14sp" />
 
 </LinearLayout>

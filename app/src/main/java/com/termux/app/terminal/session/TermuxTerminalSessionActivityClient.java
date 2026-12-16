@@ -757,6 +757,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (session == null) {
             return;
         }
+        mActivity.publishVisibleTerminalSession(session);
 
         // The overview may have applied this session's profile while the panel was still hidden.
         // The real page selection now owns the profile, including any title change that happened

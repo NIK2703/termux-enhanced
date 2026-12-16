@@ -857,5 +857,7 @@
     <string name="notification_action_reply">Ответить</string>
     <string name="notification_terminal_reply_hint">Введите команду и отправьте</string>
     <string name="terminal_notification_channel_description">Сообщения от программ, запущенных в сеансе терминала</string>
+    <string name="command_notification_success">Выполнено</string>
+    <string name="command_notification_error">Ошибка</string>
 
 </resources>

@@ -708,4 +708,6 @@
     <string name="termux_notification_filter_add">新增</string>
     <string name="termux_notification_filter_save">儲存</string>
     <string name="termux_notification_filter_delete">刪除篩選條件</string>
+    <string name="command_notification_success">成功</string>
+    <string name="command_notification_error">錯誤</string>
 </resources>

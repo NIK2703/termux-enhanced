@@ -46,6 +46,19 @@ public final class TerminalNotification {
     }
 
     /**
+     * Create a terminal-generated notification that did not come from an OSC 99 request, such as
+     * an OSC 133 command result. It uses the always-shown occasion, is not silent, never reports
+     * activation back to a program and uses the same focus-on-activate default as the title/body
+     * fallback path in {@link TerminalSession}.
+     */
+    @NonNull
+    public static TerminalNotification forTerminalEvent(@NonNull String id,
+                                                        @Nullable CharSequence title,
+                                                        @Nullable CharSequence body) {
+        return new TerminalNotification(id, title, body, OCCASION_ALWAYS, false, false, true);
+    }
+
+    /**
      * The {@code i} key, tying the chunks of one notification together. Only meaningful within the
      * terminal that produced it.
      */

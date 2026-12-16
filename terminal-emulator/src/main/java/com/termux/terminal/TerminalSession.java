@@ -412,32 +412,37 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 // Mark the mutation before resizing so a snapshot build that already read the
                 // old grid cannot publish it after the frame below replaces the UI cache.
                 worker.advanceContentRevisionLocked();
-                if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
-                    return;
-                }
-                // Reflow can move every prompt; do not paint the old snapshot against the
-                // new grid while waiting for the worker's refill.
-                mGhosttyPromptMarks = PromptMarksSnapshot.empty();
-                if (mSynchronousResizeSnapshot == null) {
-                    mSynchronousResizeSnapshot = new ScreenSnapshot();
-                }
-                int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
-                if (filledBytes <= 0
-                    || mSynchronousResizeSnapshot.getColumns() <= 0
-                    || mSynchronousResizeSnapshot.getRows() <= 0) {
-                    return;
-                }
-                final long frameSequence = worker.getPublishedFrameSequenceLocked();
-                mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
-                emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot, frameSequence);
-                publishSynchronousResizeViewportLinks(content, frameSequence);
-                // The emulator's cursor and transcript getters read these session fields. Refresh
-                // the ones a reflow can change from the same native state as the frame above,
-                // instead of waiting for the worker's next publication, which would draw the new
-                // grid with an old cursor position or clamp the scroll against old dimensions.
-                // Mode and kitty flags are left to the worker so its synchronized-output
-                // transition tracking still sees the previous mode bits.
+                // Resize and fill must be atomic against worker snapshot fills. A worker fill
+                // consumes the native render-state dirty flags; if it slips between resize()
+                // and our fillSnapshot(), our fill sees an already-clean render state and
+                // returns a partial snapshot with the new header shape but no rows, leaving
+                // the reused mSynchronousResizeSnapshot's old-grid row snapshots in place.
                 synchronized (content) {
+                    if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
+                        return;
+                    }
+                    // Reflow can move every prompt; do not paint the old snapshot against the
+                    // new grid while waiting for the worker's refill.
+                    mGhosttyPromptMarks = PromptMarksSnapshot.empty();
+                    if (mSynchronousResizeSnapshot == null) {
+                        mSynchronousResizeSnapshot = new ScreenSnapshot();
+                    }
+                    int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
+                    if (filledBytes <= 0
+                        || mSynchronousResizeSnapshot.getColumns() <= 0
+                        || mSynchronousResizeSnapshot.getRows() <= 0) {
+                        return;
+                    }
+                    final long frameSequence = worker.getPublishedFrameSequenceLocked();
+                    mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
+                    emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot, frameSequence);
+                    publishSynchronousResizeViewportLinks(content, frameSequence);
+                    // The emulator's cursor and transcript getters read these session fields. Refresh
+                    // the ones a reflow can change from the same native state as the frame above,
+                    // instead of waiting for the worker's next publication, which would draw the new
+                    // grid with an old cursor position or clamp the scroll against old dimensions.
+                    // Mode and kitty flags are left to the worker so its synchronized-output
+                    // transition tracking still sees the previous mode bits.
                     mLastKnownGhosttyTranscriptRows = content.getActiveTranscriptRows();
                     mLastKnownActiveRows = content.getActiveRows();
                     mGhosttyCursorVisible = content.isCursorEnabled();
@@ -447,10 +452,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     mGhosttyPromptStartRow = content.getPromptStartRow();
                     mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
                     mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
+                    // The frame above is complete, but the worker's next publication must also be one:
+                    // a partial delta built against its older published grid cannot safely patch it.
+                    content.requestFullSnapshotRefresh();
                 }
-                // The frame above is complete, but the worker's next publication must also be one:
-                // a partial delta built against its older published grid cannot safely patch it.
-                content.requestFullSnapshotRefresh();
             }
             worker.requestFullSnapshotRefresh();
         } catch (RuntimeException error) {

@@ -156,11 +156,11 @@ public final class SessionOverviewTransitionMath {
     }
 
     /**
-     * Opacity of the copy of a flying tab that is still at its source size and title.
+     * Opacity of the copy of a flying tab that is still at its source title.
      *
      * <p>The tab leaves immediately: it fades out over the first third of the flight while
-     * moving along the first third of the source-to-target line at the size and title it had
-     * in the strip or on the card. Only its position is interpolated; no text is re-laid out.</p>
+     * moving along the first third of the source-to-target line and scaling toward the target
+     * size. The laid-out title is never re-measured; the size change is a root transform.</p>
      */
     public static float tabSourceAlpha(float progress) {
         final float p = clamp01(progress);
@@ -171,11 +171,11 @@ public final class SessionOverviewTransitionMath {
     }
 
     /**
-     * Opacity of the copy of a flying tab that is already at its target size and title.
+     * Opacity of the copy of a flying tab that is already at its target title.
      *
      * <p>The target copy stays invisible until 67% of the path, then fades in over the last
-     * third while moving the rest of the way. The source and target fades never overlap, so
-     * the tab is never drawn twice.</p>
+     * third while moving and scaling the rest of the way. The source and target fades never
+     * overlap, so the tab is never drawn twice.</p>
      */
     public static float tabTargetAlpha(float progress) {
         return fadeIn(progress, TAB_FADE_IN_START);

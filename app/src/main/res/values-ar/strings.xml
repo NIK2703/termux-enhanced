@@ -690,4 +690,6 @@
     <string name="termux_notification_filter_add">إضافة</string>
     <string name="termux_notification_filter_save">حفظ</string>
     <string name="termux_notification_filter_delete">حذف عامل التصفية</string>
+    <string name="command_notification_success">نجاح</string>
+    <string name="command_notification_error">خطأ</string>
 </resources>

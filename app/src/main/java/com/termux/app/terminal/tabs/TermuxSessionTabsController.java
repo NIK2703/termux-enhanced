@@ -918,6 +918,11 @@ public class TermuxSessionTabsController {
                         if (mTitleRefreshDeferred) {
                             mTabsContainer.post(TermuxSessionTabsController.this::flushDeferredTitleRefresh);
                         }
+                        // The drag auto-scroll can leave the active tab off-screen. After the
+                        // release, settle the strip back onto the active tab.
+                        if (mCurrentIndex >= 0) {
+                            mScroller.requestCentreScroll(mCurrentIndex);
+                        }
                     }
 
                     @Override
