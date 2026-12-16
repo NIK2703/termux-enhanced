@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -60,12 +61,14 @@ public final class TerminalNotificationToast {
     private static final int CORNER_RADIUS_DP = 14;
 
     /**
-     * A hard tick is one short pulse at the strongest amplitude the vibrator can produce. The
-     * error variant repeats it once, with a short gap so the two pulses are felt separately.
+     * A hard tick uses the system's sharp click primitive where available, or the predefined heavy
+     * click effect on vibrators that expose prebaked effects instead. The error variant plays a
+     * double tick. Devices without either effect fall back to a short maximum-amplitude pulse.
      */
     private static final long HARD_TICK_DURATION_MS = 12;
-    private static final long HARD_TICK_GAP_MS = 70;
+    private static final int HARD_TICK_GAP_MS = 70;
     private static final int HARD_TICK_AMPLITUDE = 255;
+    private static final float HARD_TICK_SCALE = 1.0f;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final Object SOUND_LOCK = new Object();
@@ -93,8 +96,9 @@ public final class TerminalNotificationToast {
      *
      * <p>{@code bellBehaviour} is the existing {@code bell-character} value
      * ({@link TermuxPropertyConstants#IVALUE_BELL_BEHAVIOUR_VIBRATE}, {@code ..._BEEP}, {@code
-     * ..._IGNORE}). Vibration uses a hard tick, doubled for an error notification, and falls back
-     * to the normal bell vibration when the vibrator has no amplitude control.
+     * ..._IGNORE}). Vibration uses the system's click primitive or predefined heavy click as a hard
+     * tick, doubled for an error notification, and falls back to a waveform pulse or the normal
+     * bell vibration on devices without those effects.
      */
     public static void show(@NonNull Context context, @NonNull TerminalSession session,
                             @NonNull TerminalNotification notification, int bellBehaviour,
@@ -191,8 +195,8 @@ public final class TerminalNotificationToast {
         }
 
         if (vibrate && !playHardTick(context, error)) {
-            // No amplitude control means the hard tick would be flattened into an ordinary buzz.
-            // Keep the existing bell vibration there instead of pretending the effect was honoured.
+            // No usable vibrator: keep the existing bell vibration instead of silently dropping
+            // the alert.
             BellHandler.getInstance(context).doBell();
         }
         // The protocol's `s=silent` asks for no sound; the toast is still shown, and the bell's
@@ -203,33 +207,98 @@ public final class TerminalNotificationToast {
     }
 
     /**
-     * Play one hard tick, or two for an error. Returns {@code false} when this device cannot
-     * express the amplitude, so the caller can use the normal bell vibration instead.
+     * Play one hard tick, or two for an error. Returns {@code false} when there is no usable
+     * vibrator, so the caller can use the normal bell vibration instead.
      */
     private static boolean playHardTick(@NonNull Context context, boolean error) {
+        Vibrator vibrator = getVibrator(context);
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && vibrator.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+            try {
+                // The delay belongs to the preceding primitive, placing it between the clicks.
+                VibrationEffect.Composition composition = VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        HARD_TICK_SCALE, error ? HARD_TICK_GAP_MS : 0);
+                if (error) {
+                    composition.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        HARD_TICK_SCALE);
+                }
+                vibrator.vibrate(composition.compose());
+                return true;
+            } catch (Exception e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run hard tick", e);
+            }
+        }
+        if (playPredefinedTick(vibrator, error)) {
+            return true;
+        }
+        return playPulseFallback(vibrator, error);
+    }
+
+    /**
+     * Prebaked system effect for vibrators whose HAL exposes haptic effects but no click primitive,
+     * as many vendor builds do. {@link VibrationEffect#createPredefined} still falls back to the
+     * platform's generic effect when a specific prebaked effect is missing.
+     */
+    private static boolean playPredefinedTick(@NonNull Vibrator vibrator, boolean error) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return false;
         }
-        Vibrator vibrator = (Vibrator) context.getApplicationContext()
-            .getSystemService(Context.VIBRATOR_SERVICE);
-        if (vibrator == null || !vibrator.hasVibrator() || !vibrator.hasAmplitudeControl()) {
-            return false;
-        }
         try {
-            VibrationEffect effect;
-            if (error) {
-                effect = VibrationEffect.createWaveform(
-                    new long[] {0, HARD_TICK_DURATION_MS, HARD_TICK_GAP_MS, HARD_TICK_DURATION_MS},
-                    new int[] {0, HARD_TICK_AMPLITUDE, 0, HARD_TICK_AMPLITUDE}, -1);
-            } else {
-                effect = VibrationEffect.createOneShot(HARD_TICK_DURATION_MS, HARD_TICK_AMPLITUDE);
-            }
-            vibrator.vibrate(effect);
+            int effect = error
+                ? VibrationEffect.EFFECT_DOUBLE_CLICK
+                : VibrationEffect.EFFECT_HEAVY_CLICK;
+            vibrator.vibrate(VibrationEffect.createPredefined(effect));
             return true;
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run hard tick", e);
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run predefined hard tick", e);
             return false;
         }
+    }
+
+    /** Short pulse fallback for devices that expose neither click primitive nor prebaked effects. */
+    private static boolean playPulseFallback(@NonNull Vibrator vibrator, boolean error) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                VibrationEffect effect;
+                if (error) {
+                    effect = VibrationEffect.createWaveform(
+                        new long[] {0, HARD_TICK_DURATION_MS, HARD_TICK_GAP_MS,
+                            HARD_TICK_DURATION_MS},
+                        new int[] {0, HARD_TICK_AMPLITUDE, 0, HARD_TICK_AMPLITUDE}, -1);
+                } else {
+                    effect = VibrationEffect.createOneShot(
+                        HARD_TICK_DURATION_MS, HARD_TICK_AMPLITUDE);
+                }
+                vibrator.vibrate(effect);
+            } else if (error) {
+                vibrator.vibrate(new long[] {0, HARD_TICK_DURATION_MS, HARD_TICK_GAP_MS,
+                    HARD_TICK_DURATION_MS}, -1);
+            } else {
+                vibrator.vibrate(HARD_TICK_DURATION_MS);
+            }
+            return true;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run fallback pulse", e);
+            return false;
+        }
+    }
+
+    @Nullable
+    private static Vibrator getVibrator(@NonNull Context context) {
+        Context appContext = context.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager manager = (VibratorManager) appContext
+                .getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (manager != null) {
+                return manager.getDefaultVibrator();
+            }
+        }
+        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
     }
 
     private static void playSound(@NonNull Context context) {

@@ -126,40 +126,37 @@ public final class OverviewGhostGeometry {
     }
 
     /**
-     * Move and resize a ghost along the source-to-target line.
+     * Move and resize a tab ghost's pill along the source-to-target line.
      *
-     * <p>{@code layout} is the rect the view is currently laid out at. Only the root's scale and
-     * translation change per frame, so the title is never measured or re-truncated and its
-     * children keep their laid-out positions relative to the pill. Scaling the root also keeps
-     * the close cross pinned inside the right edge while the pill grows or shrinks; it never
-     * lags at a fixed offset.</p>
+     * <p>The pill's width changes through its layout params so the background, stroke and
+     * elevation outline are redrawn at the true length instead of being stretched. The title is
+     * pinned to its phase layout size by the caller, so it is never re-measured or re-truncated
+     * per frame; the close cross is a child that follows the pill's right edge. Translation is
+     * used for sub-pixel movement along the line.</p>
      *
-     * <p>The scaled rect is placed exactly on the interpolated source/target rect, so both the
-     * start edge (the title's beginning, or its right edge in RTL) and the vertical centre stay
-     * on the same path the translation-only flight used.</p>
+     * <p>{@code layout} is the rect the view is currently laid out at. Its left/top stay fixed
+     * for the phase, and only the width is updated per frame.</p>
      */
-    public static void scaleGhostAlongPath(@NonNull View view, @NonNull Rect layout,
-                                           @NonNull Rect source, @NonNull Rect target,
-                                           float fraction) {
-        if (layout.width() <= 0 || layout.height() <= 0) {
-            return;
-        }
+    public static void resizeTabGhostAlongPath(@NonNull SessionOverviewTabGhostView view,
+                                               @NonNull Rect layout,
+                                               @NonNull Rect source,
+                                               @NonNull Rect target,
+                                               float fraction) {
         final float f = SessionOverviewTransitionMath.clamp01(fraction);
-        // Use float interpolation so the scaled rect does not quantise to whole pixels per frame.
-        final float left = SessionOverviewTransitionMath.lerp(
-                (float) source.left, (float) target.left, f);
-        final float top = SessionOverviewTransitionMath.lerp(
-                (float) source.top, (float) target.top, f);
-        final float right = SessionOverviewTransitionMath.lerp(
-                (float) source.right, (float) target.right, f);
-        final float bottom = SessionOverviewTransitionMath.lerp(
-                (float) source.bottom, (float) target.bottom, f);
-        view.setPivotX(0f);
-        view.setPivotY(0f);
-        view.setScaleX(Math.max(0f, right - left) / layout.width());
-        view.setScaleY(Math.max(0f, bottom - top) / layout.height());
-        view.setTranslationX(left - layout.left);
-        view.setTranslationY(top - layout.top);
+        final float width = SessionOverviewTransitionMath.lerp(
+                (float) source.width(), (float) target.width(), f);
+        view.setFlightWidth(Math.round(width));
+        final boolean rtl = view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        final float sourceStart = rtl ? source.right : source.left;
+        final float targetStart = rtl ? target.right : target.left;
+        final float start = SessionOverviewTransitionMath.lerp(sourceStart, targetStart, f);
+        final float centerY = SessionOverviewTransitionMath.lerp(
+                (float) source.centerY(), (float) target.centerY(), f);
+        // Use the current width for the RTL end edge because the view's right edge moves with
+        // each width change; the LTR start edge is its fixed left margin.
+        final float layoutStart = rtl ? layout.left + width : layout.left;
+        view.setTranslationX(start - layoutStart);
+        view.setTranslationY(centerY - layout.centerY());
     }
 
     /**

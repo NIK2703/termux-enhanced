@@ -112,13 +112,13 @@ osc99_bel() {
     printf '\033]99;%s\a' "$1"
 }
 
-# The protocol's one-liner has empty metadata and a body payload.
+# Explicit body-only payload; the protocol default for an omitted p key is title.
 osc99_body() {
-    osc99 ";$1"
+    osc99 "p=body;$1"
 }
 
 osc99_body_bel() {
-    osc99_bel ";$1"
+    osc99_bel "p=body;$1"
 }
 
 hex() {
@@ -224,11 +224,10 @@ printf 'Keep deduplication off and prefix filters empty for this run.\n'
 printf 'Notifications stay in the shade; clear old test cards when the list gets noisy.\n'
 
 if case_enabled 1; then
-    header 1 "Body-only one-liner (defaults i=0, p=body, d=1)"
+    header 1 "Title-only one-liner (defaults i=0, p=title, d=1)"
     note "Wire form: OSC 99 ;; text. No metadata, no explicit id, no d key."
-    note "Expected: one card whose title is the text. The body should not be printed twice."
-    note "If the same line appears as title and again as body, record a layout defect."
-    osc99_body "One-line OSC 99 notification"
+    note "Expected: one card whose title is the text; no body line."
+    osc99 "One-line OSC 99 notification"
     pause
 fi
 
@@ -259,8 +258,8 @@ if case_enabled 4; then
 fi
 
 if case_enabled 5; then
-    header 5 "BEL-terminated notification"
-    note "Expected: the same card as a normal ST-terminated body-only notification."
+    header 5 "BEL-terminated body-only notification"
+    note "Expected: one card showing the body, without an empty title line."
     osc99_body_bel "BEL-terminated notification"
     pause
 fi

@@ -125,9 +125,10 @@ final class Osc99NotificationParser {
     /** Metadata keys of one OSC 99 sequence, applied in the order they appear. */
     private static final class Metadata {
         String id = TerminalNotification.DEFAULT_ID;
-        // No p key means a plain body, and absent d means done: "OSC 99;;Hello world", the
-        // protocol's own one-liner, carries no metadata and is shown immediately.
-        String payloadType = "body";
+        // No p key means a title, per the kitty protocol default, and absent d means done:
+        // "OSC 99;;Hello world", the protocol's own one-liner, carries no metadata and is a
+        // complete title-only notification shown immediately.
+        String payloadType = "title";
         boolean done = true;
         boolean base64;
         boolean sawQuery;

@@ -159,8 +159,8 @@ public final class SessionOverviewTransitionMath {
      * Opacity of the copy of a flying tab that is still at its source title.
      *
      * <p>The tab leaves immediately: it fades out over the first third of the flight while
-     * moving along the first third of the source-to-target line and scaling toward the target
-     * size. The laid-out title is never re-measured; the size change is a root transform.</p>
+     * moving along the first third of the source-to-target line and growing in length toward the
+     * target pill. The laid-out title is never re-measured; only the pill width changes.</p>
      */
     public static float tabSourceAlpha(float progress) {
         final float p = clamp01(progress);
@@ -174,7 +174,7 @@ public final class SessionOverviewTransitionMath {
      * Opacity of the copy of a flying tab that is already at its target title.
      *
      * <p>The target copy stays invisible until 67% of the path, then fades in over the last
-     * third while moving and scaling the rest of the way. The source and target fades never
+     * third while moving and growing the rest of the way. The source and target fades never
      * overlap, so the tab is never drawn twice.</p>
      */
     public static float tabTargetAlpha(float progress) {

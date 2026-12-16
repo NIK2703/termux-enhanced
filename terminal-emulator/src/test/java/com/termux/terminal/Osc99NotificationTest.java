@@ -62,14 +62,15 @@ public class Osc99NotificationTest extends TerminalTestCase {
 
     public void testNoMetadataAtAllIsStillANotification() {
         // "The two semi-colons must always be present even when no metadata is present."
+        // The protocol's default payload type is title, not body.
         withTerminalSized(10, 3);
-        enterOsc99(";plain body");
+        enterOsc99(";plain title");
         assertEquals(1, notifications().size());
-        assertEquals("plain body", notifications().get(0).getBody().toString());
-        assertNull("no p=body chunk means no title", notifications().get(0).getTitle());
+        assertEquals("plain title", notifications().get(0).getTitle().toString());
+        assertNull("no p=body chunk means no body", notifications().get(0).getBody());
     }
 
-    public void testBodyIsPromotedToTitleWhenNoTitleWasSent() {
+    public void testBodyOnlyNotificationKeepsMissingTitle() {
         withTerminalSized(10, 3);
         enterOsc99("i=1:p=body:d=1;only the body");
         TerminalNotification n = notifications().get(0);

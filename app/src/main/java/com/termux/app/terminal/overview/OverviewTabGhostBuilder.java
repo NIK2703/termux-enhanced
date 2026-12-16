@@ -240,6 +240,9 @@ final class OverviewTabGhostBuilder {
 
         final Rect sourceRect = OverviewGhostGeometry.offsetRect(source.bounds, origin);
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(sourceRect));
+        // The pill length animates during the flight; pin the title to the strip size so the
+        // growing width never re-measures or re-truncates its text.
+        ghost.setTitleFlightSize(sourceRect.width(), sourceRect.height());
         // The terminal ghost has no elevation, but keep the tab one pixel above it so child
         // ordering cannot slide the tab under the shrinking terminal despite being added
         // later.

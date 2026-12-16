@@ -1867,12 +1867,16 @@ public final class SessionPagerManager {
             return false;
         }
         // The same session is already landed; only its numeric index may have moved
-        // because a session before it was removed. Re-anchor the index without a
-        // second selection pass: repeating the tab highlight and onSessionPageSelected()
-        // is what restarted the title shift after a close.
+        // because a session before it was removed or tabs were reordered. Re-anchor the
+        // index without a second selection pass: repeating the tab highlight and
+        // onSessionPageSelected() is what restarted the title shift after a close.
         mActiveIndex = position;
         if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
             setRenderWindowForPage(position);
+            // A reorder moves the active tab to a new numeric page while keeping the same
+            // session, so this early return can be the only landing callback. Release the
+            // page-switch guard here too, or the tab strip stays locked after the drop.
+            mTerminalPager.post(() -> mActivity.setTerminalPageSwitchInProgress(false));
         }
         return true;
     }

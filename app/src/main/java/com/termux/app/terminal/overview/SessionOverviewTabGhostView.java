@@ -3,6 +3,7 @@ package com.termux.app.terminal.overview;
 import android.content.Context;
 import android.graphics.Rect;
 import android.view.Gravity;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -17,7 +18,7 @@ import com.termux.app.terminal.shared.TabProgressDrawable;
  * while the title and close cross are its children. The close is added last, so it always paints
  * above the translucent pill instead of competing with it by elevation.
  *
- * <p>Keeping the cross inside the root also lets the root's alpha, translation and scale apply
+ * <p>Keeping the cross inside the root also lets the root's alpha, translation and width apply
  * to the whole tab in one place, exactly as they do on the live tab. The caller only applies the
  * surface and the text metrics; this class owns the shared structure.</p>
  */
@@ -26,10 +27,21 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
     private final SessionOverviewTabTitleView mTitle;
     private final ImageView mClose;
     private final TabProgressDrawable mBackground;
+    /** Reused close params so a per-frame width change does not allocate a new layout. */
+    @Nullable
+    private FrameLayout.LayoutParams mCloseParams;
+    private int mCloseWidth;
+    private int mCloseHeight;
+    private int mCloseTop;
+    /** Distance from the pill's end edge to the cross's end edge, captured with the bounds. */
+    private int mCloseEndInset;
 
     public SessionOverviewTabGhostView(@NonNull Context context) {
         super(context);
-        setClipChildren(false);
+        // Keep a title that was laid out for a wider pill clipped at the current pill edge
+        // instead of spilling past it while the length animates. The background and its shadow
+        // belong to this view, so clipping its children does not clip the pill itself.
+        setClipChildren(true);
         setClipToPadding(false);
         setClickable(false);
         setFocusable(false);
@@ -77,14 +89,96 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
      */
     public void setCloseBounds(@Nullable Rect bounds) {
         if (bounds == null || bounds.isEmpty()) {
+            mCloseWidth = 0;
+            mCloseHeight = 0;
+            mCloseTop = 0;
+            mCloseEndInset = 0;
             mClose.setAlpha(0f);
             mClose.setLayoutParams(new FrameLayout.LayoutParams(0, 0));
             return;
         }
-        final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                bounds.width(), bounds.height());
-        params.leftMargin = bounds.left;
-        params.topMargin = bounds.top;
-        mClose.setLayoutParams(params);
+        mCloseWidth = bounds.width();
+        mCloseHeight = bounds.height();
+        mCloseTop = bounds.top;
+        mCloseEndInset = isRtl()
+                ? Math.max(0, bounds.left)
+                : Math.max(0, layoutWidth() - bounds.right);
+        if (mCloseParams == null) {
+            mCloseParams = new FrameLayout.LayoutParams(mCloseWidth, mCloseHeight);
+        } else {
+            mCloseParams.width = mCloseWidth;
+            mCloseParams.height = mCloseHeight;
+        }
+        mCloseParams.topMargin = mCloseTop;
+        applyCloseEnd(layoutWidth());
+        mClose.setLayoutParams(mCloseParams);
+    }
+
+    /**
+     * Pin the title to one phase's pill size. A flight then changes only the pill's width; the
+     * title keeps its measured layout and is never re-truncated per frame.
+     */
+    public void setTitleFlightSize(int width, int height) {
+        final ViewGroup.LayoutParams raw = mTitle.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+        final int w = Math.max(0, width);
+        final int h = Math.max(0, height);
+        if (params.width == w && params.height == h) {
+            return;
+        }
+        params.width = w;
+        params.height = h;
+        mTitle.setLayoutParams(params);
+    }
+
+    /**
+     * Change the pill's width during a flight without touching the title layout. The cross keeps
+     * its size and its end inset, so it stays inside the pill's right edge while the pill grows
+     * or shrinks.
+     */
+    public void setFlightWidth(int width) {
+        final int w = Math.max(0, width);
+        final ViewGroup.LayoutParams raw = getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+            if (params.width != w) {
+                params.width = w;
+                setLayoutParams(params);
+            }
+        }
+        applyCloseEnd(w);
+    }
+
+    private int layoutWidth() {
+        final ViewGroup.LayoutParams params = getLayoutParams();
+        if (params != null && params.width > 0) {
+            return params.width;
+        }
+        return Math.max(0, getWidth());
+    }
+
+    private void applyCloseEnd(int tabWidth) {
+        if (mCloseParams == null || mCloseWidth <= 0) {
+            return;
+        }
+        final int left = isRtl()
+                ? mCloseEndInset
+                : Math.max(0, tabWidth - mCloseEndInset - mCloseWidth);
+        if (mCloseParams.leftMargin == left) {
+            return;
+        }
+        mCloseParams.leftMargin = left;
+        mClose.setLayoutParams(mCloseParams);
+    }
+
+    private boolean isRtl() {
+        if (isLayoutDirectionResolved()) {
+            return getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        }
+        return getResources().getConfiguration().getLayoutDirection()
+                == LAYOUT_DIRECTION_RTL;
     }
 }
