@@ -91,9 +91,8 @@ public class TermuxActivityViewHelper {
         if (stylingInstalled || MonetSchemeStore.isSupported()) {
             menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.STYLING, Menu.NONE, R.string.action_style_terminal);
         }
-        if (stylingInstalled) {
-            menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.FONT, Menu.NONE, R.string.action_font_terminal);
-        }
+        // Fonts can also be imported without Termux:Style, so the picker is always available.
+        menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.FONT, Menu.NONE, R.string.action_font_terminal);
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.TOGGLE_KEEP_SCREEN_ON, Menu.NONE, R.string.action_toggle_keep_screen_on)
             .setCheckable(true).setChecked(keepScreenOn);
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.HELP, Menu.NONE, R.string.action_open_help);

@@ -87,6 +87,7 @@ public final class TermuxActivityPopupController {
         void reportIssueFromTranscript();
         void startHelpActivity();
         void startSettingsActivity();
+        void startFontImport();
     }
 
     @NonNull private final Context mContext;
@@ -1353,7 +1354,8 @@ public final class TermuxActivityPopupController {
                 () -> {
                     TermuxActivityUtils.updateTermuxActivityStyling(mController.mContext, false);
                     mController.showToast(mController.mContext.getResources().getString(R.string.msg_terminal_font_applied), true);
-                });
+                },
+                mController.mHost::startFontImport);
         }
     }
 

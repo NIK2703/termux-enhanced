@@ -145,6 +145,8 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Select a font</string>
+    <string name="font_picker_add">Add font…</string>
+    <string name="font_picker_delete">Delete font</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Text Input</string>

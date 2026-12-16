@@ -87,6 +87,7 @@ import com.termux.app.terminal.io.SessionUiStateStore;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.extrakeys.ExtraKeysCompaction;
+import com.termux.shared.termux.extrakeys.FontUtils;
 import com.termux.shared.termux.extrakeys.ExtraKeysView;
 import com.termux.shared.termux.monet.MonetSchemeStore;
 import com.termux.shared.termux.interact.TextInputDialogUtils;
@@ -6428,6 +6429,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         ActivityUtils.startActivity(this, TermuxActivityUtils.newSettingsIntent(this));
     }
 
+    @Override
+    public void startFontImport() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_FONT);
+        } catch (ActivityNotFoundException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "No system document picker available", e);
+            Toast.makeText(this, R.string.msg_font_import_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
     /** @return the label for the bubble notification, falling back to the app name. */
     @NonNull
     private CharSequence bubbleNotificationTitle(@Nullable TerminalSession session) {
@@ -6658,6 +6672,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     public static final int REQUEST_BOOTSTRAP_SETUP = 2001;
+    public static final int REQUEST_IMPORT_FONT = 2006;
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
@@ -6676,6 +6691,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 recreate();
             } else {
                 finish();
+            }
+        } else if (requestCode == REQUEST_IMPORT_FONT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final String imported = FontUtils.importFont(this, data.getData());
+                if (imported != null && FontUtils.applyStylingFont(this, imported)) {
+                    TermuxActivityUtils.updateTermuxActivityStyling(this, false);
+                    showToast(getString(R.string.msg_terminal_font_applied), true);
+                } else {
+                    Toast.makeText(this, R.string.msg_font_import_failed, Toast.LENGTH_LONG).show();
+                }
             }
         }
     }
