@@ -24,7 +24,6 @@ import androidx.annotation.Nullable;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.terminal.TerminalSession;
-import com.termux.view.TerminalImageCache;
 
 /**
  * One session card in the overview, with horizontal swipe-to-close.
@@ -722,9 +721,6 @@ public class SessionOverviewCardView extends FrameLayout {
             @Nullable public Bitmap previewBack;
             /** Third buffer, rotated so a detached front is not reused for at least one render. */
             @Nullable public Bitmap previewSpare;
-            /** Per-session Kitty bitmap cache; image ids are not globally unique. */
-            public final TerminalImageCache images =
-                new TerminalImageCache(TerminalImageCache.OVERVIEW_MAX_BYTES);
             public RenderState() {}
         }
 

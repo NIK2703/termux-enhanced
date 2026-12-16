@@ -244,6 +244,37 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         GhosttyNative.nativeRequestFullSnapshotRefresh(mNativeHandle);
     }
 
+    /**
+     * Mark one image generation as not yet sent. The next snapshot repeats its raw pixels, which
+     * lets the view recover bytes the shared payload store dropped.
+     */
+    public synchronized void invalidateImagePayload(int imageId, long generation) {
+        if (mNativeHandle == 0) {
+            return;
+        }
+        GhosttyNative.nativeInvalidateImagePayload(mNativeHandle, imageId, generation);
+    }
+
+    /** Drop every sent-image record; the next snapshot carries all visible image payloads. */
+    public synchronized void resetImagePayloads() {
+        if (mNativeHandle == 0) {
+            return;
+        }
+        GhosttyNative.nativeResetImagePayloads(mNativeHandle);
+    }
+
+    /**
+     * Advance Kitty animations. Must be called on the session worker thread.
+     *
+     * @return milliseconds until the next animation frame, or {@code -1} when nothing is pending.
+     */
+    public synchronized long animationTick(long nowMs) {
+        if (mNativeHandle == 0) {
+            return -1L;
+        }
+        return GhosttyNative.nativeAnimationTick(mNativeHandle, nowMs);
+    }
+
     public synchronized int append(byte[] data, int offset, int length) {
         validateRange(data, offset, length);
         if (length == 0) {

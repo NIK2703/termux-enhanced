@@ -1125,6 +1125,20 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
     }
 
+    /** Ask Ghostty to resend one image's raw pixels in a later snapshot. */
+    public void invalidateGhosttyImagePayload(int imageId, long generation) {
+        if (mGhosttySessionWorker != null) {
+            mGhosttySessionWorker.invalidateImagePayload(imageId, generation);
+        }
+    }
+
+    /** Start or stop Kitty animation ticks for this session's worker. */
+    public void setImageAnimationEnabled(boolean enabled) {
+        if (mGhosttySessionWorker != null) {
+            mGhosttySessionWorker.setImageAnimationEnabled(enabled);
+        }
+    }
+
     /** Capture the complete Ghostty VT state after all output currently queued for parsing. */
     public CompletableFuture<byte[]> captureStateSnapshot() {
         GhosttySessionWorker worker = mGhosttySessionWorker;

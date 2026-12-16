@@ -1,0 +1,174 @@
+package com.termux.terminal;
+
+import androidx.annotation.Nullable;
+
+import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Set;
+
+/**
+ * Session-scoped store of raw Kitty image payloads.
+ *
+ * <p>Native ships pixels only once per {@code (imageId, generation)} pair; after that a snapshot
+ * may describe placements without repeating the bytes. This store keeps recently received bytes
+ * so the view can decode them without asking native again when an image scrolls back into view.
+ * It is owned and mutated on the UI thread.</p>
+ *
+ * <p>Entries are keyed by image id and validated by generation. A generation change replaces the
+ * entry in place. Entries are <em>not</em> dropped just because an image left the viewport: that
+ * used to force a request round-trip plus a fresh decode on the next scroll, which showed as a
+ * blank frame. The store is bounded by bytes and evicts the least recently used payload instead.
+ * The working set therefore follows scroll history, while one oversized payload is still kept so
+ * it can be decoded and downscaled.</p>
+ */
+public final class KittyImagePayloadStore {
+
+    /** Raw-payload budget for one session. Decoded bitmaps have their own budget. */
+    public static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+
+    /** Immutable decoded-byte payload for one image generation. */
+    public static final class Payload {
+        public final int imageId;
+        public final long generation;
+        public final int transportFormat;
+        public final int width;
+        public final int height;
+        public final byte[] data;
+
+        Payload(int imageId, long generation, int transportFormat, int width, int height,
+                byte[] data) {
+            this.imageId = imageId;
+            this.generation = generation;
+            this.transportFormat = transportFormat;
+            this.width = width;
+            this.height = height;
+            this.data = data;
+        }
+    }
+
+    private final LinkedHashMap<Integer, Payload> mPayloads;
+    private final int mMaxBytes;
+    private long mPayloadBytes;
+    private long mChangeGeneration;
+
+    public KittyImagePayloadStore() {
+        this(DEFAULT_MAX_BYTES);
+    }
+
+    public KittyImagePayloadStore(int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes must be positive");
+        }
+        mMaxBytes = maxBytes;
+        // Access order makes the eldest entry the least recently decoded/requested payload.
+        mPayloads = new LinkedHashMap<>(16, 0.75f, true);
+    }
+
+    /**
+     * Merge the payload records carried by {@code snapshot}. Entries for images that are no longer
+     * visible are kept until the byte budget evicts them, so scrolling back can reuse them.
+     *
+     * @return true when the stored payload set changed.
+     */
+    boolean accept(@Nullable ScreenSnapshot snapshot) {
+        if (snapshot == null || !snapshot.hasImageSection()) {
+            return false;
+        }
+
+        boolean changed = false;
+        Set<Integer> fresh = new HashSet<>();
+        ByteBuffer section = snapshot.getImagePayloadSection();
+        int payloadCount = snapshot.getImagePayloadCount();
+        for (int i = 0; i < payloadCount; i++) {
+            ScreenSnapshot.ImagePayload record = snapshot.getImagePayload(i);
+            if (record.length <= 0 || section == null) {
+                continue;
+            }
+            Payload existing = mPayloads.get(record.imageId);
+            if (existing != null && existing.generation == record.imageGeneration) {
+                fresh.add(record.imageId);
+                continue;
+            }
+            ByteBuffer dup = section.duplicate();
+            dup.position(record.offsetInSection);
+            dup.limit(record.offsetInSection + record.length);
+            byte[] data = new byte[record.length];
+            dup.get(data);
+            if (existing != null) {
+                mPayloadBytes -= existing.data.length;
+                mPayloads.remove(record.imageId);
+            }
+            mPayloads.put(record.imageId, new Payload(record.imageId, record.imageGeneration,
+                record.transportFormat, record.width, record.height, data));
+            mPayloadBytes += data.length;
+            fresh.add(record.imageId);
+            changed = true;
+        }
+
+        if (evictToBudget(fresh)) {
+            changed = true;
+        }
+        if (changed) {
+            mChangeGeneration++;
+        }
+        return changed;
+    }
+
+    /**
+     * Evict least-recently-used payloads while over budget. Payloads that belong to the frame
+     * being applied are kept so the very image that just became visible can be decoded; if the
+     * budget cannot be met without them, the store stays above the soft cap for this frame.
+     */
+    private boolean evictToBudget(Set<Integer> fresh) {
+        boolean changed = false;
+        while (mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+            Integer victim = null;
+            for (Integer imageId : mPayloads.keySet()) {
+                if (!fresh.contains(imageId)) {
+                    victim = imageId;
+                    break;
+                }
+            }
+            if (victim == null) {
+                break;
+            }
+            Payload payload = mPayloads.remove(victim);
+            if (payload != null) {
+                mPayloadBytes -= payload.data.length;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /** Payload for the exact generation, or {@code null} when it has not been received/kept. */
+    @Nullable
+    public Payload get(int imageId, long generation) {
+        Payload payload = mPayloads.get(imageId);
+        return payload != null && payload.generation == generation ? payload : null;
+    }
+
+    /** Drop every raw payload. Native is asked to resend through a full snapshot refresh. */
+    public void clear() {
+        if (mPayloads.isEmpty()) {
+            return;
+        }
+        mPayloads.clear();
+        mPayloadBytes = 0;
+        mChangeGeneration++;
+    }
+
+    public boolean isEmpty() {
+        return mPayloads.isEmpty();
+    }
+
+    public int size() {
+        return mPayloads.size();
+    }
+
+    /** Monotonic counter bumped whenever the stored payload set changes. */
+    public long getChangeGeneration() {
+        return mChangeGeneration;
+    }
+}

@@ -11,9 +11,6 @@ import androidx.annotation.Nullable;
  */
 public final class RenderFrameCache {
 
-    public RenderFrameCache() {
-    }
-
     public enum ApplyResult {
         APPLIED(false),
         IGNORED_OLDER_OR_DUPLICATE(false),
@@ -33,10 +30,20 @@ public final class RenderFrameCache {
     }
 
     private final ScreenSnapshot mSnapshot = new ScreenSnapshot();
+    private final KittyImagePayloadStore mPayloadStore = new KittyImagePayloadStore();
     private long mAppliedFrameSequence = -1;
     private boolean mInitialized;
     private boolean mLoggedMissingInitialFullRebuild;
     private boolean mLoggedPartialRequiringFullRebuild;
+
+    public RenderFrameCache() {
+        mSnapshot.setPayloadStore(mPayloadStore);
+    }
+
+    /** Session-scoped raw image payloads, shared by the live view and the overview card. */
+    public KittyImagePayloadStore getPayloadStore() {
+        return mPayloadStore;
+    }
 
     /**
      * Partial Ghostty frame deltas are only valid when the UI cache has contiguous sequence
@@ -79,6 +86,12 @@ public final class RenderFrameCache {
             }
         }
 
+        // Merge new payloads on the UI thread as the delta is applied, not in onDraw(): several
+        // frames can coalesce into one draw and an intermediate payload must not be lost.
+        if (transportSnapshot.hasImageSection()) {
+            mPayloadStore.accept(transportSnapshot);
+        }
+
         mInitialized = true;
         mLoggedMissingInitialFullRebuild = false;
         mLoggedPartialRequiringFullRebuild = false;
@@ -106,6 +119,9 @@ public final class RenderFrameCache {
             throw new IllegalArgumentException("source must not be null");
         }
         mSnapshot.copyFrom(source);
+        if (source.hasImageSection()) {
+            mPayloadStore.accept(source);
+        }
         mInitialized = true;
         if (appliedFrameSequence > mAppliedFrameSequence) {
             mAppliedFrameSequence = appliedFrameSequence;

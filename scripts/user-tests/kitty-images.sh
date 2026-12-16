@@ -18,7 +18,7 @@ set -euo pipefail
 PAUSE=1
 ONLY_CASE=""
 HOLD=0
-TOTAL_CASES=21
+TOTAL_CASES=25
 STTY_SAVED=""
 CAPTURED=""
 TEMP_FILE=""
@@ -36,6 +36,9 @@ PNG_TALL_B64='iVBORw0KGgoAAAANSUhEUgAAABAAAABACAYAAAATffeWAAAAMklEQVR42u3MoQ0AAA
 RGB4_B64='/wAA/wAAAP8AAP8A/wAA/wAAAP8AAP8AAAD/AAD/////////AAD/AAD/////////'
 # 4x4 raw RGBA: opaque red left half, fully transparent green right half.
 RGBA4_B64='/wAA//8AAP8A/wAAAP8AAP8AAP//AAD/AP8AAAD/AAD/AAD//wAA/wD/AAAA/wAA/wAA//8AAP8A/wAAAP8AAA=='
+# 4x4 raw RGBA animation frames: opaque red and opaque green.
+ANIM_RED_B64='/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA/w=='
+ANIM_GREEN_B64='AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/w=='
 
 # Kitty placeholder cells for a 4x2 virtual placement, image id 1.
 # The image id is encoded in the foreground colour; each cell carries a row
@@ -50,7 +53,7 @@ Usage: kitty-images.sh [--auto] [--case N] [--hold]
   --auto      Do not wait for Enter between cases. Cases that need scrolling,
               rotation, font changes or an explicit alt-screen check are
               skipped.
-  --case N    Run only case N (1-21).
+  --case N    Run only case N (1-25).
   --hold      Keep one image on screen and swap it every 2 seconds. Use this
               while switching tabs, opening the overview or changing the font.
               Press Ctrl-C to stop.
@@ -639,6 +642,71 @@ if case_enabled 21; then
     kitty 'a=T,i=9307,q=2'
     printf 'MALFORMED-INPUT-SURVIVED\n'
     pause
+fi
+
+if case_enabled 22; then
+    reset_scene
+    header 22 "Animated frames (a=f, a=a)"
+    note "The root red RGBA frame is transmitted, then a green frame is added with a 500 ms gap."
+    note "Expected: after the animation starts, the 8x4 placement alternates red and green."
+    note "Switch to the overview and back: frames must keep updating without leftover timers."
+    printf 'ANIMATION-MARKER\n'
+    goto 3 1
+    kitty_payload 'a=t,f=32,s=4,v=4,i=9200,q=2' "$ANIM_RED_B64"
+    kitty_payload 'a=f,f=32,s=4,v=4,i=9200,r=2,z=500,q=2' "$ANIM_GREEN_B64"
+    kitty 'a=a,i=9200,r=1,z=500,q=2'
+    kitty 'a=a,i=9200,s=3,v=1,q=2'
+    kitty 'a=p,i=9200,p=1,c=8,r=4,C=1,q=2'
+    pause
+fi
+
+if case_enabled 23; then
+    reset_scene
+    header 23 "below_background layer (z = minInt32)"
+    note "A coloured cell background is painted first, then the image is placed over it."
+    note "Expected: the image is visible over the coloured band and TEXT-STAYS-ON-TOP is readable."
+    printf '\033[48;5;24mBACKGROUND-BAND-23\033[0m\n'
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9203,c=8,r=4,C=1,z=-2147483648,q=2' "$PNG_CHECK_B64"
+    goto 8 1
+    printf 'TEXT-STAYS-ON-TOP\n'
+    pause
+fi
+
+if case_enabled 24; then
+    reset_scene
+    header 24 "Pixel offsets X/Y"
+    note "Two copies of the check image: one without offsets, one shifted by X=6,Y=6 pixels."
+    note "Expected: the second image starts half a cell right and down from the first grid point."
+    printf 'OFFSET-ORIGIN\n'
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9204,c=8,r=4,C=1,q=2' "$PNG_CHECK_B64"
+    goto 20 1
+    kitty_payload 'a=T,f=100,i=9205,c=8,r=4,C=1,X=6,Y=6,q=2' "$PNG_CHECK_B64"
+    pause
+fi
+
+if case_enabled 25; then
+    reset_scene
+    header 25 "More than 4096 placements"
+    if [ "$PAUSE" -eq 0 ]; then
+        note "Skipped in --auto: this case is heavy on purpose."
+        printf '\n'
+    else
+        note "One 1x1 PNG is transmitted, then 4200 placements are created in the same cell."
+        note "Expected: the terminal stays responsive, the image stays visible, no white flash or freeze."
+        note "This checks that snapshot v2 no longer drops placements after the old 4096 limit."
+        printf 'MANY-PLACEMENTS\n'
+        goto 3 1
+        kitty_payload 'a=T,f=100,i=9206,c=1,r=1,C=1,z=1,q=2' "$PNG_CHECK_B64"
+        n=0
+        while [ "$n" -lt 4200 ]; do
+            kitty "a=p,i=9206,p=1,c=1,r=1,C=1,z=$((n % 16)),q=2"
+            n=$((n + 1))
+        done
+        printf 'PLACEMENTS-DONE\n'
+        pause
+    fi
 fi
 
 printf '\nTest run finished. The cleanup sequence removes the test images.\n'

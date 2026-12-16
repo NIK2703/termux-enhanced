@@ -86,7 +86,7 @@ const termux_default_background: u32 = 257;
 const termux_default_cursor: u32 = 258;
 const termux_palette_len: usize = 259;
 
-const snapshot_magic: u32 = 0x54475832;
+const snapshot_magic: u32 = 0x54475833;
 const snapshot_flag_full_rebuild: u32 = 1 << 0;
 const snapshot_metadata_palette: u32 = 1 << 0;
 const snapshot_metadata_render: u32 = 1 << 1;
@@ -96,30 +96,46 @@ const snapshot_header_bytes: usize = @sizeOf(u32) + @sizeOf(i32) + (5 * @sizeOf(
 const snapshot_render_metadata_bytes: usize = (3 * @sizeOf(i32)) + (2 * @sizeOf(u32));
 const snapshot_mode_bits_bytes: usize = @sizeOf(u32);
 const snapshot_row_header_bytes: usize = 2 * @sizeOf(u32) + @sizeOf(u64);
-const snapshot_images_header_bytes: usize = @sizeOf(u32) + @sizeOf(u64);
+const snapshot_images_header_bytes: usize = 2 * @sizeOf(u32) + @sizeOf(u64);
 const snapshot_image_placement_bytes: usize = @sizeOf(SnapshotImagePlacement);
+const snapshot_image_payload_bytes: usize = 8 * @sizeOf(u32);
 const kitty_image_storage_limit: usize = 64 * 1024 * 1024;
+
+const ImageLayerBelowBackground: u8 = 0;
+const ImageLayerBelowText: u8 = 1;
+const ImageLayerAboveText: u8 = 2;
 
 const SnapshotImagePlacement = extern struct {
     image_id: u32,
     placement_id: u32,
     image_generation: u64,
-    viewport_col: i32,
-    viewport_row: i32,
-    col_span: u32,
-    row_span: u32,
-    z_index: i32,
-    src_x: u32,
-    src_y: u32,
-    src_width: u32,
-    src_height: u32,
-    dest_width_px: u32,
-    dest_height_px: u32,
+    x: i32,
+    y: i32,
+    cols: u32,
+    rows: u32,
+    offset_x: u32,
+    offset_y: u32,
+    dest_width: u32,
+    dest_height: u32,
+    source_x: u32,
+    source_y: u32,
+    source_width: u32,
+    source_height: u32,
     image_width: u32,
     image_height: u32,
     pixel_format: u32,
-    buffer_offset: u32,
-    buffer_len: u32,
+    layer: u8,
+    z: i32,
+};
+
+const SnapshotImagePayload = struct {
+    image_id: u32,
+    image_generation: u64,
+    transport_format: u32,
+    width: u32,
+    height: u32,
+    offset_in_section: u32,
+    length: u32,
 };
 
 const spng_ctx = opaque {};
@@ -242,6 +258,14 @@ const FramePerfCounters = struct {
     scroll_sync_ns_total: u64 = 0,
     render_state_update_ns_total: u64 = 0,
     snapshot_serialize_ns_total: u64 = 0,
+    kitty_rebuilds: u64 = 0,
+    kitty_placement_ns_total: u64 = 0,
+    kitty_payload_write_ns_total: u64 = 0,
+    last_kitty_placements: u32 = 0,
+    last_kitty_payloads: u32 = 0,
+    last_kitty_payload_bytes: u32 = 0,
+    last_kitty_placements_generation: u64 = 0,
+    last_kitty_section: bool = false,
 
     fn record(
         self: *FramePerfCounters,
@@ -262,11 +286,6 @@ const FramePerfCounters = struct {
         self.render_state_update_ns_total += timing.render_state_update_ns;
         self.snapshot_serialize_ns_total += snapshot_serialize_ns;
     }
-};
-
-const PinnedGridSpan = struct {
-    cols: u32,
-    rows: u32,
 };
 
 pub const Session = struct {
@@ -351,12 +370,15 @@ pub const Session = struct {
     mouse_pressed_buttons: u16 = 0,
     mouse_last_cell: ghostty.Coordinate = .{ .x = 0, .y = 0 },
     mouse_last_cell_valid: bool = false,
-    last_kitty_generation: u64 = 0,
-    last_kitty_viewport_top_row: i32 = 0,
-    kitty_pinned_grid_spans: std.AutoHashMapUnmanaged(u64, PinnedGridSpan) = .empty,
+    kitty_placements_valid: bool = false,
+    kitty_serialized_placements_generation: u64 = 0,
+    kitty_pending_placements_generation: u64 = 0,
+    kitty_section_pending: bool = false,
+    kitty_sent_screen_alt: bool = false,
+    kitty_sent_screen_initialized: bool = false,
+    sent_images: std.AutoHashMapUnmanaged(u32, u64) = .empty,
     scratch_kitty_placements: std.ArrayListUnmanaged(SnapshotImagePlacement) = .empty,
-    scratch_kitty_pixel_data: std.ArrayListUnmanaged(u8) = .empty,
-    serialized_kitty_images: std.AutoHashMapUnmanaged(u32, u64) = .empty,
+    scratch_kitty_payloads: std.ArrayListUnmanaged(SnapshotImagePayload) = .empty,
     /// True after the running program sends CSI > u, CSI < u or CSI = u. The
     /// default flags pushed at startup intentionally do not set this: they
     /// only answer CSI ? u, while full Kitty key encoding is opt-in.
@@ -383,9 +405,8 @@ pub const Session = struct {
         self.scratch_viewport_link_records.deinit(self.alloc);
         self.scratch_viewport_link_strings.deinit(self.alloc);
         self.scratch_kitty_placements.deinit(self.alloc);
-        self.scratch_kitty_pixel_data.deinit(self.alloc);
-        self.serialized_kitty_images.deinit(self.alloc);
-        self.kitty_pinned_grid_spans.deinit(self.alloc);
+        self.scratch_kitty_payloads.deinit(self.alloc);
+        self.sent_images.deinit(self.alloc);
         self.clearProgramRecords(null);
         self.program_records.deinit(self.alloc);
     }
@@ -404,10 +425,12 @@ pub const Session = struct {
         self.mouse_pressed_buttons = 0;
         self.mouse_last_cell = .{ .x = 0, .y = 0 };
         self.mouse_last_cell_valid = false;
-        if (self.kitty_pinned_grid_spans.capacity() > 0) {
-            self.kitty_pinned_grid_spans.clearRetainingCapacity();
+        self.kitty_placements_valid = false;
+        self.kitty_section_pending = false;
+        self.kitty_sent_screen_initialized = false;
+        if (self.sent_images.capacity() > 0) {
+            self.sent_images.clearRetainingCapacity();
         }
-        self.serialized_kitty_images.clearRetainingCapacity();
     }
 
     fn captureStateSnapshot(self: *Session) ![]u8 {
@@ -755,7 +778,11 @@ pub const Session = struct {
     fn requestFullSnapshotRefresh(self: *Session) void {
         self.render_state.dirty = .full;
         self.serialized_metadata_valid = false;
-        self.serialized_kitty_images.clearRetainingCapacity();
+        self.kitty_placements_valid = false;
+        self.kitty_section_pending = false;
+        if (self.sent_images.capacity() > 0) {
+            self.sent_images.clearRetainingCapacity();
+        }
     }
 
     fn updateRenderStateIfNeeded(self: *Session) !RenderStateTiming {
@@ -845,7 +872,7 @@ pub const Session = struct {
         const avg_serialize_us = if (frame_count == 0) 0 else (self.frame_perf.snapshot_serialize_ns_total / frame_count) / 1_000;
 
         if (slow) {
-            ghostty_log.warn("core perf fillSnapshot session=0x{x} topRow={} dirty={s} dirtyRows={} requiredBytes={} scrollUs={} renderUpdateUs={} serializeUs={} avgDirtyRows={} full={} partial={}", .{
+            ghostty_log.warn("core perf fillSnapshot session=0x{x} topRow={} dirty={s} dirtyRows={} requiredBytes={} scrollUs={} renderUpdateUs={} serializeUs={} avgDirtyRows={} full={} partial={} imgPlacements={} imgPayloads={} imgPayloadBytes={} imgGen={} imgSection={} imgRebuilds={} imgPlacementUs={} imgWriteUs={}", .{
                 @intFromPtr(self),
                 top_row,
                 dirty_state,
@@ -857,11 +884,19 @@ pub const Session = struct {
                 avg_dirty_rows,
                 self.frame_perf.full_rebuilds,
                 self.frame_perf.partial_updates,
+                self.frame_perf.last_kitty_placements,
+                self.frame_perf.last_kitty_payloads,
+                self.frame_perf.last_kitty_payload_bytes,
+                self.frame_perf.last_kitty_placements_generation,
+                self.frame_perf.last_kitty_section,
+                self.frame_perf.kitty_rebuilds,
+                self.frame_perf.kitty_placement_ns_total / 1_000,
+                self.frame_perf.kitty_payload_write_ns_total / 1_000,
             });
             return;
         }
 
-        ghostty_log.debug("core perf fillSnapshot session=0x{x} frames={} avgDirtyRows={} maxDirtyRows={} full={} partial={} avgScrollUs={} avgRenderUpdateUs={} avgSerializeUs={} lastTopRow={} lastDirty={s} lastDirtyRows={} requiredBytes={}", .{
+        ghostty_log.debug("core perf fillSnapshot session=0x{x} frames={} avgDirtyRows={} maxDirtyRows={} full={} partial={} avgScrollUs={} avgRenderUpdateUs={} avgSerializeUs={} lastTopRow={} lastDirty={s} lastDirtyRows={} requiredBytes={} imgPlacements={} imgPayloads={} imgPayloadBytes={} imgGen={} imgSection={} imgRebuilds={}", .{
             @intFromPtr(self),
             frame_count,
             avg_dirty_rows,
@@ -875,6 +910,12 @@ pub const Session = struct {
             dirty_state,
             dirty_rows,
             required_bytes,
+            self.frame_perf.last_kitty_placements,
+            self.frame_perf.last_kitty_payloads,
+            self.frame_perf.last_kitty_payload_bytes,
+            self.frame_perf.last_kitty_placements_generation,
+            self.frame_perf.last_kitty_section,
+            self.frame_perf.kitty_rebuilds,
         });
     }
 
@@ -908,7 +949,7 @@ pub const Session = struct {
         return metadata;
     }
 
-    fn commitSerializedMetadata(self: *Session, metadata: *const SnapshotMetadata) void {
+    fn commitSerializedMetadata(self: *Session, metadata: *const SnapshotMetadata) !void {
         if ((metadata.flags & snapshot_metadata_render) != 0) {
             self.last_serialized_render_metadata = metadata.render;
         }
@@ -919,12 +960,30 @@ pub const Session = struct {
             self.last_serialized_palette = metadata.palette;
         }
         if ((metadata.flags & snapshot_metadata_images) != 0) {
-            self.serialized_kitty_images.clearRetainingCapacity();
-            for (self.scratch_kitty_placements.items) |placement| {
-                self.serialized_kitty_images.put(self.alloc, placement.image_id, placement.image_generation) catch {};
+            // Update sent_images only for payload records that were actually written.
+            // Visible images without a payload (still pending in native) remain unsent so
+            // the next snapshot includes the section once their pixels are available.
+            for (self.scratch_kitty_payloads.items) |payload| {
+                self.sent_images.putAssumeCapacity(payload.image_id, payload.image_generation);
             }
-            self.last_kitty_generation = self.kittyGeneration();
-            self.last_kitty_viewport_top_row = self.viewport_top_row;
+            // Drop map entries for images that are no longer in the visible placement list.
+            var it = self.sent_images.iterator();
+            while (it.next()) |entry| {
+                const image_id = entry.key_ptr.*;
+                var visible = false;
+                for (self.scratch_kitty_placements.items) |placement| {
+                    if (placement.image_id == image_id) {
+                        visible = true;
+                        break;
+                    }
+                }
+                if (!visible) {
+                    _ = self.sent_images.remove(image_id);
+                }
+            }
+            self.kitty_placements_valid = true;
+            self.kitty_serialized_placements_generation = self.kitty_pending_placements_generation;
+            self.kitty_section_pending = false;
         }
         self.serialized_metadata_valid = true;
     }
@@ -992,247 +1051,235 @@ pub const Session = struct {
         return base_size + styles_padding + (cols * 8) + (chars * 2);
     }
 
-    fn kittyGeneration(self: *const Session) u64 {
-        return self.terminal.screens.active.kitty_images.generation;
+    fn kittyPixelFormat(image: anytype) u32 {
+        return switch (image.format) {
+            .rgb => 1,
+            .rgba => 0,
+            else => 0,
+        };
     }
 
-    fn rebuildKittyPlacements(self: *Session, full_rebuild: bool) !void {
+    fn kittyImageLayerValue(layer: ghostty.RenderState.ImageLayer) u8 {
+        return switch (layer) {
+            .below_background => ImageLayerBelowBackground,
+            .below_text => ImageLayerBelowText,
+            .above_text => ImageLayerAboveText,
+        };
+    }
+
+    fn rebuildKittyPlacements(self: *Session) !void {
         self.scratch_kitty_placements.clearRetainingCapacity();
-        self.scratch_kitty_pixel_data.clearRetainingCapacity();
         const storage = &self.terminal.screens.active.kitty_images;
-        if (storage.generation == 0) return;
-        if (self.terminal.cols == 0 or self.terminal.rows == 0) return;
-        if (storage.placements.count() == 0 and self.kitty_pinned_grid_spans.count() > 0) {
-            self.kitty_pinned_grid_spans.clearRetainingCapacity();
+        if (self.terminal.cols == 0 or self.terminal.rows == 0) {
+            return;
         }
 
-        var it = storage.placements.iterator();
-        while (it.next()) |entry| {
-            const key = entry.key_ptr;
-            const placement = entry.value_ptr;
-            if (placement.location == .virtual) continue;
-            const image = storage.images.getPtr(key.image_id) orelse continue;
-            if (image.width == 0 or image.height == 0) continue;
-            const render_data = image.renderData();
-            const pixel_bytes = render_data.bytes() orelse continue;
-            if (pixel_bytes.len == 0) continue;
-            // Compute viewport position
-            const vp = self.kittyViewportPos(placement, image);
-            if (!vp.visible) continue;
-            const grid = placement.gridSize(image.*, &self.terminal);
-            const pixel = placement.pixelSize(image.*, &self.terminal);
-            const src = placement.sourceRect(image.*);
-            const composite_key: u64 = (@as(u64, key.image_id) << 32) | @as(u64, key.placement_id.id);
-            var col_span: u32 = 0;
-            var row_span: u32 = 0;
-            if (placement.columns > 0 and placement.rows > 0) {
-                col_span = placement.columns;
-                row_span = placement.rows;
-            } else if (placement.columns > 0) {
-                col_span = placement.columns;
-                row_span = grid.rows;
-            } else if (placement.rows > 0) {
-                col_span = grid.cols;
-                row_span = placement.rows;
-            } else {
-                // Native pixel placement: preserve initial grid cell extent across font zooms
-                if (self.kitty_pinned_grid_spans.get(composite_key)) |pinned| {
-                    col_span = pinned.cols;
-                    row_span = pinned.rows;
-                } else {
-                    col_span = grid.cols;
-                    row_span = grid.rows;
-                    try self.kitty_pinned_grid_spans.put(self.alloc, composite_key, .{
-                        .cols = col_span,
-                        .rows = row_span,
-                    });
-                }
-            }
-            const pixel_format: u32 = switch (image.format) {
-                .rgb => 1,
-                .rgba => 0,
-                else => 0,
-            };
-
-            try self.scratch_kitty_placements.append(self.alloc, .{
-                .image_id = key.image_id,
-                .placement_id = key.placement_id.id,
-                .image_generation = image.generation,
-                .viewport_col = vp.col,
-                .viewport_row = vp.row,
-                .col_span = col_span,
-                .row_span = row_span,
-                .z_index = placement.z,
-                .src_x = src.x,
-                .src_y = src.y,
-                .src_width = src.width,
-                .src_height = src.height,
-                .dest_width_px = pixel.width,
-                .dest_height_px = pixel.height,
-                .image_width = image.width,
-                .image_height = image.height,
-                .pixel_format = pixel_format,
-                .buffer_offset = 0,
-                .buffer_len = 0,
-            });
-        }
-
-        // Virtual placements (unicode placeholders) come from the render state, which
-        // was updated before this runs and has their position in the captured rows.
-        const viewport_rows = self.render_state.rows;
-        var render_it = self.render_state.imagePlacementIterator();
-        while (render_it.next()) |p| {
-            if (p.protocol.kitty.kind != .virtual) continue;
-            if (p.y < 0 or @as(usize, @intCast(p.y)) >= viewport_rows) continue;
+        var it = self.render_state.imagePlacementIterator();
+        while (it.next()) |p| {
+            if (p.image_id == 0) continue;
             if (p.width == 0 or p.height == 0) continue;
             const image = storage.images.getPtr(p.image_id) orelse continue;
             if (image.width == 0 or image.height == 0) continue;
-            const render_data = image.renderData();
-            const pixel_bytes = render_data.bytes() orelse continue;
-            if (pixel_bytes.len == 0) continue;
-
-            const pixel_format: u32 = switch (image.format) {
-                .rgb => 1,
-                .rgba => 0,
-                else => 0,
-            };
-
+            const pixel_format = kittyPixelFormat(image);
             try self.scratch_kitty_placements.append(self.alloc, .{
                 .image_id = p.image_id,
                 .placement_id = p.protocol.kitty.placement_id,
                 .image_generation = p.image_generation,
-                .viewport_col = p.x,
-                .viewport_row = p.y,
-                .col_span = p.cols,
-                .row_span = p.rows,
-                .z_index = p.z,
-                .src_x = p.source_x,
-                .src_y = p.source_y,
-                .src_width = p.source_width,
-                .src_height = p.source_height,
-                .dest_width_px = p.width,
-                .dest_height_px = p.height,
+                .x = p.x,
+                .y = p.y,
+                .cols = p.cols,
+                .rows = p.rows,
+                .offset_x = p.offset_x,
+                .offset_y = p.offset_y,
+                .dest_width = p.width,
+                .dest_height = p.height,
+                .source_x = p.source_x,
+                .source_y = p.source_y,
+                .source_width = p.source_width,
+                .source_height = p.source_height,
                 .image_width = image.width,
                 .image_height = image.height,
                 .pixel_format = pixel_format,
-                .buffer_offset = 0,
-                .buffer_len = 0,
+                .layer = kittyImageLayerValue(p.layer),
+                .z = p.z,
             });
         }
 
-        const can_skip_pixels = !full_rebuild and self.serialized_metadata_valid and blk: {
-            if (self.scratch_kitty_placements.items.len == 0) break :blk true;
-            for (self.scratch_kitty_placements.items) |placement| {
-                const recorded_gen = self.serialized_kitty_images.get(placement.image_id) orelse {
-                    break :blk false;
-                };
-                if (recorded_gen != placement.image_generation) {
-                    break :blk false;
-                }
+        // Keep the iterator order for equal (layer, z). Java relies on this order and does not sort.
+        std.mem.sort(SnapshotImagePlacement, self.scratch_kitty_placements.items, {}, struct {
+            fn lessThan(_: void, a: SnapshotImagePlacement, b: SnapshotImagePlacement) bool {
+                if (a.layer != b.layer) return a.layer < b.layer;
+                return a.z < b.z;
             }
-            break :blk true;
-        };
+        }.lessThan);
+    }
 
-        if (can_skip_pixels) {
-            return;
+    fn hasSentImage(self: *const Session, placement: *const SnapshotImagePlacement) bool {
+        const sent_generation = self.sent_images.get(placement.image_id) orelse return false;
+        return sent_generation == placement.image_generation;
+    }
+
+    fn prepareKittyImages(self: *Session, full_rebuild: bool, full_render_rebuild: bool) !void {
+        self.scratch_kitty_payloads.clearRetainingCapacity();
+
+        // Kitty image ids and generations belong to the active screen storage. Switching screens
+        // must drop the sent map so identical ids on the other screen cannot look already sent.
+        const alternate = self.alternateBufferActive();
+        if (!self.kitty_sent_screen_initialized) {
+            self.kitty_sent_screen_initialized = true;
+            self.kitty_sent_screen_alt = alternate;
+        } else if (self.kitty_sent_screen_alt != alternate) {
+            self.kitty_sent_screen_alt = alternate;
+            self.kitty_placements_valid = false;
+            if (self.sent_images.capacity() > 0) {
+                self.sent_images.clearRetainingCapacity();
+            }
         }
 
-        const ImageBufferLoc = struct { offset: u32, len: u32 };
-        var image_offsets: std.AutoHashMapUnmanaged(u32, ImageBufferLoc) = .empty;
-        defer image_offsets.deinit(self.alloc);
+        const placements_generation = self.render_state.imagePlacementsGeneration();
+        const must_rebuild = full_rebuild or full_render_rebuild or
+            !self.kitty_placements_valid or
+            placements_generation != self.kitty_serialized_placements_generation;
+        if (must_rebuild) {
+            const placement_start_ns = nanoTimestamp();
+            try self.rebuildKittyPlacements();
+            self.frame_perf.kitty_rebuilds += 1;
+            self.frame_perf.kitty_placement_ns_total += elapsedNanos(placement_start_ns);
+        }
+        self.kitty_pending_placements_generation = placements_generation;
 
-        for (self.scratch_kitty_placements.items) |*placement| {
-            if (image_offsets.get(placement.image_id)) |cached| {
-                placement.buffer_offset = cached.offset;
-                placement.buffer_len = cached.len;
-            } else {
+        if (self.scratch_kitty_placements.items.len > 0) {
+            const storage = &self.terminal.screens.active.kitty_images;
+            for (self.scratch_kitty_placements.items) |placement| {
+                if (self.hasSentImage(&placement)) continue;
+                var duplicate = false;
+                for (self.scratch_kitty_payloads.items) |payload| {
+                    if (payload.image_id == placement.image_id) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+
                 const image = storage.images.getPtr(placement.image_id) orelse continue;
                 const render_data = image.renderData();
                 const pixel_bytes = render_data.bytes() orelse continue;
-                const buffer_offset: u32 = std.math.cast(u32, self.scratch_kitty_pixel_data.items.len) orelse continue;
-                const buffer_len: u32 = std.math.cast(u32, pixel_bytes.len) orelse continue;
-                try self.scratch_kitty_pixel_data.appendSlice(self.alloc, pixel_bytes);
-                const info = ImageBufferLoc{ .offset = buffer_offset, .len = buffer_len };
-                try image_offsets.put(self.alloc, placement.image_id, info);
-                placement.buffer_offset = buffer_offset;
-                placement.buffer_len = buffer_len;
+                if (pixel_bytes.len == 0) continue;
+                if (image.width == 0 or image.height == 0) continue;
+                const transport_format = kittyPixelFormat(image);
+                const bytes_per_pixel: usize = if (transport_format == 1) 3 else 4;
+                const expected_len = @as(usize, image.width) * @as(usize, image.height) * bytes_per_pixel;
+                if (pixel_bytes.len < expected_len) continue;
+                const length = std.math.cast(u32, expected_len) orelse continue;
+                try self.scratch_kitty_payloads.append(self.alloc, .{
+                    .image_id = placement.image_id,
+                    .image_generation = placement.image_generation,
+                    .transport_format = transport_format,
+                    .width = image.width,
+                    .height = image.height,
+                    .offset_in_section = 0,
+                    .length = length,
+                });
             }
+        }
+
+        var payload_offset: usize = 0;
+        for (self.scratch_kitty_payloads.items) |*payload| {
+            payload.offset_in_section = std.math.cast(u32, payload_offset) orelse return error.InvalidSnapshotRow;
+            payload_offset += payload.length;
+        }
+        self.frame_perf.last_kitty_placements = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse std.math.maxInt(u32);
+        self.frame_perf.last_kitty_payloads = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse std.math.maxInt(u32);
+        self.frame_perf.last_kitty_payload_bytes = std.math.cast(u32, payload_offset) orelse std.math.maxInt(u32);
+        self.frame_perf.last_kitty_placements_generation = placements_generation;
+        self.frame_perf.last_kitty_section = full_rebuild or full_render_rebuild or must_rebuild or
+            self.scratch_kitty_payloads.items.len > 0 or self.kitty_section_pending;
+
+        if (self.scratch_kitty_payloads.items.len > 0) {
+            const additional: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
+            try self.sent_images.ensureUnusedCapacity(self.alloc, additional);
         }
     }
 
-    fn kittyViewportPos(self: *const Session, placement: anytype, image: anytype) struct { col: i32, row: i32, visible: bool } {
-        // Replicate computeViewportPos logic from kitty_graphics.zig
-        const p = placement;
-        if (p.location == .virtual) return .{ .col = 0, .row = 0, .visible = false };
-        // For relative placements, resolve chain
-        const origin: struct { pin: *const ghostty.PageList.Pin, col_offset: i32, row_offset: i32 } = switch (p.location) {
-            .pin => |pin| .{ .pin = pin, .col_offset = 0, .row_offset = 0 },
-            .virtual => return .{ .col = 0, .row = 0, .visible = false },
-            .relative => |rel| origin: {
-                const storage = &self.terminal.screens.active.kitty_images;
-                const chain = storage.resolveChain(rel) orelse return .{ .col = 0, .row = 0, .visible = false };
-                switch (chain.root.location) {
-                    .pin => |root_pin| break :origin .{ .pin = root_pin, .col_offset = chain.horizontal_offset, .row_offset = chain.vertical_offset },
-                    .virtual => return .{ .col = 0, .row = 0, .visible = false },
-                    .relative => unreachable,
-                }
-            },
-        };
-        const pin = origin.pin;
-        if (pin.garbage) return .{ .col = 0, .row = 0, .visible = false };
-        const pages = &self.terminal.screens.active.pages;
-        const pin_screen = pages.pointFromPin(.screen, pin.*) orelse return .{ .col = 0, .row = 0, .visible = false };
-        const vp_tl = pages.getTopLeft(.viewport);
-        const vp_screen = pages.pointFromPin(.screen, vp_tl) orelse return .{ .col = 0, .row = 0, .visible = false };
-        const vp_row: i32 = (@as(i32, @intCast(pin_screen.screen.y)) - @as(i32, @intCast(vp_screen.screen.y))) +| origin.row_offset;
-        const vp_col: i32 = @as(i32, @intCast(pin_screen.screen.x)) +| origin.col_offset;
-        const grid = p.gridSize(image.*, &self.terminal);
-        const bottom_row = @as(i64, vp_row) + @as(i64, grid.rows);
-        const right_col = @as(i64, vp_col) + @as(i64, grid.cols);
-        const visible = bottom_row > 0 and vp_row < @as(i32, self.terminal.rows) and right_col > 0 and vp_col < @as(i32, self.terminal.cols);
-        return .{ .col = vp_col, .row = vp_row, .visible = visible };
+    fn kittySectionIncluded(self: *const Session) bool {
+        return self.frame_perf.last_kitty_section;
     }
 
     fn kittyImagesRequiredBytes(self: *const Session) usize {
         var total: usize = snapshot_images_header_bytes;
         total += self.scratch_kitty_placements.items.len * snapshot_image_placement_bytes;
-        // Align pixel data to 8 bytes? Keep 8-byte aligned for buffer start
         total = (total + 7) & ~@as(usize, 7);
-        total += self.scratch_kitty_pixel_data.items.len;
+        total += self.scratch_kitty_payloads.items.len * snapshot_image_payload_bytes;
+        total = (total + 7) & ~@as(usize, 7);
+        for (self.scratch_kitty_payloads.items) |payload| {
+            total += payload.length;
+        }
         return total;
     }
 
     fn writeKittyImages(self: *Session, writer: *BufferWriter) !void {
-        const count: u32 = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse return error.InvalidSnapshotRow;
-        try writer.writeU32(count);
-        try writer.writeU64(self.kittyGeneration());
+        const placement_count: u32 = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse return error.InvalidSnapshotRow;
+        const payload_count: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
+        try writer.writeU32(placement_count);
+        try writer.writeU32(payload_count);
+        try writer.writeU64(self.kitty_pending_placements_generation);
+
         for (self.scratch_kitty_placements.items) |placement| {
             try writer.writeU32(placement.image_id);
             try writer.writeU32(placement.placement_id);
             try writer.writeU64(placement.image_generation);
-            try writer.writeI32(placement.viewport_col);
-            try writer.writeI32(placement.viewport_row);
-            try writer.writeU32(placement.col_span);
-            try writer.writeU32(placement.row_span);
-            try writer.writeI32(placement.z_index);
-            try writer.writeU32(placement.src_x);
-            try writer.writeU32(placement.src_y);
-            try writer.writeU32(placement.src_width);
-            try writer.writeU32(placement.src_height);
-            try writer.writeU32(placement.dest_width_px);
-            try writer.writeU32(placement.dest_height_px);
+            try writer.writeI32(placement.x);
+            try writer.writeI32(placement.y);
+            try writer.writeU32(placement.cols);
+            try writer.writeU32(placement.rows);
+            try writer.writeU32(placement.offset_x);
+            try writer.writeU32(placement.offset_y);
+            try writer.writeU32(placement.dest_width);
+            try writer.writeU32(placement.dest_height);
+            try writer.writeU32(placement.source_x);
+            try writer.writeU32(placement.source_y);
+            try writer.writeU32(placement.source_width);
+            try writer.writeU32(placement.source_height);
             try writer.writeU32(placement.image_width);
             try writer.writeU32(placement.image_height);
             try writer.writeU32(placement.pixel_format);
-            try writer.writeU32(placement.buffer_offset);
-            try writer.writeU32(placement.buffer_len);
+            try writer.writeU8(placement.layer);
+            try writer.writeU8(0);
+            try writer.writeU8(0);
+            try writer.writeU8(0);
+            try writer.writeI32(placement.z);
+            // Match @sizeOf(SnapshotImagePlacement): extern struct rounds up to 8 bytes.
+            try writer.writeU32(0);
         }
-        // Align before pixel data
+
         while (writer.offset % 8 != 0) {
             try writer.writeU8(0);
         }
-        if (self.scratch_kitty_pixel_data.items.len > 0) {
-            try writer.writeBytes(self.scratch_kitty_pixel_data.items);
+        for (self.scratch_kitty_payloads.items) |payload| {
+            try writer.writeU32(payload.image_id);
+            try writer.writeU32(payload.transport_format);
+            try writer.writeU32(payload.width);
+            try writer.writeU32(payload.height);
+            try writer.writeU64(payload.image_generation);
+            try writer.writeU32(payload.offset_in_section);
+            try writer.writeU32(payload.length);
+        }
+        while (writer.offset % 8 != 0) {
+            try writer.writeU8(0);
+        }
+
+        if (self.scratch_kitty_payloads.items.len > 0) {
+            const payload_start_ns = nanoTimestamp();
+            const storage = &self.terminal.screens.active.kitty_images;
+            for (self.scratch_kitty_payloads.items) |payload| {
+                const image = storage.images.getPtr(payload.image_id) orelse return error.InvalidSnapshotRow;
+                if (image.generation != payload.image_generation) return error.InvalidSnapshotRow;
+                const render_data = image.renderData();
+                const pixel_bytes = render_data.bytes() orelse return error.InvalidSnapshotRow;
+                if (pixel_bytes.len < payload.length) return error.InvalidSnapshotRow;
+                try writer.writeBytes(pixel_bytes[0..payload.length]);
+            }
+            self.frame_perf.kitty_payload_write_ns_total += elapsedNanos(payload_start_ns);
         }
     }
 
@@ -2638,9 +2685,14 @@ pub export fn termux_ghostty_session_create(
     session.scratch_viewport_link_records = .empty;
     session.scratch_viewport_link_strings = .empty;
     session.scratch_kitty_placements = .empty;
-    session.scratch_kitty_pixel_data = .empty;
-    session.serialized_kitty_images = .empty;
-    session.kitty_pinned_grid_spans = .empty;
+    session.scratch_kitty_payloads = .empty;
+    session.sent_images = .empty;
+    session.kitty_placements_valid = false;
+    session.kitty_serialized_placements_generation = 0;
+    session.kitty_pending_placements_generation = 0;
+    session.kitty_section_pending = false;
+    session.kitty_sent_screen_alt = false;
+    session.kitty_sent_screen_initialized = false;
     session.colors_changed = false;
     session.bell_pending = false;
     session.progress_state = .none;
@@ -2670,8 +2722,6 @@ pub export fn termux_ghostty_session_create(
     session.mouse_pressed_buttons = 0;
     session.mouse_last_cell = .{ .x = 0, .y = 0 };
     session.mouse_last_cell_valid = false;
-    session.last_kitty_generation = 0;
-    session.last_kitty_viewport_top_row = 0;
     session.terminal.width_px = @as(u32, parsed_columns) * parsed_cell_width_pixels;
     session.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     if (ghostty.sys.decode_png == null) {
@@ -2711,7 +2761,7 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     handle.markRenderStateDirty();
     handle.markPromptRowsChanged();
     handle.resetTransientState();
-    handle.serialized_kitty_images.clearRetainingCapacity();
+    handle.requestFullSnapshotRefresh();
 }
 
 pub export fn termux_ghostty_session_program_status_snapshot(session: ?*Session) ?[*:0]u8 {
@@ -3102,6 +3152,46 @@ pub export fn termux_ghostty_session_request_full_snapshot_refresh(session: ?*Se
     handle.requestFullSnapshotRefresh();
 }
 
+pub export fn termux_ghostty_session_invalidate_image_payload(
+    session: ?*Session,
+    image_id: u32,
+    image_generation: u64,
+) void {
+    const handle = session orelse return;
+    if (handle.sent_images.get(image_id)) |sent_generation| {
+        if (sent_generation == image_generation) {
+            _ = handle.sent_images.remove(image_id);
+            handle.kitty_section_pending = true;
+            handle.markRenderStateDirty();
+        }
+    }
+}
+
+pub export fn termux_ghostty_session_reset_image_payloads(session: ?*Session) void {
+    const handle = session orelse return;
+    if (handle.sent_images.capacity() > 0) {
+        handle.sent_images.clearRetainingCapacity();
+    }
+    handle.kitty_section_pending = true;
+    handle.markRenderStateDirty();
+}
+
+/// Advances Kitty animations to `now_ms` (monotonic milliseconds). Returns the delay in
+/// milliseconds until the next frame change, or -1 when no animation needs a future tick.
+pub export fn termux_ghostty_session_animation_tick(session: ?*Session, now_ms: u64) i64 {
+    const handle = session orelse return -1;
+    const storage = &handle.terminal.screens.active.kitty_images;
+    const before_generation = storage.generation;
+    const delay = storage.animationTick(std.Io.Threaded.global_single_threaded.io(), now_ms);
+    if (storage.generation != before_generation) {
+        handle.markRenderStateDirty();
+    }
+    if (delay) |value| {
+        return std.math.cast(i64, value) orelse std.math.maxInt(i64);
+    }
+    return -1;
+}
+
 pub export fn termux_ghostty_session_get_prompt_start_row(session: ?*const Session) i32 {
     const handle = session orelse return std.math.minInt(i32);
     return handle.promptStartExternalRow();
@@ -3245,12 +3335,11 @@ fn fillSnapshotCurrentViewport(handle: *Session, out: []u8) i32 {
     const full_render_rebuild = handle.render_state.dirty == .full;
     const full_rebuild = !handle.serialized_metadata_valid;
     var snapshot_metadata = handle.buildSnapshotMetadata(full_render_rebuild);
-    handle.rebuildKittyPlacements(full_rebuild) catch |err| {
-        ghostty_log.warn("core fillSnapshot kitty rebuild failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
-        handle.scratch_kitty_placements.clearRetainingCapacity();
-        handle.scratch_kitty_pixel_data.clearRetainingCapacity();
+    handle.prepareKittyImages(full_rebuild, full_render_rebuild) catch |err| {
+        ghostty_log.err("core fillSnapshot kitty prepare failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
+        return -1;
     };
-    if (full_rebuild or handle.scratch_kitty_placements.items.len > 0 or handle.serialized_kitty_images.count() > 0) {
+    if (handle.kittySectionIncluded()) {
         snapshot_metadata.flags |= snapshot_metadata_images;
     }
     const required_bytes = handle.snapshotRequiredBytes(&snapshot_metadata) catch |err| {
@@ -3333,7 +3422,10 @@ fn fillSnapshotCurrentViewport(handle: *Session, out: []u8) i32 {
     }
 
     const snapshot_serialize_ns = elapsedNanos(snapshot_serialize_start_ns);
-    handle.commitSerializedMetadata(&snapshot_metadata);
+    handle.commitSerializedMetadata(&snapshot_metadata) catch |err| {
+        ghostty_log.err("core fillSnapshot metadata commit failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
+        return -1;
+    };
     handle.logSnapshotPerfIfNeeded(top_row, required_bytes, dirty_rows, render_timing, snapshot_serialize_ns);
     handle.clearRenderStateDirty();
     return required_i32;
@@ -4501,7 +4593,7 @@ test "state snapshot restore rejects malformed bytes transactionally" {
     try testing.expectEqualStrings("preserved", transcript);
 }
 
-test "kitty image deduplicates pixel buffer on scroll and re-serializes on full refresh" {
+test "kitty image deduplicates payload on scroll and re-serializes on full refresh" {
     const session = termux_ghostty_session_create(10, 10, 100, 10, 20) orelse return error.OutOfMemory;
     defer termux_ghostty_session_destroy(session);
 
@@ -4521,9 +4613,8 @@ test "kitty image deduplicates pixel buffer on scroll and re-serializes on full 
     const size1 = termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len);
     try testing.expect(size1 > 0);
     try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
-    const initial_row = session.scratch_kitty_placements.items[0].viewport_row;
-    try testing.expect(session.scratch_kitty_placements.items[0].buffer_len > 0);
-    try testing.expect(session.scratch_kitty_pixel_data.items.len > 0);
+    const initial_row = session.scratch_kitty_placements.items[0].y;
+    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
 
     // 2. Scroll viewport up by 1 row (-1)
     const new_top = termux_ghostty_session_set_viewport_top_row(session, -1);
@@ -4534,11 +4625,9 @@ test "kitty image deduplicates pixel buffer on scroll and re-serializes on full 
     try testing.expect(size2 > 0);
     try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
     // Viewport row updated (shifted by +1)
-    try testing.expectEqual(initial_row + 1, session.scratch_kitty_placements.items[0].viewport_row);
+    try testing.expectEqual(initial_row + 1, session.scratch_kitty_placements.items[0].y);
     // Pixel bytes omitted (deduplicated)
-    try testing.expectEqual(@as(u32, 0), session.scratch_kitty_placements.items[0].buffer_len);
-    try testing.expectEqual(@as(u32, 0), session.scratch_kitty_placements.items[0].buffer_offset);
-    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_pixel_data.items.len);
+    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_payloads.items.len);
     try testing.expect(size2 < size1);
 
     // 3. Request full snapshot refresh
@@ -4548,8 +4637,7 @@ test "kitty image deduplicates pixel buffer on scroll and re-serializes on full 
     const size3 = termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len);
     try testing.expect(size3 > 0);
     try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
-    try testing.expect(session.scratch_kitty_placements.items[0].buffer_len > 0);
-    try testing.expect(session.scratch_kitty_pixel_data.items.len > 0);
+    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
 }
 
 fn repeatComptime(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
@@ -4561,14 +4649,15 @@ fn repeatComptime(comptime s: []const u8, comptime n: usize) *const [s.len * n]u
     }
 }
 
-fn expectKittyPlacementsInBounds(session: *Session) !void {
-    for (session.scratch_kitty_placements.items) |p| {
-        try testing.expect(@as(usize, p.buffer_offset) + @as(usize, p.buffer_len) <= session.scratch_kitty_pixel_data.items.len);
-    }
-}
-
 fn findKittyPlacement(session: *Session, image_id: u32) ?SnapshotImagePlacement {
     for (session.scratch_kitty_placements.items) |p| {
+        if (p.image_id == image_id) return p;
+    }
+    return null;
+}
+
+fn findKittyPayload(session: *Session, image_id: u32) ?SnapshotImagePayload {
+    for (session.scratch_kitty_payloads.items) |p| {
         if (p.image_id == image_id) return p;
     }
     return null;
@@ -4589,25 +4678,19 @@ test "kitty two images: both serialized, then both deduped on scroll, then new i
 
     var snapshot_buf: [32768]u8 = undefined;
 
-    // 1. Full snapshot: both images serialized with distinct in-bounds ranges.
+    // 1. Full snapshot: both images serialized with payload records.
     try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
     try testing.expectEqual(@as(usize, 2), session.scratch_kitty_placements.items.len);
-    const a1 = findKittyPlacement(session, 11) orelse return error.TestUnexpectedResult;
-    const b1 = findKittyPlacement(session, 12) orelse return error.TestUnexpectedResult;
-    try testing.expect(a1.buffer_len > 0);
-    try testing.expect(b1.buffer_len > 0);
-    try testing.expect(a1.buffer_offset != b1.buffer_offset);
-    try expectKittyPlacementsInBounds(session);
+    try testing.expect(findKittyPayload(session, 11) != null);
+    try testing.expect(findKittyPayload(session, 12) != null);
 
     // 2. Scroll by -1: both still present, both deduped.
     try testing.expectEqual(@as(i32, -1), termux_ghostty_session_set_viewport_top_row(session, -1));
     try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
     try testing.expectEqual(@as(usize, 2), session.scratch_kitty_placements.items.len);
-    try testing.expectEqual(@as(u32, 0), (findKittyPlacement(session, 11) orelse return error.TestUnexpectedResult).buffer_len);
-    try testing.expectEqual(@as(u32, 0), (findKittyPlacement(session, 12) orelse return error.TestUnexpectedResult).buffer_len);
-    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_pixel_data.items.len);
+    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_payloads.items.len);
 
-    // 3. Transmit a third image while A and B are still visible.
+    // 3. Transmit a third image while A and B are still visible: only C is resent.
     _ = appendTestBytes(
         session,
         "\x1b_Ga=T,i=13,f=24,s=8,v=8,c=1,r=1;" ++ payload_c ++ "\x1b\\\r\n",
@@ -4615,10 +4698,8 @@ test "kitty two images: both serialized, then both deduped on scroll, then new i
     _ = termux_ghostty_session_set_viewport_top_row(session, -1);
     try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
     try testing.expectEqual(@as(usize, 3), session.scratch_kitty_placements.items.len);
-    for (session.scratch_kitty_placements.items) |p| {
-        try testing.expect(p.buffer_len > 0);
-    }
-    try expectKittyPlacementsInBounds(session);
+    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
+    try testing.expect(findKittyPayload(session, 13) != null);
 }
 
 test "kitty two images: image re-entering viewport after being scrolled out is resent" {
@@ -4647,13 +4728,12 @@ test "kitty two images: image re-entering viewport after being scrolled out is r
         k -= 1;
         _ = termux_ghostty_session_set_viewport_top_row(session, k);
         try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-        try expectKittyPlacementsInBounds(session);
         const a = findKittyPlacement(session, 11);
         const b = findKittyPlacement(session, 12);
         if (a == null and b != null) saw_b_only = true;
-        if (a) |p| {
+        if (a != null) {
             try testing.expect(saw_b_only);
-            try testing.expect(p.buffer_len > 0);
+            try testing.expect(findKittyPayload(session, 11) != null);
             a_entered = true;
             break;
         }

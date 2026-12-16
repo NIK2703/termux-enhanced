@@ -38,4 +38,13 @@ public interface TerminalRenderSource {
     boolean isRowDirty(int externalRow);
 
     void clearRowDirty(int externalRow);
+
+    /** Cell pitch in terminal pixels (the units Ghostty uses for image offsets/sizes). */
+    default int getCellWidthPixels() {
+        return 0;
+    }
+
+    default int getCellHeightPixels() {
+        return 0;
+    }
 }

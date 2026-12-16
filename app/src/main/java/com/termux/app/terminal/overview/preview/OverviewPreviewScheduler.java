@@ -11,13 +11,17 @@ import androidx.annotation.Nullable;
 import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSnapshot;
+import com.termux.terminal.TerminalSession;
 import com.termux.view.KittyImageFrame;
+import com.termux.view.TerminalImageCache;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.app.terminal.overview.SessionOverviewCardView;
 import com.termux.app.terminal.overview.SessionOverviewGridView;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Owns the per-card preview pipeline: dirty marking, viewport requests, throttling and the
@@ -75,6 +79,12 @@ public final class OverviewPreviewScheduler {
     private final SessionOverviewRasterizer mRasterizer;
     private final Host mHost;
     private final int[] mVisibleChildRange = new int[2];
+    /**
+     * Decode listeners registered on session image caches. A thumbnail can become ready long
+     * after the preview that requested it was submitted, so the card must be marked dirty again
+     * and re-requested instead of waiting for the next unrelated terminal output.
+     */
+    private final Map<TerminalSession, Runnable> mImageListeners = new HashMap<>();
 
     public OverviewPreviewScheduler(@NonNull SessionOverviewRasterizer rasterizer, @NonNull Host host) {
         mRasterizer = rasterizer;
@@ -215,8 +225,8 @@ public final class OverviewPreviewScheduler {
         }
 
         final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        card.render.images.update(imageSnapshot);
-        final KittyImageFrame images = card.render.images.snapshotFrame(imageSnapshot);
+        final KittyImageFrame images = imageCacheFor(card.model.session)
+            .snapshotFrame(imageSnapshot, Math.max(bitmapWidth, bitmapHeight));
 
         card.render.previewDirty = false;
         card.render.previewPending = false;
@@ -293,8 +303,8 @@ public final class OverviewPreviewScheduler {
 
         final int topRow = mHost.scrollTopRow(card.model.session);
         final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        card.render.images.update(imageSnapshot);
-        final KittyImageFrame images = card.render.images.snapshotFrame(imageSnapshot);
+        final KittyImageFrame images = imageCacheFor(card.model.session)
+            .snapshotFrame(imageSnapshot, Math.max(bitmapWidth, bitmapHeight));
         // Off: one uniform scale into the exact natural grid bitmap, which the centred
         // ImageView draws at 1:1. On: the same independent-axis visual mapping as the live
         // stretched terminal, into the card rectangle. Neither path changes the pty grid.
@@ -472,6 +482,38 @@ public final class OverviewPreviewScheduler {
     public void cancelAllRetries(@NonNull List<SessionOverviewCardView.Card> cards) {
         for (SessionOverviewCardView.Card card : cards) {
             cancelRetry(card);
+            stopObservingSession(card.model.session);
+        }
+    }
+
+    /**
+     * Session-scoped image cache shared with the live terminal. Since decoded thumbnails arrive
+     * asynchronously, the card is marked dirty when one lands so the next request draws it.
+     */
+    @NonNull
+    private TerminalImageCache imageCacheFor(@NonNull TerminalSession session) {
+        final TerminalImageCache cache = TerminalImageCache.forSession(session);
+        if (!mImageListeners.containsKey(session)) {
+            final Runnable listener = () -> onSessionImagesDecoded(session);
+            mImageListeners.put(session, listener);
+            cache.addListener(listener);
+        }
+        return cache;
+    }
+
+    private void onSessionImagesDecoded(@NonNull TerminalSession session) {
+        for (SessionOverviewCardView.Card card : mHost.cards()) {
+            if (card.model.session == session) {
+                card.render.previewDirty = true;
+                request(card);
+            }
+        }
+    }
+
+    private void stopObservingSession(@NonNull TerminalSession session) {
+        final Runnable listener = mImageListeners.remove(session);
+        if (listener != null) {
+            TerminalImageCache.forSession(session).removeListener(listener);
         }
     }
 
@@ -518,7 +560,6 @@ public final class OverviewPreviewScheduler {
         }
         card.render.previewInFlight = false;
         card.render.previewPending = false;
-        card.render.images.clear();
     }
 
     private static void recycle(@Nullable Bitmap bitmap) {

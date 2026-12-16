@@ -20,11 +20,14 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     private final int[] palette;
     private final int firstExternalRow;
     private final TerminalRow[] lines;
+    private final int cellWidthPixels;
+    private final int cellHeightPixels;
 
     private TerminalRenderSnapshot(int columns, int rows, int cursorCol, int cursorRow,
                                    int cursorStyle, int activeTranscriptRows,
                                    boolean cursorVisible, boolean reverseVideo,
-                                   int[] palette, int firstExternalRow, TerminalRow[] lines) {
+                                   int[] palette, int firstExternalRow, TerminalRow[] lines,
+                                   int cellWidthPixels, int cellHeightPixels) {
         this.columns = columns;
         this.rows = rows;
         this.cursorCol = cursorCol;
@@ -36,6 +39,8 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         this.palette = palette;
         this.firstExternalRow = firstExternalRow;
         this.lines = lines;
+        this.cellWidthPixels = cellWidthPixels;
+        this.cellHeightPixels = cellHeightPixels;
     }
 
     /**
@@ -58,7 +63,8 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         }
         return new TerminalRenderSnapshot(columns, rows, source.getCursorCol(), source.getCursorRow(),
                 source.getCursorStyle(), activeTranscriptRows, source.shouldCursorBeVisible(),
-                source.isReverseVideo(), source.getPalette().clone(), firstRow, lines);
+                source.isReverseVideo(), source.getPalette().clone(), firstRow, lines,
+                source.getCellWidthPixels(), source.getCellHeightPixels());
     }
 
     /** First external row captured by this snapshot; pass it to the renderer as {@code topRow}. */
@@ -130,5 +136,15 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     @Override
     public void clearRowDirty(int externalRow) {
         // No-op: a snapshot owns no dirty state.
+    }
+
+    @Override
+    public int getCellWidthPixels() {
+        return cellWidthPixels;
+    }
+
+    @Override
+    public int getCellHeightPixels() {
+        return cellHeightPixels;
     }
 }

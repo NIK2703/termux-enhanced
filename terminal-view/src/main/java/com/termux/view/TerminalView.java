@@ -623,7 +623,8 @@ public final class TerminalView extends View {
      */
     private boolean mDrawProgressStrip = true;
     /** Kitty image bitmaps, decoded lazily from the published snapshot. */
-    private final TerminalImageCache mImageCache = new TerminalImageCache();
+    private TerminalImageCache mImageCache;
+    private final Runnable mImageDecodeInvalidation = this::postInvalidateOnAnimation;
     /**
      * Image storage generation last accounted for by a repaint.
      *
@@ -964,12 +965,39 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Drops decoded Kitty bitmaps under memory pressure. The next draw re-decodes the images
-     * still present in the published snapshot; a placement whose generation has not changed is
-     * simply loaded again, not re-fetched from native.
+     * Shrinks the decoded Kitty bitmaps and drops raw payloads under memory pressure. The cache
+     * is only trimmed to a quarter of its budget instead of cleared: the images visible right now
+     * are the most recently used entries, so they survive and the terminal does not blink. Native
+     * is asked for one coalesced full resend so any dropped payload can still come back.
      */
     public void trimImageCache() {
-        mImageCache.clear();
+        if (mImageCache != null) {
+            mImageCache.trimToSize(TerminalImageCache.DEFAULT_MAX_BYTES / 4);
+        }
+        if (mEmulator != null) {
+            mEmulator.trimImagePayloads();
+        }
+    }
+
+    /**
+     * Bind the session-scoped decoded-image cache. The live view and the overview cards share one
+     * instance per session, so a payload is decoded once per target size and every bitmap counts
+     * against one budget.
+     */
+    private void bindImageCache(@Nullable TerminalSession session) {
+        final TerminalImageCache cache =
+            session == null ? null : TerminalImageCache.forSession(session);
+        if (cache == mImageCache) {
+            return;
+        }
+        if (mImageCache != null) {
+            mImageCache.removeListener(mImageDecodeInvalidation);
+        }
+        mImageCache = cache;
+        if (cache != null) {
+            cache.addListener(mImageDecodeInvalidation);
+            session.setImageAnimationEnabled(getWindowVisibility() == VISIBLE);
+        }
     }
 
     /**
@@ -991,7 +1019,7 @@ public final class TerminalView extends View {
         // first draw fade the new session's progress in; snapping straight to the new value
         // would make the strip appear without the overview/status-bar transition.
         resetProgressTransition();
-        mImageCache.clear();
+        bindImageCache(session);
         mLastImageStorageGeneration = 0;
         if (mRenderer != null) {
             mRenderer.clearRowCache();
@@ -4199,9 +4227,13 @@ public final class TerminalView extends View {
         float naturalYOffset = (glyphYOffset() / this.mGridScaleY) - this.mRenderer.mFontLineSpacingAndAscent;
         int naturalViewWidth = this.mGridScaleX == 1.0f ? getWidth() : (int) Math.ceil(getWidth() / this.mGridScaleX);
         ScreenSnapshot imageSnapshot = this.mEmulator.getPublishedSnapshot();
-        this.mImageCache.update(imageSnapshot);
-        KittyImageLayer imageLayer = imageSnapshot != null && imageSnapshot.getImageCount() > 0
-            ? new KittyImageLayer(imageSnapshot, mImageCache::bitmapFor)
+        final TerminalImageCache imageCache = mImageCache;
+        if (imageCache != null) {
+            imageCache.update(imageSnapshot);
+        }
+        KittyImageLayer imageLayer = imageCache != null && imageSnapshot != null
+            && imageSnapshot.getImageCount() > 0
+            ? new KittyImageLayer(imageSnapshot, imageCache::bitmapFor)
             : null;
         this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer);
         drawOsc8Underlines(canvas, renderTopRow);
@@ -5153,8 +5185,30 @@ public final class TerminalView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
 
+        if (mImageCache != null) {
+            mImageCache.addListener(mImageDecodeInvalidation);
+        }
+        setImageAnimationActive(getWindowVisibility() == VISIBLE);
         if (mTextSelectionCursorController != null) {
             getViewTreeObserver().addOnTouchModeChangeListener(mTextSelectionCursorController);
+        }
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        setImageAnimationActive(visibility == VISIBLE);
+    }
+
+    /**
+     * Start or stop Kitty animation ticks for this terminal. The worker keeps the Ghostty image
+     * clock running only while the terminal is actually visible; a background terminal must not
+     * wake its worker every animation frame.
+     */
+    private void setImageAnimationActive(boolean active) {
+        TerminalSession session = mTermSession;
+        if (session != null) {
+            session.setImageAnimationEnabled(active);
         }
     }
 
@@ -5186,7 +5240,10 @@ public final class TerminalView extends View {
         if (this.mRenderer != null) {
             this.mRenderer.clearRowCache();
         }
-        this.mImageCache.clear();
+        if (mImageCache != null) {
+            mImageCache.removeListener(mImageDecodeInvalidation);
+        }
+        setImageAnimationActive(false);
         if (this.mTextSelectionCursorController != null) {
             stopTextSelectionMode();
             getViewTreeObserver().removeOnTouchModeChangeListener(this.mTextSelectionCursorController);

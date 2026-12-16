@@ -327,6 +327,45 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeRequestFullSnapshotRe
     core.termux_ghostty_session_request_full_snapshot_refresh(sessionFromHandle(native_handle));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeInvalidateImagePayload(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    image_id: jint,
+    image_generation: jlong,
+) void {
+    _ = env;
+    _ = clazz;
+    if (image_id < 0) return;
+    core.termux_ghostty_session_invalidate_image_payload(
+        sessionFromHandle(native_handle),
+        @intCast(image_id),
+        @bitCast(image_generation),
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeResetImagePayloads(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) void {
+    _ = env;
+    _ = clazz;
+    core.termux_ghostty_session_reset_image_payloads(sessionFromHandle(native_handle));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeAnimationTick(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    now_ms: jlong,
+) jlong {
+    _ = env;
+    _ = clazz;
+    const now: u64 = if (now_ms < 0) 0 else @intCast(now_ms);
+    return core.termux_ghostty_session_animation_tick(sessionFromHandle(native_handle), now);
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptStartRow(
     env: ?*c.JNIEnv,
     clazz: c.jclass,

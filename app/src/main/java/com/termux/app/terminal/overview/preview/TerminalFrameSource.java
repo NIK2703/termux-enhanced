@@ -47,10 +47,12 @@ public final class TerminalFrameSource {
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
-    /** Kitty bitmaps for this session; image ids are session-local. */
+    /**
+     * Kitty bitmaps for this session, shared with the live view through the session cache.
+     * Image ids are session-local, so the cache is looked up by session, never global.
+     */
     @NonNull
-    private final TerminalImageCache mImageCache =
-        new TerminalImageCache(TerminalImageCache.OVERVIEW_MAX_BYTES);
+    private final TerminalImageCache mImageCache;
     /** True on the live-terminal side of a flight, where the grid fills the whole bitmap. */
     private boolean mStretchToFill;
 
@@ -99,6 +101,7 @@ public final class TerminalFrameSource {
         mBackgroundTransparencyPercent = backgroundTransparencyPercent;
         mStretchToFill = stretchToFill;
         mTopRowProvider = topRowProvider;
+        mImageCache = TerminalImageCache.forSession(session);
         // Flight frames use the same 8-bit format as resting cards: RGB_565 would tint their
         // light greys green and the colour would pop when the frame lands.
         mFront = Bitmap.createBitmap(width, height, TerminalPreviewRenderer.BITMAP_CONFIG);
@@ -226,8 +229,8 @@ public final class TerminalFrameSource {
         }
         final int topRow = mTopRowProvider.getTopRow();
         final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        mImageCache.update(imageSnapshot);
-        final KittyImageFrame images = mImageCache.snapshotFrame(imageSnapshot);
+        final KittyImageFrame images =
+            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
         try {
             TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
                     mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
@@ -263,8 +266,8 @@ public final class TerminalFrameSource {
             return;
         }
         final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        mImageCache.update(imageSnapshot);
-        final KittyImageFrame images = mImageCache.snapshotFrame(imageSnapshot);
+        final KittyImageFrame images =
+            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
         recordTransientState(emulator, topRow);
         mDirty = false;
         mInFlight = true;
@@ -364,7 +367,6 @@ public final class TerminalFrameSource {
         }
         mReleased = true;
         mInvalidationCallback = null;
-        mImageCache.clear();
         recycleBitmap(mFront);
         mFront = null;
         if (!mInFlight) {

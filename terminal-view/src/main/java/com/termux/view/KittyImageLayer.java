@@ -10,12 +10,12 @@ import androidx.annotation.Nullable;
 import com.termux.terminal.ScreenSnapshot;
 
 /**
- * Draws one z band of Kitty image placements.
+ * Draws one image layer band of Kitty image placements.
  *
  * <p>This is the single image pass used by the live terminal and the overview rasterizer. The
  * host supplies either the current published snapshot plus a bitmap cache, or an immutable
  * {@link KittyImageFrame} captured for a background raster. Placement ordering, source cropping,
- * under/over band selection and canvas drawing live here, not in either host.</p>
+ * the three Ghostty layers and canvas drawing live here, not in either host.</p>
  */
 final class KittyImageLayer {
 
@@ -47,11 +47,26 @@ final class KittyImageLayer {
         mBitmaps = null;
     }
 
+    int getImageCount() {
+        return mFrame != null ? mFrame.getImageCount() : mSnapshot.getImageCount();
+    }
+
     /** Whether this frame has a placement that belongs below the glyph layer. */
     boolean hasUnderlay() {
-        final int count = imageCount();
+        final int count = getImageCount();
         for (int index = 0; index < count; index++) {
-            if (placementAt(index).zIndex < 0) {
+            if (placementAt(index).isUnderlay()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether this frame has a placement that belongs above the glyph layer. */
+    boolean hasOverlay() {
+        final int count = getImageCount();
+        for (int index = 0; index < count; index++) {
+            if (!placementAt(index).isUnderlay()) {
                 return true;
             }
         }
@@ -59,12 +74,71 @@ final class KittyImageLayer {
     }
 
     /**
-     * Draw one z band. {@code underBand} selects negative placements; all other placements are
-     * the overlay band. {@code renderTopRow} is the first terminal row represented by
-     * {@code geometry}.
+     * Compute the viewport row band covered by underlay placements.
+     *
+     * <p>The band is expressed in rows relative to {@code renderTopRow} and clamped to
+     * {@code [0, rowCount)}. A row outside the band has no underlay pixel and can keep its cached
+     * row picture; only the rows inside it need the background/image/text split.</p>
+     *
+     * @param out receives {@code {firstRow, endRowExclusive}}.
+     * @return true when at least one visible row is covered.
      */
-    void draw(Canvas canvas, KittyImageGeometry geometry, int renderTopRow, boolean underBand) {
-        final int count = imageCount();
+    boolean computeUnderlayBand(KittyImageGeometry geometry, int renderTopRow, int rowCount,
+                                int[] out) {
+        final int count = getImageCount();
+        if (count == 0 || geometry.cellHeight <= 0f || rowCount <= 0) {
+            return false;
+        }
+        final int snapshotOffset = snapshotTopRow() - renderTopRow;
+        int first = Integer.MAX_VALUE;
+        int end = Integer.MIN_VALUE;
+        for (int index = 0; index < count; index++) {
+            ScreenSnapshot.ImagePlacement placement = placementAt(index);
+            if (!placement.isUnderlay()) {
+                continue;
+            }
+            final float topPx = placement.viewportRow * geometry.cellHeight
+                + placement.offsetY * geometry.pixelScaleY;
+            final float heightPx = placement.destHeightPx > 0
+                ? placement.destHeightPx * geometry.pixelScaleY
+                : placement.rowSpan * geometry.cellHeight;
+            if (heightPx <= 0f) {
+                continue;
+            }
+            final int rowStart = (int) Math.floor(topPx / geometry.cellHeight) + snapshotOffset;
+            final int rowEnd = (int) Math.ceil((topPx + heightPx) / geometry.cellHeight)
+                + snapshotOffset;
+            if (rowEnd > rowStart) {
+                first = Math.min(first, rowStart);
+                end = Math.max(end, rowEnd);
+            }
+        }
+        if (end <= first) {
+            return false;
+        }
+        out[0] = Math.max(0, first);
+        out[1] = Math.min(rowCount, end);
+        return out[0] < out[1];
+    }
+
+    /**
+     * Draw the two underlay bands ({@code below_background}, {@code below_text}). Ghostty's
+     * reference order is background fill, below_background images, cell backgrounds, below_text
+     * images, text; the renderer's split path draws both underlay bands between cell backgrounds
+     * and text, which keeps text legible and is the documented stage-1 approximation.
+     */
+    void drawUnderlay(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
+        draw(canvas, geometry, renderTopRow, true);
+    }
+
+    /** Draw the {@code above_text} band after glyphs and decorations. */
+    void drawOverlay(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
+        draw(canvas, geometry, renderTopRow, false);
+    }
+
+    private void draw(Canvas canvas, KittyImageGeometry geometry, int renderTopRow,
+                      boolean underBand) {
+        final int count = getImageCount();
         if (count == 0) {
             return;
         }
@@ -73,57 +147,84 @@ final class KittyImageLayer {
         if (cellWidth <= 0f || cellHeight <= 0f) {
             return;
         }
-        final int snapshotTopRow = snapshotTopRow();
-        for (int index = 0; index < count; index++) {
-            ScreenSnapshot.ImagePlacement placement = placementAt(index);
-            if ((placement.zIndex < 0) != underBand) {
-                continue;
+        // All image passes are clipped to the terminal cell grid: placements may start left of
+        // the viewport or extend past its right/bottom edge, and must never paint into the
+        // letterbox/status area.
+        int save = canvas.save();
+        canvas.clipRect(geometry.gridLeft, geometry.gridTop,
+            geometry.gridRight, geometry.gridBottom);
+        try {
+            final int snapshotTopRow = snapshotTopRow();
+            for (int index = 0; index < count; index++) {
+                ScreenSnapshot.ImagePlacement placement = placementAt(index);
+                if (placement.isUnderlay() != underBand) {
+                    continue;
+                }
+                Bitmap bitmap = bitmapAt(index, placement);
+                if (bitmap == null) {
+                    continue;
+                }
+                drawPlacement(canvas, geometry, snapshotTopRow, placement, bitmap, renderTopRow,
+                    cellWidth, cellHeight);
             }
-            Bitmap bitmap = bitmapAt(index, placement);
-            if (bitmap == null) {
-                continue;
-            }
-            final int bitmapWidth = bitmap.getWidth();
-            final int bitmapHeight = bitmap.getHeight();
-            if (bitmapWidth <= 0 || bitmapHeight <= 0) {
-                continue;
-            }
-
-            final int sourceX = Math.max(0, Math.min(placement.srcX, bitmapWidth));
-            final int sourceY = Math.max(0, Math.min(placement.srcY, bitmapHeight));
-            final int sourceWidth = placement.srcWidth > 0
-                ? Math.min(placement.srcWidth, bitmapWidth - sourceX)
-                : bitmapWidth - sourceX;
-            final int sourceHeight = placement.srcHeight > 0
-                ? Math.min(placement.srcHeight, bitmapHeight - sourceY)
-                : bitmapHeight - sourceY;
-            if (sourceWidth <= 0 || sourceHeight <= 0) {
-                continue;
-            }
-
-            final float width = placement.colSpan > 0
-                ? placement.colSpan * cellWidth
-                : (placement.destWidthPx > 0 ? placement.destWidthPx : bitmapWidth);
-            final float height = placement.rowSpan > 0
-                ? placement.rowSpan * cellHeight
-                : (placement.destHeightPx > 0 ? placement.destHeightPx : bitmapHeight);
-            if (width <= 0f || height <= 0f) {
-                continue;
-            }
-
-            final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
-            final float left = geometry.gridLeft + placement.viewportCol * cellWidth;
-            final float top = geometry.gridTop + screenRow * cellHeight;
-            mImageSrcRect.set(sourceX, sourceY, sourceX + sourceWidth,
-                sourceY + sourceHeight);
-            mImageDstRect.set(Math.round(left), Math.round(top),
-                Math.round(left + width), Math.round(top + height));
-            canvas.drawBitmap(bitmap, mImageSrcRect, mImageDstRect, mImagePaint);
+        } finally {
+            canvas.restoreToCount(save);
         }
     }
 
-    private int imageCount() {
-        return mFrame != null ? mFrame.getImageCount() : mSnapshot.getImageCount();
+    private void drawPlacement(Canvas canvas, KittyImageGeometry geometry, int snapshotTopRow,
+                               ScreenSnapshot.ImagePlacement placement, Bitmap bitmap,
+                               int renderTopRow, float cellWidth, float cellHeight) {
+        final int bitmapWidth = bitmap.getWidth();
+        final int bitmapHeight = bitmap.getHeight();
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) {
+            return;
+        }
+        // Source crop is expressed in original image pixels. A downscaled bitmap maps it by
+        // bitmapSize / imageSize on each axis.
+        final int imageWidth = placement.imageWidth > 0 ? placement.imageWidth : bitmapWidth;
+        final int imageHeight = placement.imageHeight > 0 ? placement.imageHeight : bitmapHeight;
+        final float sourceScaleX = bitmapWidth / (float) imageWidth;
+        final float sourceScaleY = bitmapHeight / (float) imageHeight;
+
+        int sourceX = clamp(Math.round(placement.sourceX * sourceScaleX), 0, bitmapWidth);
+        int sourceY = clamp(Math.round(placement.sourceY * sourceScaleY), 0, bitmapHeight);
+        int sourceWidth = placement.sourceWidth > 0
+            ? Math.round(placement.sourceWidth * sourceScaleX)
+            : bitmapWidth - sourceX;
+        int sourceHeight = placement.sourceHeight > 0
+            ? Math.round(placement.sourceHeight * sourceScaleY)
+            : bitmapHeight - sourceY;
+        sourceWidth = clamp(sourceWidth, 1, bitmapWidth - sourceX);
+        sourceHeight = clamp(sourceHeight, 1, bitmapHeight - sourceY);
+        if (sourceWidth <= 0 || sourceHeight <= 0) {
+            return;
+        }
+
+        final float width = placement.destWidthPx > 0
+            ? placement.destWidthPx * geometry.pixelScaleX
+            : (placement.colSpan > 0 ? placement.colSpan * cellWidth : bitmapWidth);
+        final float height = placement.destHeightPx > 0
+            ? placement.destHeightPx * geometry.pixelScaleY
+            : (placement.rowSpan > 0 ? placement.rowSpan * cellHeight : bitmapHeight);
+        if (width <= 0f || height <= 0f) {
+            return;
+        }
+
+        final float left = geometry.gridLeft + placement.viewportCol * cellWidth
+            + placement.offsetX * geometry.pixelScaleX;
+        final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
+        final float top = geometry.gridTop + screenRow * cellHeight
+            + placement.offsetY * geometry.pixelScaleY;
+
+        mImageSrcRect.set(sourceX, sourceY, sourceX + sourceWidth, sourceY + sourceHeight);
+        mImageDstRect.set(Math.round(left), Math.round(top),
+            Math.round(left + width), Math.round(top + height));
+        canvas.drawBitmap(bitmap, mImageSrcRect, mImageDstRect, mImagePaint);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(value, max));
     }
 
     private ScreenSnapshot.ImagePlacement placementAt(int index) {

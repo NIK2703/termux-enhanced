@@ -495,4 +495,33 @@ public final class TerminalEmulator implements TerminalRenderSource {
     public void updateTerminalSessionClient(TerminalSessionClient client) {
         mSession.updateTerminalSessionClient(client);
     }
+
+    @Override
+    public int getCellWidthPixels() {
+        return Math.max(1, mSession.getCellWidthPixels());
+    }
+
+    @Override
+    public int getCellHeightPixels() {
+        return Math.max(1, mSession.getCellHeightPixels());
+    }
+
+    /** Raw Kitty payloads of the last applied frame, shared with the overview card. */
+    public KittyImagePayloadStore getImagePayloadStore() {
+        return mFrameCache.getPayloadStore();
+    }
+
+    /**
+     * Drop every cached raw image payload and ask native to resend the visible images in the next
+     * snapshot. Called from {@code TerminalView.trimImageCache()} on memory pressure.
+     */
+    public void trimImagePayloads() {
+        mFrameCache.getPayloadStore().clear();
+        mSession.requestGhosttyFullSnapshotRefresh();
+    }
+
+    /** Ask the backend to resend one image generation the shared payload store lost. */
+    public void invalidateImagePayload(int imageId, long generation) {
+        mSession.invalidateGhosttyImagePayload(imageId, generation);
+    }
 }

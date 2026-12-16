@@ -542,6 +542,8 @@ public final class TerminalRenderer {
      * cursor/mismatch fills belong to the background half and must not repaint over images.
      */
     private boolean mDrawRowBackgrounds = true;
+    /** Scratch for {@link KittyImageLayer#computeUnderlayBand}: {firstRow, endRow}. */
+    private final int[] mUnderlayBand = new int[2];
     /**
      * Visual-grid text pass. It uses the same view transform as the cell layer and draws every
      * glyph at its natural outline size; only letter spacing changes the horizontal pitch. A
@@ -1126,11 +1128,16 @@ public final class TerminalRenderer {
             contentScaleY = 1f;
         }
         final boolean hasImageUnderlay = images != null && images.hasUnderlay();
+        final float imageCellWidth = mFontWidth * contentScaleX;
+        final float imageCellHeight = mRenderLineSpacing * contentScaleY;
+        final float imageGridLeft = xOffset * contentScaleX;
+        final float imageGridTop = (mRenderLineSpacingAndAscent + yOffset) * contentScaleY;
         final KittyImageGeometry imageGeometry = images != null
-            ? new KittyImageGeometry(xOffset * contentScaleX,
-                (mRenderLineSpacingAndAscent + yOffset) * contentScaleY,
-                mFontWidth * contentScaleX, mRenderLineSpacing * contentScaleY,
-                contentScaleX, contentScaleY)
+            ? new KittyImageGeometry(imageGridLeft, imageGridTop,
+                imageGridLeft + source.getColumns() * imageCellWidth,
+                imageGridTop + source.getRows() * imageCellHeight,
+                imageCellWidth, imageCellHeight,
+                source.getCellWidthPixels(), source.getCellHeightPixels())
             : null;
         mVisualGrid = visualGrid;
         mDrawRowBackgrounds = true;
@@ -1166,6 +1173,19 @@ public final class TerminalRenderer {
         final int[] palette = source.getPalette();
         final int cursorShape = source.getCursorStyle();
 
+        // Underlay placements only cover a band of rows. Rows outside it keep the normal cached
+        // row picture; only the band needs the background/image/text split. When the band covers
+        // the whole viewport there is nothing left to cache, so the split path is used as-is.
+        final boolean bandedUnderlay;
+        if (hasImageUnderlay) {
+            bandedUnderlay = images.computeUnderlayBand(imageGeometry, topRow, endRow - topRow,
+                    mUnderlayBand)
+                && (mUnderlayBand[0] > 0 || mUnderlayBand[1] < endRow - topRow);
+        } else {
+            bandedUnderlay = false;
+        }
+        final boolean splitNatural = hasImageUnderlay && !visualGrid && !bandedUnderlay;
+
         if (allowRowCache) {
             // A visual-grid row picture would bake rounded view coordinates into a record that is
             // reused at other scroll offsets. Keep the cache for the natural grid, where those
@@ -1173,8 +1193,9 @@ public final class TerminalRenderer {
             // flag before mRowCache.prepare() so a visual frame does not hash the palette and
             // reset a row-picture cache that it will not use.
             // A row picture bakes backgrounds and glyphs into one display list, which cannot be
-            // replayed on both sides of the underlay. Split frames draw both halves directly.
-            allowRowCache = !visualGrid && !hasImageUnderlay;
+            // replayed on both sides of the underlay. A banded frame caches every row outside the
+            // underlay band and draws only the band itself split.
+            allowRowCache = !visualGrid && (!hasImageUnderlay || bandedUnderlay);
             if (allowRowCache) {
                 mRowCache.prepare(columns, source.getRows(), reverseVideo, paletteHash(palette),
                         selectionY1, selectionY2, selectionX1, selectionX2);
@@ -1328,7 +1349,6 @@ public final class TerminalRenderer {
         // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
         // this pre-pass owns the base row bands, explicit cell colours, selection and cursor
         // rectangles; the main loop below then draws only text (and records minifont cells).
-        final boolean splitNatural = hasImageUnderlay && !mVisualGrid;
         if (mVisualGrid) {
             mVisualLastTextRow = -1;
             prepareVisualColumnBoundaries(columns, visualGridLeft, visualCellWidth);
@@ -1339,12 +1359,15 @@ public final class TerminalRenderer {
                 selectionY1, selectionY2, selectionX1, selectionX2,
                 reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw,
                 baseFillPaint);
-        } else if (splitNatural) {
+        } else if (splitNatural || bandedUnderlay) {
             // The natural grid normally interleaves background and glyphs per row. Split it so
             // negative-z images can sit between the two layers, matching the reference renderer.
-            renderNaturalBackgrounds(source, canvas, topRow, endRow, renderStartRow,
-                renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
-                selectionY1, selectionY2, selectionX1, selectionX2,
+            // A banded frame pre-paints only the rows the underlay covers.
+            final int bandFirstRow = bandedUnderlay ? topRow + mUnderlayBand[0] : topRow;
+            final int bandLastRow = bandedUnderlay ? topRow + mUnderlayBand[1] : endRow;
+            renderNaturalBackgrounds(source, canvas, topRow, endRow, bandFirstRow, bandLastRow,
+                renderStartRow, renderEndRow, columns, cursorRow, cursorVisible, cursorCol,
+                cursorShape, selectionY1, selectionY2, selectionX1, selectionX2,
                 reverseVideo, palette, rawBgColor, dirtyRect, baseFillPaint, viewLeft, viewRight);
         }
 
@@ -1367,6 +1390,9 @@ public final class TerminalRenderer {
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
+            final int viewportRow = row - topRow;
+            final boolean rowInUnderlayBand = bandedUnderlay
+                && viewportRow >= mUnderlayBand[0] && viewportRow < mUnderlayBand[1];
             // Partial repaint: skip rows that do not intersect the dirty region. heightOffset is
             // advanced above for every row, so the y-coordinate stays correct for rendered rows.
             if (row < renderStartRow || row >= renderEndRow) {
@@ -1420,8 +1446,9 @@ public final class TerminalRenderer {
 
             final float rowTop = heightOffset - mRenderLineSpacing;
             // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
-            // whole view band, margins included, before the glyph grid is clipped.
-            if (dirtyRect != null && !splitNatural) {
+            // whole view band, margins included, before the glyph grid is clipped. The banded
+            // underlay pre-pass already filled its own rows.
+            if (dirtyRect != null && !splitNatural && !rowInUnderlayBand) {
                 canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
             }
 
@@ -1439,7 +1466,7 @@ public final class TerminalRenderer {
             final boolean blankRow = lineObject.isBlankAndUniform();
 
             RowPictureCache.Entry cached = null;
-            if (allowRowCache && !blankRow && !rowDirty) {
+            if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
                 cached = mRowCache.get(lineObject);
                 if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                         cursorShape, selx1, selx2)) {
@@ -1461,9 +1488,13 @@ public final class TerminalRenderer {
             // draw and would recreate the full-screen cache-fill spike. Clean rows may still fill
             // the cache, but only up to the per-frame budget. Dirty records are bounded by the
             // dirty gate, clean records by the budget; together they cap the frame at 16.
-            final boolean cacheableRow = allowRowCache && !blankRow;
+            // A row inside the underlay band is never recorded: its picture would bake the layer
+            // order this frame is drawing around the image.
+            final boolean cacheableRow = allowRowCache && !blankRow && !rowInUnderlayBand;
             final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
 
+            // The banded pre-pass painted the band's fills; the text half must not repeat them.
+            mDrawRowBackgrounds = !splitNatural && !rowInUnderlayBand;
             if (recordThisRow) {
                 if (cached == null) {
                     cached = mRowCache.createEntry();
@@ -1500,7 +1531,7 @@ public final class TerminalRenderer {
         canvas.restore();
 
         if (images != null) {
-            images.draw(canvas, imageGeometry, topRow, false);
+            images.drawOverlay(canvas, imageGeometry, topRow);
         }
 
         // E2: the per-row dirty set is dropped incrementally as each visible row is drawn.
@@ -1512,11 +1543,16 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Natural-grid half of the image-underlay split: paints every visible row band, explicit
-     * cell colour, selection and cursor fill, but no glyphs. The main loop then draws only text.
+     * Natural-grid half of the image-underlay split: paints the row bands, explicit cell colour,
+     * selection and cursor fill, but no glyphs. The main loop then draws only text.
+     *
+     * <p>Only rows in {@code [bandFirstRow, bandLastRow)} are painted. A band that covers the
+     * whole viewport passes the full range (the unsplit-underlay frame); a narrower band lets the
+     * other rows keep their cached row pictures.</p>
      */
     private void renderNaturalBackgrounds(TerminalRenderSource source, Canvas canvas, int topRow,
-                                          int endRow, int renderStartRow, int renderEndRow,
+                                          int endRow, int bandFirstRow, int bandLastRow,
+                                          int renderStartRow, int renderEndRow,
                                           int columns, int cursorRow, boolean cursorVisible,
                                           int cursorCol, int cursorShape, int selectionY1,
                                           int selectionY2, int selectionX1, int selectionX2,
@@ -1528,6 +1564,9 @@ public final class TerminalRenderer {
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mRenderLineSpacing;
             if (row < renderStartRow || row >= renderEndRow) {
+                continue;
+            }
+            if (row < bandFirstRow || row >= bandLastRow) {
                 continue;
             }
             final float rowTop = heightOffset - mRenderLineSpacing;
@@ -1559,7 +1598,7 @@ public final class TerminalRenderer {
         canvas.save();
         canvas.setMatrix(mEntryCanvasMatrix);
         try {
-            images.draw(canvas, geometry, renderTopRow, true);
+            images.drawUnderlay(canvas, geometry, renderTopRow);
         } finally {
             canvas.restore();
         }

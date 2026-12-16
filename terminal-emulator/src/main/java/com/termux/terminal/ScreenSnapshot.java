@@ -1,35 +1,36 @@
 package com.termux.terminal;
 
+import androidx.annotation.Nullable;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class ScreenSnapshot {
 
     public static final int DEFAULT_CAPACITY_BYTES = 2 * 1024 * 1024;
 
-    /**
-     * Render order for Kitty image placements. Negative z-indexes are the under-image band,
-     * non-negative ones the over-image band; inside each band a higher z paints later (on top).
-     * {@link Arrays#sort(Object[], int, int, Comparator)} is stable, so placements with the same
-     * z keep the order the native snapshot produced.
-     */
-    private static final Comparator<ImagePlacement> IMAGE_PLACEMENT_ORDER =
-        (a, b) -> Integer.compare(a.zIndex, b.zIndex);
-
     private static final int BACKING_NONE = 0;
     private static final int BACKING_JAVA = 1;
     private static final int BACKING_NATIVE = 2;
 
-    private static final int NATIVE_SNAPSHOT_MAGIC = 0x54475832;
+    /**
+     * Snapshot v2. The images section layout changed incompatibly (placement layer/offsets plus
+     * separate payload records), so the magic is bumped. A stale {@code .so} from before v2 is
+     * rejected instead of being parsed with the wrong field order.
+     */
+    private static final int NATIVE_SNAPSHOT_MAGIC = 0x54475833;
     private static final int NATIVE_PALETTE_LENGTH = TextStyle.NUM_INDEXED_COLORS;
     private static final int SNAPSHOT_FLAG_FULL_REBUILD = 1;
     static final int SNAPSHOT_METADATA_PALETTE = 1;
     static final int SNAPSHOT_METADATA_RENDER = 1 << 1;
     static final int SNAPSHOT_METADATA_MODE_BITS = 1 << 2;
     static final int SNAPSHOT_METADATA_IMAGES = 1 << 3;
+
+    /** Placement record on the wire: 17 fixed u32/i32/u64 fields + layer byte + z + tail pad. */
+    private static final int IMAGE_PLACEMENT_BYTES = 88;
+    /** Payload record: image id, format, width, height, generation, offset, length. */
+    private static final int IMAGE_PAYLOAD_RECORD_BYTES = 32;
 
     private static final AtomicLong NEXT_ROW_GENERATION = new AtomicLong(1);
 
@@ -56,10 +57,19 @@ public final class ScreenSnapshot {
     private int mCursorStyle;
     private boolean mReverseVideo;
     private int mModeBits;
+
+    // Kitty image state.
     private int mImageCount;
-    private long mImageStorageGeneration;
+    private long mPlacementsGeneration;
     private ImagePlacement[] mImagePlacements = new ImagePlacement[0];
-    private ByteBuffer mImagePixelBuffer = null;
+    /** payload records carried by the current native snapshot (new or changed images only). */
+    private ImagePayload[] mImagePayloads = new ImagePayload[0];
+    private int mImagePayloadCount;
+    /** Transient view over the payload pixel bytes of the current native snapshot. */
+    @Nullable
+    private ByteBuffer mImagePayloadSection;
+    @Nullable
+    private KittyImagePayloadStore mPayloadStore;
 
     public ScreenSnapshot() {
         this(DEFAULT_CAPACITY_BYTES);
@@ -225,12 +235,27 @@ public final class ScreenSnapshot {
         return (mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0;
     }
 
+    /**
+     * True when this native snapshot carried an images section. The section is authoritative:
+     * when absent, the previously applied placements and payloads stay valid.
+     */
+    public boolean hasImageSection() {
+        return (mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0;
+    }
+
     public int getImageCount() {
         return mImageCount;
     }
 
+    /** Monotonic generation of the applied placement list. Changes on any visible reposition. */
+    public long getPlacementsGeneration() {
+        return mPlacementsGeneration;
+    }
+
+    /** @deprecated use {@link #getPlacementsGeneration()}; kept for older call sites. */
+    @Deprecated
     public long getImageStorageGeneration() {
-        return mImageStorageGeneration;
+        return mPlacementsGeneration;
     }
 
     public ImagePlacement getImagePlacement(int index) {
@@ -240,19 +265,40 @@ public final class ScreenSnapshot {
         return mImagePlacements[index];
     }
 
-    public ByteBuffer getImagePixelBuffer() {
-        return mImagePixelBuffer != null ? mImagePixelBuffer.duplicate() : null;
+    public int getImagePayloadCount() {
+        return mImagePayloadCount;
     }
 
-    public byte[] getImagePixelData() {
-        if (mImagePixelBuffer == null || mImagePixelBuffer.remaining() == 0) {
-            return new byte[0];
+    public ImagePayload getImagePayload(int index) {
+        if (index < 0 || index >= mImagePayloadCount) {
+            throw new IllegalArgumentException("payload index out of range: " + index);
         }
-        ByteBuffer dup = mImagePixelBuffer.duplicate();
-        dup.position(0);
-        byte[] data = new byte[dup.remaining()];
-        dup.get(data);
-        return data;
+        return mImagePayloads[index];
+    }
+
+    /** Transient payload pixel view; only valid until the next native fill. */
+    @Nullable
+    ByteBuffer getImagePayloadSection() {
+        return mImagePayloadSection;
+    }
+
+    void setPayloadStore(@Nullable KittyImagePayloadStore store) {
+        mPayloadStore = store;
+    }
+
+    /** Decoded payload bytes for the given image generation, or {@code null} when not available. */
+    @Nullable
+    public KittyImagePayloadStore.Payload getImagePayload(int imageId, long imageGeneration) {
+        return mPayloadStore == null ? null : mPayloadStore.get(imageId, imageGeneration);
+    }
+
+    /**
+     * Monotonic generation of the raw payload store this snapshot reads from. Decoded-bitmap
+     * caches compare it together with {@link #getPlacementsGeneration()}: a payload can arrive
+     * later than its placement without moving the placement generation.
+     */
+    public long getImagePayloadGeneration() {
+        return mPayloadStore == null ? 0L : mPayloadStore.getChangeGeneration();
     }
 
     public boolean hasJavaBacking() {
@@ -396,58 +442,29 @@ public final class ScreenSnapshot {
             mModeBits = source.mModeBits;
         }
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
-            copyImagesFrom(source);
+            copyPlacementsFrom(source);
         } else if (mImageCount > 0) {
+            // No images section: the previous placement list and payload store stay valid. Mark
+            // the metadata so downstream code still knows an image layer exists.
             mMetadataFlags |= SNAPSHOT_METADATA_IMAGES;
         }
     }
 
-    private void copyImagesFrom(ScreenSnapshot source) {
-        if (source.mImageCount > 0 && source.mImagePixelBuffer == null && this.mImagePixelBuffer != null) {
-            int previousImageCount = mImageCount;
-            ImagePlacement[] previousPlacements = previousImageCount > 0 ? mImagePlacements.clone() : null;
-            mImageCount = source.mImageCount;
-            mImageStorageGeneration = source.mImageStorageGeneration;
-            ensureImageCapacity(mImageCount);
-            for (int i = 0; i < source.mImageCount; i++) {
-                ImagePlacement srcP = source.mImagePlacements[i];
-                if (srcP != null && srcP.bufferLen == 0) {
-                    ImagePlacement matched = null;
-                    if (previousPlacements != null) {
-                        for (int j = 0; j < previousImageCount && j < previousPlacements.length; j++) {
-                            ImagePlacement prevP = previousPlacements[j];
-                            if (prevP != null && prevP.imageId == srcP.imageId && prevP.imageGeneration == srcP.imageGeneration && prevP.bufferLen > 0) {
-                                matched = prevP;
-                                break;
-                            }
-                        }
-                    }
-                    if (matched != null) {
-                        mImagePlacements[i] = new ImagePlacement(
-                            srcP.imageId, srcP.placementId, srcP.imageGeneration,
-                            srcP.viewportCol, srcP.viewportRow, srcP.colSpan, srcP.rowSpan,
-                            srcP.zIndex, srcP.srcX, srcP.srcY, srcP.srcWidth, srcP.srcHeight,
-                            srcP.destWidthPx, srcP.destHeightPx, srcP.imageWidth, srcP.imageHeight,
-                            srcP.pixelFormat, matched.bufferOffset, matched.bufferLen
-                        );
-                    } else {
-                        mImagePlacements[i] = srcP;
-                    }
-                } else {
-                    mImagePlacements[i] = srcP;
-                }
-            }
+    /**
+     * Replace the visible placement list from a snapshot that carried an images section.
+     *
+     * <p>Pixel payloads are not copied here: {@link RenderFrameCache} hands the new payload
+     * records to the session-scoped {@link KittyImagePayloadStore} right after this frame is
+     * applied, so the reused staging pixel bytes are never retained by the render cache.</p>
+     */
+    private void copyPlacementsFrom(ScreenSnapshot source) {
+        mImageCount = source.mImageCount;
+        mPlacementsGeneration = source.mPlacementsGeneration;
+        ensureImageCapacity(mImageCount);
+        if (mImageCount > 0) {
+            System.arraycopy(source.mImagePlacements, 0, mImagePlacements, 0, mImageCount);
         } else {
-            mImageCount = source.mImageCount;
-            mImageStorageGeneration = source.mImageStorageGeneration;
-            ensureImageCapacity(mImageCount);
-            if (mImageCount > 0) {
-                System.arraycopy(source.mImagePlacements, 0, mImagePlacements, 0, mImageCount);
-                mImagePixelBuffer = source.mImagePixelBuffer != null ? source.mImagePixelBuffer.duplicate() : null;
-            } else {
-                mImagePlacements = new ImagePlacement[0];
-                mImagePixelBuffer = null;
-            }
+            mImagePlacements = new ImagePlacement[0];
         }
     }
 
@@ -502,13 +519,11 @@ public final class ScreenSnapshot {
         mFrameSequence = source.mFrameSequence;
         mMetadataFlags = source.mMetadataFlags;
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
-            copyImagesFrom(source);
-        } else {
-            mImageCount = 0;
-            mImageStorageGeneration = 0;
-            mImagePlacements = new ImagePlacement[0];
-            mImagePixelBuffer = null;
+            copyPlacementsFrom(source);
         }
+        // A full frame without an images section preserves the previous placements. Native
+        // resets/alternate-screen switches always send an empty section, so a genuine clear is
+        // never mistaken for "unchanged".
     }
 
     private void copyDirtyRowsMetadataFrom(ScreenSnapshot source) {
@@ -647,63 +662,102 @@ public final class ScreenSnapshot {
             // Validate cell layout bounds after bulk deserialization.
             validateNativeRow(rowIndex, charsUsed, columns, row.mCellTextStart, row.mCellTextLength, row.mCellDisplayWidth);
         }
+
+        mImagePayloadCount = 0;
+        mImagePayloadSection = null;
         if ((metadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
-            buffer.position((buffer.position() + 7) & ~7);
-            int imageCount = buffer.getInt();
-            long generation = buffer.getLong();
-            if (imageCount < 0 || imageCount > 4096) {
-                throw new IllegalStateException("Invalid image count: " + imageCount);
+            parseImageSection(buffer);
+        }
+        // Without an images section the previous placements and payloads are kept verbatim.
+    }
+
+    private void parseImageSection(ByteBuffer buffer) {
+        buffer.position((buffer.position() + 7) & ~7);
+        int placementCount = buffer.getInt();
+        int payloadCount = buffer.getInt();
+        long placementsGeneration = buffer.getLong();
+        if (placementCount < 0) {
+            throw new IllegalStateException("Invalid image placement count: " + placementCount);
+        }
+        if (payloadCount < 0) {
+            throw new IllegalStateException("Invalid image payload count: " + payloadCount);
+        }
+
+        // Guard against corrupt counts before allocating: each record has a fixed wire size and
+        // must fit in the bytes that remain. No artificial 4096 limit is imposed.
+        long headerBytes = (long) placementCount * IMAGE_PLACEMENT_BYTES
+            + (long) payloadCount * IMAGE_PAYLOAD_RECORD_BYTES;
+        if (headerBytes > buffer.remaining()) {
+            throw new IllegalStateException("Image section counts exceed snapshot bytes: placements="
+                + placementCount + " payloads=" + payloadCount + " remaining=" + buffer.remaining());
+        }
+
+        mImageCount = placementCount;
+        mPlacementsGeneration = placementsGeneration;
+        ensureImageCapacity(placementCount);
+        for (int i = 0; i < placementCount; i++) {
+            int imageId = buffer.getInt();
+            int placementId = buffer.getInt();
+            long imageGeneration = buffer.getLong();
+            int x = buffer.getInt();
+            int y = buffer.getInt();
+            int cols = buffer.getInt();
+            int rows = buffer.getInt();
+            int offsetX = buffer.getInt();
+            int offsetY = buffer.getInt();
+            int destWidth = buffer.getInt();
+            int destHeight = buffer.getInt();
+            int sourceX = buffer.getInt();
+            int sourceY = buffer.getInt();
+            int sourceWidth = buffer.getInt();
+            int sourceHeight = buffer.getInt();
+            int imageWidth = buffer.getInt();
+            int imageHeight = buffer.getInt();
+            int pixelFormat = buffer.getInt();
+            int layer = buffer.get() & 0xFF;
+            buffer.position(buffer.position() + 3);
+            int z = buffer.getInt();
+            // Tail padding to sizeof(SnapshotImagePlacement).
+            buffer.getInt();
+            mImagePlacements[i] = new ImagePlacement(imageId, placementId, imageGeneration,
+                x, y, cols, rows, offsetX, offsetY, destWidth, destHeight,
+                sourceX, sourceY, sourceWidth, sourceHeight, imageWidth, imageHeight,
+                pixelFormat, layer, z);
+        }
+
+        ensurePayloadCapacity(payloadCount);
+        for (int i = 0; i < payloadCount; i++) {
+            int imageId = buffer.getInt();
+            int transportFormat = buffer.getInt();
+            int width = buffer.getInt();
+            int height = buffer.getInt();
+            long imageGeneration = buffer.getLong();
+            int offsetInSection = buffer.getInt();
+            int length = buffer.getInt();
+            mImagePayloads[i] = new ImagePayload(imageId, imageGeneration, transportFormat,
+                width, height, offsetInSection, length);
+        }
+        mImagePayloadCount = payloadCount;
+
+        buffer.position((buffer.position() + 7) & ~7);
+        int pixelBytes = buffer.remaining();
+        if (pixelBytes > 0) {
+            ByteBuffer source = buffer.slice();
+            source.order(ByteOrder.nativeOrder());
+            mImagePayloadSection = source;
+        }
+        for (int i = 0; i < payloadCount; i++) {
+            ImagePayload payload = mImagePayloads[i];
+            if (payload.offsetInSection < 0 || payload.length < 0
+                || (long) payload.offsetInSection + payload.length > pixelBytes) {
+                // Corrupt record: drop it instead of failing the whole frame. Native will resend
+                // the image the next time the payload store asks for it.
+                GhosttyLog.warn("Dropping out-of-range image payload id=" + payload.imageId
+                    + " offset=" + payload.offsetInSection + " length=" + payload.length
+                    + " bytes=" + pixelBytes);
+                mImagePayloads[i] = new ImagePayload(payload.imageId, payload.imageGeneration,
+                    payload.transportFormat, payload.width, payload.height, 0, 0);
             }
-            mImageCount = imageCount;
-            mImageStorageGeneration = generation;
-            ensureImageCapacity(imageCount);
-            for (int i = 0; i < imageCount; i++) {
-                int imageId = buffer.getInt();
-                int placementId = buffer.getInt();
-                long imageGeneration = buffer.getLong();
-                int viewportCol = buffer.getInt();
-                int viewportRow = buffer.getInt();
-                int colSpan = buffer.getInt();
-                int rowSpan = buffer.getInt();
-                int zIndex = buffer.getInt();
-                int srcX = buffer.getInt();
-                int srcY = buffer.getInt();
-                int srcWidth = buffer.getInt();
-                int srcHeight = buffer.getInt();
-                int destWidthPx = buffer.getInt();
-                int destHeightPx = buffer.getInt();
-                int imageWidth = buffer.getInt();
-                int imageHeight = buffer.getInt();
-                int pixelFormat = buffer.getInt();
-                int bufferOffset = buffer.getInt();
-                int bufferLen = buffer.getInt();
-                mImagePlacements[i] = new ImagePlacement(imageId, placementId, imageGeneration, viewportCol, viewportRow, colSpan, rowSpan, zIndex, srcX, srcY, srcWidth, srcHeight, destWidthPx, destHeightPx, imageWidth, imageHeight, pixelFormat, bufferOffset, bufferLen);
-            }
-            buffer.position((buffer.position() + 7) & ~7);
-            int pixelBytesCount = buffer.remaining();
-            if (pixelBytesCount > 0) {
-                mImagePixelBuffer = ByteBuffer.allocateDirect(pixelBytesCount).order(ByteOrder.nativeOrder());
-                ByteBuffer slice = buffer.slice();
-                mImagePixelBuffer.put(slice);
-                mImagePixelBuffer.flip();
-                buffer.position(buffer.position() + pixelBytesCount);
-            } else {
-                mImagePixelBuffer = null;
-            }
-            for (int i = 0; i < imageCount; i++) {
-                ImagePlacement p = mImagePlacements[i];
-                if (p.bufferOffset < 0 || p.bufferLen < 0 || (long) p.bufferOffset + p.bufferLen > pixelBytesCount) {
-                    mImagePlacements[i] = new ImagePlacement(p.imageId, p.placementId, p.imageGeneration, p.viewportCol, p.viewportRow, p.colSpan, p.rowSpan, p.zIndex, p.srcX, p.srcY, p.srcWidth, p.srcHeight, p.destWidthPx, p.destHeightPx, p.imageWidth, p.imageHeight, p.pixelFormat, 0, 0);
-                }
-            }
-            // Renderers draw placements in snapshot order. Sorting here keeps that contract in one
-            // place and stops a later placement with a lower z-index from covering a higher one.
-            Arrays.sort(mImagePlacements, 0, imageCount, IMAGE_PLACEMENT_ORDER);
-        } else {
-            mImageCount = 0;
-            mImageStorageGeneration = 0;
-            mImagePlacements = new ImagePlacement[0];
-            mImagePixelBuffer = null;
         }
     }
 
@@ -712,6 +766,13 @@ public final class ScreenSnapshot {
             return;
         }
         mImagePlacements = new ImagePlacement[count];
+    }
+
+    private void ensurePayloadCapacity(int count) {
+        if (mImagePayloads.length >= count) {
+            return;
+        }
+        mImagePayloads = new ImagePayload[count];
     }
 
     private void ensureRowCapacity(int rows) {
@@ -949,28 +1010,49 @@ public final class ScreenSnapshot {
         }
     }
 
+    /**
+     * One visible Kitty image placement. Field names follow Ghostty's
+     * {@code RenderState.ImagePlacement}: {@code x/y} are viewport cells, {@code offsetX/Y} and
+     * {@code destWidthPx/HeightPx} are terminal pixels, {@code source*} are image pixels and
+     * {@code layer} is {@link #LAYER_BELOW_BACKGROUND}, {@link #LAYER_BELOW_TEXT} or
+     * {@link #LAYER_ABOVE_TEXT}.
+     */
     public static final class ImagePlacement {
+        public static final int LAYER_BELOW_BACKGROUND = 0;
+        public static final int LAYER_BELOW_TEXT = 1;
+        public static final int LAYER_ABOVE_TEXT = 2;
+
         public final int imageId;
         public final int placementId;
         public final long imageGeneration;
+        /** Viewport column of the top-left cell; can be negative. */
         public final int viewportCol;
+        /** Viewport row of the top-left cell; can be negative. */
         public final int viewportRow;
         public final int colSpan;
         public final int rowSpan;
-        public final int zIndex;
-        public final int srcX;
-        public final int srcY;
-        public final int srcWidth;
-        public final int srcHeight;
+        /** Pixel offset within the top-left cell, in terminal pixels. */
+        public final int offsetX;
+        public final int offsetY;
+        /** Draw size in terminal pixels. */
         public final int destWidthPx;
         public final int destHeightPx;
+        /** Source crop in image pixels. */
+        public final int sourceX;
+        public final int sourceY;
+        public final int sourceWidth;
+        public final int sourceHeight;
         public final int imageWidth;
         public final int imageHeight;
         public final int pixelFormat;
-        public final int bufferOffset;
-        public final int bufferLen;
+        public final int layer;
+        public final int zIndex;
 
-        ImagePlacement(int imageId, int placementId, long imageGeneration, int viewportCol, int viewportRow, int colSpan, int rowSpan, int zIndex, int srcX, int srcY, int srcWidth, int srcHeight, int destWidthPx, int destHeightPx, int imageWidth, int imageHeight, int pixelFormat, int bufferOffset, int bufferLen) {
+        ImagePlacement(int imageId, int placementId, long imageGeneration, int viewportCol,
+                       int viewportRow, int colSpan, int rowSpan, int offsetX, int offsetY,
+                       int destWidthPx, int destHeightPx, int sourceX, int sourceY,
+                       int sourceWidth, int sourceHeight, int imageWidth, int imageHeight,
+                       int pixelFormat, int layer, int zIndex) {
             this.imageId = imageId;
             this.placementId = placementId;
             this.imageGeneration = imageGeneration;
@@ -978,18 +1060,45 @@ public final class ScreenSnapshot {
             this.viewportRow = viewportRow;
             this.colSpan = colSpan;
             this.rowSpan = rowSpan;
-            this.zIndex = zIndex;
-            this.srcX = srcX;
-            this.srcY = srcY;
-            this.srcWidth = srcWidth;
-            this.srcHeight = srcHeight;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
             this.destWidthPx = destWidthPx;
             this.destHeightPx = destHeightPx;
+            this.sourceX = sourceX;
+            this.sourceY = sourceY;
+            this.sourceWidth = sourceWidth;
+            this.sourceHeight = sourceHeight;
             this.imageWidth = imageWidth;
             this.imageHeight = imageHeight;
             this.pixelFormat = pixelFormat;
-            this.bufferOffset = bufferOffset;
-            this.bufferLen = bufferLen;
+            this.layer = layer;
+            this.zIndex = zIndex;
+        }
+
+        public boolean isUnderlay() {
+            return layer == LAYER_BELOW_BACKGROUND || layer == LAYER_BELOW_TEXT;
+        }
+    }
+
+    /** A payload record carried by a native snapshot. Pixels live in the payload section. */
+    public static final class ImagePayload {
+        public final int imageId;
+        public final long imageGeneration;
+        public final int transportFormat;
+        public final int width;
+        public final int height;
+        public final int offsetInSection;
+        public final int length;
+
+        ImagePayload(int imageId, long imageGeneration, int transportFormat, int width,
+                     int height, int offsetInSection, int length) {
+            this.imageId = imageId;
+            this.imageGeneration = imageGeneration;
+            this.transportFormat = transportFormat;
+            this.width = width;
+            this.height = height;
+            this.offsetInSection = offsetInSection;
+            this.length = length;
         }
     }
 }

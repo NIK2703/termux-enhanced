@@ -56,6 +56,14 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_INPUT = 20;
     private static final int MSG_SYNC_OUTPUT_TIMEOUT = 21;
     private static final int MSG_PROMPT_CLICK = 22;
+    private static final int MSG_INVALIDATE_IMAGE_PAYLOAD = 23;
+    private static final int MSG_RESET_IMAGE_PAYLOADS = 24;
+    private static final int MSG_ANIMATION_TICK = 25;
+    private static final int MSG_SET_IMAGE_ANIMATION_ENABLED = 26;
+    /** Lower bound between Kitty animation ticks; avoids a busy loop on a zero-delay result. */
+    private static final long MIN_ANIMATION_TICK_DELAY_MILLIS = 8;
+    /** Upper bound so a wrong native delay cannot park the timer for long. */
+    private static final long MAX_ANIMATION_TICK_DELAY_MILLIS = 1000;
     static final int SCROLL_ROUTE_VIEWPORT = GhosttyScrollEvent.ROUTE_VIEWPORT;
     static final int SCROLL_ROUTE_KEYS = GhosttyScrollEvent.ROUTE_KEYS;
     static final int SCROLL_ROUTE_MOUSE = GhosttyScrollEvent.ROUTE_MOUSE;
@@ -136,6 +144,9 @@ final class GhosttySessionWorker extends Thread {
     private long mCoalescedUiWakeupCount;
     private long mCompressionActivity;
     private boolean mCompressionSupported = true;
+    /** Worker-thread state of the Kitty animation timer. */
+    private boolean mImageAnimationEnabled = true;
+    private boolean mAnimationTickScheduled;
 
     // Tracing-only delta verification, see verifyPublishedFrame(). Worker thread only.
     private RenderFrameCache mVerifyShadow;
@@ -445,6 +456,24 @@ final class GhosttySessionWorker extends Thread {
         handler.sendEmptyMessage(MSG_REQUEST_FULL_SNAPSHOT_REFRESH);
     }
 
+    /** Re-send one image generation that the Java payload store can no longer provide. */
+    void invalidateImagePayload(int imageId, long generation) {
+        getWorkerHandler().obtainMessage(MSG_INVALIDATE_IMAGE_PAYLOAD, imageId, 0, generation)
+            .sendToTarget();
+    }
+
+    /** Drop every sent-image record and publish a frame that carries all visible payloads. */
+    void resetImagePayloads() {
+        getWorkerHandler().sendEmptyMessage(MSG_RESET_IMAGE_PAYLOADS);
+    }
+
+    /** Enable or pause the Kitty animation timer; paused terminals do no animation work. */
+    void setImageAnimationEnabled(boolean enabled) {
+        Handler handler = getWorkerHandler();
+        handler.removeMessages(MSG_SET_IMAGE_ANIMATION_ENABLED);
+        handler.obtainMessage(MSG_SET_IMAGE_ANIMATION_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
+    }
+
     /**
      * Lock held by the UI thread across a synchronous content mutation. Snapshot builds take it
      * when they capture the revision before reading content and again when they publish. A build
@@ -684,6 +713,7 @@ final class GhosttySessionWorker extends Thread {
         addPendingFrameReason(FrameDelta.REASON_RESET);
         mOsc99Scanner.reset();
         mContent.reset();
+        cancelAnimationTick();
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
@@ -1066,6 +1096,66 @@ final class GhosttySessionWorker extends Thread {
         buildAndPublishSnapshot();
     }
 
+    private void handleInvalidateImagePayload(int imageId, long generation) {
+        mContent.invalidateImagePayload(imageId, generation);
+        mFramePublicationGate.markSnapshotDirty();
+        scheduleSnapshotBuild();
+    }
+
+    private void handleResetImagePayloads() {
+        mContent.resetImagePayloads();
+        mFramePublicationGate.markSnapshotDirty();
+        scheduleSnapshotBuild();
+    }
+
+    private void handleSetImageAnimationEnabled(boolean enabled) {
+        if (mImageAnimationEnabled == enabled) {
+            return;
+        }
+        mImageAnimationEnabled = enabled;
+        if (!enabled) {
+            cancelAnimationTick();
+            return;
+        }
+        scheduleAnimationTick(0L);
+    }
+
+    /**
+     * Advance the native Kitty animation clock and schedule the next tick from the delay Ghostty
+     * returns. Only one tick message is ever pending: animation frames change image generations,
+     * the payload path resends the new frame, and the normal publication gate decides whether a
+     * snapshot goes out (synchronized output keeps intermediate frames back).
+     */
+    private void handleAnimationTick() {
+        mAnimationTickScheduled = false;
+        if (!mImageAnimationEnabled) {
+            return;
+        }
+        final long delay = mContent.animationTick(SystemClock.uptimeMillis());
+        if (delay < 0L) {
+            return;
+        }
+        mFramePublicationGate.markSnapshotDirty();
+        scheduleSnapshotBuild();
+        scheduleAnimationTick(Math.max(MIN_ANIMATION_TICK_DELAY_MILLIS,
+            Math.min(delay, MAX_ANIMATION_TICK_DELAY_MILLIS)));
+    }
+
+    private void scheduleAnimationTick(long delayMillis) {
+        if (!mImageAnimationEnabled) {
+            return;
+        }
+        Handler handler = getWorkerHandler();
+        handler.removeMessages(MSG_ANIMATION_TICK);
+        mAnimationTickScheduled = true;
+        handler.sendEmptyMessageDelayed(MSG_ANIMATION_TICK, Math.max(0L, delayMillis));
+    }
+
+    private void cancelAnimationTick() {
+        mAnimationTickScheduled = false;
+        getWorkerHandler().removeMessages(MSG_ANIMATION_TICK);
+    }
+
     private void noteCompressionActivity() {
         if (!mCompressionSupported) {
             return;
@@ -1367,6 +1457,18 @@ final class GhosttySessionWorker extends Thread {
                 stagingPromptMarks
             );
             mPublishedFrameDelta.set(publishedDelta);
+        }
+
+        // A published images section can be the first frame of an animation (or the sign that
+        // every image left). Keep exactly one tick pending while placements exist.
+        if (stagingSnapshot.hasImageSection()) {
+            if (stagingSnapshot.getImageCount() > 0) {
+                if (!mAnimationTickScheduled) {
+                    scheduleAnimationTick(0L);
+                }
+            } else {
+                cancelAnimationTick();
+            }
         }
 
         mSnapshotBuildTotalNanos += buildDurationNanos;
@@ -1695,6 +1797,18 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_PROMPT_CLICK:
                     handlePromptClick(msg.arg1, msg.arg2);
                     break;
+                case MSG_INVALIDATE_IMAGE_PAYLOAD:
+                    handleInvalidateImagePayload(msg.arg1, (Long) msg.obj);
+                    break;
+                case MSG_RESET_IMAGE_PAYLOADS:
+                    handleResetImagePayloads();
+                    break;
+                case MSG_ANIMATION_TICK:
+                    handleAnimationTick();
+                    break;
+                case MSG_SET_IMAGE_ANIMATION_ENABLED:
+                    handleSetImageAnimationEnabled(msg.arg1 != 0);
+                    break;
                 case MSG_FOCUS_EVENT:
                     handleFocusEvent(msg.arg1 != 0);
                     break;
@@ -1738,6 +1852,7 @@ final class GhosttySessionWorker extends Thread {
                     cancelProgressTimeout();
                     removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
                     removeMessages(MSG_COMPRESS_SCROLLBACK);
+                    removeMessages(MSG_ANIMATION_TICK);
                     getLooper().quit();
                     return;
                 default:

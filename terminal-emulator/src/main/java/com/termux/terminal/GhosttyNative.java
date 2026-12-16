@@ -168,6 +168,21 @@ public final class GhosttyNative {
 
     static native void nativeRequestFullSnapshotRefresh(long nativeHandle);
 
+    /**
+     * Marks one image's sent payload stale so the next snapshot carries its pixels again. Used
+     * when the Java-side raw payload store no longer has the bytes for a visible generation.
+     */
+    static native void nativeInvalidateImagePayload(long nativeHandle, int imageId, long imageGeneration);
+
+    /** Drops every "already sent" image generation; the next snapshot resends visible images. */
+    static native void nativeResetImagePayloads(long nativeHandle);
+
+    /**
+     * Advances Kitty animations to {@code nowMs} (monotonic milliseconds) and returns the delay
+     * until the next frame change, or {@code -1} when no future tick is needed.
+     */
+    static native long nativeAnimationTick(long nativeHandle, long nowMs);
+
     static native int nativeGetPromptStartRow(long nativeHandle);
 
     /** Fills {@code out} with the newest prompt-start external rows, ascending, and returns how many were written. */
