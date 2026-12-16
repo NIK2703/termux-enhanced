@@ -134,6 +134,8 @@ final class GhosttySessionWorker extends Thread {
     private int mCurrentTopRow;
     private long mLastSnapshotTime;
     private volatile long mPublishedFrameCount;
+    private final Object mContentRevisionLock = new Object();
+    private long mContentRevision;
     private long mSnapshotBuildTotalNanos;
 
     /** Background colour of the most recently published frame, for host chrome. */
@@ -472,6 +474,26 @@ final class GhosttySessionWorker extends Thread {
         handler.obtainMessage(MSG_SET_IMAGE_ANIMATION_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
     }
 
+    /**
+     * Lock held by the UI thread across a synchronous content mutation. Snapshot builds take it
+     * when they capture the revision before reading content and again when they publish. A build
+     * that read the old content therefore cannot publish after the UI replaced it, and a build that
+     * starts after the mutation reads the new content.
+     */
+    Object getContentRevisionLock() {
+        return mContentRevisionLock;
+    }
+
+    /** Must be called while holding {@link #getContentRevisionLock()}. */
+    void advanceContentRevisionLocked() {
+        mContentRevision++;
+    }
+
+    /** Must be called while holding {@link #getContentRevisionLock()}. */
+    long getPublishedFrameSequenceLocked() {
+        return mPublishedFrameCount;
+    }
+
     CompletableFuture<byte[]> captureStateSnapshot() {
         CompletableFuture<byte[]> future = new CompletableFuture<>();
         getWorkerHandler().obtainMessage(MSG_CAPTURE_STATE_SNAPSHOT, future).sendToTarget();
@@ -656,25 +678,29 @@ final class GhosttySessionWorker extends Thread {
         int rows;
         int cellWidthPixels;
         int cellHeightPixels;
+        // Read the pending grid and apply it in one critical section. The UI thread also sets the
+        // pending grid here before it resizes the native content synchronously; without this, a
+        // resize that read an older pending size could run after the newer native resize and move
+        // the terminal back a grid.
         synchronized (this) {
             columns = mPendingColumns;
             rows = mPendingRows;
             cellWidthPixels = mPendingCellWidthPixels;
             cellHeightPixels = mPendingCellHeightPixels;
-        }
 
-        boolean sizeUnchanged = columns == mContent.getColumns()
-            && rows == mContent.getRows()
-            && cellWidthPixels == mCurrentCellWidthPixels
-            && cellHeightPixels == mCurrentCellHeightPixels;
-        if (sizeUnchanged) {
-            return;
-        }
+            boolean sizeUnchanged = columns == mContent.getColumns()
+                && rows == mContent.getRows()
+                && cellWidthPixels == mCurrentCellWidthPixels
+                && cellHeightPixels == mCurrentCellHeightPixels;
+            if (sizeUnchanged) {
+                return;
+            }
 
-        addPendingFrameReason(FrameDelta.REASON_RESIZE);
-        mContent.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-        mCurrentCellWidthPixels = cellWidthPixels;
-        mCurrentCellHeightPixels = cellHeightPixels;
+            addPendingFrameReason(FrameDelta.REASON_RESIZE);
+            mContent.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+            mCurrentCellWidthPixels = cellWidthPixels;
+            mCurrentCellHeightPixels = cellHeightPixels;
+        }
 
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
@@ -1375,6 +1401,11 @@ final class GhosttySessionWorker extends Thread {
             return;
         }
 
+        long contentRevision;
+        synchronized (mContentRevisionLock) {
+            contentRevision = mContentRevision;
+        }
+
         ScreenSnapshot stagingSnapshot = mCurrentStaging;
         ViewportLinkSnapshot stagingViewportLinks = mCurrentViewportLinkStaging;
         ScreenSnapshot publishedSnapshot = mPublishedSnapshot.get();
@@ -1402,19 +1433,31 @@ final class GhosttySessionWorker extends Thread {
             return;
         }
 
-        mPublishedFrameCount++;
-        stagingSnapshot.setFrameSequence(mPublishedFrameCount);
-        stagingViewportLinks.setFrameSequence(mPublishedFrameCount);
-        mLastPublishedBackgroundColor = stagingSnapshot.getPaletteColor(TextStyle.COLOR_INDEX_BACKGROUND);
-        mPublishedSnapshot.set(stagingSnapshot);
-        FrameDelta publishedDelta = new FrameDelta(
-            mPublishedFrameCount,
-            mPendingFrameReasonFlags.getAndSet(0),
-            stagingSnapshot,
-            stagingViewportLinks,
-            stagingPromptMarks
-        );
-        mPublishedFrameDelta.set(publishedDelta);
+        FrameDelta publishedDelta;
+        synchronized (mContentRevisionLock) {
+            if (contentRevision != mContentRevision) {
+                // A synchronous UI mutation replaced the backend content while this snapshot was
+                // being built. Publishing it now would overwrite the newer frame with the old
+                // grid; keep the pending reasons and rebuild from the current content instead.
+                mFramePublicationGate.markSnapshotDirty();
+                scheduleSnapshotBuild();
+                return;
+            }
+
+            mPublishedFrameCount++;
+            stagingSnapshot.setFrameSequence(mPublishedFrameCount);
+            stagingViewportLinks.setFrameSequence(mPublishedFrameCount);
+            mLastPublishedBackgroundColor = stagingSnapshot.getPaletteColor(TextStyle.COLOR_INDEX_BACKGROUND);
+            mPublishedSnapshot.set(stagingSnapshot);
+            publishedDelta = new FrameDelta(
+                mPublishedFrameCount,
+                mPendingFrameReasonFlags.getAndSet(0),
+                stagingSnapshot,
+                stagingViewportLinks,
+                stagingPromptMarks
+            );
+            mPublishedFrameDelta.set(publishedDelta);
+        }
 
         // A published images section can be the first frame of an animation (or the sign that
         // every image left). Keep exactly one tick pending while placements exist.
