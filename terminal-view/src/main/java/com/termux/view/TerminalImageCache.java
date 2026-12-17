@@ -1,6 +1,7 @@
 package com.termux.view;
 
 import android.graphics.Bitmap;
+import android.util.Log;
 import android.util.LruCache;
 import android.util.SparseArray;
 
@@ -13,6 +14,7 @@ import com.termux.terminal.TerminalSession;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -40,6 +42,9 @@ public final class TerminalImageCache {
 
     /** Decoded-bitmap budget for one session, live view and overview combined. */
     public static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+
+    private static final String LOG_TAG = "TermuxGhostty";
+    private static final int METRICS_LOG_INTERVAL = 120;
 
     /** Bucket size for thumbnail sizes; keeps adjacent card sizes on one decode. */
     private static final int THUMBNAIL_BUCKET_STEP = 64;
@@ -73,6 +78,9 @@ public final class TerminalImageCache {
 
     private static final Map<TerminalSession, TerminalImageCache> SESSION_CACHES =
         new WeakHashMap<>();
+
+    /** Stable provider passed to {@link KittyImageLayer#bind} without a per-frame lambda. */
+    private final KittyImageLayer.BitmapProvider mBitmapProvider = this::bitmapFor;
 
     /** Shared cache for one session, created on first use on the main thread. */
     public static synchronized TerminalImageCache forSession(TerminalSession session) {
@@ -152,8 +160,16 @@ public final class TerminalImageCache {
     private final List<Runnable> mListeners = new ArrayList<>();
     private final WeakReference<TerminalSession> mSessionRef;
     private long mEpoch;
+    private long mSessionImageStateEpoch;
+    private long mAppliedImageInventoryGeneration = Long.MIN_VALUE;
     private int mLastImageCount = -1;
     private int mSyncPixelBudget;
+    private int mMetricsEventsSinceLog;
+    private long mLookupHits;
+    private long mLookupMisses;
+    private long mDecodeCount;
+    private long mDecodeFailures;
+    private long mDecodeTotalNanos;
 
     private TerminalImageCache(TerminalSession session) {
         this(session, DEFAULT_MAX_BYTES);
@@ -166,6 +182,7 @@ public final class TerminalImageCache {
         // Weak, because this cache is the value of a WeakHashMap keyed by the session: a strong
         // reference here would keep the key alive and defeat the map.
         mSessionRef = new WeakReference<>(session);
+        mSessionImageStateEpoch = session.getGhosttyImageStateEpoch();
         mMaxBytes = maxBytes;
         mEntries = new LruCache<Integer, Entry>(maxBytes) {
             @Override
@@ -192,12 +209,23 @@ public final class TerminalImageCache {
         mListeners.remove(listener);
     }
 
+    KittyImageLayer.BitmapProvider bitmapProvider() {
+        return mBitmapProvider;
+    }
+
     /** Full-size bitmap for one placement, or {@code null} while its generation is not decoded. */
     @Nullable
     Bitmap bitmapFor(ScreenSnapshot.ImagePlacement placement) {
         Entry entry = mEntries.get(placement.imageId);
-        return entry != null && entry.generation == placement.imageGeneration
+        Bitmap bitmap = entry != null && entry.generation == placement.imageGeneration
             ? entry.bitmapFor(0) : null;
+        if (bitmap != null) {
+            mLookupHits++;
+        } else {
+            mLookupMisses++;
+        }
+        maybeLogMetrics();
+        return bitmap;
     }
 
     /**
@@ -227,7 +255,13 @@ public final class TerminalImageCache {
             if (entry != null && entry.generation == placement.imageGeneration) {
                 bitmaps[i] = entry.bitmapFor(bucket);
             }
+            if (bitmaps[i] != null) {
+                mLookupHits++;
+            } else {
+                mLookupMisses++;
+            }
         }
+        maybeLogMetrics();
         return new KittyImageFrame(placements, bitmaps, count, snapshot.getTopRow());
     }
 
@@ -242,11 +276,16 @@ public final class TerminalImageCache {
      * payload store are unchanged for this size bucket.
      */
     private void update(@Nullable ScreenSnapshot snapshot, int maxDimensionPx) {
+        syncSessionImageState();
+        maybeLogMetrics();
         if (snapshot == null) {
             // A missing snapshot means "no new information", not "drop everything". The session
             // cache is shared with overview cards and with the next visible frame; clearing it
             // here made images blink out for a decode whenever a consumer briefly had no frame.
             return;
+        }
+        if (snapshot.hasImageInventory()) {
+            applyImageInventory(snapshot);
         }
 
         final int bucket = bucketFor(maxDimensionPx);
@@ -410,13 +449,22 @@ public final class TerminalImageCache {
     }
 
     @Nullable
-    private static Bitmap decodeSafely(KittyImagePayloadStore.Payload payload, int maxPixels,
-                                       int maxDimensionPx) {
+    private Bitmap decodeSafely(KittyImagePayloadStore.Payload payload, int maxPixels,
+                                 int maxDimensionPx) {
+        final long startNanos = System.nanoTime();
+        Bitmap bitmap;
         try {
-            return KittyImageDecoder.decode(payload, maxPixels, maxDimensionPx);
+            bitmap = KittyImageDecoder.decode(payload, maxPixels, maxDimensionPx);
         } catch (RuntimeException error) {
-            return null;
+            bitmap = null;
         }
+        mDecodeCount++;
+        mDecodeTotalNanos += System.nanoTime() - startNanos;
+        if (bitmap == null) {
+            mDecodeFailures++;
+        }
+        maybeLogMetrics();
+        return bitmap;
     }
 
     private void onDecoded(long key, int imageId, long generation, int bucket,
@@ -499,6 +547,106 @@ public final class TerminalImageCache {
         return failed != null && failed == generation;
     }
 
+    /**
+     * Drop decoded entries for image ids that native storage no longer holds. The inventory
+     * includes images kept in scrollback, so a placement scrolling out of the viewport does not
+     * evict its bitmap; only an explicit delete, replacement or eviction does.
+     */
+    private void applyImageInventory(ScreenSnapshot snapshot) {
+        final long inventoryGeneration = snapshot.getImageInventoryGeneration();
+        if (inventoryGeneration == mAppliedImageInventoryGeneration) {
+            return;
+        }
+        mAppliedImageInventoryGeneration = inventoryGeneration;
+        Map<Integer, Entry> entries = mEntries.snapshot();
+        for (Integer imageId : entries.keySet()) {
+            if (!snapshot.isLiveImage(imageId)) {
+                mEntries.remove(imageId);
+            }
+        }
+        prunePendingByLiveInventory(mPending, snapshot);
+        prunePendingByLiveInventory(mFailed, snapshot);
+        Iterator<Integer> requested = mRequestedPayloads.keySet().iterator();
+        while (requested.hasNext()) {
+            if (!snapshot.isLiveImage(requested.next())) {
+                requested.remove();
+            }
+        }
+    }
+
+    private static void prunePendingByLiveInventory(Map<Long, Long> pending,
+                                                    ScreenSnapshot snapshot) {
+        Iterator<Map.Entry<Long, Long>> iterator = pending.entrySet().iterator();
+        while (iterator.hasNext()) {
+            long key = iterator.next().getKey();
+            if (!snapshot.isLiveImage((int) (key >> 32))) {
+                iterator.remove();
+            }
+        }
+    }
+
+    /**
+     * Drop decoded entries when the native image state was replaced (reset, state restore or an
+     * alternate-screen switch). Image ids are screen-local, so entries from the previous screen
+     * must not be reused even if a new image reuses the same id.
+     */
+    private void syncSessionImageState() {
+        TerminalSession session = mSessionRef.get();
+        if (session == null) {
+            return;
+        }
+        final long epoch = session.getGhosttyImageStateEpoch();
+        if (epoch == mSessionImageStateEpoch) {
+            return;
+        }
+        mSessionImageStateEpoch = epoch;
+        clear();
+    }
+
+    private void maybeLogMetrics() {
+        if (++mMetricsEventsSinceLog < METRICS_LOG_INTERVAL) {
+            return;
+        }
+        mMetricsEventsSinceLog = 0;
+        if (!Log.isLoggable(LOG_TAG, Log.DEBUG)) {
+            return;
+        }
+        logMetrics("periodic");
+    }
+
+    private void logMetrics(@Nullable String reason) {
+        if (!Log.isLoggable(LOG_TAG, Log.DEBUG)) {
+            return;
+        }
+        int bitmaps = 0;
+        Map<Integer, Entry> entries = mEntries.snapshot();
+        for (Entry entry : entries.values()) {
+            if (entry.full != null) {
+                bitmaps++;
+            }
+            if (entry.preview != null) {
+                bitmaps++;
+            }
+            if (entry.fallback != null) {
+                bitmaps++;
+            }
+            bitmaps += entry.thumbnails.size();
+        }
+        TerminalSession session = mSessionRef.get();
+        long avgDecodeUs = mDecodeCount == 0 ? 0 : (mDecodeTotalNanos / mDecodeCount) / 1_000;
+        Log.d(LOG_TAG, "KittyImageCache"
+            + " session=" + (session == null ? "?" : session.mHandle)
+            + " reason=" + reason
+            + " entries=" + entries.size()
+            + " bitmaps=" + bitmaps
+            + " bytes=" + mEntries.size()
+            + " hits=" + mLookupHits
+            + " misses=" + mLookupMisses
+            + " decodes=" + mDecodeCount
+            + " decodeFailures=" + mDecodeFailures
+            + " avgDecodeUs=" + avgDecodeUs);
+    }
+
     /** Drop every decoded bitmap and pending decode. */
     public void clear() {
         mEntries.evictAll();
@@ -508,6 +656,7 @@ public final class TerminalImageCache {
         mReconciledPayloads.clear();
         mRequestedPayloads.clear();
         mEpoch++;
+        mAppliedImageInventoryGeneration = Long.MIN_VALUE;
         mLastImageCount = -1;
         mSyncPixelBudget = 0;
         mNeedsRescan = true;
@@ -516,6 +665,7 @@ public final class TerminalImageCache {
     /** Drop least-recently-used bitmaps until the cache is within {@code maxBytes}. */
     public void trimToSize(int maxBytes) {
         mEntries.trimToSize(Math.max(0, maxBytes));
+        logMetrics("trim");
     }
 
     private static boolean matches(Map<Integer, Long> values, int bucket, long generation) {

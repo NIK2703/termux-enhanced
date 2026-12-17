@@ -16,7 +16,9 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     private final int cursorStyle;
     private final int activeTranscriptRows;
     private final boolean cursorVisible;
+    private final boolean cursorEnabled;
     private final boolean reverseVideo;
+    private final int cursorOverrideColor;
     private final int[] palette;
     private final int firstExternalRow;
     private final TerminalRow[] lines;
@@ -25,7 +27,8 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
 
     private TerminalRenderSnapshot(int columns, int rows, int cursorCol, int cursorRow,
                                    int cursorStyle, int activeTranscriptRows,
-                                   boolean cursorVisible, boolean reverseVideo,
+                                   boolean cursorVisible, boolean cursorEnabled,
+                                   boolean reverseVideo, int cursorOverrideColor,
                                    int[] palette, int firstExternalRow, TerminalRow[] lines,
                                    int cellWidthPixels, int cellHeightPixels) {
         this.columns = columns;
@@ -35,7 +38,9 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         this.cursorStyle = cursorStyle;
         this.activeTranscriptRows = activeTranscriptRows;
         this.cursorVisible = cursorVisible;
+        this.cursorEnabled = cursorEnabled;
         this.reverseVideo = reverseVideo;
+        this.cursorOverrideColor = cursorOverrideColor;
         this.palette = palette;
         this.firstExternalRow = firstExternalRow;
         this.lines = lines;
@@ -63,8 +68,9 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         }
         return new TerminalRenderSnapshot(columns, rows, source.getCursorCol(), source.getCursorRow(),
                 source.getCursorStyle(), activeTranscriptRows, source.shouldCursorBeVisible(),
-                source.isReverseVideo(), source.getPalette().clone(), firstRow, lines,
-                source.getCellWidthPixels(), source.getCellHeightPixels());
+                source.isCursorEnabled(), source.isReverseVideo(),
+                source.getCursorOverrideColor(), source.getPalette().clone(),
+                firstRow, lines, source.getCellWidthPixels(), source.getCellHeightPixels());
     }
 
     /** First external row captured by this snapshot; pass it to the renderer as {@code topRow}. */
@@ -98,6 +104,11 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     }
 
     @Override
+    public boolean isCursorEnabled() {
+        return cursorEnabled;
+    }
+
+    @Override
     public int getCursorStyle() {
         return cursorStyle;
     }
@@ -105,6 +116,11 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     @Override
     public boolean isReverseVideo() {
         return reverseVideo;
+    }
+
+    @Override
+    public int getCursorOverrideColor() {
+        return cursorOverrideColor;
     }
 
     @Override

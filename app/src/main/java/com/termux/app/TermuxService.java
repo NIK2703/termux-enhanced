@@ -24,6 +24,7 @@ import com.termux.app.bubble.TermuxBubbleReceiver;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
 import com.termux.app.terminal.io.SessionUiStateStore;
+import com.termux.app.terminal.session.TerminalStateSnapshotStore;
 import com.termux.shared.termux.plugins.TermuxPluginUtils;
 import com.termux.shared.data.IntentUtils;
 import com.termux.shared.net.uri.UriUtils;
@@ -830,6 +831,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     @Override
     public void onTermuxSessionExited(final TermuxSession termuxSession) {
         if (termuxSession != null) {
+            // The terminal is gone, so its in-memory VT snapshot can never be restored onto it.
+            TerminalStateSnapshotStore.shared().removeForSession(termuxSession.getTerminalSession());
             ExecutionCommand executionCommand = termuxSession.getExecutionCommand();
 
             Logger.logVerbose(LOG_TAG, "The onTermuxSessionExited() callback called for \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession command");

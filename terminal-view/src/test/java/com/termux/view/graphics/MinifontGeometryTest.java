@@ -21,10 +21,80 @@ public final class MinifontGeometryTest {
         assertTrue(MinifontGeometry.isLocalGraphic(0x23BD));
         assertTrue(MinifontGeometry.isLocalGraphic(0x25E2));
         assertTrue(MinifontGeometry.isLocalGraphic(0x25E5));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x25F8));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x25FA));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x25FF));
         assertTrue(MinifontGeometry.isLocalGraphic(0x2800));
         assertTrue(MinifontGeometry.isLocalGraphic(0x28FF));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xE0B0));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xE0BF));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xE0D2));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xE0D4));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xF5D0));
+        assertTrue(MinifontGeometry.isLocalGraphic(0xF60D));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB00));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB3B));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB3C));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB67));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB68));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB6F));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB70));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB7B));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB7C));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB97));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB98));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FB9F));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBA0));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBAF));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBBD));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBCE));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBD0));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1FBEF));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1FBB0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1FBC0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1FBF0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1FBFF));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC1B));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC1E));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC21));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC2F));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC30));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CC3F));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CD00));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CDE5));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE00));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE01));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE0B));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE0C));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE16));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE19));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE51));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE8F));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CE90));
+        assertTrue(MinifontGeometry.isLocalGraphic(0x1CEAF));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CC1A));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CC1F));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CC20));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CC40));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CDE6));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE02));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE0A));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE0D));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE15));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE1A));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CE50));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1CEB0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0xE0AF));
+        assertFalse(MinifontGeometry.isLocalGraphic(0xE0C0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0xE0D3));
+        assertFalse(MinifontGeometry.isLocalGraphic(0xF5CF));
+        assertFalse(MinifontGeometry.isLocalGraphic(0xF60E));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x1FAFF));
         assertFalse(MinifontGeometry.isLocalGraphic(0x24FF));
         assertFalse(MinifontGeometry.isLocalGraphic(0x25A0));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x25F7));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x25FB));
+        assertFalse(MinifontGeometry.isLocalGraphic(0x25FE));
         assertFalse(MinifontGeometry.isLocalGraphic(0x27FF));
         assertFalse(MinifontGeometry.isLocalGraphic(0x2900));
     }
@@ -43,10 +113,74 @@ public final class MinifontGeometryTest {
             assertEquals("U+" + Integer.toHexString(codePoint),
                 1, WcWidth.width(codePoint));
         }
+        for (int codePoint = 0x25F8; codePoint <= 0x25FA; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        assertEquals(1, WcWidth.width(0x25FF));
         for (int codePoint = 0x2800; codePoint <= 0x28FF; codePoint++) {
             assertEquals("U+" + Integer.toHexString(codePoint),
                 1, WcWidth.width(codePoint));
         }
+        for (int codePoint = 0xE0B0; codePoint <= 0xE0BF; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        assertEquals(1, WcWidth.width(0xE0D2));
+        assertEquals(1, WcWidth.width(0xE0D4));
+        for (int codePoint = 0xF5D0; codePoint <= 0xF60D; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1FB00; codePoint <= 0x1FB67; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1FB68; codePoint <= 0x1FBEF; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        assertEquals(1, WcWidth.width(0x1CC1B));
+        assertEquals(1, WcWidth.width(0x1CC1E));
+        for (int codePoint = 0x1CC21; codePoint <= 0x1CC3F; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1CD00; codePoint <= 0x1CDE5; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1CE00; codePoint <= 0x1CE01; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1CE0B; codePoint <= 0x1CE0C; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1CE16; codePoint <= 0x1CE19; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+        for (int codePoint = 0x1CE51; codePoint <= 0x1CEAF; codePoint++) {
+            assertEquals("U+" + Integer.toHexString(codePoint),
+                1, WcWidth.width(codePoint));
+        }
+    }
+
+    @Test
+    public void legacyFractionsAlignAtSharedBoundaries() {
+        assertEquals(10, MinifontGeometry.fractionMin(20, 1, 2));
+        assertEquals(10, MinifontGeometry.fractionMax(20, 1, 2));
+        assertEquals(3, MinifontGeometry.fractionMin(7, 1, 2));
+        assertEquals(4, MinifontGeometry.fractionMax(7, 1, 2));
+        assertEquals(3, MinifontGeometry.fractionMin(10, 1, 3));
+        assertEquals(3, MinifontGeometry.fractionMax(10, 1, 3));
+        assertEquals(7, MinifontGeometry.fractionMin(10, 2, 3));
+        assertEquals(7, MinifontGeometry.fractionMax(10, 2, 3));
+        assertEquals(2, MinifontGeometry.fractionMax(16, 1, 8));
+        assertEquals(14, MinifontGeometry.fractionMin(16, 7, 8));
+        assertEquals(16, MinifontGeometry.fractionMax(16, 8, 8));
     }
 
     @Test

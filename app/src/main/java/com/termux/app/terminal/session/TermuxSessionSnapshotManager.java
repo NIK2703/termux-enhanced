@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxActivity;
@@ -21,7 +22,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Persists and restores the set of open terminal tabs (working directory, name,
@@ -52,6 +56,11 @@ public class TermuxSessionSnapshotManager {
      * (and it also skips the N {@code /proc/<pid>/cwd} readlinks that building the JSON costs).
      */
     private String mLastWrittenSnapshotJson;
+
+    /** Tokens for VT snapshots to restore on newly created sessions, keyed by new session handle. */
+    private final Map<String, String> mPendingStateRestoreTokens = new HashMap<>();
+
+    private static final long SNAPSHOT_RESTORE_TIMEOUT_MS = 3000L;
 
     public TermuxSessionSnapshotManager(final TermuxActivity activity) {
         mActivity = activity;
@@ -113,7 +122,38 @@ public class TermuxSessionSnapshotManager {
         persistSnapshot(prefs, buildSnapshot(sessions, current));
     }
 
+    /**
+     * Start asynchronous VT state captures for every live session. Used on activity recreation /
+     * instance-state save; never blocks on the snapshot bytes and never writes them to disk.
+     */
+    public void captureStateSnapshots() {
+        if (!isRestoreSessionsEnabled()) {
+            TerminalStateSnapshotStore.shared().clear();
+            return;
+        }
+        final TermuxService service = mActivity.getTermuxService();
+        if (service == null || service.isWantsToStop()) {
+            return;
+        }
+        captureStateSnapshots(service.getTermuxSessions());
+    }
+
+    private void captureStateSnapshots(@Nullable List<TermuxSession> sessions) {
+        if (sessions == null || sessions.isEmpty()) {
+            return;
+        }
+        final TerminalStateSnapshotStore store = TerminalStateSnapshotStore.shared();
+        for (int i = 0; i < sessions.size(); i++) {
+            final TermuxSession ts = sessions.get(i);
+            final TerminalSession terminal = ts != null ? ts.getTerminalSession() : null;
+            if (terminal != null) {
+                store.capture(terminal);
+            }
+        }
+    }
+
     private void clearSnapshot(SharedPreferences prefs) {
+        TerminalStateSnapshotStore.shared().clear();
         // Only clear once: repeated removes would rewrite the file for nothing.
         if (mLastWrittenSnapshotJson != null || prefs.contains(PREF_SESSION_SNAPSHOT)) {
             prefs.edit().remove(PREF_SESSION_SNAPSHOT).apply();
@@ -160,6 +200,7 @@ public class TermuxSessionSnapshotManager {
         tab.put("cwd", cwd == null ? "" : cwd);
         tab.put("name", cmd != null && cmd.shellName != null ? cmd.shellName : "");
         tab.put("failsafe", cmd != null && cmd.isFailsafe);
+        tab.put("state_snapshot", terminal != null ? terminal.mHandle : "");
         return tab;
     }
 
@@ -192,6 +233,7 @@ public class TermuxSessionSnapshotManager {
      * the service has no live sessions (i.e. a genuine cold start).
      */
     public boolean restoreSessionSnapshot() {
+        mPendingStateRestoreTokens.clear();
         if (!isRestoreSessionsEnabled()) {
             return false;
         }
@@ -210,15 +252,90 @@ public class TermuxSessionSnapshotManager {
         try {
             active = restoreTabs(json, service, restored);
         } catch (JSONException e) {
+            mPendingStateRestoreTokens.clear();
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to restore session snapshot", e);
             return false;
         }
         if (restored[0] == 0) {
+            mPendingStateRestoreTokens.clear();
             return false;
         }
 
         selectRestoredSession(service, active);
         return true;
+    }
+
+    /**
+     * Remove and return the source snapshot tokens for the restored sessions in list order.
+     * Called on the main thread before the restored sessions are initialized off the main thread.
+     */
+    @Nullable
+    public String[] consumeStateRestoreTokens(@NonNull List<TermuxSession> sessions) {
+        if (mPendingStateRestoreTokens.isEmpty()) {
+            return null;
+        }
+        final String[] tokens = new String[sessions.size()];
+        for (int i = 0; i < sessions.size(); i++) {
+            final TermuxSession ts = sessions.get(i);
+            final TerminalSession terminal = ts != null ? ts.getTerminalSession() : null;
+            if (terminal != null) {
+                tokens[i] = mPendingStateRestoreTokens.remove(terminal.mHandle);
+            }
+        }
+        mPendingStateRestoreTokens.clear();
+        return tokens;
+    }
+
+    /**
+     * Restore in-memory VT snapshots onto freshly initialized sessions. Runs off the main thread
+     * after each session's backend is active; any missing, malformed or timed-out snapshot leaves
+     * the new session's clean terminal untouched.
+     */
+    public static void restoreStateSnapshots(@NonNull List<TermuxSession> sessions,
+                                             @Nullable String[] tokens) {
+        if (tokens == null || tokens.length == 0) {
+            return;
+        }
+        final TerminalStateSnapshotStore store = TerminalStateSnapshotStore.shared();
+        // One deadline for the whole batch so a hung worker cannot delay pager sync forever.
+        final long deadlineNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(SNAPSHOT_RESTORE_TIMEOUT_MS);
+        for (int i = 0; i < sessions.size() && i < tokens.length; i++) {
+            final String token = tokens[i];
+            if (TextUtils.isEmpty(token)) {
+                continue;
+            }
+            final TermuxSession ts = sessions.get(i);
+            final TerminalSession terminal = ts != null ? ts.getTerminalSession() : null;
+            if (terminal == null) {
+                continue;
+            }
+            final byte[] snapshot = store.take(token);
+            if (snapshot == null || snapshot.length == 0) {
+                continue;
+            }
+            if (!terminal.hasActiveTerminalBackend()) {
+                Logger.logWarn(LOG_TAG, "Skipping state snapshot restore: backend unavailable");
+                continue;
+            }
+            final long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0) {
+                Logger.logWarn(LOG_TAG,
+                        "Skipping state snapshot restore: timeout, keeping a clean terminal");
+                continue;
+            }
+            try {
+                terminal.restoreStateSnapshot(snapshot)
+                        .get(remainingNanos, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                Logger.logWarn(LOG_TAG, "Interrupted while restoring state snapshot");
+            } catch (Exception e) {
+                final Throwable cause = e.getCause() != null ? e.getCause() : e;
+                Logger.logWarn(LOG_TAG,
+                        "Failed to restore state snapshot, keeping a clean terminal: " + cause);
+            }
+        }
     }
 
     private int restoreTabs(String json, TermuxService service, int[] restored)
@@ -251,6 +368,11 @@ public class TermuxSessionSnapshotManager {
                 workingDirectory, failsafe, TextUtils.isEmpty(name) ? null : name);
         if (session != null) {
             restored[0]++;
+            final String stateSnapshotToken = tab.optString("state_snapshot", "");
+            final TerminalSession terminal = session.getTerminalSession();
+            if (terminal != null && !TextUtils.isEmpty(stateSnapshotToken)) {
+                mPendingStateRestoreTokens.put(terminal.mHandle, stateSnapshotToken);
+            }
         }
     }
 

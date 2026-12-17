@@ -29,6 +29,12 @@ public final class TerminalRow {
     boolean mLineWrap;
     /** The style bits of each cell in the row. See {@link TextStyle}. */
     final long[] mStyle;
+    /**
+     * Underline colour of each cell: a palette index or ARGB value. Only meaningful for cells
+     * whose style carries {@link TextStyle#CHARACTER_ATTRIBUTE_UNDERLINE_COLOR}; the 64-bit style
+     * word has no room for a third 24-bit colour, so it travels in this parallel array.
+     */
+    final int[] mUnderlineColor;
     /** If this row might contain chars with width != 1, used for deactivating fast path */
     boolean mHasNonOneWidthOrSurrogateChars;
     /**
@@ -56,7 +62,8 @@ public final class TerminalRow {
     boolean mBlankAndUniform = true;
     /**
      * G3: first column of the "uniform style suffix" — every cell in {@code [c, mColumns)} carries
-     * the same style. The renderer emits the blank tail as one run instead of walking columns.
+     * the same style and underline colour. The renderer emits the blank tail as one run instead
+     * of walking columns.
      *
      * <p>Conservative upper bound: only ever raised, which keeps the invariant true. Writing
      * column {@code k} creates boundaries at {@code k-1}/{@code k}, so the suffix starts at
@@ -115,7 +122,7 @@ public final class TerminalRow {
         }
     }
 
-    /** G3: first column from which every cell is known to share one style (see {@link #mStyleUniformFrom}). */
+    /** G3: first column from which every cell is known to share one style and underline colour (see {@link #mStyleUniformFrom}). */
     public int getStyleUniformFromColumn() {
         return mStyleUniformFrom;
     }
@@ -125,6 +132,7 @@ public final class TerminalRow {
         mColumns = columns;
         mText = new char[(int) (SPARE_CAPACITY_FACTOR * columns)];
         mStyle = new long[columns];
+        mUnderlineColor = new int[columns];
         clear(style);
     }
 
@@ -157,6 +165,7 @@ public final class TerminalRow {
         mSpaceUsed = source.mSpaceUsed;
         mLineWrap = source.mLineWrap;
         mStyle = Arrays.copyOf(source.mStyle, source.mStyle.length);
+        mUnderlineColor = Arrays.copyOf(source.mUnderlineColor, source.mUnderlineColor.length);
         mHasNonOneWidthOrSurrogateChars = source.mHasNonOneWidthOrSurrogateChars;
         mBlankAndUniform = source.mBlankAndUniform;
         mStyleUniformFrom = source.mStyleUniformFrom;
@@ -191,10 +200,13 @@ public final class TerminalRow {
         noteContentChanged();
         // E4: the copy keeps the row blank & uniform only when both rows already were, under the
         // same style — otherwise the destination ends up with two different styles in it.
-        final boolean staysUniform = line.mBlankAndUniform && mBlankAndUniform && line.mStyle[0] == mStyle[0];
+        final boolean staysUniform = line.mBlankAndUniform && mBlankAndUniform
+            && line.mStyle[0] == mStyle[0]
+            && line.mUnderlineColor[0] == mUnderlineColor[0];
 
         System.arraycopy(line.mText, sourceX, mText, destinationX, length);
         System.arraycopy(line.mStyle, sourceX, mStyle, destinationX, length);
+        System.arraycopy(line.mUnderlineColor, sourceX, mUnderlineColor, destinationX, length);
         // G3: styles in [destinationX, destinationX+length) are now arbitrary.
         noteStyleRangeWritten(destinationX + length);
         if (!staysUniform) {
@@ -261,7 +273,8 @@ public final class TerminalRow {
                 sourceX1 += latestNonCombiningWidth;
                 latestNonCombiningWidth = w;
             }
-            setChar(destinationX, codePoint, line.getStyle(sourceX1));
+            setChar(destinationX, codePoint, line.getStyle(sourceX1), false,
+                line.getUnderlineColor(sourceX1));
         }
     }
 
@@ -424,6 +437,7 @@ public final class TerminalRow {
         noteContentChanged();
         Arrays.fill(mText, ' ');
         Arrays.fill(mStyle, style);
+        Arrays.fill(mUnderlineColor, 0);
         mSpaceUsed = (short) mColumns;
         mHasNonOneWidthOrSurrogateChars = false;
         mCachedColumn = -1;
@@ -455,12 +469,17 @@ public final class TerminalRow {
      * only the final width visible to the row.</p>
      */
     void setOneCellCluster(int columnToSet, char[] chars, int start, int end, long style) {
+        setOneCellCluster(columnToSet, chars, start, end, style, 0);
+    }
+
+    void setOneCellCluster(int columnToSet, char[] chars, int start, int end, long style,
+                           int underlineColor) {
         validateOneCellCluster(columnToSet, chars, start, end);
 
         // If the target is the spacer of a wide character, clear that wide
         // character first so the target becomes an ordinary cell.
         if (columnToSet > 0 && wideDisplayCharacterStartingAt(columnToSet - 1)) {
-            setChar(columnToSet - 1, ' ', style);
+            setChar(columnToSet - 1, ' ', style, false, underlineColor);
         }
 
         // The only caller reflows from a different row, so chars cannot alias mText and
@@ -480,6 +499,7 @@ public final class TerminalRow {
         noteContentChanged();
         mBlankAndUniform = false;
         mStyle[columnToSet] = style;
+        mUnderlineColor[columnToSet] = underlineColor;
         noteStyleWritten(columnToSet);
         mHasNonOneWidthOrSurrogateChars = true;
 
@@ -531,21 +551,30 @@ public final class TerminalRow {
         ensureTextCapacity(end);
         final boolean wasBlankAndUniform = mBlankAndUniform;
         final long uniformStyle = mStyle[0];
-        // A blank uniform row already has this style in every cell. If the run uses that same
-        // style, the style fill and the uniform-suffix update are both redundant; otherwise the
-        // fill is required as usual.
+        final int uniformUnderlineColor = mUnderlineColor[0];
+        // A blank uniform row already has this style and underline colour in every cell. If the
+        // run uses that same style and the row's underline colour is already zero, the style /
+        // underline fills and the uniform-suffix update are redundant; otherwise the fills are
+        // required as usual.
         final boolean keepUniformStyle = wasBlankAndUniform && style == uniformStyle;
+        final boolean keepUniformUnderlineColor = wasBlankAndUniform
+            && uniformUnderlineColor == 0;
         noteContentChanged();
         final boolean hasNonSpace = copyAsciiBytes(bytes, offset, columnToSet, length);
         if (!keepUniformStyle) {
             Arrays.fill(mStyle, columnToSet, end, style);
+        }
+        if (!keepUniformStyle || !keepUniformUnderlineColor) {
             noteStyleRangeWritten(end);
+        }
+        if (!keepUniformUnderlineColor) {
+            Arrays.fill(mUnderlineColor, columnToSet, end, 0);
         }
         // A full-row space run with one new style leaves the row blank and uniform even though
         // that style differs from the old one: every cell was overwritten and the style fill
         // covered the whole row. Only a partial overwrite, or any non-space byte, splits it.
         if (splitsBlankUniformRow(wasBlankAndUniform, hasNonSpace, keepUniformStyle,
-                columnToSet, end)) {
+                keepUniformUnderlineColor, columnToSet, end)) {
             mBlankAndUniform = false;
         }
         if (mSpaceUsed < end) {
@@ -579,19 +608,21 @@ public final class TerminalRow {
     }
 
     private boolean splitsBlankUniformRow(boolean wasBlankAndUniform, boolean hasNonSpace,
-            boolean keepUniformStyle, int columnToSet, int end) {
+            boolean keepUniformStyle, boolean keepUniformUnderlineColor,
+            int columnToSet, int end) {
         if (!wasBlankAndUniform) {
             return false;
         }
         if (hasNonSpace) {
             return true;
         }
-        return !keepUniformStyle && (columnToSet != 0 || end != mColumns);
+        return (!keepUniformStyle || !keepUniformUnderlineColor)
+            && (columnToSet != 0 || end != mColumns);
     }
 
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26
     public void setChar(int columnToSet, int codePoint, long style) {
-        setChar(columnToSet, codePoint, style, false);
+        setChar(columnToSet, codePoint, style, false, 0);
     }
 
     /**
@@ -604,6 +635,11 @@ public final class TerminalRow {
      * inserted as a new cell merely because their standalone width is 1 or 2.</p>
      */
     void setChar(int columnToSet, int codePoint, long style, boolean forceCombining) {
+        setChar(columnToSet, codePoint, style, forceCombining, 0);
+    }
+
+    void setChar(int columnToSet, int codePoint, long style, boolean forceCombining,
+                 int underlineColor) {
         if (columnToSet  < 0 || columnToSet >= mStyle.length)
         {
             throw new IllegalArgumentException("TerminalRow.setChar(): columnToSet=" + columnToSet + ", codePoint=" + codePoint + ", style=" + style);
@@ -614,10 +650,13 @@ public final class TerminalRow {
         // foreign style at column 0 would compare equal to itself and leave the flag wrongly set.
         final boolean wasBlankAndUniform = mBlankAndUniform;
         final long uniformStyle = mStyle[0];
+        final int uniformUnderlineColor = mUnderlineColor[0];
         mStyle[columnToSet] = style;
+        mUnderlineColor[columnToSet] = underlineColor;
         // G3: keep the uniform-style-suffix bound valid (see the field's comment).
         noteStyleWritten(columnToSet);
-        if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle)) {
+        if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle
+                || underlineColor != uniformUnderlineColor)) {
             mBlankAndUniform = false;
         }
 
@@ -644,12 +683,12 @@ public final class TerminalRow {
         } else {
             // Check if we are overwriting the second half of a wide character starting at the previous column:
             if (wasExtraColForWideChar) {
-                setChar(columnToSet - 1, ' ', style);
+                setChar(columnToSet - 1, ' ', style, false, underlineColor);
             }
             // Check if we are overwriting the first half of a wide character starting at the next column:
             boolean overwritingWideCharInNextColumn = newCodePointDisplayWidth == 2 && wideDisplayCharacterStartingAt(columnToSet + 1);
             if (overwritingWideCharInNextColumn) {
-                setChar(columnToSet + 1, ' ', style);
+                setChar(columnToSet + 1, ' ', style, false, underlineColor);
             }
         }
 
@@ -833,6 +872,7 @@ public final class TerminalRow {
         }
         if (columns > 0) {
             System.arraycopy(source.getStyleArray(), 0, mStyle, 0, columns);
+            System.arraycopy(source.getUnderlineColorArray(), 0, mUnderlineColor, 0, columns);
         }
         mSpaceUsed = (short) charsUsed;
         mLineWrap = source.isLineWrap();
@@ -860,8 +900,10 @@ public final class TerminalRow {
         boolean blankAndUniform = !complex;
         if (blankAndUniform && columns > 0) {
             final long uniformStyle = mStyle[0];
+            final int uniformUnderlineColor = mUnderlineColor[0];
             for (int column = 0; column < columns; column++) {
-                if (text[column] != ' ' || mStyle[column] != uniformStyle) {
+                if (text[column] != ' ' || mStyle[column] != uniformStyle
+                        || mUnderlineColor[column] != uniformUnderlineColor) {
                     blankAndUniform = false;
                     break;
                 }
@@ -872,8 +914,10 @@ public final class TerminalRow {
         int uniformFrom = columns;
         if (columns > 0) {
             final long lastStyle = mStyle[columns - 1];
+            final int lastUnderlineColor = mUnderlineColor[columns - 1];
             int column = columns - 1;
-            while (column >= 0 && mStyle[column] == lastStyle) {
+            while (column >= 0 && mStyle[column] == lastStyle
+                    && mUnderlineColor[column] == lastUnderlineColor) {
                 column--;
             }
             uniformFrom = column + 1;
@@ -890,6 +934,14 @@ public final class TerminalRow {
 
     public final long getStyle(int column) {
         return mStyle[column];
+    }
+
+    /**
+     * Encoded underline colour of a cell (palette index or ARGB); only meaningful when the cell's
+     * style carries {@link TextStyle#CHARACTER_ATTRIBUTE_UNDERLINE_COLOR}.
+     */
+    public final int getUnderlineColor(int column) {
+        return mUnderlineColor[column];
     }
 
     /**

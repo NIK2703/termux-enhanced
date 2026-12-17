@@ -72,6 +72,7 @@ import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
 import com.termux.app.activities.HelpActivity;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.app.terminal.tabs.TermuxSessionTabsController;
 import com.termux.app.terminal.session.TermuxTerminalViewClient;
@@ -575,6 +576,13 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * a full re-read right inside the window that {@code QueuedWork.waitToFinish()} blocks.
      */
     private boolean mSnapshotDirty = true;
+
+    /**
+     * Whether the asynchronous VT state capture was already requested for this start/stop
+     * transition. onSaveInstanceState and onStop can arrive in either order; coalescing saves a
+     * second serialization pass when both run for the same backgrounding.
+     */
+    private boolean mStateSnapshotCaptureRequested;
 
     /** Last {@code ui_state_json} handed to SharedPreferences; see {@link #persistUiState()}. */
     private String mLastPersistedUiStateJson;
@@ -1618,6 +1626,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         mIsVisible = true;
+        mStateSnapshotCaptureRequested = false;
 
         // The system rotation lock may have been toggled while this window was in the background.
         // Observe first, then re-resolve before the first visible frame: a change racing this
@@ -1949,6 +1958,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         mIsVisible = false;
+        if (!isChangingConfigurations()) {
+            // A backgrounded window does not need decoded Kitty bitmaps; keep rotation warm.
+            trimTerminalImageCaches(false);
+        }
         TermuxTerminalNotificationDispatcher.clearVisibleSession(this);
 
         // Drop the resume-scoped timers: nothing they do is meaningful while backgrounded, and
@@ -1978,6 +1991,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // (not debounced) so the data is on disk before the process can be stopped in the
         // background.
         saveSessionSnapshotNow();
+        // Also refresh the process-local VT snapshots asynchronously; never blocks onStop.
+        requestStateSnapshotCapture();
 
         // L3 persist of the per-session UI state (text, caret, panel visibility,
         // focus, scroll, keyboard intent) keyed by session index for the
@@ -2002,13 +2017,27 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             return;
         }
+        trimTerminalImageCaches(true);
+    }
+
+    /**
+     * Trim decoded Kitty bitmaps for every page view of this activity. On memory pressure the raw
+     * payloads are dropped too and native resends them; when backgrounded only the decoded LRU is
+     * shrunk so the raw bytes remain for the next foreground frame.
+     */
+    private void trimTerminalImageCaches(boolean dropPayloads) {
         androidx.viewpager2.widget.ViewPager2 pager = getTerminalPager();
         if (pager == null
             || !(pager.getAdapter() instanceof com.termux.app.terminal.pager.TerminalPagerAdapter)) {
             return;
         }
-        ((com.termux.app.terminal.pager.TerminalPagerAdapter) pager.getAdapter())
-            .forEachPageTerminalView(TerminalView::trimImageCache);
+        if (dropPayloads) {
+            ((com.termux.app.terminal.pager.TerminalPagerAdapter) pager.getAdapter())
+                .forEachPageTerminalView(TerminalView::trimImageCache);
+        } else {
+            ((com.termux.app.terminal.pager.TerminalPagerAdapter) pager.getAdapter())
+                .forEachPageTerminalView(TerminalView::trimDecodedImageCache);
+        }
     }
 
     @Override
@@ -2214,6 +2243,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // save-instance) and NO code ever read that key back — the per-session bundle below is
         // the only thing the restore path reads.
         mTextInputState.saveToBundle(savedInstanceState);
+
+        // Capture VT state for the same-process restore path without blocking the callback.
+        requestStateSnapshotCapture();
     }
 
     /**
@@ -6918,6 +6950,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return mSessionSnapshotManager.restoreSessionSnapshot();
     }
 
+    /**
+     * Remove and return the VT snapshot tokens for freshly restored sessions, in list order.
+     * Returns {@code null} when the snapshot carried no VT state for any of them.
+     */
+    @Nullable
+    public String[] consumeStateRestoreTokens(@NonNull List<TermuxSession> sessions) {
+        return mSessionSnapshotManager.consumeStateRestoreTokens(sessions);
+    }
+
     /** Per-session text input state (content, visibility, focus, caret). */
     @NonNull
     public SessionUiStateStore getTextInputState() {
@@ -7213,6 +7254,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     public TermuxAppSharedProperties getProperties() {
         return mProperties;
+    }
+
+    /** Start one asynchronous VT snapshot capture per live session for this backgrounding. */
+    private void requestStateSnapshotCapture() {
+        if (mStateSnapshotCaptureRequested || mSessionSnapshotManager == null) {
+            return;
+        }
+        mStateSnapshotCaptureRequested = true;
+        mSessionSnapshotManager.captureStateSnapshots();
     }
 
     /**

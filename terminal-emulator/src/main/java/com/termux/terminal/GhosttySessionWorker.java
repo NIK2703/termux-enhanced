@@ -48,7 +48,6 @@ final class GhosttySessionWorker extends Thread {
 
     private static final int MSG_SET_CURSOR_BLINKING_ENABLED = 13;
     private static final int MSG_SET_CURSOR_BLINK_STATE = 14;
-    private static final int MSG_SCROLL_EVENT = 15;
     private static final int MSG_COMPRESS_SCROLLBACK = 16;
     private static final int MSG_CAPTURE_STATE_SNAPSHOT = 17;
     private static final int MSG_RESTORE_STATE_SNAPSHOT = 18;
@@ -144,6 +143,8 @@ final class GhosttySessionWorker extends Thread {
     private long mCoalescedUiWakeupCount;
     private long mCompressionActivity;
     private boolean mCompressionSupported = true;
+    private boolean mCompressionInProgress;
+    private long mCompressionStartNanos;
     /** Worker-thread state of the Kitty animation timer. */
     private boolean mImageAnimationEnabled = true;
     private boolean mAnimationTickScheduled;
@@ -353,10 +354,6 @@ final class GhosttySessionWorker extends Thread {
 
     void sendMouseEvent(GhosttyMouseEvent event) {
         getWorkerHandler().obtainMessage(MSG_MOUSE_EVENT, event).sendToTarget();
-    }
-
-    void sendScrollEvent(GhosttyScrollEvent event) {
-        getWorkerHandler().obtainMessage(MSG_SCROLL_EVENT, event).sendToTarget();
     }
 
     void sendPromptClick(int column, int externalRow) {
@@ -636,6 +633,7 @@ final class GhosttySessionWorker extends Thread {
         mSession.mGhosttyCursorRow = mContent.getCursorRow();
         mSession.mGhosttyCursorCol = mContent.getCursorCol();
         mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
+        mSession.mGhosttyCursorOverrideColor = mContent.getCursorOverrideColor();
         mSession.mGhosttyPromptStartRow = mContent.getPromptStartRow();
         mSession.mGhosttyLastCommandExitCode = mContent.getLastCommandExitCode();
         long previousCommandGeneration = mSession.mGhosttyLastCommandGeneration;
@@ -658,6 +656,8 @@ final class GhosttySessionWorker extends Thread {
             // The marks list belongs to the primary screen. Refill on either edge:
             // entering yields an empty list, leaving restores the primary prompts.
             mPromptRowsDirty = true;
+            // Kitty image ids are screen-local and native resends active-screen payloads.
+            mSession.invalidateGhosttyImageState();
         }
         final int changedModeBits = modeBits ^ previousModeBits;
         if (alternate != previousAlternate
@@ -713,6 +713,7 @@ final class GhosttySessionWorker extends Thread {
         addPendingFrameReason(FrameDelta.REASON_RESET);
         mOsc99Scanner.reset();
         mContent.reset();
+        mSession.invalidateGhosttyImageState();
         cancelAnimationTick();
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
         mContent.requestFullSnapshotRefresh();
@@ -732,6 +733,9 @@ final class GhosttySessionWorker extends Thread {
     private void handleApplyColorScheme(int[] colors) {
         addPendingFrameReason(FrameDelta.REASON_COLOR_SCHEME);
         mContent.applyColorScheme(colors);
+        // Re-reading the scheme resets the OSC 12 cursor override on the native side, so refresh
+        // the cached render state before the UI can read it.
+        updateCachedState();
         mContent.requestFullSnapshotRefresh();
         mFramePublicationGate.markSnapshotDirty();
         buildAndPublishSnapshot();
@@ -1177,18 +1181,30 @@ final class GhosttySessionWorker extends Thread {
         long activity = mContent.getCompressionActivity();
         if (activity != mCompressionActivity) {
             mCompressionActivity = activity;
+            mCompressionInProgress = false;
             getWorkerHandler().sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
             return;
         }
 
+        if (!mCompressionInProgress) {
+            mCompressionInProgress = true;
+            mCompressionStartNanos = System.nanoTime();
+        }
         int result = mContent.compressScrollback();
         if (result == GhosttyNative.COMPRESSION_RESULT_PENDING) {
             getWorkerHandler().sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_STEP_MILLIS);
             return;
         }
+        mCompressionInProgress = false;
+        long elapsedMillis = (System.nanoTime() - mCompressionStartNanos) / 1_000_000L;
         if (result == GhosttyNative.COMPRESSION_RESULT_UNSUPPORTED) {
             mCompressionSupported = false;
+            GhosttyLog.debug("Scrollback compression result=COMPRESSION_RESULT_UNSUPPORTED session="
+                + mSession.mHandle);
+            return;
         }
+        GhosttyLog.debug("Scrollback compression result=COMPRESSION_RESULT_COMPLETE session="
+            + mSession.mHandle + " elapsedMs=" + elapsedMillis);
     }
 
     private void handleCaptureStateSnapshot(CompletableFuture<byte[]> future) {
@@ -1207,6 +1223,7 @@ final class GhosttySessionWorker extends Thread {
             appendQueuedOutputBeforeInput();
             mOsc99Scanner.reset();
             mContent.restoreStateSnapshot(request.snapshot);
+            mSession.invalidateGhosttyImageState();
             mCurrentTopRow = 0;
             mSession.mScrollCounter.set(0);
             updateCachedState();
@@ -1831,9 +1848,6 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_SET_CURSOR_BLINK_STATE:
                     mContent.setCursorBlinkState(msg.arg1 != 0);
                     publishCursorBlinkChange();
-                    break;
-                case MSG_SCROLL_EVENT:
-                    handleScrollEvent((GhosttyScrollEvent) msg.obj);
                     break;
                 case MSG_COMPRESS_SCROLLBACK:
                     handleCompressScrollback();

@@ -19,9 +19,23 @@ public interface TerminalRenderSource {
 
     boolean shouldCursorBeVisible();
 
+    /**
+     * Whether the terminal mode allows the cursor at all, ignoring the blink phase. An unfocused
+     * window keeps showing the hollow block while a blinking cursor is in its hidden phase, which
+     * needs this flag separate from {@link #shouldCursorBeVisible()}.
+     */
+    default boolean isCursorEnabled() {
+        return shouldCursorBeVisible();
+    }
+
     int getCursorStyle();
 
     boolean isReverseVideo();
+
+    /** Explicit OSC 12 cursor colour override (ARGB), or 0 when none is active. */
+    default int getCursorOverrideColor() {
+        return 0;
+    }
 
     /** Current indexed palette. Callers must not mutate the returned array. */
     int[] getPalette();

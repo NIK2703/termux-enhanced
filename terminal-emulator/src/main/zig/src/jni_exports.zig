@@ -891,6 +891,16 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsReverseVideo(
     return toJBoolean(core.termux_ghostty_session_is_reverse_video(sessionFromHandleConst(native_handle)));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorOverrideColor(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    return @bitCast(core.termux_ghostty_session_get_cursor_override_color(sessionFromHandleConst(native_handle)));
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsAlternateBufferActive(
     env: ?*c.JNIEnv,
     clazz: c.jclass,

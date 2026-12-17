@@ -18,7 +18,7 @@ set -euo pipefail
 PAUSE=1
 ONLY_CASE=""
 HOLD=0
-TOTAL_CASES=25
+TOTAL_CASES=28
 STTY_SAVED=""
 CAPTURED=""
 TEMP_FILE=""
@@ -53,7 +53,7 @@ Usage: kitty-images.sh [--auto] [--case N] [--hold]
   --auto      Do not wait for Enter between cases. Cases that need scrolling,
               rotation, font changes or an explicit alt-screen check are
               skipped.
-  --case N    Run only case N (1-25).
+  --case N    Run only case N (1-28).
   --hold      Keep one image on screen and swap it every 2 seconds. Use this
               while switching tabs, opening the overview or changing the font.
               Press Ctrl-C to stop.
@@ -663,13 +663,15 @@ fi
 if case_enabled 23; then
     reset_scene
     header 23 "below_background layer (z = minInt32)"
-    note "A coloured cell background is painted first, then the image is placed over it."
-    note "Expected: the image is visible over the coloured band and TEXT-STAYS-ON-TOP is readable."
-    printf '\033[48;5;24mBACKGROUND-BAND-23\033[0m\n'
+    note "A coloured cell band is painted on row 3, then an 8x4 image is placed over rows 3-6."
+    note "Expected: explicit cell backgrounds cover the image on row 3; rows 4-6 show it,"
+    note "and TEXT-STAYS-ON-TOP drawn on row 5 remains readable above the image."
+    goto 3 1
+    printf '\033[48;5;24mBACKGROUND-BAND-23\033[0m'
     goto 3 1
     kitty_payload 'a=T,f=100,i=9203,c=8,r=4,C=1,z=-2147483648,q=2' "$PNG_CHECK_B64"
-    goto 8 1
-    printf 'TEXT-STAYS-ON-TOP\n'
+    goto 5 1
+    printf 'TEXT-STAYS-ON-TOP'
     pause
 fi
 
@@ -707,6 +709,85 @@ if case_enabled 25; then
         printf 'PLACEMENTS-DONE\n'
         pause
     fi
+fi
+
+if case_enabled 26; then
+    reset_scene
+    header 26 "Image deletion invalidates decoded cache; scrollback id stays hot"
+    note "Step 1: check image id 9226 is placed and decoded."
+    note "Step 2: image data and placements for id 9226 are deleted with d=I."
+    note "Step 3: the same id 9226 is reused with the alpha image."
+    note "Expected: the old check bitmap never flashes; only the alpha ring appears."
+    note "Step 4: the alpha image scrolls into scrollback; scrolling up must show it without a blank frame."
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9226,c=8,r=4,C=1,q=2' "$PNG_CHECK_B64"
+    printf 'CACHE-WARM-CHECK-9226\n'
+    pause
+    kitty 'a=d,d=I,i=9226,q=2'
+    printf 'DELETED-IMAGE-9226\n'
+    pause
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9226,c=8,r=4,C=1,q=2' "$PNG_ALPHA_B64"
+    printf 'REUSED-9226-ALPHA\n'
+    pause
+    for n in $(seq 1 60); do
+        printf 'scrollback line %02d for image 9226\n' "$n"
+    done
+    note "Scroll up until the alpha ring is visible, then scroll back down."
+    note "Expected: the image is attached to its line and returns from cache without flicker."
+    pause
+fi
+
+if case_enabled 27; then
+    reset_scene
+    header 27 "Relative placements (P/Q/H/V)"
+    note "Parent check image id 9227 is placed at p=10 (8x4 cells, z=1)."
+    note "Child alpha image id 9228 is relative: P=9227,Q=10,H=4,V=1 (4x2, z=2)."
+    note "Expected: the alpha ring sits inside the check image, four cells right and one row down."
+    note "The cursor does not move when the relative placement is displayed."
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9227,p=10,c=8,r=4,C=1,z=1,q=2' "$PNG_CHECK_B64"
+    kitty_payload 'a=t,f=100,i=9228,q=2' "$PNG_ALPHA_B64"
+    kitty 'a=p,i=9228,p=20,c=4,r=2,C=1,P=9227,Q=10,H=4,V=1,z=2,q=2'
+    goto 8 1
+    printf 'RELATIVE-PLACEMENTS\n'
+    pause
+    for n in $(seq 1 60); do
+        printf 'relative scroll line %02d\n' "$n"
+    done
+    note "Scroll up: check and alpha must move together into scrollback and stay aligned."
+    note "Then scroll back down and press Enter; the parent placement will be deleted."
+    pause
+    kitty 'a=d,d=p,i=9227,p=10,q=2'
+    note "Expected: deleting the parent placement also removes the relative alpha child."
+    note "Scroll up if needed: neither image may remain attached to the old line."
+    pause
+fi
+
+if case_enabled 28; then
+    reset_scene
+    header 28 "Animation frame composition (a=c) and client-driven frames"
+    note "Root frame 1 is the check PNG at id 9229 (8x4 cells)."
+    note "Frame 2 is the alpha PNG added with a=f,c=1,X=1,z=500; playback stays stopped."
+    goto 3 1
+    kitty_payload 'a=T,f=100,i=9229,c=8,r=4,C=1,z=1,q=2' "$PNG_CHECK_B64"
+    kitty_payload 'a=f,f=100,i=9229,c=1,X=1,z=500,q=2' "$PNG_ALPHA_B64"
+    goto 8 1
+    printf 'ANIMATION-COMPOSE-9229\n'
+    note "Expected: still frame 1, the check image."
+    pause
+    kitty 'a=a,i=9229,c=2,q=2'
+    note "a=a,c=2 selects the client-driven frame 2."
+    note "Expected: only the alpha ring remains (transparent background)."
+    pause
+    kitty 'a=c,i=9229,r=1,c=2,w=16,h=16,x=0,y=0,X=0,Y=0,C=1,q=2'
+    note "a=c copies frame 1's 16x16 top-left quadrant over frame 2's top-left with C=1."
+    note "Expected: frame 2 keeps its alpha ring but gains the opaque check quadrant in the top-left;"
+    note "the displayed image updates without a stale bitmap or blank frame."
+    pause
+    kitty 'a=a,i=9229,c=1,q=2'
+    note "Back to frame 1: the check image must be unchanged; only frame 2 was composed."
+    pause
 fi
 
 printf '\nTest run finished. The cleanup sequence removes the test images.\n'

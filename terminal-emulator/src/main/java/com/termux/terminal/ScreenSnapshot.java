@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class ScreenSnapshot {
@@ -15,11 +16,11 @@ public final class ScreenSnapshot {
     private static final int BACKING_NATIVE = 2;
 
     /**
-     * Snapshot v2. The images section layout changed incompatibly (placement layer/offsets plus
-     * separate payload records), so the magic is bumped. A stale {@code .so} from before v2 is
-     * rejected instead of being parsed with the wrong field order.
+     * Snapshot v4. The image section now carries the live image-id inventory and its generation,
+     * so the magic is bumped. A stale {@code .so} from before v4 is rejected instead of being
+     * parsed with the wrong field order.
      */
-    private static final int NATIVE_SNAPSHOT_MAGIC = 0x54475833;
+    private static final int NATIVE_SNAPSHOT_MAGIC = 0x54475835;
     private static final int NATIVE_PALETTE_LENGTH = TextStyle.NUM_INDEXED_COLORS;
     private static final int SNAPSHOT_FLAG_FULL_REBUILD = 1;
     static final int SNAPSHOT_METADATA_PALETTE = 1;
@@ -61,6 +62,11 @@ public final class ScreenSnapshot {
     // Kitty image state.
     private int mImageCount;
     private long mPlacementsGeneration;
+    private long mImageInventoryGeneration;
+    private boolean mImageInventoryValid;
+    private int mLiveImageCount;
+    /** Sorted ids currently held by the active screen's Kitty image storage. */
+    private int[] mLiveImageIds = new int[0];
     private ImagePlacement[] mImagePlacements = new ImagePlacement[0];
     /** payload records carried by the current native snapshot (new or changed images only). */
     private ImagePayload[] mImagePayloads = new ImagePayload[0];
@@ -263,6 +269,43 @@ public final class ScreenSnapshot {
             throw new IllegalArgumentException("image index out of range: " + index);
         }
         return mImagePlacements[index];
+    }
+
+    /**
+     * Generation of the live image-id inventory carried by the last applied images section.
+     * Changes when an image is added to or removed from native storage (animations and placement
+     * moves keep it stable unless the id set itself changes).
+     */
+    public long getImageInventoryGeneration() {
+        return mImageInventoryGeneration;
+    }
+
+    /**
+     * True once an images section carrying the live-id inventory has been applied. A later
+     * snapshot may omit the images section because the state did not change; the inventory
+     * retained here is still authoritative.
+     */
+    public boolean hasImageInventory() {
+        return mImageInventoryValid;
+    }
+
+    /** Number of image ids currently held by native image storage (including scrollback). */
+    public int getLiveImageCount() {
+        return mLiveImageCount;
+    }
+
+    public int getLiveImageId(int index) {
+        if (index < 0 || index >= mLiveImageCount) {
+            throw new IllegalArgumentException("live image index out of range: " + index);
+        }
+        return mLiveImageIds[index];
+    }
+
+    /** True while the image id is still present in native storage, even if not visible. */
+    public boolean isLiveImage(int imageId) {
+        return mImageInventoryValid
+            && mLiveImageCount > 0
+            && Arrays.binarySearch(mLiveImageIds, 0, mLiveImageCount, imageId) >= 0;
     }
 
     public int getImagePayloadCount() {
@@ -484,6 +527,13 @@ public final class ScreenSnapshot {
     private void copyPlacementsFrom(ScreenSnapshot source) {
         mImageCount = source.mImageCount;
         mPlacementsGeneration = source.mPlacementsGeneration;
+        mImageInventoryGeneration = source.mImageInventoryGeneration;
+        mImageInventoryValid = source.mImageInventoryValid;
+        mLiveImageCount = source.mLiveImageCount;
+        ensureLiveImageCapacity(mLiveImageCount);
+        if (mLiveImageCount > 0) {
+            System.arraycopy(source.mLiveImageIds, 0, mLiveImageIds, 0, mLiveImageCount);
+        }
         ensureImageCapacity(mImageCount);
         if (mImageCount > 0) {
             System.arraycopy(source.mImagePlacements, 0, mImagePlacements, 0, mImageCount);
@@ -517,6 +567,7 @@ public final class ScreenSnapshot {
             }
             if (sourceRow.mColumns > 0) {
                 System.arraycopy(sourceRow.mStyle, 0, targetRow.mStyle, 0, sourceRow.mColumns);
+                System.arraycopy(sourceRow.mUnderlineColor, 0, targetRow.mUnderlineColor, 0, sourceRow.mColumns);
                 System.arraycopy(sourceRow.mCellTextStart, 0, targetRow.mCellTextStart, 0, sourceRow.mColumns);
                 System.arraycopy(sourceRow.mCellTextLength, 0, targetRow.mCellTextLength, 0, sourceRow.mColumns);
                 System.arraycopy(sourceRow.mCellDisplayWidth, 0, targetRow.mCellDisplayWidth, 0, sourceRow.mColumns);
@@ -527,6 +578,10 @@ public final class ScreenSnapshot {
         }
 
         targetRow.setJava(sourceRow.mText, sourceRow.mCharsUsed, sourceRow.mStyle, sourceRow.mColumns, sourceRow.mLineWrap);
+        if (sourceRow.mColumns > 0) {
+            targetRow.ensureUnderlineColorCapacity(sourceRow.mColumns);
+            System.arraycopy(sourceRow.mUnderlineColor, 0, targetRow.mUnderlineColor, 0, sourceRow.mColumns);
+        }
         targetRow.mContentGeneration = sourceRow.mContentGeneration;
         targetRow.mContentHash = sourceRow.mContentHash;
     }
@@ -677,6 +732,10 @@ public final class ScreenSnapshot {
             buffer.asLongBuffer().get(row.mStyle, 0, columns);
             buffer.position(buffer.position() + columns * 8);
 
+            // Bulk read contiguous Cell Underline Colours (u32 array, 4-byte aligned).
+            buffer.asIntBuffer().get(row.mUnderlineColor, 0, columns);
+            buffer.position(buffer.position() + columns * 4);
+
             // Bulk read UTF-16 characters (u16 array, 2-byte aligned).
             buffer.asCharBuffer().get(row.mText, 0, charsUsed);
             buffer.position(buffer.position() + charsUsed * 2);
@@ -700,24 +759,35 @@ public final class ScreenSnapshot {
         int placementCount = buffer.getInt();
         int payloadCount = buffer.getInt();
         long placementsGeneration = buffer.getLong();
+        long inventoryGeneration = buffer.getLong();
+        int liveImageCount = buffer.getInt();
+        // Reserved/padding word; keep the section layout 8-byte aligned.
+        buffer.getInt();
         if (placementCount < 0) {
             throw new IllegalStateException("Invalid image placement count: " + placementCount);
         }
         if (payloadCount < 0) {
             throw new IllegalStateException("Invalid image payload count: " + payloadCount);
         }
+        if (liveImageCount < 0) {
+            throw new IllegalStateException("Invalid live image count: " + liveImageCount);
+        }
 
         // Guard against corrupt counts before allocating: each record has a fixed wire size and
         // must fit in the bytes that remain. No artificial 4096 limit is imposed.
         long headerBytes = (long) placementCount * IMAGE_PLACEMENT_BYTES
-            + (long) payloadCount * IMAGE_PAYLOAD_RECORD_BYTES;
+            + (long) payloadCount * IMAGE_PAYLOAD_RECORD_BYTES
+            + (long) liveImageCount * Integer.BYTES;
         if (headerBytes > buffer.remaining()) {
             throw new IllegalStateException("Image section counts exceed snapshot bytes: placements="
-                + placementCount + " payloads=" + payloadCount + " remaining=" + buffer.remaining());
+                + placementCount + " payloads=" + payloadCount + " live=" + liveImageCount
+                + " remaining=" + buffer.remaining());
         }
 
         mImageCount = placementCount;
         mPlacementsGeneration = placementsGeneration;
+        mImageInventoryGeneration = inventoryGeneration;
+        mImageInventoryValid = true;
         ensureImageCapacity(placementCount);
         for (int i = 0; i < placementCount; i++) {
             int imageId = buffer.getInt();
@@ -763,6 +833,15 @@ public final class ScreenSnapshot {
         }
         mImagePayloadCount = payloadCount;
 
+        mLiveImageCount = liveImageCount;
+        ensureLiveImageCapacity(liveImageCount);
+        for (int i = 0; i < liveImageCount; i++) {
+            mLiveImageIds[i] = buffer.getInt();
+        }
+        if (liveImageCount > 1) {
+            Arrays.sort(mLiveImageIds, 0, liveImageCount);
+        }
+
         buffer.position((buffer.position() + 7) & ~7);
         int pixelBytes = buffer.remaining();
         if (pixelBytes > 0) {
@@ -790,6 +869,13 @@ public final class ScreenSnapshot {
             return;
         }
         mImagePlacements = new ImagePlacement[count];
+    }
+
+    private void ensureLiveImageCapacity(int count) {
+        if (mLiveImageIds.length >= count) {
+            return;
+        }
+        mLiveImageIds = new int[count];
     }
 
     private void ensurePayloadCapacity(int count) {
@@ -844,6 +930,8 @@ public final class ScreenSnapshot {
 
         private char[] mText = new char[0];
         private long[] mStyle = new long[0];
+        /** Parallel underline colours (palette index or ARGB); meaningful only with the style bit. */
+        private int[] mUnderlineColor = new int[0];
         private int[] mCellTextStart = new int[0];
         private short[] mCellTextLength = new short[0];
         private byte[] mCellDisplayWidth = new byte[0];
@@ -870,11 +958,13 @@ public final class ScreenSnapshot {
 
             ensureTextCapacity(charsUsed);
             ensureStyleCapacity(columns);
+            ensureUnderlineColorCapacity(columns);
             if (charsUsed > 0) {
                 System.arraycopy(text, 0, mText, 0, charsUsed);
             }
             if (columns > 0) {
                 System.arraycopy(style, 0, mStyle, 0, columns);
+                java.util.Arrays.fill(mUnderlineColor, 0, columns, 0);
             }
             mCharsUsed = charsUsed;
             mColumns = columns;
@@ -883,12 +973,15 @@ public final class ScreenSnapshot {
             markMutated();
         }
 
-        private void setNative(char[] text, int charsUsed, long[] style, int[] cellTextStart, short[] cellTextLength, byte[] cellDisplayWidth, int columns, boolean lineWrap) {
+        private void setNative(char[] text, int charsUsed, long[] style, int[] underlineColor, int[] cellTextStart, short[] cellTextLength, byte[] cellDisplayWidth, int columns, boolean lineWrap) {
             if (text == null) {
                 throw new IllegalArgumentException("text must not be null");
             }
             if (style == null) {
                 throw new IllegalArgumentException("style must not be null");
+            }
+            if (underlineColor == null) {
+                throw new IllegalArgumentException("underlineColor must not be null");
             }
             if (cellTextStart == null || cellTextLength == null || cellDisplayWidth == null) {
                 throw new IllegalArgumentException("native cell layout must not be null");
@@ -909,6 +1002,7 @@ public final class ScreenSnapshot {
             }
             if (columns > 0) {
                 System.arraycopy(style, 0, mStyle, 0, columns);
+                System.arraycopy(underlineColor, 0, mUnderlineColor, 0, columns);
                 System.arraycopy(cellTextStart, 0, mCellTextStart, 0, columns);
                 System.arraycopy(cellTextLength, 0, mCellTextLength, 0, columns);
                 System.arraycopy(cellDisplayWidth, 0, mCellDisplayWidth, 0, columns);
@@ -925,6 +1019,7 @@ public final class ScreenSnapshot {
 
             ensureTextCapacity(charsUsed);
             ensureStyleCapacity(columns);
+            ensureUnderlineColorCapacity(columns);
             ensureCellLayoutCapacity(columns);
             mCharsUsed = charsUsed;
             mColumns = columns;
@@ -956,6 +1051,19 @@ public final class ScreenSnapshot {
         /** Backing style array, for bulk copies inside the terminal package. */
         long[] getStyleArray() {
             return mStyle;
+        }
+
+        public int getUnderlineColor(int column) {
+            if (column < 0 || column >= mColumns) {
+                throw new IllegalArgumentException("column out of range: " + column);
+            }
+
+            return mUnderlineColor[column];
+        }
+
+        /** Backing underline-colour array, for bulk copies inside the terminal package. */
+        int[] getUnderlineColorArray() {
+            return mUnderlineColor;
         }
 
         public boolean hasCellLayout() {
@@ -1012,6 +1120,14 @@ public final class ScreenSnapshot {
             }
 
             mStyle = new long[size];
+        }
+
+        private void ensureUnderlineColorCapacity(int size) {
+            if (mUnderlineColor.length >= size) {
+                return;
+            }
+
+            mUnderlineColor = new int[size];
         }
 
         private void ensureCellLayoutCapacity(int size) {

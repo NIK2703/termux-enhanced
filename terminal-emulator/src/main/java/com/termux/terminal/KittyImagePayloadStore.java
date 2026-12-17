@@ -4,7 +4,9 @@ import androidx.annotation.Nullable;
 
 import java.nio.ByteBuffer;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -51,6 +53,7 @@ public final class KittyImagePayloadStore {
     private final int mMaxBytes;
     private long mPayloadBytes;
     private long mChangeGeneration;
+    private long mInventoryGeneration = Long.MIN_VALUE;
 
     public KittyImagePayloadStore() {
         this(DEFAULT_MAX_BYTES);
@@ -77,6 +80,21 @@ public final class KittyImagePayloadStore {
         }
 
         boolean changed = false;
+        final long inventoryGeneration = snapshot.getImageInventoryGeneration();
+        if (mInventoryGeneration != inventoryGeneration) {
+            mInventoryGeneration = inventoryGeneration;
+            if (!mPayloads.isEmpty()) {
+                Iterator<Map.Entry<Integer, Payload>> it = mPayloads.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry<Integer, Payload> entry = it.next();
+                    if (!snapshot.isLiveImage(entry.getKey())) {
+                        mPayloadBytes -= entry.getValue().data.length;
+                        it.remove();
+                        changed = true;
+                    }
+                }
+            }
+        }
         Set<Integer> fresh = new HashSet<>();
         ByteBuffer section = snapshot.getImagePayloadSection();
         int payloadCount = snapshot.getImagePayloadCount();
@@ -151,6 +169,7 @@ public final class KittyImagePayloadStore {
 
     /** Drop every raw payload. Native is asked to resend through a full snapshot refresh. */
     public void clear() {
+        mInventoryGeneration = Long.MIN_VALUE;
         if (mPayloads.isEmpty()) {
             return;
         }

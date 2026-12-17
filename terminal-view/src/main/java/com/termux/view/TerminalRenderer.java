@@ -5,6 +5,7 @@ import com.termux.terminal.TerminalConstants;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -12,12 +13,15 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.util.SparseArray;
 
+import androidx.annotation.Nullable;
+
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import com.termux.terminal.EmojiWidth;
 import com.termux.terminal.EmojiWidthData;
+import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRenderSource;
 import com.termux.terminal.TerminalRow;
@@ -74,6 +78,10 @@ public final class TerminalRenderer {
     private final float mRenderLineSpacing;
     private final float mRenderAscent;
     private final float mRenderLineSpacingAndAscent;
+    /** Renderer-constant decoration geometry shared by natural, visual and minifont text. */
+    private final float mTextDecorationThickness;
+    private final float mTextDecorationUnderlineGap;
+    private final float mTextDecorationStrikeOffset;
 
     /**
      * Cache of {@link Paint#measureText} results per code point. {@code bmpMeasures} covers the
@@ -306,7 +314,25 @@ public final class TerminalRenderer {
     /** Resolved ARGB foreground/background color of each run, computed once per row (see render). */
     static final int RUN_FORE_COLOR = 18;
     static final int RUN_BACK_COLOR = 19;
-    static final int RUN_STRIDE = 20;
+    /** Resolved ARGB underline colour (SGR 58), or 0 when the underline uses the foreground. */
+    static final int RUN_UNDERLINE_COLOR = 20;
+    /**
+     * How this run paints its cell background: {@link #RUN_BG_NONE} leaves the base fill
+     * showing (default cells), while {@link #RUN_BG_TRANSLUCENT} paints the resolved colour
+     * with the configured background alpha. Painted cell backgrounds — selection, inverse and
+     * explicit SGR backgrounds — always share that alpha.
+     */
+    static final int RUN_BACKGROUND_MODE = 21;
+    /**
+     * True when every visible cell of the run is an atomic one-column cluster. Such a run can be
+     * drawn with one shaped call and visual letter spacing; a row-level flag would force the
+     * cluster walk for every ASCII run merely because one other run on the row holds a wide or
+     * emoji cluster. Ghostty shapes per run, not per row, so this stays a run property.
+     */
+    static final int RUN_ALL_SINGLE_COLUMN = 22;
+    static final int RUN_BG_NONE = 0;
+    static final int RUN_BG_TRANSLUCENT = 1;
+    static final int RUN_STRIDE = 23;
 
     private int[] mRunData;
     /**
@@ -323,12 +349,6 @@ public final class TerminalRenderer {
      * last row that still paints text after its minifont pass.
      */
     private boolean mRunHasVectorText;
-    /**
-     * True when every visible vector cluster in the current row occupies exactly one column and
-     * can be drawn as one shaped run with visual letter spacing. Local graphics are exempt: they
-     * are painted by the minifont pass, not by the text pass.
-     */
-    private boolean mRunAllSingleColumn;
     /**
      * B4: index of the first run covered by the cursor, or -1. A cursor is one cell (or one wide
      * cluster), so its runs are contiguous and merge into the first one when their paint state
@@ -359,39 +379,98 @@ public final class TerminalRenderer {
     private int mVisualLastTextRow = -1;
 
     /**
-     * Minifont spans collected for the bottom of the frame.
-     *
-     * <p>Drawing every row's minifont immediately after that row's text preserves the exact
-     * text-over-background z-order but costs one {@code save/setMatrix/restore} per row. A row
-     * at or below the last row that contains vector text has no text drawn after it, so its
-     * minifont can be delayed until the end of the frame without changing a single pixel: all
-     * text that used to be painted after it is already above it, and minifont spans never
-     * overlap across row bands. The collected spans are replayed under one matrix, which removes
-     * the per-row save/setMatrix for exactly the rows where that reordering is provably safe.
-     * Rows above the last text row still use the immediate path.</p>
-     */
-    private int[] mVisualBatchGlyphs = NO_VISUAL_GLYPHS;
-    private int mVisualBatchGlyphCount;
-    private int[] mVisualBatchRowStarts;
-    private int[] mVisualBatchRowCounts;
-
-    /**
      * Clean-row run-metadata cache for the stretched grid. The row-picture cache cannot be used
      * there because it bakes rounded view coordinates into the record. Run metadata is
      * coordinate-independent, so it can be replayed at any scroll offset. Entries are bounded and
      * keyed by row identity plus the per-row inputs that affect the run list; the row's monotonic
      * content version catches cell/style mutations.
      */
-    private static final int VISUAL_RUN_CACHE_MAX_ROWS = 128;
-    private final LinkedHashMap<TerminalRow, VisualRunCacheEntry> mVisualRunCache =
-        new LinkedHashMap<TerminalRow, VisualRunCacheEntry>(
-            VISUAL_RUN_CACHE_MAX_ROWS, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(
-                    Map.Entry<TerminalRow, VisualRunCacheEntry> eldest) {
-                return size() > VISUAL_RUN_CACHE_MAX_ROWS;
+    private final VisualRunCacheTable mVisualRunCache = new VisualRunCacheTable();
+
+    /**
+     * Fixed-bucket LRU cache keyed by {@link TerminalRow} identity, mirroring Ghostty's
+     * {@code CacheTable} (power-of-two buckets, a small LRU list per bucket). Every bucket hit
+     * rotates the entry to the newest slot in plain arrays, avoiding the linked-list node
+     * unlink/relink that an access-ordered {@link LinkedHashMap} performs for every visible row
+     * on every frame. The 64 buckets of 8 entries keep active screen rows comfortably below the
+     * per-bucket capacity while bounding memory to 512 entries; old rows are replaced instead of
+     * growing the table. Entry validity is still verified by {@link VisualRunCacheEntry#matches}.
+     */
+    private static final class VisualRunCacheTable {
+        private static final int BUCKET_COUNT = 64;
+        private static final int BUCKET_SIZE = 8;
+        private static final int BUCKET_MASK = BUCKET_COUNT - 1;
+        private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
+
+        private final TerminalRow[] mKeys = new TerminalRow[SLOT_COUNT];
+        private final VisualRunCacheEntry[] mValues = new VisualRunCacheEntry[SLOT_COUNT];
+        private final byte[] mLengths = new byte[BUCKET_COUNT];
+
+        private static int bucketOf(TerminalRow line) {
+            return System.identityHashCode(line) & BUCKET_MASK;
+        }
+
+        VisualRunCacheEntry get(TerminalRow line) {
+            final int bucket = bucketOf(line);
+            final int base = bucket * BUCKET_SIZE;
+            final int length = mLengths[bucket];
+            for (int i = length - 1; i >= 0; i--) {
+                final int slot = base + i;
+                if (mKeys[slot] != line) {
+                    continue;
+                }
+                final VisualRunCacheEntry value = mValues[slot];
+                if (i != length - 1) {
+                    // Move the accessed entry to the newest slot; older entries shift down.
+                    final int moved = length - 1 - i;
+                    System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
+                    System.arraycopy(mValues, slot + 1, mValues, slot, moved);
+                    mKeys[base + length - 1] = line;
+                    mValues[base + length - 1] = value;
+                }
+                return value;
             }
-        };
+            return null;
+        }
+
+        void put(TerminalRow line, VisualRunCacheEntry value) {
+            final int bucket = bucketOf(line);
+            final int base = bucket * BUCKET_SIZE;
+            final int length = mLengths[bucket];
+            for (int i = length - 1; i >= 0; i--) {
+                final int slot = base + i;
+                if (mKeys[slot] != line) {
+                    continue;
+                }
+                if (i != length - 1) {
+                    final int moved = length - 1 - i;
+                    System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
+                    System.arraycopy(mValues, slot + 1, mValues, slot, moved);
+                    mKeys[base + length - 1] = line;
+                }
+                mValues[base + length - 1] = value;
+                return;
+            }
+            if (length < BUCKET_SIZE) {
+                mKeys[base + length] = line;
+                mValues[base + length] = value;
+                mLengths[bucket] = (byte) (length + 1);
+                return;
+            }
+            // Full bucket: evict the least-recently-used entry and append the new one.
+            final int last = BUCKET_SIZE - 1;
+            System.arraycopy(mKeys, base + 1, mKeys, base, last);
+            System.arraycopy(mValues, base + 1, mValues, base, last);
+            mKeys[base + last] = line;
+            mValues[base + last] = value;
+        }
+
+        void clear() {
+            Arrays.fill(mKeys, null);
+            Arrays.fill(mValues, null);
+            Arrays.fill(mLengths, (byte) 0);
+        }
+    }
 
     /**
      * Frame-scoped minifont drawing state. The visual minifont pass used to acquire the
@@ -416,9 +495,21 @@ public final class TerminalRenderer {
      * share one record, so a full-block row writes one span instead of one record per cell. Kept
      * as a flat int array per row so a row with no local graphics costs no allocation.
      */
-    private static final int VISUAL_GLYPH_STRIDE = 5;
+    private static final int VISUAL_GLYPH_STRIDE = 6;
+    private static final int VISUAL_GLYPH_UNDERLINE_COLOR = 5;
     private static final int VISUAL_GLYPH_UNDERLINE = 1;
     private static final int VISUAL_GLYPH_STRIKE = 1 << 1;
+    private static final int VISUAL_GLYPH_OVERLINE = 1 << 2;
+    /** Underline style (TextStyle.UNDERLINE_STYLE_*), stored in three bits above the flags. */
+    private static final int VISUAL_GLYPH_UNDERLINE_STYLE_SHIFT = 3;
+    private static final int VISUAL_GLYPH_DECORATION_MASK = VISUAL_GLYPH_UNDERLINE
+        | VISUAL_GLYPH_STRIKE | VISUAL_GLYPH_OVERLINE | (0b111 << VISUAL_GLYPH_UNDERLINE_STYLE_SHIFT);
+    /** Precomputed glyph category bits stored above the decoration mask. */
+    private static final int VISUAL_GLYPH_BLOCK_FILL = 1 << 6;
+    private static final int VISUAL_GLYPH_SOLID = 1 << 7;
+    private static final int VISUAL_GLYPH_BRAILLE = 1 << 8;
+    private static final int PAINTED_DECORATION_MASK = TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE
+        | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH | TextStyle.CHARACTER_ATTRIBUTE_OVERLINE;
     /**
      * M3: draw a repeated, equally-wide minifont span as one tiled rectangle instead of one
      * drawBitmap per cell. Below this length the shader setup costs more than the saved draws.
@@ -435,7 +526,6 @@ public final class TerminalRenderer {
         int count;
         long version;
         boolean hasVectorText;
-        boolean allSingleColumn;
         int cursorRunIndex = -1;
         int cursorRunCount;
         int columns;
@@ -451,6 +541,38 @@ public final class TerminalRenderer {
         boolean cellFitted;
 
         int[] data;
+        /**
+         * Decoded local-graphic spans for the visual text pass, in run order. The glyph data
+         * does not depend on frame geometry, so it is decoded and grouped once when the entry
+         * is stored instead of scanning the terminal row's characters on every cache hit.
+         */
+        int[] minifontGlyphs = NO_VISUAL_GLYPHS;
+        int minifontGlyphCount;
+        /**
+         * Coalesced minifont decoration runs for the visual pass: quintuples of
+         * {@code [startColumn, endColumn, color, underlineColor, flags]}. Built once from the
+         * decoded glyph spans so a cache hit does not scan the row a second time merely to find
+         * contiguous runs with the same decoration state.
+         */
+        int[] minifontDecorations = NO_VISUAL_GLYPHS;
+        int minifontDecorationCount;
+        /**
+         * Pre-merged vector-text spans for the visual-grid text pass. Each span stores the
+         * fields {@link #drawVisualTextRun} needs, so a cache hit neither walks invisible or
+         * background-only runs nor repeats the adjacent-run merge comparisons. Layout:
+         * startColumn, widthColumns, startChar, charCount, effect, foreColor,
+         * underlineColor, flags (mismatch/emoji/ascii/all-single-column).
+         */
+        int[] textSpans;
+        int textSpanCount;
+        /**
+         * Pre-coalesced background rectangles for the visual-grid background pass: triples of
+         * {@code [startColumn, endColumn, color]}. Runs that share a painted background colour
+         * are merged once when the entry is stored, so a cache hit neither walks default
+         * background runs nor repeats the mode/colour comparisons and column arithmetic.
+         */
+        int[] backgroundRects;
+        int backgroundRectCount;
 
         void ensureCapacity(int columns) {
             final int needed = Math.max(1, columns) * RUN_STRIDE;
@@ -474,7 +596,9 @@ public final class TerminalRenderer {
             final boolean lineMatches = version == line.getContentVersion()
                 && this.columns == columns
                 && this.cursorX == cursorX;
-            final boolean cursorMatches = this.cursorShape == cursorShape
+            // Ignore the shape on rows without a cursor so a DECSCUSR or focus change only
+            // invalidates the one row the cursor is actually drawn in.
+            final boolean cursorMatches = (cursorX < 0 || this.cursorShape == cursorShape)
                 && this.selectionX1 == selectionX1
                 && this.selectionX2 == selectionX2;
             return lineMatches && cursorMatches;
@@ -502,6 +626,14 @@ public final class TerminalRenderer {
      */
     private final Paint mBgSrcPaint = new Paint();
     /**
+     * Last colour applied to each shared fill paint. Panels that span rows and repeated runs
+     * request the same colour again, so remembering it here avoids a native setColor() call on
+     * every rectangle. All writes to these two paints' colours go through
+     * {@link #setBgPaintColor(Paint, int)}.
+     */
+    private final int[] mBgPaintColors = new int[2];
+    private final boolean[] mBgPaintColorSet = new boolean[2];
+    /**
      * Dedicated base-fill paints, one per xfermode. The base fill used to share
      * {@link #mBgPaint}/{@link #mBgSrcPaint} with pass A, the cursor fill and the mismatch-run
      * fill, all of which mutate the paint's colour on every run. With the E2 hoist of the per-row
@@ -517,20 +649,11 @@ public final class TerminalRenderer {
     private final Paint mMinifontDecoPaint = new Paint();
     private int mMinifontDecoColor;
     private boolean mMinifontDecoColorSet;
-    /** Current row's visual minifont cells, recorded by the stretched-grid text pass. */
-    private int[] mVisualGlyphs = NO_VISUAL_GLYPHS;
-    private int mVisualGlyphCount;
     /**
      * Caller transform captured before the stretched-grid scale/translate, so integer masks can be
      * painted without going through that scale a second time.
      */
     private final Matrix mVisualCanvasMatrix = new Matrix();
-    /**
-     * M2: the caller's scale/translate matrix after the natural text transform. The immediate
-     * minifont path switches to the visual matrix for one row and back to this matrix, which is
-     * two native calls instead of save/setMatrix/restore.
-     */
-    private final Matrix mNaturalCanvasMatrix = new Matrix();
     /**
      * Caller transform captured before this frame's scale/translate. The image-underlay callback
      * runs between the background and glyph passes but must draw in view coordinates, so the
@@ -544,6 +667,8 @@ public final class TerminalRenderer {
     private boolean mDrawRowBackgrounds = true;
     /** Scratch for {@link KittyImageLayer#computeUnderlayBand}: {firstRow, endRow}. */
     private final int[] mUnderlayBand = new int[2];
+    /** Reused per-frame image geometry; only populated on frames that pass a Kitty layer. */
+    private final KittyImageGeometry mImageGeometry = new KittyImageGeometry();
     /**
      * Visual-grid text pass. It uses the same view transform as the cell layer and draws every
      * glyph at its natural outline size; only letter spacing changes the horizontal pitch. A
@@ -551,10 +676,20 @@ public final class TerminalRenderer {
      * pass instead of scaling the finished glyphs.
      */
     private float mVisualTextCellWidth;
+    /** Frame-constant letter spacing and origin compensation for ordinary one-column spans. */
+    private float mVisualTextUnstyledSpacing;
+    private float mVisualTextUnstyledExtra;
+    /** Half the extra visual row height above the natural line box, used for overlines. */
+    private float mVisualTextOverlineShift;
     private float mVisualTextGridLeft;
     private float mVisualTextGridTop;
     private float mVisualTextRowHeight;
     private float mVisualTextBaseline;
+    /** Frame-constant minifont decoration geometry, derived with the visual row pitch. */
+    private float mVisualMinifontThickness;
+    private float mVisualMinifontAscentOffset;
+    private float mVisualMinifontUnderlineGap;
+    private float mVisualMinifontStrikeOffset;
     /**
      * Visual bounds of the row currently being rendered. The grid origin and cell width are
      * frame-wide; the row top and bottom are set once per row, before any background or glyph is
@@ -578,7 +713,18 @@ public final class TerminalRenderer {
     private float mVisualBoundaryGridLeft = Float.NaN;
     private float mVisualBoundaryCellWidth = Float.NaN;
     private int mVisualLineWidthPx = 1;
-    private final int[] mColorOut = new int[2];
+    /**
+     * Cached vertical boundary table of the stretched grid. Rows, origin and row pitch are
+     * constant across consecutive frames in steady state, so the rounded top edge of every row
+     * is computed once when geometry changes instead of once per row per frame.
+     */
+    private int mVisualRowBoundaryRows = -1;
+    private float mVisualRowBoundaryGridTop = Float.NaN;
+    private float mVisualRowBoundaryRowHeight = Float.NaN;
+    /** {foreground, background, resolved background-flags} for one cell. */
+    private final int[] mColorOut = new int[3];
+    /** Reused walk position for one visual text run; avoids a per-run allocation on slow rows. */
+    private final VisualRun mVisualRunScratch = new VisualRun();
 
     /**
      * Alpha used for the *default* background fill: 255 = fully opaque, which is also the
@@ -586,6 +732,12 @@ public final class TerminalRenderer {
      * device wallpaper (drawn by SurfaceFlinger below our translucent window) show through.
      */
     private int mBackgroundAlpha = 255;
+    /**
+     * Whether the window that owns this renderer has focus. Ghostty's unfocused cursor is always
+     * a visible hollow block, regardless of the requested cursor style and blink phase; previews
+     * and standalone callers default to focused.
+     */
+    private boolean mFocused = true;
 
     /**
      * Font features applied to every terminal draw so programming fonts (Fira Code, JetBrains
@@ -663,20 +815,188 @@ public final class TerminalRenderer {
      * <p>The colour part of the key is a {@code long} holding the colour's <em>unsigned</em>
      * 32-bit value, so opaque white ({@code 0xFFFFFFFF}) does not collide with a negative
      * sentinel.</p>
+     *
+     * <p>Port of Ghostty's primitive {@code CacheTable(u64, ...)}: the table is a fixed-size
+     * open-addressed array, so a run draw does not box the key into a {@link Long} and the cache
+     * cannot grow without bound. Like {@link RunAdvanceCache}, it clears when the entry limit is
+     * reached instead of paying LRU bookkeeping on every lookup.</p>
      */
     private static final int VECTOR_PAINT_CACHE_LIMIT = 64;
+    private static final int VECTOR_PAINT_CACHE_CAPACITY = 128;
+    private static final int VECTOR_PAINT_CACHE_MASK = VECTOR_PAINT_CACHE_CAPACITY - 1;
     /**
      * P2b: use {@link Canvas#drawText} for runs whose visible code points are printable ASCII.
      * The instrumented A/B test flips this to compare against the historical drawTextRun path.
      */
     private boolean mAsciiDrawText = true;
-    private final LinkedHashMap<Long, Paint> mVectorPaintCache =
-        new LinkedHashMap<Long, Paint>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, Paint> eldest) {
-                return size() > VECTOR_PAINT_CACHE_LIMIT;
+    private final long[] mVectorPaintKeys = new long[VECTOR_PAINT_CACHE_CAPACITY];
+    private final Paint[] mVectorPaintValues = new Paint[VECTOR_PAINT_CACHE_CAPACITY];
+    private int mVectorPaintCacheSize;
+    /**
+     * Last paint returned by {@link #visualTextPaint}: monochrome visual text repeats the same
+     * style for every span, so this skips the vector-paint table probe in the common case.
+     */
+    private Paint mLastVisualTextPaint;
+    private long mLastVisualTextPaintKey;
+    private int mLastVisualTextEffect;
+    private int mLastVisualTextForeColor;
+    private boolean mLastVisualTextPaintSet;
+    /** Immutable shaping properties of the neutral measuring paint, set in the constructor. */
+    private int mTextPaintScaleXBits;
+    private int mTextPaintSizeBits;
+    /**
+     * Cached vector paint carrying the last letter spacing applied to it plus the immutable
+     * shaping properties that decide its measurement-cache key. Every runtime spacing change
+     * goes through {@link #setPaintLetterSpacing}, and no shaping property is mutated after the
+     * cache entry is built, so {@link #measureRunWidth} can build its key without native Paint
+     * getters for skew, horizontal scale, size or fake bold. The spacing shadow starts at zero,
+     * matching the measuring paint the cache clones.
+     */
+    private static final class CachedVectorPaint extends Paint {
+        static final float ITALIC_SKEW_X = -0.35f;
+
+        final int skewBits;
+        final int scaleXBits;
+        final int textSizeBits;
+        final boolean fakeBold;
+        float letterSpacing;
+
+        CachedVectorPaint(Paint source, boolean bold, boolean italic) {
+            super(source);
+            fakeBold = bold;
+            skewBits = Float.floatToRawIntBits(italic ? ITALIC_SKEW_X : 0f);
+            scaleXBits = Float.floatToRawIntBits(source.getTextScaleX());
+            textSizeBits = Float.floatToRawIntBits(source.getTextSize());
+        }
+    }
+    /**
+     * Fallback shadow for non-cached paints such as the measuring paint, which all runtime
+     * spacing changes also route through.
+     */
+    private Paint mLetterSpacingPaint;
+    private float mLetterSpacingValue;
+
+    /**
+     * Bounded width cache for the shaped run the text pass is about to draw.
+     *
+     * <p>Port of Ghostty's position-independent shaping cache idea: a run is identified by its
+     * text and paint shape, not by its row or column, so identical runs share a measurement even
+     * when they move between rows, scroll, or repeat on another line. The expensive Android calls
+     * ({@link Paint#getRunAdvance} and shaped {@link Paint#measureText}) run once per distinct run
+     * instead of once per draw; this is used by the calibrated/emoji fit and by italic or fake-bold
+     * visual runs. The table is fixed-size with open addressing, so a screen of unique truecolor
+     * runs cannot grow it without bound.</p>
+     */
+    private static final class RunAdvanceCache {
+        private static final int CAPACITY = 512;
+        private static final int MAX_ENTRIES = 256;
+        private static final int MASK = CAPACITY - 1;
+        private static final long FNV_OFFSET = 0xcbf29ce484222325L;
+        private static final long FNV_PRIME = 0x100000001b3L;
+
+        private static final class Entry {
+            final char[] text;
+            final float width;
+            final int skewBits;
+            final int scaleXBits;
+            final int textSizeBits;
+            final boolean fakeBold;
+            final boolean drawText;
+
+            Entry(char[] text, float width, int skewBits, int scaleXBits, int textSizeBits,
+                  boolean fakeBold, boolean drawText) {
+                this.text = text;
+                this.width = width;
+                this.skewBits = skewBits;
+                this.scaleXBits = scaleXBits;
+                this.textSizeBits = textSizeBits;
+                this.fakeBold = fakeBold;
+                this.drawText = drawText;
             }
-        };
+
+            boolean matches(char[] source, int start, int count, int skewBits, int scaleXBits,
+                            int textSizeBits, boolean fakeBold, boolean drawText) {
+                if (this.skewBits != skewBits || this.scaleXBits != scaleXBits
+                        || this.textSizeBits != textSizeBits
+                        || this.fakeBold != fakeBold || this.drawText != drawText
+                        || text.length != count) {
+                    return false;
+                }
+                for (int i = 0; i < count; i++) {
+                    if (text[i] != source[start + i]) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        private final long[] hashes = new long[CAPACITY];
+        private final Entry[] entries = new Entry[CAPACITY];
+        private int size;
+
+        private static int slot(long hash) {
+            final long mixed = hash ^ (hash >>> 32);
+            return (int) mixed & MASK;
+        }
+
+        private static long hash(char[] text, int start, int count, int skewBits, int scaleXBits,
+                                 int textSizeBits, boolean fakeBold, boolean drawText) {
+            long hash = FNV_OFFSET;
+            hash = (hash ^ count) * FNV_PRIME;
+            hash = (hash ^ skewBits) * FNV_PRIME;
+            hash = (hash ^ scaleXBits) * FNV_PRIME;
+            hash = (hash ^ textSizeBits) * FNV_PRIME;
+            hash = (hash ^ (fakeBold ? 1 : 0)) * FNV_PRIME;
+            hash = (hash ^ (drawText ? 1 : 0)) * FNV_PRIME;
+            for (int i = start, end = start + count; i < end; i++) {
+                hash = (hash ^ text[i]) * FNV_PRIME;
+            }
+            return hash == 0 ? 1 : hash;
+        }
+
+        Entry get(char[] text, int start, int count, int skewBits, int scaleXBits,
+                  int textSizeBits, boolean fakeBold, boolean drawText) {
+            final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
+                fakeBold, drawText);
+            int index = slot(hash);
+            while (true) {
+                final long stored = hashes[index];
+                if (stored == 0) {
+                    return null;
+                }
+                if (stored == hash) {
+                    final Entry entry = entries[index];
+                    if (entry.matches(text, start, count, skewBits, scaleXBits, textSizeBits,
+                            fakeBold, drawText)) {
+                        return entry;
+                    }
+                }
+                index = (index + 1) & MASK;
+            }
+        }
+
+        void put(char[] text, int start, int count, float width, int skewBits, int scaleXBits,
+                 int textSizeBits, boolean fakeBold, boolean drawText) {
+            if (size >= MAX_ENTRIES) {
+                Arrays.fill(hashes, 0L);
+                Arrays.fill(entries, null);
+                size = 0;
+            }
+            final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
+                fakeBold, drawText);
+            int index = slot(hash);
+            while (hashes[index] != 0) {
+                index = (index + 1) & MASK;
+            }
+            hashes[index] = hash;
+            entries[index] = new Entry(Arrays.copyOfRange(text, start, start + count), width,
+                skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
+            size++;
+        }
+    }
+
+    private final RunAdvanceCache mRunAdvanceCache = new RunAdvanceCache();
 
     /**
      * Create a renderer from a pixel size.
@@ -804,6 +1124,12 @@ public final class TerminalRenderer {
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
+        // The draw path clones this paint into CachedVectorPaint entries and never mutates it, so
+        // strip any style bits carried in by the caller once here instead of every frame.
+        mTextPaint.setFakeBoldText(false);
+        mTextPaint.setUnderlineText(false);
+        mTextPaint.setTextSkewX(0f);
+        mTextPaint.setStrikeThruText(false);
         // Programming ligatures are always enabled, matching Ghostty's defaults. The cached
         // vector paints clone this paint, so both the natural and the stretched-grid text
         // passes inherit the feature list.
@@ -853,9 +1179,15 @@ public final class TerminalRenderer {
             mRenderLineSpacingAndAscent = lineSpacing + ascent;
             mMetrics = null;
         }
+        mTextPaintScaleXBits = Float.floatToRawIntBits(mTextPaint.getTextScaleX());
+        mTextPaintSizeBits = Float.floatToRawIntBits(mTextPaint.getTextSize());
         mFontWidthTolerance = 0.01f * mFontWidth;
         mFontWidth2 = 2.f * mFontWidth;
         mNaturalFontWidthPx = MinifontGeometry.fontWidthForLines(mFontWidth);
+        mTextDecorationThickness = Math.max(1f, mTextSizePx / 16f);
+        mTextDecorationUnderlineGap = Math.max(mTextDecorationThickness,
+            mRenderLineSpacing * 0.125f);
+        mTextDecorationStrikeOffset = mRenderLineSpacing * 0.2f;
 
         premeasureAscii(explicitGrid, typeface);
     }
@@ -949,6 +1281,20 @@ public final class TerminalRenderer {
     }
 
     /**
+     * Set whether the owning window has focus. The live view updates this when its window focus
+     * changes and invalidates the cursor cell. Cached row pictures bake the cursor fill/outline
+     * at the effective focused/unfocused alpha, so a focus flip drops them; the visual run cache
+     * stores unalphaed run data and therefore stays valid.
+     */
+    public void setFocused(boolean focused) {
+        if (mFocused == focused) {
+            return;
+        }
+        mFocused = focused;
+        clearRowCache();
+    }
+
+    /**
      * Drop every cached row picture. Called on lifecycle/theme transitions that can change the
      * pixels without touching the buffer's dirty bits.
      */
@@ -963,39 +1309,16 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Measure text with the shared Paint forced into a style-neutral state.
+     * Measure text with the shared measuring Paint, which is guaranteed style-neutral.
      *
      * <p>The per-code-point advance cache is keyed by (typeface, text size) and is shared by every
      * renderer of that font, so a value stored in it must not depend on the style the Paint happens
-     * to carry at the moment of the first measurement. That style is <em>not</em> neutral: a row's
-     * runs are built after the previous row has already been drawn, and {@code drawRunText()} leaves
-     * the style of the last run it drew on the shared Paint. For the box-drawing and block glyphs
-     * that terminal art is made of, {@code setTextSkewX()} (italic) changes the measured advance by
-     * a whole pixel at the font sizes in use — 18.0 becomes 19.0 at size 26. A single italic run
-     * drawn above the art therefore caches the wrong advance for the whole process, and because
-     * {@code drawRunText()} derives its mismatch scale as
-     * {@code runWidthColumns * mFontWidth / measuredWidth}, every glyph of the affected run is then
-     * drawn 18 * 16/19 ≈ 15.2 px wide inside a 16 px cell: a ~0.8 px seam at every cell boundary,
-     * i.e. visibly "dancing" block art. Measuring here with the style stripped makes the cache
-     * deterministic and independent of what was drawn before.</p>
+     * to carry at the moment of the first measurement. All style bits are cleared once in the
+     * constructor and the draw path clones the paint into cached vector paints instead of mutating
+     * it, so the shared measuring paint stays neutral without per-measurement getter/setter calls.</p>
      */
     private float measureNeutral(char[] line, int index, int count) {
-        final boolean bold = mTextPaint.isFakeBoldText();
-        final float skew = mTextPaint.getTextSkewX();
-        final boolean underline = mTextPaint.isUnderlineText();
-        final boolean strike = mTextPaint.isStrikeThruText();
-        mTextPaint.setFakeBoldText(false);
-        mTextPaint.setTextSkewX(0.f);
-        mTextPaint.setUnderlineText(false);
-        mTextPaint.setStrikeThruText(false);
-        final float measured = mTextPaint.measureText(line, index, count);
-        // Restore the exact previous state: vectorTextPaint() clones this measuring paint for the
-        // draw path, and a clone must not inherit the temporary measurement style.
-        mTextPaint.setFakeBoldText(bold);
-        mTextPaint.setTextSkewX(skew);
-        mTextPaint.setUnderlineText(underline);
-        mTextPaint.setStrikeThruText(strike);
-        return measured;
+        return mTextPaint.measureText(line, index, count);
     }
 
     /**
@@ -1022,14 +1345,49 @@ public final class TerminalRenderer {
             return 0f;
         }
         setPaintLetterSpacing(paint, 0f);
-        if (usesDrawText(asciiOnly)) {
-            return paint.measureText(text, start, count);
+        final boolean drawText = usesDrawText(asciiOnly);
+        final int skewBits;
+        final int scaleXBits;
+        final int textSizeBits;
+        final boolean fakeBold;
+        if (paint == mTextPaint) {
+            skewBits = 0;
+            scaleXBits = mTextPaintScaleXBits;
+            textSizeBits = mTextPaintSizeBits;
+            fakeBold = false;
+        } else if (paint instanceof CachedVectorPaint) {
+            final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
+            skewBits = cachedPaint.skewBits;
+            scaleXBits = cachedPaint.scaleXBits;
+            textSizeBits = cachedPaint.textSizeBits;
+            fakeBold = cachedPaint.fakeBold;
+        } else {
+            skewBits = Float.floatToRawIntBits(paint.getTextSkewX());
+            scaleXBits = Float.floatToRawIntBits(paint.getTextScaleX());
+            textSizeBits = Float.floatToRawIntBits(paint.getTextSize());
+            fakeBold = paint.isFakeBoldText();
         }
-        final int end = start + count;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            return paint.getRunAdvance(text, start, end, start, end, false, end);
+        // Ghostty hashes a text run by its content and style, not by its row position, so
+        // identical runs at different columns or on different rows share one shaping entry.
+        final RunAdvanceCache.Entry cached = mRunAdvanceCache.get(text, start, count,
+            skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
+        if (cached != null) {
+            return cached.width;
         }
-        return paint.measureText(text, start, count);
+        final float width;
+        if (drawText) {
+            width = paint.measureText(text, start, count);
+        } else {
+            final int end = start + count;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                width = paint.getRunAdvance(text, start, end, start, end, false, end);
+            } else {
+                width = paint.measureText(text, start, count);
+            }
+        }
+        mRunAdvanceCache.put(text, start, count, width, skewBits, scaleXBits, textSizeBits,
+            fakeBold, drawText);
+        return width;
     }
 
     private float measureCodePoint(int codePoint, char[] line, int index, int count) {
@@ -1122,10 +1480,10 @@ public final class TerminalRenderer {
     /**
      * Render with an optional Kitty image layer.
      *
-     * <p>Follows the reference renderer's layer order: all cell backgrounds, then images with
-     * {@code zIndex < 0}, then glyphs/decorations, and finally images with {@code zIndex >= 0}.
-     * The layer draws in the caller's view coordinates, so the live view and the overview
-     * rasterizer share one placement pass and one geometry.</p>
+     * <p>Follows the reference renderer's layer order: base fill, {@code below_background}
+     * images, cell backgrounds/selection, {@code below_text} images, cursor/glyphs/decorations,
+     * and finally {@code above_text} images. The layer draws in the caller's view coordinates,
+     * so the live view and the overview rasterizer share one placement pass and one geometry.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
@@ -1139,33 +1497,31 @@ public final class TerminalRenderer {
         if (!(contentScaleY > 0f) || !FiniteMath.isFinite(contentScaleY)) {
             contentScaleY = 1f;
         }
-        final boolean hasImageUnderlay = images != null && images.hasUnderlay();
+        final boolean hasBelowBackground = images != null && images.hasBelowBackground();
+        final boolean hasBelowText = images != null && images.hasBelowText();
+        final boolean hasImageUnderlay = hasBelowBackground || hasBelowText;
         final float imageCellWidth = mFontWidth * contentScaleX;
         final float imageCellHeight = mRenderLineSpacing * contentScaleY;
         final float imageGridLeft = xOffset * contentScaleX;
         final float imageGridTop = (mRenderLineSpacingAndAscent + yOffset) * contentScaleY;
-        final KittyImageGeometry imageGeometry = images != null
-            ? new KittyImageGeometry(imageGridLeft, imageGridTop,
+        final KittyImageGeometry imageGeometry;
+        if (images != null) {
+            mImageGeometry.set(imageGridLeft, imageGridTop,
                 imageGridLeft + source.getColumns() * imageCellWidth,
                 imageGridTop + source.getRows() * imageCellHeight,
                 imageCellWidth, imageCellHeight,
-                source.getCellWidthPixels(), source.getCellHeightPixels())
-            : null;
+                source.getCellWidthPixels(), source.getCellHeightPixels());
+            imageGeometry = mImageGeometry;
+        } else {
+            imageGeometry = null;
+        }
         mVisualGrid = visualGrid;
         mDrawRowBackgrounds = true;
-        canvas.getMatrix(mEntryCanvasMatrix);
-        // B4: bring the Paint back to the baseline style *and* record that in the cache. The Paint is
-        // a field shared by every frame, so a frame whose last drawn run was italic/bold/underline/
-        // struck-through leaves the Paint in that state. Only resetting the cache to "clean" here
-        // (without touching the Paint) would make drawRunText() believe the style is already applied
-        // and skip the setter, leaking that style into every run of every following frame — visible
-        // as a whole screen of italic text once the styled row scrolls out of view. The color is
-        // tracked separately below because drawRunText() also sets it for cursor/background fills.
-        mTextPaint.setFakeBoldText(false);
-        mTextPaint.setUnderlineText(false);
-        mTextPaint.setTextSkewX(0.f);
-        mTextPaint.setStrikeThruText(false);
-
+        if (hasImageUnderlay) {
+            // drawImageBand() restores this entry matrix around each underlay image pass; only
+            // underlay frames need the native matrix copy.
+            canvas.getMatrix(mEntryCanvasMatrix);
+        }
         final boolean reverseVideo = source.isReverseVideo();
         // C1: the view's scroll position can transiently point deeper than the buffer's real
         // history: the emulator switches to/from the alternate screen or clears the transcript
@@ -1181,9 +1537,23 @@ public final class TerminalRenderer {
         final int columns = source.getColumns();
         final int cursorCol = source.getCursorCol();
         final int cursorRow = source.getCursorRow();
-        final boolean cursorVisible = source.shouldCursorBeVisible();
+        // Ghostty cursor.style priority: a disabled cursor is hidden; an unfocused window shows a
+        // hollow block whenever the mode allows the cursor, even while a blink phase would hide
+        // it; otherwise the requested terminal style follows the blink state as before.
+        final boolean cursorEnabled = source.isCursorEnabled();
+        final boolean cursorVisible;
+        final int cursorShape;
+        if (!cursorEnabled) {
+            cursorVisible = false;
+            cursorShape = source.getCursorStyle();
+        } else if (!mFocused) {
+            cursorVisible = true;
+            cursorShape = TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW;
+        } else {
+            cursorVisible = source.shouldCursorBeVisible();
+            cursorShape = source.getCursorStyle();
+        }
         final int[] palette = source.getPalette();
-        final int cursorShape = source.getCursorStyle();
 
         // Underlay placements only cover a band of rows. Rows outside it keep the normal cached
         // row picture; only the band needs the background/image/text split. When the band covers
@@ -1196,7 +1566,8 @@ public final class TerminalRenderer {
         } else {
             bandedUnderlay = false;
         }
-        final boolean splitNatural = hasImageUnderlay && !visualGrid && !bandedUnderlay;
+        final boolean splitForOverlay = hasImageUnderlay;
+        final boolean splitNatural = splitForOverlay && !visualGrid && !bandedUnderlay;
 
         if (allowRowCache) {
             // A visual-grid row picture would bake rounded view coordinates into a record that is
@@ -1207,9 +1578,10 @@ public final class TerminalRenderer {
             // A row picture bakes backgrounds and glyphs into one display list, which cannot be
             // replayed on both sides of the underlay. A banded frame caches every row outside the
             // underlay band and draws only the band itself split.
-            allowRowCache = !visualGrid && (!hasImageUnderlay || bandedUnderlay);
+            allowRowCache = !visualGrid && (!splitForOverlay || bandedUnderlay);
             if (allowRowCache) {
-                mRowCache.prepare(columns, source.getRows(), reverseVideo, paletteHash(palette),
+                mRowCache.prepare(columns, source.getRows(), reverseVideo,
+                        paletteHash(palette, source.getCursorOverrideColor()),
                         selectionY1, selectionY2, selectionX1, selectionX2);
             }
         }
@@ -1276,9 +1648,6 @@ public final class TerminalRenderer {
             canvas.scale(contentScaleX, contentScaleY);
         }
         canvas.translate(xOffset, yOffset);
-        if (mVisualGrid) {
-            canvas.getMatrix(mNaturalCanvasMatrix);
-        }
 
         ensureRunCapacity(columns);
         if (mVisualGrid) {
@@ -1327,6 +1696,10 @@ public final class TerminalRenderer {
         // extra vertical room becomes leading around the line box. A preview whose cells are
         // smaller than the preferred font fits the font size before calling the renderer.
         mVisualTextCellWidth = visualCellWidth;
+        mVisualTextUnstyledSpacing = visualLetterSpacing(visualCellWidth, mFontWidth,
+            mTextSizePx);
+        mVisualTextUnstyledExtra = visualCellWidth - mFontWidth;
+        mVisualTextOverlineShift = (visualRowHeight - mRenderLineSpacing) * 0.5f;
         mVisualTextGridLeft = visualGridLeft;
         mVisualTextGridTop = visualGridTop;
         mVisualTextRowHeight = visualRowHeight;
@@ -1353,24 +1726,48 @@ public final class TerminalRenderer {
             // replayed after its content changed. Drop those entries before the clear happens.
             // Split underlay frames do not replay the cache, but their clear is still global, so
             // stale offscreen entries must be dropped for the next unsplit frame as well.
-            if (allowRowCache || hasImageUnderlay) {
+            if (allowRowCache || splitForOverlay) {
                 mRowCache.removeDirtyOffscreen(source, topRow, endRow);
             }
         }
 
-        // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
-        // this pre-pass owns the base row bands, explicit cell colours, selection and cursor
-        // rectangles; the main loop below then draws only text (and records minifont cells).
+        // Local image layers in the reference order: base fill, below_background images,
+        // explicit cell backgrounds/selection, below_text images, cursor/glyphs, above_text.
+        // A partial repaint fills its dirty row bands first; that base fill must happen before
+        // the below_background image, otherwise it would erase the image in the repainted rows.
         if (mVisualGrid) {
-            mVisualLastTextRow = -1;
             prepareVisualColumnBoundaries(columns, visualGridLeft, visualCellWidth);
             prepareVisualRowBoundaries(endRow - topRow, visualGridTop, visualRowHeight,
                 visualCellWidth);
+            if (dirtyRect != null) {
+                renderVisualBaseFill(source, canvas, topRow, endRow, renderStartRow,
+                    renderEndRow, dirtyRect, pixelsValid, forceDraw, baseFillPaint);
+            }
+        } else if (splitNatural || bandedUnderlay) {
+            final int bandFirstRow = bandedUnderlay ? topRow + mUnderlayBand[0] : topRow;
+            final int bandLastRow = bandedUnderlay ? topRow + mUnderlayBand[1] : endRow;
+            renderNaturalBaseFill(canvas, topRow, endRow, bandFirstRow, bandLastRow,
+                renderStartRow, renderEndRow, dirtyRect, baseFillPaint, viewLeft, viewRight);
+        }
+
+        // Ghostty draws images below cell backgrounds right after the base fill. The explicit
+        // cell backgrounds and selection in the pre-pass below then cover them; default-background
+        // cells leave the base visible and let the image show. The cursor is painted later,
+        // after below_text, together with the glyph pass.
+        if (hasBelowBackground) {
+            drawImageBand(canvas, images, imageGeometry, topRow,
+                ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND);
+        }
+
+        // VTE paints all cell backgrounds before any glyph. Do the same for the stretched grid:
+        // this pre-pass owns the explicit cell colours and selection; cursor rectangles and text
+        // are drawn later, after below_text images.
+        if (mVisualGrid) {
+            mVisualLastTextRow = -1;
             renderVisualBackgrounds(source, canvas, topRow, endRow, renderStartRow,
                 renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
                 selectionY1, selectionY2, selectionX1, selectionX2,
-                reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw,
-                baseFillPaint);
+                reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw);
         } else if (splitNatural || bandedUnderlay) {
             // The natural grid normally interleaves background and glyphs per row. Split it so
             // negative-z images can sit between the two layers, matching the reference renderer.
@@ -1380,160 +1777,180 @@ public final class TerminalRenderer {
             renderNaturalBackgrounds(source, canvas, topRow, endRow, bandFirstRow, bandLastRow,
                 renderStartRow, renderEndRow, columns, cursorRow, cursorVisible, cursorCol,
                 cursorShape, selectionY1, selectionY2, selectionX1, selectionX2,
-                reverseVideo, palette, rawBgColor, dirtyRect, baseFillPaint, viewLeft, viewRight);
+                reverseVideo, palette, rawBgColor);
         }
 
-        if (hasImageUnderlay) {
-            drawUnderlay(canvas, images, imageGeometry, topRow);
+        if (hasBelowText) {
+            drawImageBand(canvas, images, imageGeometry, topRow,
+                ScreenSnapshot.ImagePlacement.LAYER_BELOW_TEXT);
         }
 
+        // Ghostty paints the cursor in the cell_text pipeline, so it covers below_text images
+        // and stays below the glyphs. The stretched-grid background pass deferred it here.
         // Rows at or below the last vector-text row have no text drawn after their minifont in
-        // this frame. Collecting their minifont spans removes the per-row matrix switch without
-        // changing z-order; rows above it keep the immediate text-then-minifont sequence. B3:
+        // this frame. Their cached minifont spans are replayed at frame end instead of switching
+        // the matrix per row; rows above it keep the immediate text-then-minifont sequence. B3:
         // the background pre-pass already recorded the last such row while it stored the runs.
+        // Every visual text, cursor and minifont draw uses the same visual matrix, and the grid
+        // clip is constant for the frame, so install both once for the whole text pass instead
+        // of save/setMatrix/clip/restore per row. The cursor stays outside the clip so a bar at
+        // column 0 keeps the half of its stroke that spills left of the grid; minifonts lie
+        // inside the row slack, so the shared clip is equivalent for them.
         final int lastVisualTextRow = mVisualGrid ? mVisualLastTextRow : -1;
+        final int visualBatchStartIndex = Math.max(0, lastVisualTextRow - topRow);
         if (mVisualGrid) {
+            canvas.save();
+            canvas.setMatrix(mVisualCanvasMatrix);
+            if (cursorVisible
+                    && cursorShape != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
+                    && cursorRow >= topRow && cursorRow < endRow
+                    && cursorRow >= renderStartRow && cursorRow < renderEndRow) {
+                drawVisualFrameCursor(canvas, cursorRow - topRow);
+            }
+            if (dirtyRect != null) {
+                canvas.clipRect(0, visualClipTop, visualClipRight, visualClipBottom);
+            }
             beginVisualMinifontFrame();
         }
 
         // The split background pass already painted every row band and cell fill; the text half
         // must not draw them again over the underlay.
         mDrawRowBackgrounds = !splitNatural;
-        float heightOffset = mRenderLineSpacingAndAscent;
-        for (int row = topRow; row < endRow; row++) {
-            heightOffset += mRenderLineSpacing;
-            final int viewportRow = row - topRow;
-            final boolean rowInUnderlayBand = bandedUnderlay
-                && viewportRow >= mUnderlayBand[0] && viewportRow < mUnderlayBand[1];
-            // Partial repaint: skip rows that do not intersect the dirty region. heightOffset is
-            // advanced above for every row, so the y-coordinate stays correct for rendered rows.
-            if (row < renderStartRow || row >= renderEndRow) {
-                continue;
-            }
-
-            if (mVisualGrid) {
-                // The background pre-pass owns the run list and painted every cell background and
-                // the cursor. This branch only replays text and records local graphics; it does
-                // not need the row-picture cache, cursor/selection lookup or a second row scan.
+        if (mVisualGrid) {
+            // Dedicated visual text loop: the background pre-pass already stored each row's
+            // entry and the row range is already clipped to the dirty region, so there is no
+            // need to compute natural row offsets, underlay bands, cursor/selection state or
+            // row-picture cache keys for skipped rows.
+            for (int row = renderStartRow; row < renderEndRow; row++) {
                 final int visualRowIndex = row - topRow;
                 final VisualRunCacheEntry entry = mVisualRowEntries[visualRowIndex];
                 if (entry == null) {
                     continue;
                 }
-                final TerminalRow visualLine = mVisualRowLines[visualRowIndex];
-                mVisualTextBaseline = visualBaseline(
-                    mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight,
-                    mVisualTextRowHeight, mRenderLineSpacing, mRenderAscent);
-                canvas.save();
-                canvas.setMatrix(mVisualCanvasMatrix);
-                if (dirtyRect != null) {
-                    canvas.clipRect(0, visualClipTop, visualClipRight, visualClipBottom);
+                if (entry.hasVectorText) {
+                    mVisualTextBaseline = visualBaseline(
+                        mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight,
+                        mVisualTextRowHeight, mRenderLineSpacing, mRenderAscent);
+                    drawStoredVisualTextRuns(canvas, mVisualRowLines[visualRowIndex].mText, entry);
                 }
-                mVisualGlyphCount = 0;
-                drawStoredVisualRunsDirect(canvas, visualLine.mText, entry);
-                canvas.restore();
-                if (row >= lastVisualTextRow) {
-                    // Rows at or below the last vector-text row have no text drawn after their
-                    // minifont, so their spans can be replayed under one end-of-frame matrix.
-                    recordVisualMinifontBatch(visualRowIndex);
-                } else {
-                    drawVisualMinifontRow(canvas, mVisualGlyphs, mVisualGlyphCount,
-                        visualRowHeight, mVisualRowBoundaries[visualRowIndex],
+                if (entry.minifontGlyphCount > 0 && row < lastVisualTextRow) {
+                    drawVisualMinifontRow(canvas, entry,
+                        mVisualRowBoundaries[visualRowIndex],
                         mVisualRowBoundaries[visualRowIndex + 1]);
                 }
-                continue;
             }
-
-            // E2: skip rows whose content did not change. The pixels they show are still the ones
-            // from the previous frame, so neither the base fill nor any glyph is needed. The
-            // cursor is not part of the row's content, so the view marks the old and new cursor
-            // rows dirty itself when the cursor moves.
-            // A full frame without the row-picture cache never consults the dirty bit: every
-            // visible row is drawn, and the visual run cache is keyed by content version instead.
-            final boolean rowDirty = (allowRowCache || dirtyRect != null)
-                && source.isRowDirty(row);
-            if (!splitNatural && dirtyRect != null && pixelsValid && !forceDraw && !rowDirty) {
-                continue;
-            }
-
-            final float rowTop = heightOffset - mRenderLineSpacing;
-            // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
-            // whole view band, margins included, before the glyph grid is clipped. The banded
-            // underlay pre-pass already filled its own rows.
-            if (dirtyRect != null && !splitNatural && !rowInUnderlayBand) {
-                canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
-            }
-
-            final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
-            int selx1 = -1;
-            int selx2 = -1;
-            if (row >= selectionY1 && row <= selectionY2) {
-                if (row == selectionY1) {
-                    selx1 = selectionX1;
-                }
-                selx2 = (row == selectionY2) ? selectionX2 : columns;
-            }
-
-            final TerminalRow lineObject = source.getLineOrBlank(row);
-            final boolean blankRow = lineObject.isBlankAndUniform();
-
-            RowPictureCache.Entry cached = null;
-            if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
-                cached = mRowCache.get(lineObject);
-                if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
-                        cursorShape, selx1, selx2)) {
-                    mRowCache.onHit();
-                    mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+        } else {
+            float heightOffset = mRenderLineSpacingAndAscent;
+            for (int row = topRow; row < endRow; row++) {
+                heightOffset += mRenderLineSpacing;
+                final int viewportRow = row - topRow;
+                final boolean rowInUnderlayBand = bandedUnderlay
+                    && viewportRow >= mUnderlayBand[0] && viewportRow < mUnderlayBand[1];
+                // Partial repaint: skip rows that do not intersect the dirty region. heightOffset
+                // is advanced above for every row, so the y-coordinate stays correct for rendered
+                // rows.
+                if (row < renderStartRow || row >= renderEndRow) {
                     continue;
                 }
-                mRowCache.onMiss();
-            }
 
-            // E2: the dirty bit is dropped only after the row is known to be rendered. On a full
-            // frame the view clears the whole pending set after a successful frame.
-            if (dirtyRect != null) {
-                source.clearRowDirty(row);
-            }
-
-            // N1 cache admission. A dirty row is recorded only while the frame is sparse; when
-            // many rows changed at once, recording all of them would cost more than the direct
-            // draw and would recreate the full-screen cache-fill spike. Clean rows may still fill
-            // the cache, but only up to the per-frame budget. Dirty records are bounded by the
-            // dirty gate, clean records by the budget; together they cap the frame at 16.
-            // A row inside the underlay band is never recorded: its picture would bake the layer
-            // order this frame is drawing around the image.
-            final boolean cacheableRow = allowRowCache && !blankRow && !rowInUnderlayBand;
-            final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
-
-            // The banded pre-pass painted the band's fills; the text half must not repeat them.
-            mDrawRowBackgrounds = !splitNatural && !rowInUnderlayBand;
-            if (recordThisRow) {
-                if (cached == null) {
-                    cached = mRowCache.createEntry();
+                // E2: skip rows whose content did not change. The pixels they show are still the
+                // ones from the previous frame, so neither the base fill nor any glyph is needed.
+                // The cursor is not part of the row's content, so the view marks the old and new
+                // cursor rows dirty itself when the cursor moves. A full frame without the
+                // row-picture cache never consults the dirty bit: every visible row is drawn.
+                final boolean rowDirty = (allowRowCache || dirtyRect != null)
+                    && source.isRowDirty(row);
+                if (!splitNatural && dirtyRect != null && pixelsValid && !forceDraw
+                        && !rowDirty) {
+                    continue;
                 }
-                mRowCache.record(cached, source, lineObject, columns, cursorX,
-                        selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor,
-                        mRenderLineSpacing, mFontWidth, mRowPictureRenderer);
-                mRowCache.put(lineObject, cached);
-                mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
-                mRowCache.onRowRecorded(rowDirty);
-            } else {
-                if (dirtyRect != null) {
-                    canvas.save();
-                    canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+
+                final float rowTop = heightOffset - mRenderLineSpacing;
+                // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
+                // whole view band, margins included, before the glyph grid is clipped. The banded
+                // underlay pre-pass already filled its own rows.
+                if (dirtyRect != null && !splitNatural && !rowInUnderlayBand) {
+                    canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
                 }
-                renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                        cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
+
+                final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
+                int selx1 = -1;
+                int selx2 = -1;
+                if (row >= selectionY1 && row <= selectionY2) {
+                    if (row == selectionY1) {
+                        selx1 = selectionX1;
+                    }
+                    selx2 = (row == selectionY2) ? selectionX2 : columns;
+                }
+
+                final TerminalRow lineObject = source.getLineOrBlank(row);
+                final boolean blankRow = lineObject.isBlankAndUniform();
+
+                RowPictureCache.Entry cached = null;
+                if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
+                    cached = mRowCache.get(lineObject);
+                    if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
+                            cursorShape, selx1, selx2)) {
+                        mRowCache.onHit();
+                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+                        continue;
+                    }
+                    mRowCache.onMiss();
+                }
+
+                // E2: the dirty bit is dropped only after the row is known to be rendered. On a
+                // full frame the view clears the whole pending set after a successful frame.
                 if (dirtyRect != null) {
-                    canvas.restore();
+                    source.clearRowDirty(row);
+                }
+
+                // N1 cache admission. A dirty row is recorded only while the frame is sparse; when
+                // many rows changed at once, recording all of them would cost more than the direct
+                // draw and would recreate the full-screen cache-fill spike. Clean rows may still
+                // fill the cache, but only up to the per-frame budget. Dirty records are bounded
+                // by the dirty gate, clean records by the budget; together they cap the frame at
+                // 16. A row inside the underlay band is never recorded: its picture would bake the
+                // layer order this frame is drawing around the image.
+                final boolean cacheableRow = allowRowCache && !blankRow && !rowInUnderlayBand;
+                final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
+
+                // The banded pre-pass painted the band's fills; the text half must not repeat
+                // them.
+                mDrawRowBackgrounds = !splitNatural && !rowInUnderlayBand;
+                if (recordThisRow) {
+                    if (cached == null) {
+                        cached = mRowCache.createEntry();
+                    }
+                    mRowCache.record(cached, source, lineObject, columns, cursorX,
+                            selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor,
+                            mRenderLineSpacing, mFontWidth, mRowPictureRenderer);
+                    mRowCache.put(lineObject, cached);
+                    mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+                    mRowCache.onRowRecorded(rowDirty);
+                } else {
+                    if (dirtyRect != null) {
+                        canvas.save();
+                        canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+                    }
+                    renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                            cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
+                    if (dirtyRect != null) {
+                        canvas.restore();
+                    }
                 }
             }
         }
 
         mDrawRowBackgrounds = true;
         if (mVisualGrid) {
-            flushVisualMinifontBatch(canvas, visualRowHeight);
+            flushVisualMinifontBatch(canvas, visualBatchStartIndex);
             endVisualMinifontFrame();
+            if (cursorVisible && cursorShape == TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
+                    && cursorRow >= topRow && cursorRow < endRow
+                    && cursorRow >= renderStartRow && cursorRow < renderEndRow) {
+                drawVisualHollowCursor(canvas, cursorRow - topRow);
+            }
+            canvas.restore();
         }
 
         if (fullFrame) {
@@ -1555,8 +1972,9 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Natural-grid half of the image-underlay split: paints the row bands, explicit cell colour,
-     * selection and cursor fill, but no glyphs. The main loop then draws only text.
+     * Natural-grid half of the image-underlay split: paints explicit cell backgrounds and
+     * selection, but no cursor or glyphs. The main loop then draws the cursor and text.
+     * Base fills ran earlier, before {@code below_background} images.
      *
      * <p>Only rows in {@code [bandFirstRow, bandLastRow)} are painted. A band that covers the
      * whole viewport passes the full range (the unsplit-underlay frame); a narrower band lets the
@@ -1568,9 +1986,7 @@ public final class TerminalRenderer {
                                           int columns, int cursorRow, boolean cursorVisible,
                                           int cursorCol, int cursorShape, int selectionY1,
                                           int selectionY2, int selectionX1, int selectionX2,
-                                          boolean reverseVideo, int[] palette, int rawBgColor,
-                                          Rect dirtyRect, Paint baseFillPaint, float viewLeft,
-                                          float viewRight) {
+                                          boolean reverseVideo, int[] palette, int rawBgColor) {
         mDrawRowBackgrounds = true;
         float heightOffset = mRenderLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
@@ -1580,10 +1996,6 @@ public final class TerminalRenderer {
             }
             if (row < bandFirstRow || row >= bandLastRow) {
                 continue;
-            }
-            final float rowTop = heightOffset - mRenderLineSpacing;
-            if (dirtyRect != null) {
-                canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
             }
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = -1;
@@ -1600,17 +2012,16 @@ public final class TerminalRenderer {
         }
     }
 
-    /**
-     * Runs the image underlay in the caller's coordinate system. The renderer's own scale and
-     * translate are still installed on the canvas at this point; restoring the entry matrix lets
-     * the view draw its placements with the same view-pixel metrics it uses for the over band.
-     */
-    private void drawUnderlay(Canvas canvas, KittyImageLayer images,
-                              KittyImageGeometry geometry, int renderTopRow) {
+    private void drawImageBand(Canvas canvas, KittyImageLayer images,
+                               KittyImageGeometry geometry, int renderTopRow, int layer) {
         canvas.save();
         canvas.setMatrix(mEntryCanvasMatrix);
         try {
-            images.drawUnderlay(canvas, geometry, renderTopRow);
+            if (layer == ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND) {
+                images.drawBelowBackground(canvas, geometry, renderTopRow);
+            } else if (layer == ScreenSnapshot.ImagePlacement.LAYER_BELOW_TEXT) {
+                images.drawBelowText(canvas, geometry, renderTopRow);
+            }
         } finally {
             canvas.restore();
         }
@@ -1644,12 +2055,14 @@ public final class TerminalRenderer {
     }
 
     /** Palette is mutated in place by OSC 4 / theme changes, so identity comparison is not enough. */
-    private static long paletteHash(int[] palette) {
+    private static long paletteHash(int[] palette, int cursorOverrideColor) {
         long hash = 1L;
         for (int color : palette) {
             hash = 31L * hash + color;
         }
-        return hash;
+        // The OSC 12 override is resolved separately from the palette, so a change to it must
+        // invalidate cached rows even when the palette bytes happen to be unchanged.
+        return 31L * hash + cursorOverrideColor;
     }
 
     /**
@@ -1667,7 +2080,6 @@ public final class TerminalRenderer {
         // the visual pre-pass still records this row's (empty) run list from these fields.
         mRunCount = 0;
         mRunHasVectorText = false;
-        mRunAllSingleColumn = true;
         mRunCursorIndex = -1;
         mRunCursorCount = 0;
         // The stretched-grid background pre-pass calls renderRow() with drawText=false: it needs
@@ -1700,11 +2112,9 @@ public final class TerminalRenderer {
             tailStartCol = c + 1;
             if (tailStartCol < columns) {
                 // The tail-mode assumption "measured(' ') == mFontWidth" must hold, otherwise
-                // the tail run's measured width would be wrong. Measure once (line/index/count
-                // are only consulted for supplementary code points; ' ' is BMP so they're
-                // effectively ignored). The visual pre-pass uses the same width when it
-                // rebuilds the run list.
-                spaceMismatch = Math.abs(measureCodePoint(' ', line, 0, 1) - mFontWidth) > mFontWidthTolerance;
+                // the tail run's measured width would be wrong. The ASCII table already stores
+                // that exact comparison for every one-column ASCII cell, including ' '.
+                spaceMismatch = asciiMismatch[' '];
                 if (spaceMismatch) {
                     tailStartCol = columns;
                 } // disable tail mode this row
@@ -1724,15 +2134,18 @@ public final class TerminalRenderer {
                 // across blank cells too, so a decorated row of spaces is *not* blank on screen
                 // and must go through the normal path.
                 final int effect = TextStyle.decodeEffect(uniformStyle);
-                if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) == 0) {
+                if ((effect & PAINTED_DECORATION_MASK) == 0) {
                     resolveRunColors(uniformStyle, effect, reverseVideo, palette, mColorOut);
                     final int backColor = mColorOut[1];
-                    if (backColor != rawBgColor) {
+                    final int backgroundMode = backColor == rawBgColor
+                        ? RUN_BG_NONE : RUN_BG_TRANSLUCENT;
+                    if (backgroundMode != RUN_BG_NONE) {
                         if (!mVisualGrid) {
                             if (mDrawRowBackgrounds) {
                                 canvas.drawRect(0f,
                                     heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
-                                    columns * mFontWidth, heightOffset, bgFillPaint(backColor));
+                                    columns * mFontWidth, heightOffset,
+                                    bgFillPaint(backColor));
                             }
                             return;
                         }
@@ -1799,6 +2212,7 @@ public final class TerminalRenderer {
         // at -1 and the final addRun() below would emit a bogus run starting one column left.
         long lastRunStyle = -1L;
         int lastRunEffect = 0;
+        int lastRunUnderlineColor = 0;
         boolean lastRunInsideCursor = false;
         boolean lastRunInsideSelection = false;
         int lastRunStartColumn = -1;
@@ -1807,6 +2221,7 @@ public final class TerminalRenderer {
         boolean lastRunBlockFill = false;
         boolean lastRunEmojiCluster = false;
         boolean lastRunAsciiOnly = true;
+        boolean lastRunAllSingleColumn = true;
         boolean lastRunMinifont = false;
         // Non-zero while the current minifont run consists of one shade/full-block code point.
         int lastRunMinifontUniform = 0;
@@ -1891,7 +2306,9 @@ public final class TerminalRenderer {
                     charsForCodePoint = isHighSurrogate ? 2 : 1;
                     codePoint = isHighSurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
                     codePointWcWidth = WcWidth.width(codePoint);
-                    localGraphic = !isHighSurrogate && Minifont.handles(codePoint);
+                    // Supplementary local graphics (Symbols for Legacy Computing) arrive as a
+                    // surrogate pair; Minifont takes the decoded code point directly.
+                    localGraphic = Minifont.handles(codePoint);
                     measuredCodePointWidth = localGraphic ? 0f
                         : measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
                 }
@@ -1905,6 +2322,7 @@ public final class TerminalRenderer {
             final boolean insideCursor = cursorX == column || codePointWcWidth == 2 && cursorX == column + 1;
             final boolean insideSelection = column >= selx1 && column <= selx2;
             final long style = lineObject.getStyle(column);
+            final int underlineColor = resolveUnderlineColor(lineObject, column, style, palette);
 
             // Local graphics are drawn from integer cell geometry, never from the fallback font's
             // advance or ink box. Forcing the mismatch flag off here also keeps the old
@@ -1956,15 +2374,14 @@ public final class TerminalRenderer {
                 && (codePoint == 0x2588 || MinifontGeometry.isShade(codePoint));
             final boolean asciiCell = codePoint >= 0x20 && codePoint < 0x7F;
 
-            // Row-level fast-path gate for the natural-text visual pass. Local graphics are
-            // ignored because they are painted by the minifont pass. Everything else must be an
-            // atomic one-column cluster: wide, emoji, combining and fallback clusters go through
-            // the cluster walk, where their own span and advance determine the spacing.
+            // Run-level fast-path gate for the visual text pass. Local graphics are ignored
+            // because they are painted by the minifont pass. Everything else must be an atomic
+            // one-column cluster: wide, emoji, combining and fallback clusters go through the
+            // cluster walk, where their own span and advance determine the spacing.
             final boolean nonAtomicCluster = clusterHasContinuation || codePointWcWidth != 1
                     || emojiCluster || fontWidthMismatch || blockFill;
-            if (!minifont && (nonAtomicCluster || charsForCodePoint != 1)) {
-                mRunAllSingleColumn = false;
-            }
+            final boolean singleColumnCell = minifont
+                    || (!nonAtomicCluster && charsForCodePoint == 1);
 
             // Ghostty breaks a run between f+l/f+i and s+t before shaping so fonts with
             // standard text ligatures do not merge ordinary words in terminal text.
@@ -1973,8 +2390,10 @@ public final class TerminalRenderer {
                     && ((previousCodePoint == 'f' && (codePoint == 'l' || codePoint == 'i'))
                         || (previousCodePoint == 's' && codePoint == 't'));
             final boolean runStyleBoundary = emojiCluster || lastRunEmojiCluster
-                    || blockFill != lastRunBlockFill || minifont != lastRunMinifont
-                    || style != lastRunStyle || badLigaturePair;
+                    || blockFill != lastRunBlockFill
+                    || minifont != lastRunMinifont
+                    || style != lastRunStyle || underlineColor != lastRunUnderlineColor
+                    || badLigaturePair;
             final boolean runRangeBoundary = insideCursor != lastRunInsideCursor
                     || insideSelection != lastRunInsideSelection
                     || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged;
@@ -1994,12 +2413,13 @@ public final class TerminalRenderer {
                         textColumnsSinceLastRun = runContentColumn - lastRunStartColumn;
                     }
                     addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                        lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                        lastRunBlockFill, lastRunEmojiCluster, lastRunAsciiOnly, lastRunMinifont, lastRunMinifontUniform);
+                        lastRunStyle, lastRunEffect, lastRunUnderlineColor, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
+                        lastRunBlockFill, lastRunEmojiCluster, lastRunAsciiOnly, lastRunMinifont, lastRunMinifontUniform, lastRunAllSingleColumn);
                 }
                 measuredWidthForRun = 0.f;
                 lastRunStyle = style;
                 lastRunEffect = TextStyle.decodeEffect(style);
+                lastRunUnderlineColor = underlineColor;
                 lastRunInsideCursor = insideCursor;
                 lastRunInsideSelection = insideSelection;
                 lastRunStartColumn = column;
@@ -2008,6 +2428,7 @@ public final class TerminalRenderer {
                 lastRunBlockFill = blockFill;
                 lastRunEmojiCluster = emojiCluster;
                 lastRunAsciiOnly = true;
+                lastRunAllSingleColumn = true;
                 lastRunMinifont = minifont;
                 lastRunMinifontUniform = uniformBlockFill ? codePoint : 0;
                 lastRunMismatchRatio = mismatchRatio;
@@ -2017,12 +2438,13 @@ public final class TerminalRenderer {
                 //  · a mismatched run is drawn with a single canvas scale derived from the
                 //    measured width of all its code points, so dropping some would rescale it.
                 lastRunNoTrim = fontWidthMismatch
-                    || (lastRunEffect & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
+                    || (lastRunEffect & PAINTED_DECORATION_MASK) != 0;
                 runContentEnd = currentCharIndex;
                 runContentColumn = column;
                 runHasCombining = false;
             }
             lastRunAsciiOnly &= asciiCell;
+            lastRunAllSingleColumn &= singleColumnCell;
             previousCodePoint = (!tailCell && !clusterHasContinuation
                     && codePointWcWidth == 1 && charsForCodePoint == 1) ? codePoint : 0;
             measuredWidthForRun += measuredCodePointWidth;
@@ -2096,8 +2518,8 @@ public final class TerminalRenderer {
         // malformed row) must not emit the sentinel -1 run.
         if ((!g3 || g3Start > 0) && lastRunStartColumn >= 0) {
             addRun(source, lastRunStartColumn, columnWidthSinceLastRun, textColumnsSinceLastRun, lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                lastRunStyle, lastRunEffect, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
-                lastRunBlockFill, lastRunEmojiCluster, lastRunAsciiOnly, lastRunMinifont, lastRunMinifontUniform);
+                lastRunStyle, lastRunEffect, lastRunUnderlineColor, lastRunInsideCursor, cursorShape, reverseVideo, lastRunInsideSelection, lastRunFontWidthMismatch,
+                lastRunBlockFill, lastRunEmojiCluster, lastRunAsciiOnly, lastRunMinifont, lastRunMinifontUniform, lastRunAllSingleColumn);
         }
         if (g3) {
             // The tail run's char count is 0 unless the style carries a text
@@ -2106,11 +2528,12 @@ public final class TerminalRenderer {
             final int tailColumns = columns - g3Start;
             final long tailStyle = lineObject.getStyle(g3Start);
             final int tailEffect = TextStyle.decodeEffect(tailStyle);
-            final boolean tailNoTrim = (tailEffect
-                & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH)) != 0;
+            final int tailUnderlineColor = resolveUnderlineColor(lineObject, g3Start,
+                tailStyle, palette);
+            final boolean tailNoTrim = (tailEffect & PAINTED_DECORATION_MASK) != 0;
             addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
-                tailColumns * mFontWidth, tailStyle, tailEffect, false, cursorShape, reverseVideo, false,
-                false, false, false, true, false, 0);
+                tailColumns * mFontWidth, tailStyle, tailEffect, tailUnderlineColor, false, cursorShape, reverseVideo, false,
+                false, false, false, true, false, 0, true);
         }
 
         // Resolve each run's colors once here so that pass A (backgrounds) and pass B (text)
@@ -2119,10 +2542,28 @@ public final class TerminalRenderer {
             final int base = i * RUN_STRIDE;
             final long style = ((long) mRunData[base + RUN_STYLE_HIGH] << 32)
                 | (mRunData[base + RUN_STYLE_LOW] & 0xFFFFFFFFL);
-            resolveRunColors(style, mRunData[base + RUN_EFFECT],
-                mRunData[base + RUN_REVERSE_VIDEO] != 0, palette, mColorOut);
-            mRunData[base + RUN_FORE_COLOR] = mColorOut[0];
-            mRunData[base + RUN_BACK_COLOR] = mColorOut[1];
+            final int effect = mRunData[base + RUN_EFFECT];
+            final boolean reverse = mRunData[base + RUN_REVERSE_VIDEO] != 0;
+            resolveRunColors(style, effect, reverse, palette, mColorOut);
+            int foreground = mColorOut[0];
+            final int background = mColorOut[1];
+            final int backgroundMode = background == rawBgColor
+                ? RUN_BG_NONE : RUN_BG_TRANSLUCENT;
+            int underlineColor = mRunData[base + RUN_UNDERLINE_COLOR];
+            final boolean insideCursor = mRunData[base + RUN_CURSOR_COLOR] != 0;
+            if (insideCursor) {
+                mRunData[base + RUN_CURSOR_COLOR] = resolveCursorColor(source, palette);
+            }
+            if ((effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0) {
+                foreground = dimForeColor(foreground);
+                if (underlineColor != 0) {
+                    underlineColor = dimForeColor(underlineColor);
+                }
+            }
+            mRunData[base + RUN_FORE_COLOR] = foreground;
+            mRunData[base + RUN_BACK_COLOR] = background;
+            mRunData[base + RUN_BACKGROUND_MODE] = backgroundMode;
+            mRunData[base + RUN_UNDERLINE_COLOR] = underlineColor;
         }
 
         // G4: merge adjacent runs that are indistinguishable on screen. Pass A already collapses
@@ -2169,23 +2610,23 @@ public final class TerminalRenderer {
         // drivers), so plain drawRect() calls are used.
         if (mDrawRowBackgrounds) {
         if (mVisualGrid) {
-            drawVisualBackgrounds(canvas, rawBgColor);
+            drawVisualBackgrounds(canvas);
         } else {
             for (int i = 0; i < mRunCount; i++) {
                 final int base = i * RUN_STRIDE;
                 if (mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0) {
                     continue;
                 }
-                final int backColor = mRunData[base + RUN_BACK_COLOR];
-                // Skip runs whose background equals the base fill — it is already on the canvas.
-                // The comparison must use rawBgColor, the *effective* base colour: reverse video
-                // swaps fore/back in resolveRunColors, so there the default cells carry the
-                // foreground palette entry as their background (comparing against
-                // COLOR_INDEX_BACKGROUND would repaint the whole screen opaque and kill the
-                // transparency in reverse-video mode).
-                if (backColor == rawBgColor) {
+                final int backgroundMode = mRunData[base + RUN_BACKGROUND_MODE];
+                // Ghostty's alpha rule already decided which cells paint their own background;
+                // a default cell (including reverse-video cells whose effective background is
+                // the base fill) leaves the already-drawn base visible either way. An explicit
+                // background that happens to match the base fill is still distinct and must
+                // paint, including when it is opaque.
+                if (backgroundMode == RUN_BG_NONE) {
                     continue;
                 }
+                final int backColor = mRunData[base + RUN_BACK_COLOR];
 
                 int endRun = i + 1;
                 while (endRun < mRunCount) {
@@ -2193,7 +2634,8 @@ public final class TerminalRenderer {
                     if (mRunData[endBase + RUN_FONT_WIDTH_MISMATCH] != 0) {
                         break;
                     }
-                    if (mRunData[endBase + RUN_BACK_COLOR] != backColor) {
+                    if (mRunData[endBase + RUN_BACK_COLOR] != backColor
+                            || mRunData[endBase + RUN_BACKGROUND_MODE] != backgroundMode) {
                         break;
                     }
                     endRun++;
@@ -2203,14 +2645,15 @@ public final class TerminalRenderer {
                 final int lastBase = (endRun - 1) * RUN_STRIDE;
                 final float right = (mRunData[lastBase + RUN_START_COLUMN]
                     + mRunData[lastBase + RUN_WIDTH_COLUMNS]) * mFontWidth;
-                // Painted backgrounds (explicit SGR/truecolor colours, inverse video,
-                // selection) get the same alpha as the default fill so the wallpaper shows
-                // through them at the same rate as through the default background. The fill
-                // must use SRC: it replaces the base fill instead of stacking on it — an
-                // SRC_OVER translucent layer over the translucent base would compose to a
-                // higher alpha (2A−A²), leaving painted cells more opaque than (and tinted
-                // by) their neighbours. bgFillPaint() picks SRC_OVER or SRC accordingly.
-                canvas.drawRect(left, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent, right, heightOffset, bgFillPaint(backColor));
+                // Painted backgrounds (selection, inverse and explicit cell backgrounds)
+                // always get the configured background alpha so the wallpaper shows through
+                // them at the same rate as through the default background. The fill must use
+                // SRC: it replaces the base fill instead of stacking on it — an SRC_OVER
+                // translucent layer over the translucent base would compose to a higher alpha
+                // (2A−A²), leaving painted cells more opaque than (and tinted by) their
+                // neighbours. bgFillPaint() picks SRC_OVER or SRC accordingly.
+                canvas.drawRect(left, heightOffset - mRenderLineSpacingAndAscent + mRenderAscent, right, heightOffset,
+                    bgFillPaint(backColor));
 
                 i = endRun - 1;
             }
@@ -2225,7 +2668,8 @@ public final class TerminalRenderer {
                 final float left = mRunData[base + RUN_START_COLUMN] * mFontWidth;
                 final float right = left + mRunData[base + RUN_WIDTH_COLUMNS] * mFontWidth;
                 drawMismatchBackground(canvas, mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
-                    mRunData[base + RUN_BACK_COLOR], rawBgColor, left, right, heightOffset);
+                    mRunData[base + RUN_BACK_COLOR],
+                    mRunData[base + RUN_BACKGROUND_MODE], left, right, heightOffset);
             }
         }
         }
@@ -2249,13 +2693,74 @@ public final class TerminalRenderer {
                     mRunData[base + RUN_EFFECT],
                     mRunData[base + RUN_FORE_COLOR],
                     mRunData[base + RUN_BACK_COLOR],
-                    mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0, rawBgColor,
+                    mRunData[base + RUN_UNDERLINE_COLOR],
+                    mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
+                    mRunData[base + RUN_BACKGROUND_MODE],
                     mRunData[base + RUN_BLOCK_FILL] != 0,
                     mRunData[base + RUN_EMOJI_CLUSTER] != 0,
                     mRunData[base + RUN_ASCII_ONLY] != 0,
                     mRunData[base + RUN_MINIFONT] != 0,
                     mRunData[base + RUN_MINIFONT_UNIFORM]);
             }
+            if (!mVisualGrid) {
+                // Ghostty paints the cursor above glyphs; a hollow outline must not be covered
+                // by the very character it surrounds (for example a full block cell).
+                drawNaturalHollowCursor(canvas, heightOffset);
+            }
+        }
+    }
+
+    /**
+     * Base-fill the dirty natural rows in the underlay band before {@code below_background}
+     * images are drawn. Full frames already received their base fill from {@code drawColor()}.
+     */
+    private void renderNaturalBaseFill(Canvas canvas, int topRow, int endRow,
+                                       int bandFirstRow, int bandLastRow,
+                                       int renderStartRow, int renderEndRow,
+                                       Rect dirtyRect, Paint baseFillPaint,
+                                       float viewLeft, float viewRight) {
+        if (dirtyRect == null) {
+            return;
+        }
+        float heightOffset = mRenderLineSpacingAndAscent;
+        for (int row = topRow; row < endRow; row++) {
+            heightOffset += mRenderLineSpacing;
+            if (row < renderStartRow || row >= renderEndRow) {
+                continue;
+            }
+            if (row < bandFirstRow || row >= bandLastRow) {
+                continue;
+            }
+            final float rowTop = heightOffset - mRenderLineSpacing;
+            canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
+        }
+    }
+
+    /**
+     * Base-fill the dirty visual rows before {@code below_background} images are drawn. The
+     * background pre-pass later paints only explicit cell backgrounds/selection/cursor over the
+     * base, so the image stays underneath them; on a full frame {@code drawColor()} already
+     * supplied this fill and no per-row band is needed.
+     */
+    private void renderVisualBaseFill(TerminalRenderSource source, Canvas canvas,
+                                      int topRow, int endRow, int renderStartRow,
+                                      int renderEndRow, Rect dirtyRect, boolean pixelsValid,
+                                      boolean forceDraw, Paint baseFillPaint) {
+        canvas.save();
+        canvas.setMatrix(mVisualCanvasMatrix);
+        try {
+            for (int row = topRow; row < endRow; row++) {
+                if (shouldSkipBackgroundRow(source, row, renderStartRow, renderEndRow,
+                        dirtyRect, pixelsValid, forceDraw)) {
+                    continue;
+                }
+                final int visualRowIndex = row - topRow;
+                mVisualPassRowTop = mVisualRowBoundaries[visualRowIndex];
+                mVisualPassRowBottom = mVisualRowBoundaries[visualRowIndex + 1];
+                drawVisualRowBand(canvas, baseFillPaint);
+            }
+        } finally {
+            canvas.restore();
         }
     }
 
@@ -2269,8 +2774,9 @@ public final class TerminalRenderer {
      * overhang can become a visible stripe. The pre-pass deliberately rebuilds the run boundaries
      * instead of caching them: visual mode already disables the row-picture cache because its
      * rounded coordinates depend on the current scroll offset. It calls the builder with text
-     * painting off, so the builder skips native glyph measurement and only resolves the colours,
-     * selection and cursor needed for the background pass.</p>
+     * painting off, so the builder skips native glyph measurement and only resolves the colours
+     * and selection needed for the background pass. Cursor rectangles are deferred until after
+     * {@code below_text} images.</p>
      */
     private void renderVisualBackgrounds(TerminalRenderSource source, Canvas canvas,
                                          int topRow, int endRow, int renderStartRow,
@@ -2279,16 +2785,14 @@ public final class TerminalRenderer {
                                          int selectionY1, int selectionY2, int selectionX1,
                                          int selectionX2, boolean reverseVideo, int[] palette,
                                          int rawBgColor, Rect dirtyRect, boolean pixelsValid,
-                                         boolean forceDraw, Paint baseFillPaint) {
+                                         boolean forceDraw) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
-        // once avoids a save/setMatrix/restore pair for every row's band, backgrounds and cursor.
-        final long paletteHash = paletteHash(palette);
+        // once avoids a save/setMatrix/restore pair for every row's background and selection.
+        final long paletteHash = paletteHash(palette, source.getCursorOverrideColor());
         canvas.save();
         canvas.setMatrix(mVisualCanvasMatrix);
         try {
-            float heightOffset = mRenderLineSpacingAndAscent;
             for (int row = topRow; row < endRow; row++) {
-                heightOffset += mRenderLineSpacing;
                 if (shouldSkipBackgroundRow(source, row, renderStartRow, renderEndRow,
                         dirtyRect, pixelsValid, forceDraw)) {
                     continue;
@@ -2297,9 +2801,6 @@ public final class TerminalRenderer {
                 final int visualRowIndex = row - topRow;
                 mVisualPassRowTop = mVisualRowBoundaries[visualRowIndex];
                 mVisualPassRowBottom = mVisualRowBoundaries[visualRowIndex + 1];
-                if (dirtyRect != null) {
-                    drawVisualRowBand(canvas, baseFillPaint);
-                }
 
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
                 resolveSelectionSpan(row, selectionY1, selectionY2, selectionX1, selectionX2,
@@ -2310,7 +2811,7 @@ public final class TerminalRenderer {
                 final TerminalRow lineObject = source.getLineOrBlank(row);
                 final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source, lineObject,
                     mVisualRunCache.get(lineObject), columns, cursorX, cursorShape, selx1, selx2,
-                    reverseVideo, palette, rawBgColor, heightOffset, paletteHash);
+                    reverseVideo, palette, rawBgColor, paletteHash);
                 mVisualRowEntries[visualRowIndex] = painted;
                 mVisualRowLines[visualRowIndex] = lineObject;
                 if (painted.hasVectorText) {
@@ -2365,13 +2866,13 @@ public final class TerminalRenderer {
                                                     int cursorX, int cursorShape, int selx1,
                                                     int selx2, boolean reverseVideo,
                                                     int[] palette, int rawBgColor,
-                                                    float heightOffset, long paletteHash) {
+                                                    long paletteHash) {
         if (cachedRuns != null && cachedRuns.matches(lineObject, columns, cursorX,
                 cursorShape, selx1, selx2, reverseVideo, paletteHash, mTextSizePx,
                 mFontWidth, mTypeface, mCellFitted)) {
             // B1/B5: draw the backgrounds straight from the cache entry and expose the
             // same entry to the text pass. No run data is copied.
-            drawVisualBackgrounds(canvas, rawBgColor, cachedRuns);
+            drawVisualBackgrounds(canvas, cachedRuns);
             return cachedRuns;
         }
         if (cachedRuns == null) {
@@ -2380,10 +2881,12 @@ public final class TerminalRenderer {
         cachedRuns.ensureCapacity(columns);
         // B2/B5: renderRow() writes through the builder array. Lend it the entry's
         // interleaved array for the miss, then swap back so the cache owns the run list.
+        // No heightOffset is needed with drawText=false in the visual grid: backgrounds use
+        // the precomputed row boundaries.
         swapRunDataWithCacheEntry(cachedRuns);
         try {
             renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                cursorShape, reverseVideo, palette, rawBgColor, heightOffset, false);
+                cursorShape, reverseVideo, palette, rawBgColor, 0f, false);
         } finally {
             swapRunDataWithCacheEntry(cachedRuns);
         }
@@ -2433,11 +2936,24 @@ public final class TerminalRenderer {
      */
     private void prepareVisualRowBoundaries(int rows, float gridTop, float rowHeight,
                                             float cellWidth) {
-        if (mVisualRowBoundaries.length < rows + 1) {
-            mVisualRowBoundaries = new int[rows + 1];
-        }
-        for (int row = 0; row <= rows; row++) {
-            mVisualRowBoundaries[row] = Math.round(gridTop + row * rowHeight);
+        if (mVisualRowBoundaryRows != rows
+                || mVisualRowBoundaryGridTop != gridTop
+                || mVisualRowBoundaryRowHeight != rowHeight) {
+            if (mVisualRowBoundaries.length < rows + 1) {
+                mVisualRowBoundaries = new int[rows + 1];
+            }
+            for (int row = 0; row <= rows; row++) {
+                mVisualRowBoundaries[row] = Math.round(gridTop + row * rowHeight);
+            }
+            final float rowScaleY = rowHeight / mRenderLineSpacing;
+            mVisualMinifontAscentOffset = mRenderAscent * rowScaleY;
+            mVisualMinifontThickness = Math.max(1f, (mTextSizePx / 16f) * rowScaleY);
+            mVisualMinifontUnderlineGap = Math.max(mVisualMinifontThickness,
+                rowHeight * 0.125f);
+            mVisualMinifontStrikeOffset = rowHeight * 0.2f;
+            mVisualRowBoundaryRows = rows;
+            mVisualRowBoundaryGridTop = gridTop;
+            mVisualRowBoundaryRowHeight = rowHeight;
         }
         mVisualMinifontMetricsValid = cellWidth > 0f && FiniteMath.isFinite(cellWidth)
             && rowHeight > 0f && FiniteMath.isFinite(rowHeight);
@@ -2453,7 +2969,8 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Paint the current row's filled bands and cursor at whole visual cell boundaries.
+     * Paint the current row's filled bands at whole visual cell boundaries. Cursors are painted
+     * separately by {@link #drawVisualFrameCursor(Canvas, int)} after {@code below_text} images.
      *
      * <p>VTE paints cell backgrounds from integer {@code column * cell_width} and
      * {@code row * cell_height} rectangles. The Android grid has to fill a viewport whose width
@@ -2462,55 +2979,108 @@ public final class TerminalRenderer {
      * the caller's pre-scale matrix once, so the integer rectangles reach the framebuffer without
      * another fractional transform.</p>
      */
-    private void drawVisualBackgrounds(Canvas canvas, int rawBgColor) {
-        drawVisualBackgrounds(canvas, rawBgColor, mRunData, mRunCount,
-            mRunCursorIndex, mRunCursorCount);
+    private void drawVisualBackgrounds(Canvas canvas) {
+        drawVisualBackgrounds(canvas, mRunData, mRunCount);
     }
 
-    /** B1/B2: draw a cached row's backgrounds straight from its interleaved run data. */
-    private void drawVisualBackgrounds(Canvas canvas, int rawBgColor,
-                                       VisualRunCacheEntry entry) {
-        drawVisualBackgrounds(canvas, rawBgColor, entry.data, entry.count,
-            entry.cursorRunIndex, entry.cursorRunCount);
+    /** B1/B2: draw a cached row's backgrounds from its pre-coalesced rectangle list. */
+    private void drawVisualBackgrounds(Canvas canvas, VisualRunCacheEntry entry) {
+        final int top = mVisualPassRowTop;
+        final int bottom = mVisualPassRowBottom;
+        final int rectCount = entry.backgroundRectCount;
+        if (rectCount <= 0 || bottom <= top) {
+            return;
+        }
+        final int[] rects = entry.backgroundRects;
+        // Pick the fill paint once for the row instead of repeating the alpha branch and helper
+        // call per rectangle. The edge table covers every column of a visual frame; the guarded
+        // lookup keeps the fallback for an out-of-range cached column.
+        final boolean translucent = mBackgroundAlpha < 255;
+        final Paint paint = translucent ? mBgSrcPaint : mBgPaint;
+        final int[] boundaries = mVisualColumnBoundaries;
+        final int boundaryCount = mVisualBoundaryCount;
+        for (int rect = 0; rect < rectCount; rect++) {
+            final int offset = rect * 3;
+            final int startColumn = rects[offset];
+            final int endColumn = rects[offset + 1];
+            final int left = startColumn >= 0 && startColumn < boundaryCount
+                ? boundaries[startColumn] : visualColumnX(startColumn);
+            final int right = endColumn >= 0 && endColumn < boundaryCount
+                ? boundaries[endColumn] : visualColumnX(endColumn);
+            if (right > left) {
+                final int color = rects[offset + 2];
+                setBgPaintColor(paint, translucent ? withBackgroundAlpha(color) : color);
+                canvas.drawRect(left, top, right, bottom, paint);
+            }
+        }
     }
 
-    private void drawVisualBackgrounds(Canvas canvas, int rawBgColor, int[] runs,
-                                       int runCount, int cursorRunIndex, int cursorRunCount) {
+    private void drawVisualBackgrounds(Canvas canvas, int[] runs, int runCount) {
         final int top = mVisualPassRowTop;
         final int bottom = mVisualPassRowBottom;
         if (runCount <= 0 || bottom <= top) {
             return;
         }
-        drawVisualRunBackgrounds(canvas, runs, runCount, rawBgColor, top, bottom);
+        drawVisualRunBackgrounds(canvas, runs, runCount, top, bottom);
+    }
 
-        // Cursors are backgrounds too. They must be drawn after every cell background so a
-        // neighbouring run cannot paint over the cursor's shared edge. B4: the run builder
-        // remembers the cursor run, so this no longer scans every run of every row. If a style
-        // boundary split the cursor into several runs, fall back to the scan for that rare row.
-        drawVisualCursors(canvas, runs, runCount, top, bottom, cursorRunIndex, cursorRunCount);
+    /**
+     * Paint the cursor cell after the {@code below_text} image layer. Cursors are
+     * cell-background rectangles like any other, but Ghostty draws them in the cell_text pipeline
+     * after below_text graphics and before the glyphs. The blocks are deferred from the background
+     * prepass so an underlay image cannot cover the cursor; hollow outlines still run after glyphs.
+     * Only the cursor row can carry cursor runs, so no other entry is visited.
+     */
+    private void drawVisualFrameCursor(Canvas canvas, int visualRowIndex) {
+        if (visualRowIndex < 0 || visualRowIndex >= mVisualRunRows
+                || visualRowIndex >= mVisualRowEntries.length) {
+            return;
+        }
+        final VisualRunCacheEntry entry = mVisualRowEntries[visualRowIndex];
+        if (entry == null || entry.count <= 0) {
+            return;
+        }
+        drawVisualCursors(canvas, entry.data, entry.count,
+            mVisualRowBoundaries[visualRowIndex], mVisualRowBoundaries[visualRowIndex + 1],
+            entry.cursorRunIndex, entry.cursorRunCount);
     }
 
     private void drawVisualRunBackgrounds(Canvas canvas, int[] runs, int runCount,
-                                          int rawBgColor, int top, int bottom) {
+                                          int top, int bottom) {
+        final boolean translucent = mBackgroundAlpha < 255;
+        final Paint paint = translucent ? mBgSrcPaint : mBgPaint;
+        final int[] boundaries = mVisualColumnBoundaries;
+        final int boundaryCount = mVisualBoundaryCount;
         int i = 0;
         while (i < runCount) {
             final int base = i * RUN_STRIDE;
+            final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
+            // Default-background cells are already covered by the base fill; only runs that
+            // Ghostty's alpha rule marks for painting get their own rect.
+            if (backgroundMode == RUN_BG_NONE) {
+                i++;
+                continue;
+            }
             final int currentBackColor = runs[base + RUN_BACK_COLOR];
             int endRun = i + 1;
             while (endRun < runCount
+                    && runs[endRun * RUN_STRIDE + RUN_BACKGROUND_MODE] == backgroundMode
                     && runs[endRun * RUN_STRIDE + RUN_BACK_COLOR] == currentBackColor) {
                 endRun++;
             }
 
-            // The base fill already covers default-background cells.
-            if (currentBackColor != rawBgColor) {
-                final int left = visualColumnX(runs[base + RUN_START_COLUMN]);
-                final int lastBase = (endRun - 1) * RUN_STRIDE;
-                final int right = visualColumnX(runs[lastBase + RUN_START_COLUMN]
-                        + runs[lastBase + RUN_WIDTH_COLUMNS]);
-                if (right > left) {
-                    canvas.drawRect(left, top, right, bottom, bgFillPaint(currentBackColor));
-                }
+            final int startColumn = runs[base + RUN_START_COLUMN];
+            final int lastBase = (endRun - 1) * RUN_STRIDE;
+            final int endColumn = runs[lastBase + RUN_START_COLUMN]
+                + runs[lastBase + RUN_WIDTH_COLUMNS];
+            final int left = startColumn >= 0 && startColumn < boundaryCount
+                ? boundaries[startColumn] : visualColumnX(startColumn);
+            final int right = endColumn >= 0 && endColumn < boundaryCount
+                ? boundaries[endColumn] : visualColumnX(endColumn);
+            if (right > left) {
+                setBgPaintColor(paint, translucent
+                    ? withBackgroundAlpha(currentBackColor) : currentBackColor);
+                canvas.drawRect(left, top, right, bottom, paint);
             }
             i = endRun;
         }
@@ -2552,14 +3122,54 @@ public final class TerminalRenderer {
 
         int cursorTop = top;
         int cursorRight = right;
+        if (cursorStyle == TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            // Painted after the row's text by drawVisualHollowCursor(), matching Ghostty's
+            // cursor layer on top of glyphs.
+            return;
+        }
         if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) {
-            cursorTop = bottom - Math.max(1, (bottom - top) / 4);
-        } else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) {
-            cursorRight = left + Math.max(1, (right - left) / 4);
+            // Same underline position as drawTextDecorations(), so the cursor line sits on the
+            // glyph underline when both are present, matching Ghostty's shared underline sprite.
+            final float thickness = cursorThickness();
+            final float baseline = visualBaseline(top, bottom - top, mRenderLineSpacing,
+                mRenderAscent);
+            final float underlineY = baseline
+                + Math.max(thickness, mRenderLineSpacing * 0.125f);
+            if (bottom > top) {
+                canvas.drawRect(left, underlineY, right, underlineY + thickness,
+                    bgFillPaint(cursorColor));
+            }
+            return;
+        }
+        if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) {
+            // Ghostty special.zig cursor_bar: a bar half its thickness over the left cell edge,
+            // rounded up so a 1px bar shifts left by one pixel instead of sitting inside the cell.
+            final float colScale = mFontWidth > 0f
+                ? mVisualPassCellWidth / mFontWidth : 1f;
+            final float thickness = cursorThickness(colScale);
+            final float barLeft = left - (thickness + 1f) / 2f;
+            if (bottom > top) {
+                canvas.drawRect(barLeft, top, barLeft + thickness, bottom,
+                    bgFillPaint(cursorColor));
+            }
+            return;
         }
         if (cursorRight > left && bottom > cursorTop) {
             canvas.drawRect(left, cursorTop, cursorRight, bottom, bgFillPaint(cursorColor));
         }
+    }
+
+    /**
+     * Ghostty's cursor sprite thickness ({@code metrics.cursor_thickness}, adjustable through
+     * {@code adjust-cursor-thickness}). Android has no such preference, so the hollow cursor
+     * stroke's text-size-derived weight is reused for the bar and underline cursors too.
+     */
+    private float cursorThickness() {
+        return Math.max(1f, mTextSizePx / 16f);
+    }
+
+    private float cursorThickness(float scale) {
+        return Math.max(1f, (mTextSizePx / 16f) * scale);
     }
 
     /** Fill the current visual row band across the view during a partial repaint. */
@@ -2582,8 +3192,8 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Prepare the per-frame row references. The run payload itself lives in each row's cache
-     * entry; only the reference arrays and the minifont batch buffers are frame-scoped.
+     * Prepare the per-frame row references. The run, text and minifont payloads live in each
+     * row's cache entry; only the reference arrays are frame-scoped.
      */
     private void ensureVisualRunCapacity(int rows) {
         if (mVisualRowEntries.length < rows) {
@@ -2593,15 +3203,9 @@ public final class TerminalRenderer {
         if (mVisualRowBoundaries.length < rows + 1) {
             mVisualRowBoundaries = new int[rows + 1];
         }
-        if (mVisualBatchRowStarts == null || mVisualBatchRowStarts.length < rows) {
-            mVisualBatchRowStarts = new int[rows];
-            mVisualBatchRowCounts = new int[rows];
-        }
         mVisualRunRows = rows;
-        mVisualBatchGlyphCount = 0;
         Arrays.fill(mVisualRowEntries, 0, rows, null);
         Arrays.fill(mVisualRowLines, 0, rows, null);
-        Arrays.fill(mVisualBatchRowCounts, 0, rows, 0);
     }
 
     /**
@@ -2631,7 +3235,6 @@ public final class TerminalRenderer {
         entry.count = mRunCount;
         entry.version = line.getContentVersion();
         entry.hasVectorText = mRunHasVectorText;
-        entry.allSingleColumn = mRunAllSingleColumn;
         entry.cursorRunIndex = mRunCursorIndex;
         entry.cursorRunCount = mRunCursorCount;
         entry.columns = columns;
@@ -2645,58 +3248,269 @@ public final class TerminalRenderer {
         entry.fontWidth = mFontWidth;
         entry.typeface = mTypeface;
         entry.cellFitted = mCellFitted;
+        final int runCount = mRunCount;
+        final int[] runs = entry.data;
+        buildVisualDrawLists(entry, runs, runCount, line.mText);
+        buildBackgroundRects(entry, runs, runCount);
     }
 
-    /** Copy the current row's recorded minifont spans into the frame-level batch buffer. */
-    private void recordVisualMinifontBatch(int rowIndex) {
-        if (rowIndex < 0 || rowIndex >= mVisualRunRows) {
-            return;
-        }
-        final int count = mVisualGlyphCount;
-        mVisualBatchRowCounts[rowIndex] = count;
-        if (count <= 0) {
-            return;
-        }
-        final int ints = count * VISUAL_GLYPH_STRIDE;
-        ensureVisualBatchGlyphCapacity(ints);
-        mVisualBatchRowStarts[rowIndex] = mVisualBatchGlyphCount;
-        System.arraycopy(mVisualGlyphs, 0, mVisualBatchGlyphs, mVisualBatchGlyphCount, ints);
-        mVisualBatchGlyphCount += ints;
-    }
+    /** Span layout for {@link VisualRunCacheEntry#textSpans}. */
+    private static final int VISUAL_SPAN_START_COLUMN = 0;
+    private static final int VISUAL_SPAN_WIDTH_COLUMNS = 1;
+    private static final int VISUAL_SPAN_START_CHAR = 2;
+    private static final int VISUAL_SPAN_CHAR_COUNT = 3;
+    private static final int VISUAL_SPAN_EFFECT = 4;
+    private static final int VISUAL_SPAN_FORE_COLOR = 5;
+    private static final int VISUAL_SPAN_UNDERLINE_COLOR = 6;
+    private static final int VISUAL_SPAN_FLAGS = 7;
+    private static final int VISUAL_SPAN_STRIDE = 8;
+    private static final int VISUAL_SPAN_MISMATCH = 1;
+    private static final int VISUAL_SPAN_EMOJI = 1 << 1;
+    private static final int VISUAL_SPAN_ASCII = 1 << 2;
+    private static final int VISUAL_SPAN_ALL_SINGLE_COLUMN = 1 << 3;
+    private static final int VISUAL_SPAN_DECORATION = 1 << 4;
 
-    private void ensureVisualBatchGlyphCapacity(int additional) {
-        final int needed = mVisualBatchGlyphCount + additional;
-        if (needed <= mVisualBatchGlyphs.length) {
-            return;
+    /**
+     * Precompute the decoded local-graphic spans and the merged vector-text spans once per
+     * cache miss. The merge rules are exactly those of {@link #canMergeVisualTextInto}; doing
+     * them here keeps the per-frame text pass to field reads and one draw call per span.
+     */
+    private static void buildVisualDrawLists(VisualRunCacheEntry entry, int[] runs,
+                                             int runCount, char[] text) {
+        int[] spans = entry.textSpans;
+        final int spanCapacity = Math.max(0, runCount) * VISUAL_SPAN_STRIDE;
+        if (spans == null || spans.length < spanCapacity) {
+            spans = new int[spanCapacity];
+            entry.textSpans = spans;
         }
-        int capacity = Math.max(64, mVisualBatchGlyphs.length);
-        while (capacity < needed) {
-            capacity <<= 1;
-        }
-        final int[] grown = new int[capacity];
-        System.arraycopy(mVisualBatchGlyphs, 0, grown, 0, mVisualBatchGlyphCount);
-        mVisualBatchGlyphs = grown;
-    }
-
-    /** Replay the collected bottom rows under one visual matrix. */
-    private void flushVisualMinifontBatch(Canvas canvas, float visualRowHeight) {
-        if (mVisualBatchGlyphCount <= 0) {
-            return;
-        }
-        canvas.setMatrix(mVisualCanvasMatrix);
-        try {
-            for (int rowIndex = 0; rowIndex < mVisualRunRows; rowIndex++) {
-                final int count = mVisualBatchRowCounts[rowIndex];
-                if (count <= 0) {
-                    continue;
-                }
-                drawVisualMinifontRow(canvas, mVisualBatchGlyphs,
-                    mVisualBatchRowStarts[rowIndex], count, visualRowHeight,
-                    mVisualRowBoundaries[rowIndex], mVisualRowBoundaries[rowIndex + 1],
-                    true);
+        int spanCount = 0;
+        int minifontGlyphCount = 0;
+        int activeSpan = -1;
+        int activeFirstBase = -1;
+        int activeEndChar = 0;
+        int activeEndColumn = 0;
+        boolean activeCanExtend = false;
+        for (int i = 0; i < runCount; i++) {
+            final int base = i * RUN_STRIDE;
+            final int charCount = runs[base + RUN_CHAR_COUNT];
+            final int effect = runs[base + RUN_EFFECT];
+            if (charCount <= 0
+                    || (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
+                continue;
             }
-        } finally {
-            canvas.setMatrix(mNaturalCanvasMatrix);
+            if (runs[base + RUN_MINIFONT] != 0) {
+                final int foreColor = runs[base + RUN_FORE_COLOR];
+                final int underlineColor = runs[base + RUN_UNDERLINE_COLOR];
+                entry.minifontGlyphs = ensureGlyphArrayCapacity(entry.minifontGlyphs,
+                    minifontGlyphCount, charCount);
+                minifontGlyphCount = appendMinifontGlyphSpans(entry.minifontGlyphs,
+                    minifontGlyphCount, text, runs[base + RUN_START_COLUMN],
+                    runs[base + RUN_START_CHAR], charCount, foreColor,
+                    visualDecorationFlags(effect),
+                    underlineColor == 0 ? foreColor : underlineColor);
+                // The previous loop stopped merging at a non-plain minifont run.
+                activeSpan = -1;
+                activeFirstBase = -1;
+                activeCanExtend = false;
+                continue;
+            }
+            final int startColumn = runs[base + RUN_START_COLUMN];
+            final int startChar = runs[base + RUN_START_CHAR];
+            final int endChar = startChar + charCount;
+            final int endColumn = startColumn + runs[base + RUN_WIDTH_COLUMNS];
+            if (activeSpan >= 0 && activeCanExtend
+                    && canMergeVisualTextInto(runs, activeFirstBase, base,
+                        activeEndChar, activeEndColumn)) {
+                final int offset = activeSpan;
+                spans[offset + VISUAL_SPAN_WIDTH_COLUMNS] =
+                    endColumn - spans[offset + VISUAL_SPAN_START_COLUMN];
+                spans[offset + VISUAL_SPAN_CHAR_COUNT] =
+                    endChar - spans[offset + VISUAL_SPAN_START_CHAR];
+                int flags = spans[offset + VISUAL_SPAN_FLAGS];
+                if (runs[base + RUN_ASCII_ONLY] == 0) {
+                    flags &= ~VISUAL_SPAN_ASCII;
+                }
+                if (runs[base + RUN_ALL_SINGLE_COLUMN] == 0) {
+                    flags &= ~VISUAL_SPAN_ALL_SINGLE_COLUMN;
+                }
+                spans[offset + VISUAL_SPAN_FLAGS] = flags;
+                activeEndChar = endChar;
+                activeEndColumn = endColumn;
+                continue;
+            }
+            final int offset = spanCount * VISUAL_SPAN_STRIDE;
+            spans[offset + VISUAL_SPAN_START_COLUMN] = startColumn;
+            spans[offset + VISUAL_SPAN_WIDTH_COLUMNS] = runs[base + RUN_WIDTH_COLUMNS];
+            spans[offset + VISUAL_SPAN_START_CHAR] = startChar;
+            spans[offset + VISUAL_SPAN_CHAR_COUNT] = charCount;
+            spans[offset + VISUAL_SPAN_EFFECT] = effect;
+            spans[offset + VISUAL_SPAN_FORE_COLOR] = runs[base + RUN_FORE_COLOR];
+            spans[offset + VISUAL_SPAN_UNDERLINE_COLOR] = runs[base + RUN_UNDERLINE_COLOR];
+            int flags = 0;
+            if (runs[base + RUN_FONT_WIDTH_MISMATCH] != 0) {
+                flags |= VISUAL_SPAN_MISMATCH;
+            }
+            if (runs[base + RUN_EMOJI_CLUSTER] != 0) {
+                flags |= VISUAL_SPAN_EMOJI;
+            }
+            if (runs[base + RUN_ASCII_ONLY] != 0) {
+                flags |= VISUAL_SPAN_ASCII;
+            }
+            if (runs[base + RUN_ALL_SINGLE_COLUMN] != 0) {
+                flags |= VISUAL_SPAN_ALL_SINGLE_COLUMN;
+            }
+            if ((effect & PAINTED_DECORATION_MASK) != 0) {
+                flags |= VISUAL_SPAN_DECORATION;
+            }
+            spans[offset + VISUAL_SPAN_FLAGS] = flags;
+            spanCount++;
+            activeSpan = offset;
+            activeFirstBase = base;
+            activeEndChar = endChar;
+            activeEndColumn = endColumn;
+            activeCanExtend = runs[base + RUN_BLOCK_FILL] == 0
+                && runs[base + RUN_EMOJI_CLUSTER] == 0
+                && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
+        }
+        entry.textSpanCount = spanCount;
+        entry.minifontGlyphCount = minifontGlyphCount;
+        buildMinifontDecorations(entry);
+    }
+
+    private static final int VISUAL_DECORATION_START_COLUMN = 0;
+    private static final int VISUAL_DECORATION_END_COLUMN = 1;
+    private static final int VISUAL_DECORATION_COLOR = 2;
+    private static final int VISUAL_DECORATION_UNDERLINE_COLOR = 3;
+    private static final int VISUAL_DECORATION_FLAGS = 4;
+    private static final int VISUAL_DECORATION_STRIDE = 5;
+
+    /** Coalesce the decoded minifont spans into contiguous decoration runs once per miss. */
+    private static void buildMinifontDecorations(VisualRunCacheEntry entry) {
+        final int glyphCount = entry.minifontGlyphCount;
+        if (glyphCount <= 0) {
+            entry.minifontDecorationCount = 0;
+            return;
+        }
+        int[] decorations = entry.minifontDecorations;
+        final int needed = glyphCount * VISUAL_DECORATION_STRIDE;
+        if (decorations == null || decorations.length < needed) {
+            decorations = new int[needed];
+            entry.minifontDecorations = decorations;
+        }
+        final int[] glyphs = entry.minifontGlyphs;
+        int decorationCount = 0;
+        int runStartColumn = -1;
+        int runEndColumn = -1;
+        int runColor = 0;
+        int runUnderlineColor = 0;
+        int runFlags = 0;
+        for (int i = 0, base = 0; i < glyphCount; i++, base += VISUAL_GLYPH_STRIDE) {
+            final int column = glyphs[base];
+            final int color = glyphs[base + 2];
+            final int flags = glyphs[base + 3] & VISUAL_GLYPH_DECORATION_MASK;
+            final int count = glyphs[base + 4];
+            final int underlineColor = glyphs[base + VISUAL_GLYPH_UNDERLINE_COLOR];
+            if (count <= 0) {
+                continue;
+            }
+            final int lastColumn = column + count - 1;
+            if (flags == 0) {
+                if (runStartColumn >= 0) {
+                    decorations = writeMinifontDecorationRun(decorations, decorationCount++,
+                        runStartColumn, runEndColumn, runColor, runUnderlineColor, runFlags);
+                    runStartColumn = -1;
+                }
+                continue;
+            }
+            if (isSameDecorationRun(runStartColumn, flags, runFlags, color, runColor,
+                    underlineColor, runUnderlineColor, column, runEndColumn)) {
+                runEndColumn = lastColumn;
+                continue;
+            }
+            if (runStartColumn >= 0) {
+                decorations = writeMinifontDecorationRun(decorations, decorationCount++,
+                    runStartColumn, runEndColumn, runColor, runUnderlineColor, runFlags);
+            }
+            runStartColumn = column;
+            runEndColumn = lastColumn;
+            runColor = color;
+            runUnderlineColor = underlineColor;
+            runFlags = flags;
+        }
+        if (runStartColumn >= 0) {
+            decorations = writeMinifontDecorationRun(decorations, decorationCount++,
+                runStartColumn, runEndColumn, runColor, runUnderlineColor, runFlags);
+        }
+        entry.minifontDecorations = decorations;
+        entry.minifontDecorationCount = decorationCount;
+    }
+
+    private static int[] writeMinifontDecorationRun(int[] decorations, int index,
+                                                    int startColumn, int endColumn,
+                                                    int color, int underlineColor,
+                                                    int flags) {
+        final int offset = index * VISUAL_DECORATION_STRIDE;
+        decorations[offset + VISUAL_DECORATION_START_COLUMN] = startColumn;
+        decorations[offset + VISUAL_DECORATION_END_COLUMN] = endColumn;
+        decorations[offset + VISUAL_DECORATION_COLOR] = color;
+        decorations[offset + VISUAL_DECORATION_UNDERLINE_COLOR] = underlineColor;
+        decorations[offset + VISUAL_DECORATION_FLAGS] = flags;
+        return decorations;
+    }
+
+    /** Coalesce the entry's painted background runs into one list of column rectangles. */
+    private static void buildBackgroundRects(VisualRunCacheEntry entry, int[] runs, int runCount) {
+        int[] rects = entry.backgroundRects;
+        final int needed = Math.max(0, runCount) * 3;
+        if (rects == null || rects.length < needed) {
+            rects = new int[needed];
+            entry.backgroundRects = rects;
+        }
+        int rectCount = 0;
+        int i = 0;
+        while (i < runCount) {
+            final int base = i * RUN_STRIDE;
+            final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
+            if (backgroundMode == RUN_BG_NONE) {
+                i++;
+                continue;
+            }
+            final int color = runs[base + RUN_BACK_COLOR];
+            final int startColumn = runs[base + RUN_START_COLUMN];
+            int endColumn = startColumn + runs[base + RUN_WIDTH_COLUMNS];
+            int endRun = i + 1;
+            while (endRun < runCount) {
+                final int endBase = endRun * RUN_STRIDE;
+                if (runs[endBase + RUN_BACKGROUND_MODE] != backgroundMode
+                        || runs[endBase + RUN_BACK_COLOR] != color) {
+                    break;
+                }
+                endColumn = runs[endBase + RUN_START_COLUMN]
+                    + runs[endBase + RUN_WIDTH_COLUMNS];
+                endRun++;
+            }
+            final int out = rectCount * 3;
+            rects[out] = startColumn;
+            rects[out + 1] = endColumn;
+            rects[out + 2] = color;
+            rectCount++;
+            i = endRun;
+        }
+        entry.backgroundRectCount = rectCount;
+    }
+
+    /**
+     * Replay the bottom rows' cached minifont spans; the visual matrix is already installed for
+     * the pass, so the entries are read directly without copying their glyph records.
+     */
+    private void flushVisualMinifontBatch(Canvas canvas, int firstRowIndex) {
+        for (int rowIndex = firstRowIndex; rowIndex < mVisualRunRows; rowIndex++) {
+            final VisualRunCacheEntry entry = mVisualRowEntries[rowIndex];
+            if (entry == null || entry.minifontGlyphCount <= 0) {
+                continue;
+            }
+            drawVisualMinifontRow(canvas, entry,
+                mVisualRowBoundaries[rowIndex], mVisualRowBoundaries[rowIndex + 1]);
         }
     }
 
@@ -2711,71 +3525,26 @@ public final class TerminalRenderer {
      * own canvas transform (width mismatch, cell-fitted emoji clusters) or their own xfermode
      * (block fill) stay separate. The same predicate is unit-tested directly.</p>
      */
-    private void drawStoredMinifontRun(char[] text, int[] runs, int base, int charCount,
-                                       int effect) {
-        if (charCount <= 0) {
-            return;
-        }
-        // The visual minifont pass only records spans; it does not use the text paint, cursor or
-        // background branches of drawRunText(). Apply DIM first: the minifont masks are tinted
-        // with the final ink colour.
-        int foreColor = runs[base + RUN_FORE_COLOR];
-        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0) {
-            foreColor = dimForeColor(foreColor);
-        }
-        recordMinifontRun(text, runs[base + RUN_START_COLUMN], runs[base + RUN_START_CHAR],
-            charCount, foreColor,
-            (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0,
-            (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0);
-    }
-
-    private void drawStoredVisualRunsDirect(Canvas canvas, char[] text,
-                                            VisualRunCacheEntry entry) {
-        final int count = entry.count;
-        final int[] runs = entry.data;
-        final boolean allSingleColumn = entry.allSingleColumn;
-        int i = 0;
-        while (i < count) {
-            final int base = i * RUN_STRIDE;
-            final int charCount = runs[base + RUN_CHAR_COUNT];
-            final int effect = runs[base + RUN_EFFECT];
-            if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) {
-                i++;
-                continue;
-            }
-            if (runs[base + RUN_MINIFONT] != 0) {
-                drawStoredMinifontRun(text, runs, base, charCount, effect);
-                i++;
-                continue;
-            }
-
-            int end = i + 1;
-            int endChar = runs[base + RUN_START_CHAR] + charCount;
-            int endColumn = runs[base + RUN_START_COLUMN] + runs[base + RUN_WIDTH_COLUMNS];
-            final boolean mergeable = runs[base + RUN_BLOCK_FILL] == 0
-                && runs[base + RUN_EMOJI_CLUSTER] == 0
-                && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
-            boolean mergedAsciiOnly = runs[base + RUN_ASCII_ONLY] != 0;
-            if (mergeable) {
-                while (end < count && canMergeVisualText(entry, i, end, endChar, endColumn)) {
-                    final int endBase = end * RUN_STRIDE;
-                    endChar = runs[endBase + RUN_START_CHAR] + runs[endBase + RUN_CHAR_COUNT];
-                    endColumn = runs[endBase + RUN_START_COLUMN]
-                        + runs[endBase + RUN_WIDTH_COLUMNS];
-                    mergedAsciiOnly &= runs[endBase + RUN_ASCII_ONLY] != 0;
-                    end++;
-                }
-            }
-
-            final int startColumn = runs[base + RUN_START_COLUMN];
-            final int startChar = runs[base + RUN_START_CHAR];
-            final int textCharCount = endChar - startChar;
-            drawVisualTextRun(canvas, text, startColumn, endColumn - startColumn,
-                startChar, textCharCount, effect, runs[base + RUN_FORE_COLOR],
-                runs[base + RUN_FONT_WIDTH_MISMATCH] != 0,
-                runs[base + RUN_EMOJI_CLUSTER] != 0,
-                mergedAsciiOnly, allSingleColumn);
-            i = end;
+    /** Draw the row's precomputed merged vector-text spans, preserving run order. */
+    private void drawStoredVisualTextRuns(Canvas canvas, char[] text,
+                                          VisualRunCacheEntry entry) {
+        final int count = entry.textSpanCount;
+        final int[] spans = entry.textSpans;
+        for (int i = 0, offset = 0; i < count; i++, offset += VISUAL_SPAN_STRIDE) {
+            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+            drawVisualTextRun(canvas, text,
+                spans[offset + VISUAL_SPAN_START_COLUMN],
+                spans[offset + VISUAL_SPAN_WIDTH_COLUMNS],
+                spans[offset + VISUAL_SPAN_START_CHAR],
+                spans[offset + VISUAL_SPAN_CHAR_COUNT],
+                spans[offset + VISUAL_SPAN_EFFECT],
+                spans[offset + VISUAL_SPAN_FORE_COLOR],
+                spans[offset + VISUAL_SPAN_UNDERLINE_COLOR],
+                (flags & VISUAL_SPAN_MISMATCH) != 0,
+                (flags & VISUAL_SPAN_EMOJI) != 0,
+                (flags & VISUAL_SPAN_ASCII) != 0,
+                (flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0,
+                (flags & VISUAL_SPAN_DECORATION) != 0);
         }
     }
 
@@ -2789,6 +3558,17 @@ public final class TerminalRenderer {
         final int[] runs = entry.data;
         final int firstBase = first * RUN_STRIDE;
         final int nextBase = next * RUN_STRIDE;
+        return isPlainVisualRun(runs, firstBase)
+            && isPlainVisualRun(runs, nextBase)
+            && canMergeVisualTextInto(runs, firstBase, nextBase, endChar, endColumn);
+    }
+
+    /**
+     * Field-only half of {@link #canMergeVisualText} for the next run in the compact drawable
+     * list. The caller has already established that the first run is plain.
+     */
+    private static boolean canMergeVisualTextInto(int[] runs, int firstBase, int nextBase,
+                                                  int endChar, int endColumn) {
         final boolean jointMatches = runs[nextBase + RUN_START_CHAR] == endChar
             && runs[nextBase + RUN_START_COLUMN] == endColumn
             && runs[nextBase + RUN_CHAR_COUNT] > 0
@@ -2796,9 +3576,10 @@ public final class TerminalRenderer {
         final boolean effectMatches = runs[nextBase + RUN_EFFECT] == runs[firstBase + RUN_EFFECT]
             && (runs[nextBase + RUN_EFFECT] & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0;
         final boolean colorsMatch = runs[nextBase + RUN_FORE_COLOR] == runs[firstBase + RUN_FORE_COLOR]
+            && runs[nextBase + RUN_UNDERLINE_COLOR] == runs[firstBase + RUN_UNDERLINE_COLOR]
             && runs[nextBase + RUN_CURSOR_COLOR] == runs[firstBase + RUN_CURSOR_COLOR];
         return jointMatches && effectMatches && colorsMatch
-            && isPlainVisualRun(runs, firstBase) && isPlainVisualRun(runs, nextBase);
+            && isPlainVisualRun(runs, nextBase);
     }
 
     /** True when a run carries no per-cell drawing mode that would block a text merge. */
@@ -2844,6 +3625,8 @@ public final class TerminalRenderer {
     private boolean colorsMatch(int ab, int bb) {
         return mRunData[ab + RUN_FORE_COLOR] == mRunData[bb + RUN_FORE_COLOR]
             && mRunData[ab + RUN_BACK_COLOR] == mRunData[bb + RUN_BACK_COLOR]
+            && mRunData[ab + RUN_BACKGROUND_MODE] == mRunData[bb + RUN_BACKGROUND_MODE]
+            && mRunData[ab + RUN_UNDERLINE_COLOR] == mRunData[bb + RUN_UNDERLINE_COLOR]
             && mRunData[ab + RUN_REVERSE_VIDEO] == mRunData[bb + RUN_REVERSE_VIDEO]
             && mRunData[ab + RUN_CURSOR_COLOR] == mRunData[bb + RUN_CURSOR_COLOR];
     }
@@ -2880,6 +3663,7 @@ public final class TerminalRenderer {
             + Float.intBitsToFloat(mRunData[bb + RUN_MEASURED_WIDTH]);
         mRunData[ab + RUN_MEASURED_WIDTH] = Float.floatToRawIntBits(mergedWidth);
         mRunData[ab + RUN_ASCII_ONLY] &= mRunData[bb + RUN_ASCII_ONLY];
+        mRunData[ab + RUN_ALL_SINGLE_COLUMN] &= mRunData[bb + RUN_ALL_SINGLE_COLUMN];
         if (mRunData[bb + RUN_CHAR_COUNT] > 0) {
             mRunData[ab + RUN_CHAR_COUNT] =
                 (mRunData[bb + RUN_START_CHAR] + mRunData[bb + RUN_CHAR_COUNT])
@@ -2898,18 +3682,23 @@ public final class TerminalRenderer {
 
     private void addRun(TerminalRenderSource source, int startColumn, int runWidthColumns, int runTextColumns,
                         int startCharIndex, int runWidthChars, float measuredWidth,
-                        long style, int effect, boolean insideCursor, int cursorStyle, boolean reverseVideo, boolean insideSelection,
-                        boolean fontWidthMismatch, boolean blockFill, boolean emojiCluster,
-                        boolean asciiOnly, boolean minifont, int minifontUniform) {
-        final int cursorColor = insideCursor ? source.getPalette()[TextStyle.COLOR_INDEX_CURSOR] : 0;
-        final boolean invertCursorTextColor = insideCursor && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+                        long style, int effect, int underlineColor, boolean insideCursor, int cursorStyle, boolean reverseVideo, boolean insideSelection,
+                        boolean fontWidthMismatch, boolean blockFill,
+                        boolean emojiCluster, boolean asciiOnly, boolean minifont,
+                        int minifontUniform, boolean allSingleColumn) {
+        // Cursor cells carry a non-zero sentinel until the color pass resolves the actual body
+        // colour from the OSC 12 override and the theme cursor palette slot.
+        final int cursorColor = insideCursor ? 1 : 0;
+        final boolean invertCursorTextColor = insideCursor
+            && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
         final boolean reverse = reverseVideo || invertCursorTextColor || insideSelection;
         final int base = mRunCount * RUN_STRIDE;
         writeRunGeometry(base, startColumn, runWidthColumns, runTextColumns, startCharIndex,
             runWidthChars, measuredWidth);
         writeRunStyle(base, style, effect, cursorStyle, cursorColor, reverse);
-        writeRunFlags(base, fontWidthMismatch, emojiCluster, blockFill, asciiOnly, minifont,
-            minifontUniform);
+        mRunData[base + RUN_UNDERLINE_COLOR] = underlineColor;
+        writeRunFlags(base, fontWidthMismatch, emojiCluster, blockFill,
+            asciiOnly, minifont, minifontUniform, allSingleColumn);
         if (hasVisibleVectorText(runWidthChars, effect, minifont)) {
             mRunHasVectorText = true;
         }
@@ -2939,14 +3728,15 @@ public final class TerminalRenderer {
     }
 
     private void writeRunFlags(int base, boolean fontWidthMismatch, boolean emojiCluster,
-                               boolean blockFill, boolean asciiOnly, boolean minifont,
-                               int minifontUniform) {
+                               boolean blockFill, boolean asciiOnly,
+                               boolean minifont, int minifontUniform, boolean allSingleColumn) {
         mRunData[base + RUN_FONT_WIDTH_MISMATCH] = fontWidthMismatch ? 1 : 0;
         mRunData[base + RUN_EMOJI_CLUSTER] = emojiCluster ? 1 : 0;
         mRunData[base + RUN_BLOCK_FILL] = blockFill ? 1 : 0;
         mRunData[base + RUN_ASCII_ONLY] = asciiOnly ? 1 : 0;
         mRunData[base + RUN_MINIFONT] = minifont ? 1 : 0;
         mRunData[base + RUN_MINIFONT_UNIFORM] = minifontUniform;
+        mRunData[base + RUN_ALL_SINGLE_COLUMN] = allSingleColumn ? 1 : 0;
     }
 
     private static boolean hasVisibleVectorText(int runWidthChars, int effect, boolean minifont) {
@@ -2980,11 +3770,41 @@ public final class TerminalRenderer {
      */
     private Paint bgFillPaint(int color) {
         if (mBackgroundAlpha >= 255) {
-            mBgPaint.setColor(color);
+            setBgPaintColor(mBgPaint, color);
             return mBgPaint;
         }
-        mBgSrcPaint.setColor(withBackgroundAlpha(color));
+        setBgPaintColor(mBgSrcPaint, withBackgroundAlpha(color));
         return mBgSrcPaint;
+    }
+
+    /** Apply {@code color} to one of the two shared fill paints, skipping redundant setColor(). */
+    private void setBgPaintColor(Paint paint, int color) {
+        final int slot = paint == mBgPaint ? 0 : 1;
+        if (mBgPaintColorSet[slot] && mBgPaintColors[slot] == color) {
+            return;
+        }
+        mBgPaintColors[slot] = color;
+        mBgPaintColorSet[slot] = true;
+        paint.setColor(color);
+    }
+
+    /**
+     * Resolve the explicit SGR 58 underline colour of a cell, or {@code 0} when the cell has none
+     * or no underline to colour. Matches Ghostty: the underline colour is used as-is (no bold
+     * brightening and no reverse-video swap); the resolved ARGB value is stored in the run list.
+     */
+    private static int resolveUnderlineColor(TerminalRow line, int column, long style,
+                                             int[] palette) {
+        if ((style & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE_COLOR) == 0
+                || (style & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) == 0) {
+            return 0;
+        }
+        final int encoded = line.getUnderlineColor(column);
+        if ((encoded & TerminalConstants.TRUECOLOR_ALPHA_MASK)
+                == TerminalConstants.TRUECOLOR_ALPHA_MASK) {
+            return encoded;
+        }
+        return palette[encoded & 0xFF];
     }
 
     /** Resolve a run's style into foreground/background colors (with bold + reverse-video handling). */
@@ -3005,7 +3825,8 @@ public final class TerminalRenderer {
         }
 
         // Reverse video here if _one and only one_ of the reverse flags are set:
-        final boolean reverseVideoHere = reverseVideo ^ (effect & (TextStyle.CHARACTER_ATTRIBUTE_INVERSE)) != 0;
+        final boolean reverseVideoHere = reverseVideo
+            != ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVERSE) != 0);
         if (reverseVideoHere) {
             int tmp = foreColor;
             foreColor = backColor;
@@ -3013,6 +3834,18 @@ public final class TerminalRenderer {
         }
         out[0] = foreColor;
         out[1] = backColor;
+    }
+
+    /**
+     * Resolve the cursor body colour: an explicit OSC 12 override when active, otherwise the
+     * theme cursor palette slot.
+     */
+    private static int resolveCursorColor(TerminalRenderSource source, int[] palette) {
+        final int override = source.getCursorOverrideColor();
+        if (override != 0) {
+            return override | 0xFF000000;
+        }
+        return palette[TextStyle.COLOR_INDEX_CURSOR] | 0xFF000000;
     }
 
     /**
@@ -3161,9 +3994,9 @@ public final class TerminalRenderer {
     private void drawRunText(Canvas canvas, char[] text, float y, int startColumn, int runWidthColumns,
                              int runTextColumns, int startCharIndex, int runWidthChars, float mes,
                              int cursor, int cursorStyle, int effect, int foreColor, int backColor,
-                             boolean fontWidthMismatch, int baseBgColor, boolean blockFill,
-                             boolean emojiCluster, boolean asciiOnly, boolean minifont,
-                             int minifontUniform) {
+                             int underlineColor, boolean fontWidthMismatch, int backgroundMode,
+                             boolean blockFill, boolean emojiCluster, boolean asciiOnly,
+                             boolean minifont, int minifontUniform) {
         // The stretched-grid background pre-pass already painted every cell background and the
         // cursor. A run with no glyphs (trimmed tail) or invisible text therefore has nothing left
         // to do; leave before decoding the effect bits and computing the run's cell rectangle.
@@ -3171,16 +4004,16 @@ public final class TerminalRenderer {
             return;
         }
         // foreColor/backColor are pre-resolved ARGB colors (palette lookup + reverse-video swap done
-        // once per run in render()); only the effect bits and the dim adjustment are handled here.
-        final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        // once per run in render()); DIM is already baked into the resolved foreground color.
+        final int underlineStyle = TextStyle.decodeUnderlineStyle(effect);
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
-        final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
+        final boolean overline = (effect & TextStyle.CHARACTER_ATTRIBUTE_OVERLINE) != 0;
 
         final float left = startColumn * mFontWidth;
         final float right = left + runWidthColumns * mFontWidth;
 
         if (mDrawRowBackgrounds) {
-            drawMismatchBackground(canvas, fontWidthMismatch, backColor, baseBgColor,
+            drawMismatchBackground(canvas, fontWidthMismatch, backColor, backgroundMode,
                 left, right, y);
         }
         drawCursorBackground(canvas, cursor, cursorStyle, left, right, y);
@@ -3194,24 +4027,18 @@ public final class TerminalRenderer {
         }
 
         if (minifont) {
-            final int minifontColor = dim ? dimForeColor(foreColor) : foreColor;
-            if (mVisualGrid) {
-                // The visual pass must happen outside the natural-coordinate text pass,
-                // where it has the row's absolute view position. Record the cells here and
-                // paint them after the row's background/text pass.
-                recordMinifontRun(text, startColumn, startCharIndex, runWidthChars,
-                    minifontColor, underline, strikeThrough);
-            } else {
-                drawMinifontRun(canvas, text, y, startColumn, runWidthColumns,
-                    startCharIndex, runWidthChars, minifontColor, blockFill,
-                    underline, strikeThrough, minifontUniform);
-            }
+            final int minifontColor = foreColor;
+            final int minifontUnderlineColor = underlineColor != 0
+                ? underlineColor : minifontColor;
+            drawMinifontRun(canvas, text, y, startColumn, runWidthColumns,
+                startCharIndex, runWidthChars, minifontColor, minifontUnderlineColor,
+                blockFill, underlineStyle, strikeThrough, overline, minifontUniform);
             return;
         }
 
         drawVectorText(canvas, text, y, left, runWidthColumns, runTextColumns,
-            startCharIndex, runWidthChars, mes, effect, foreColor, fontWidthMismatch,
-            blockFill, emojiCluster, asciiOnly);
+            startCharIndex, runWidthChars, mes, effect, foreColor, underlineColor,
+            fontWidthMismatch, blockFill, emojiCluster, asciiOnly);
     }
 
     private static boolean isInvisibleRun(int runWidthChars, int effect) {
@@ -3221,10 +4048,9 @@ public final class TerminalRenderer {
 
     /**
      * Background for mismatch runs only; non-mismatch backgrounds are batched in pass A.
-     * {@code baseBgColor} is the effective base fill colour (palette entry of the default
-     * background, or the default foreground under reverse video) — a swapped cell carrying it is
-     * the default background and needs no fill here. Painted colours get the same alpha as the
-     * base fill so all backgrounds share the configured transparency.
+     * {@code backgroundMode} distinguishes the base fill ({@link #RUN_BG_NONE}) from a painted
+     * cell background ({@link #RUN_BG_TRANSLUCENT}, which applies the configured background
+     * alpha).
      *
      * <p>The fill must go through mBgPaint in SRC mode, exactly like pass A — NOT through the text
      * paint: it has no xfermode by default, so a translucent cell colour laid down in SRC_OVER
@@ -3233,8 +4059,8 @@ public final class TerminalRenderer {
      * painted by drawVisualBackgrounds() at shared whole-pixel cell edges.
      */
     private void drawMismatchBackground(Canvas canvas, boolean fontWidthMismatch, int backColor,
-                                        int baseBgColor, float left, float right, float y) {
-        if (mVisualGrid || !fontWidthMismatch || backColor == baseBgColor) {
+                                        int backgroundMode, float left, float right, float y) {
+        if (mVisualGrid || !fontWidthMismatch || backgroundMode == RUN_BG_NONE) {
             return;
         }
         canvas.drawRect(left, y - mRenderLineSpacingAndAscent + mRenderAscent, right, y,
@@ -3250,14 +4076,172 @@ public final class TerminalRenderer {
         if (mVisualGrid || cursor == 0) {
             return;
         }
-        float cursorHeight = mRenderLineSpacingAndAscent - mRenderAscent;
-        float cursorRight = right;
-        if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) {
-            cursorHeight /= 4.;
-        } else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) {
-            cursorRight -= ((right - left) * 3) / 4.;
+        final float rowTop = y - (mRenderLineSpacingAndAscent - mRenderAscent);
+        if (cursorStyle == TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            // Painted after the row's glyphs by drawNaturalHollowCursor() so block elements
+            // and full-cell fills cannot cover the outline.
+            return;
         }
-        canvas.drawRect(left, y - cursorHeight, cursorRight, y, bgFillPaint(cursor));
+        if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) {
+            // Same underline position as drawTextDecorations(), so the cursor line sits on the
+            // glyph underline when both are present, matching Ghostty's shared underline sprite.
+            final float baseline = y - mRenderLineSpacingAndAscent;
+            final float thickness = cursorThickness();
+            final float underlineY = baseline
+                + Math.max(thickness, mRenderLineSpacing * 0.125f);
+            canvas.drawRect(left, underlineY, right, underlineY + thickness,
+                bgFillPaint(cursor));
+            return;
+        }
+        if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) {
+            // Ghostty special.zig cursor_bar: a bar half its thickness over the left cell edge,
+            // rounded up so a 1px bar shifts left by one pixel instead of sitting inside the cell.
+            final float thickness = cursorThickness();
+            final float barLeft = left - (thickness + 1f) / 2f;
+            canvas.drawRect(barLeft, rowTop, barLeft + thickness, y, bgFillPaint(cursor));
+            return;
+        }
+        canvas.drawRect(left, rowTop, right, y, bgFillPaint(cursor));
+    }
+
+    /**
+     * Paint Ghostty's unfocused {@code block_hollow} cursor above the row's glyphs.
+     *
+     * <p>The cursor is a separate effect layer in Ghostty: drawing the outline as a background
+     * fill before the text lets a full block, shade or wide glyph cover it completely. This runs
+     * at the end of the row's text pass, after vector text, local graphics and decorations, and
+     * is recorded inside the row picture like any other row paint.</p>
+     */
+    private void drawNaturalHollowCursor(Canvas canvas, float heightOffset) {
+        if (mRunCursorIndex < 0) {
+            return;
+        }
+        final int firstBase = mRunCursorIndex * RUN_STRIDE;
+        if (mRunData[firstBase + RUN_CURSOR_STYLE]
+                != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            return;
+        }
+        final int color = withBackgroundAlpha(mRunData[firstBase + RUN_CURSOR_COLOR]);
+        if (mRunData[firstBase + RUN_CURSOR_COLOR] == 0) {
+            return;
+        }
+        int minColumn = Integer.MAX_VALUE;
+        int maxColumn = Integer.MIN_VALUE;
+        for (int i = 0; i < mRunCount; i++) {
+            final int base = i * RUN_STRIDE;
+            if (mRunData[base + RUN_CURSOR_COLOR] == 0
+                    || mRunData[base + RUN_CURSOR_STYLE]
+                        != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+                continue;
+            }
+            final int start = mRunData[base + RUN_START_COLUMN];
+            final int end = start + mRunData[base + RUN_WIDTH_COLUMNS];
+            if (start < minColumn) {
+                minColumn = start;
+            }
+            if (end > maxColumn) {
+                maxColumn = end;
+            }
+        }
+        if (maxColumn <= minColumn) {
+            return;
+        }
+        final float left = minColumn * mFontWidth;
+        final float right = maxColumn * mFontWidth;
+        final float bottom = heightOffset;
+        final float top = bottom - (mRenderLineSpacingAndAscent - mRenderAscent);
+        drawHollowCursorBorder(canvas, color, left, top, right, bottom, cursorThickness());
+    }
+
+    /**
+     * Paint the stretched-grid hollow cursor after all vector text and batched local graphics.
+     * The row entry already carries the cursor run list, so wide characters get their full
+     * two-column outline without rescanning the terminal row.
+     */
+    private void drawVisualHollowCursor(Canvas canvas, int visualRowIndex) {
+        if (visualRowIndex < 0 || visualRowIndex >= mVisualRunRows
+                || visualRowIndex >= mVisualRowEntries.length) {
+            return;
+        }
+        final VisualRunCacheEntry entry = mVisualRowEntries[visualRowIndex];
+        if (entry == null || entry.data == null || entry.cursorRunIndex < 0
+                || entry.cursorRunIndex >= entry.count) {
+            return;
+        }
+        final int[] runs = entry.data;
+        final int firstBase = entry.cursorRunIndex * RUN_STRIDE;
+        if (runs[firstBase + RUN_CURSOR_STYLE]
+                != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            return;
+        }
+        final int color = withBackgroundAlpha(runs[firstBase + RUN_CURSOR_COLOR]);
+        if (runs[firstBase + RUN_CURSOR_COLOR] == 0) {
+            return;
+        }
+        int minColumn = Integer.MAX_VALUE;
+        int maxColumn = Integer.MIN_VALUE;
+        for (int i = 0; i < entry.count; i++) {
+            final int base = i * RUN_STRIDE;
+            if (runs[base + RUN_CURSOR_COLOR] == 0
+                    || runs[base + RUN_CURSOR_STYLE]
+                        != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+                continue;
+            }
+            final int start = runs[base + RUN_START_COLUMN];
+            final int end = start + runs[base + RUN_WIDTH_COLUMNS];
+            if (start < minColumn) {
+                minColumn = start;
+            }
+            if (end > maxColumn) {
+                maxColumn = end;
+            }
+        }
+        if (maxColumn <= minColumn) {
+            return;
+        }
+        final int left = visualColumnX(minColumn);
+        final int right = visualColumnX(maxColumn);
+        final int top = mVisualRowBoundaries[visualRowIndex];
+        final int bottom = mVisualRowBoundaries[visualRowIndex + 1];
+        if (right <= left || bottom <= top) {
+            return;
+        }
+        final float rowScale = mRenderLineSpacing > 0f
+            ? (bottom - top) / mRenderLineSpacing : 1f;
+        final float thickness = cursorThickness(rowScale);
+        drawHollowCursorBorder(canvas, color, left, top, right, bottom, thickness);
+    }
+
+    /**
+     * Draw the outline of Ghostty's {@code block_hollow} cursor. The four rectangles neither
+     * overlap nor share corners: with a translucent cursor colour, overlapping rects would
+     * compose their alpha twice and brighten the corners.
+     */
+    private void drawHollowCursorBorder(Canvas canvas, int color, float left, float top,
+                                        float right, float bottom, float thickness) {
+        final float width = right - left;
+        final float height = bottom - top;
+        if (!(width > 0f) || !(height > 0f)) {
+            return;
+        }
+        final float t = Math.min(thickness, Math.min(width, height) * 0.5f);
+        if (!(t > 0f)) {
+            return;
+        }
+        // This outline is an overlay above glyphs, never a base fill: SRC_OVER keeps the glyph
+        // ink visible through a translucent cursor colour instead of replacing the destination
+        // with a half-transparent rectangle the way bgFillPaint()'s SRC path would. Callers
+        // already folded cursor opacity and the background alpha into {@code color}.
+        setBgPaintColor(mBgPaint, color);
+        final Paint paint = mBgPaint;
+        canvas.drawRect(left, top, right, top + t, paint);
+        canvas.drawRect(left, bottom - t, right, bottom, paint);
+        final float innerTop = top + t;
+        final float innerBottom = bottom - t;
+        if (innerBottom > innerTop) {
+            canvas.drawRect(left, innerTop, left + t, innerBottom, paint);
+            canvas.drawRect(right - t, innerTop, right, innerBottom, paint);
+        }
     }
 
     /**
@@ -3272,13 +4256,13 @@ public final class TerminalRenderer {
     private void drawVectorText(Canvas canvas, char[] text, float y, float left,
                                 int runWidthColumns, int runTextColumns, int startCharIndex,
                                 int runWidthChars, float measuredWidth, int effect,
-                                int foreColor, boolean fontWidthMismatch, boolean blockFill,
-                                boolean emojiCluster, boolean asciiOnly) {
+                                int foreColor, int underlineColor, boolean fontWidthMismatch,
+                                boolean blockFill, boolean emojiCluster, boolean asciiOnly) {
         if (runWidthChars <= 0) {
             return;
         }
 
-        final Paint textPaint = vectorTextPaintForEffect(effect, foreColor);
+        final Paint textPaint = vectorTextPaintForEffect(effect, foreColor, underlineColor != 0);
         // The paint cache is shared with the visual text pass, which applies letter spacing to
         // the same style entries. Natural text must always draw at the font's own advance.
         setPaintLetterSpacing(textPaint, 0f);
@@ -3320,7 +4304,8 @@ public final class TerminalRenderer {
         // At a fully transparent background (alpha 0) SRC_ATOP would multiply the glyph by
         // a zero destination alpha and erase block art. Flight snapshots use that mode to
         // let the ghost view supply the terminal background, so keep blocks opaque there.
-        final boolean blockTranslucent = isBlockTranslucent(blockFill);        if (blockTranslucent) {
+        final boolean blockTranslucent = isBlockTranslucent(blockFill);
+        if (blockTranslucent) {
             textPaint.setXfermode(SRC_ATOP_XFERMODE);
         }
         drawShapedRun(canvas, text, startCharIndex, runWidthChars, textX, textY,
@@ -3331,42 +4316,83 @@ public final class TerminalRenderer {
         if (fitMatrix) {
             canvas.restore();
         }
+        final int underlineStyle = TextStyle.decodeUnderlineStyle(effect);
+        final boolean overline = (effect & TextStyle.CHARACTER_ATTRIBUTE_OVERLINE) != 0;
+        // Single underline and strikethrough are drawn by the cached Paint; an explicit
+        // underline colour and the styles Paint cannot express are painted explicitly over the
+        // full run span.
+        final int customUnderline = underlineStyle == TextStyle.UNDERLINE_STYLE_SINGLE
+            && underlineColor == 0
+            ? TextStyle.UNDERLINE_STYLE_NONE : underlineStyle;
+        if (customUnderline != TextStyle.UNDERLINE_STYLE_NONE || overline) {
+            final float baseline = y - mRenderLineSpacingAndAscent;
+            final int decorationColor = foreColor;
+            final int underlineDecorationColor = underlineColor == 0 ? decorationColor
+                : underlineColor;
+            drawTextDecorations(canvas, left, left + runWidthColumns * mFontWidth,
+                baseline, baseline + mRenderAscent, mFontWidth, decorationColor,
+                underlineDecorationColor, customUnderline, false, overline);
+        }
     }
 
     private boolean isBlockTranslucent(boolean blockFill) {
         return blockFill && mBackgroundAlpha > 0 && mBackgroundAlpha < 255;
     }
 
-    private Paint vectorTextPaintForEffect(int effect, int foreColor) {
+    private Paint vectorTextPaintForEffect(int effect, int foreColor,
+                                           boolean customUnderlineColor) {
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
                 | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
-        final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        // Paint can only draw a plain single underline in the text colour. Styled underlines,
+        // explicit SGR 58 underline colours and overlines are drawn as cell-spanning decorations
+        // by drawVectorText(), like Ghostty's sprite pass.
+        final boolean underline = !customUnderlineColor
+            && TextStyle.decodeUnderlineStyle(effect) == TextStyle.UNDERLINE_STYLE_SINGLE;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
-        final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
-        final int color = dim ? dimForeColor(foreColor) : foreColor;
-        return vectorTextPaint(bold, underline, italic, strikeThrough, color);
+        return vectorTextPaint(bold, underline, italic, strikeThrough, foreColor);
     }
 
     /**
      * B4/P2b: return a fully configured vector-text paint. Cache hits avoid all native Paint
-     * setters; misses clone the measuring paint once and apply the complete style. The cache is
-     * bounded and access-ordered, so a pathological truecolor frame cannot grow it without limit.
+     * setters and key boxing; misses clone the measuring paint once and apply the complete style.
+     * The open-addressed table is bounded, so a pathological truecolor frame cannot grow it
+     * without limit.
      */
     private Paint vectorTextPaint(boolean bold, boolean underline, boolean italic,
                                   boolean strikeThrough, int foreColor) {
         final long key = vectorPaintKey(foreColor, bold, underline, italic, strikeThrough);
-        Paint paint = mVectorPaintCache.get(key);
-        if (paint == null) {
-            paint = new Paint(mTextPaint);
-            paint.setColor(foreColor);
-            paint.setFakeBoldText(bold);
-            paint.setUnderlineText(underline);
-            paint.setTextSkewX(italic ? -0.35f : 0.f);
-            paint.setStrikeThruText(strikeThrough);
-            mVectorPaintCache.put(key, paint);
+        final int start = vectorPaintSlot(key);
+        int slot = start;
+        Paint paint = mVectorPaintValues[slot];
+        while (paint != null) {
+            if (mVectorPaintKeys[slot] == key) {
+                return paint;
+            }
+            slot = (slot + 1) & VECTOR_PAINT_CACHE_MASK;
+            paint = mVectorPaintValues[slot];
         }
+        if (mVectorPaintCacheSize >= VECTOR_PAINT_CACHE_LIMIT) {
+            Arrays.fill(mVectorPaintValues, null);
+            mVectorPaintCacheSize = 0;
+            slot = start;
+        }
+        paint = new CachedVectorPaint(mTextPaint, bold, italic);
+        paint.setColor(foreColor);
+        paint.setFakeBoldText(bold);
+        paint.setUnderlineText(underline);
+        paint.setTextSkewX(italic ? CachedVectorPaint.ITALIC_SKEW_X : 0f);
+        paint.setStrikeThruText(strikeThrough);
+        mVectorPaintKeys[slot] = key;
+        mVectorPaintValues[slot] = paint;
+        mVectorPaintCacheSize++;
         return paint;
+    }
+
+    private static int vectorPaintSlot(long key) {
+        long hash = key * 0x9E3779B97F4A7C15L;
+        hash ^= hash >>> 32;
+        return (int) hash & VECTOR_PAINT_CACHE_MASK;
     }
 
     static long vectorPaintKey(int foreColor, boolean bold, boolean underline, boolean italic,
@@ -3399,9 +4425,10 @@ public final class TerminalRenderer {
      */
     private void drawVisualTextRun(Canvas canvas, char[] text, int startColumn,
                                    int runWidthColumns, int startCharIndex, int runWidthChars,
-                                   int effect, int foreColor, boolean fontWidthMismatch,
-                                   boolean emojiCluster, boolean asciiOnly,
-                                   boolean allSingleColumn) {
+                                   int effect, int foreColor, int underlineColor,
+                                   boolean fontWidthMismatch, boolean emojiCluster,
+                                   boolean asciiOnly, boolean allSingleColumn,
+                                   boolean hasDecoration) {
         if (runWidthChars > 0) {
             if (allSingleColumn) {
                 drawVisualTextUniform(canvas, text, startColumn, startCharIndex, runWidthChars,
@@ -3411,7 +4438,10 @@ public final class TerminalRenderer {
                     effect, foreColor, fontWidthMismatch, emojiCluster);
             }
         }
-        drawVisualTextDecorations(canvas, startColumn, runWidthColumns, effect, foreColor);
+        if (hasDecoration) {
+            drawVisualTextDecorations(canvas, startColumn, runWidthColumns, effect, foreColor,
+                underlineColor);
+        }
     }
 
     /**
@@ -3428,23 +4458,37 @@ public final class TerminalRenderer {
         // 16 px the italic paint advances 9.65 px while the neutral monospace cell is 10 px.
         // Feeding the neutral advance back into letter spacing leaves that 0.35 px deficit in
         // every glyph, so a 39-cell italic line visibly shrinks to the left. Measure the exact
-        // run this paint will draw instead of assuming the neutral cell width. The check keeps
-        // ordinary upright runs on the pre-measured fast path.
-        final float styledAdvance = (paint.getTextSkewX() != 0f || paint.isFakeBoldText())
-            ? measureVisualRunAdvance(paint, text, startCharIndex, charCount, asciiOnly)
-            : naturalAdvance;
-        final float cellSpan = spanColumns * mVisualTextCellWidth;
-        setPaintLetterSpacing(paint,
-            visualLetterSpacing(cellSpan, styledAdvance, mTextSizePx));
-        final float extra = cellSpan - styledAdvance;
+        // run this paint will draw instead of assuming the neutral cell width. The effect bits
+        // already choose the paint's skew/fake-bold state, so this avoids two native Paint
+        // getters on every ordinary upright run.
+        final boolean styled = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
+            | TextStyle.CHARACTER_ATTRIBUTE_BLINK
+            | TextStyle.CHARACTER_ATTRIBUTE_ITALIC)) != 0;
+        final float spacing;
+        final float extra;
+        if (!styled && spanColumns == 1 && naturalAdvance == mFontWidth) {
+            // Ordinary monospace cells repeat the same spacing and compensation for every run
+            // in the frame; skip the division and tolerance branch on this hot path.
+            spacing = mVisualTextUnstyledSpacing;
+            extra = mVisualTextUnstyledExtra;
+        } else {
+            final float styledAdvance = styled
+                ? measureVisualRunAdvance(paint, text, startCharIndex, charCount, asciiOnly)
+                : naturalAdvance;
+            final float cellSpan = spanColumns * mVisualTextCellWidth;
+            spacing = visualLetterSpacing(cellSpan, styledAdvance, mTextSizePx);
+            extra = cellSpan - styledAdvance;
+        }
+        setPaintLetterSpacing(paint, spacing);
         // Skia applies half of the letter gap on each side of a shaped drawTextRun() glyph,
         // while drawText() advances from the passed origin. The device probe in
         // VisualLetterSpacingProbeTest pins this difference. Compensate only on the drawText()
         // path; adding the half-gap to a shaped run would shift every glyph right by extra/2.
+        final boolean drawText = usesDrawText(asciiOnly);
         final float x = visualTextColumnX(startColumn)
-            + (usesDrawText(asciiOnly) ? extra * 0.5f : 0f);
+            + (drawText ? extra * 0.5f : 0f);
         drawShapedRun(canvas, text, startCharIndex, charCount, x, mVisualTextBaseline,
-            paint, asciiOnly);
+            paint, asciiOnly, drawText);
     }
 
     /**
@@ -3472,7 +4516,8 @@ public final class TerminalRenderer {
                                     int foreColor, boolean fontWidthMismatch,
                                     boolean emojiCluster) {
         final int end = startCharIndex + charCount;
-        final VisualRun run = new VisualRun(startColumn, startCharIndex);
+        final VisualRun run = mVisualRunScratch;
+        run.reset(startColumn, startCharIndex);
 
         while (run.index < end) {
             advanceVisualRun(canvas, text, end, run, effect, foreColor, fontWidthMismatch,
@@ -3605,9 +4650,13 @@ public final class TerminalRenderer {
         int segmentChars;
         boolean segmentAscii;
 
-        private VisualRun(int column, int index) {
+        private void reset(int column, int index) {
             this.column = column;
             this.index = index;
+            this.segmentStart = -1;
+            this.segmentColumn = 0;
+            this.segmentChars = 0;
+            this.segmentAscii = false;
         }
     }
 
@@ -3629,29 +4678,50 @@ public final class TerminalRenderer {
     }
 
     private void drawVisualTextDecorations(Canvas canvas, int startColumn,
-                                           int runWidthColumns, int effect, int foreColor) {
-        if (runWidthColumns <= 0) {
+                                           int runWidthColumns, int effect, int foreColor,
+                                           int underlineColor) {
+        if (runWidthColumns <= 0
+                || (effect & PAINTED_DECORATION_MASK) == 0) {
             return;
         }
-        final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
+        final int underlineStyle = TextStyle.decodeUnderlineStyle(effect);
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
-        if (!underline && !strikeThrough) {
+        final boolean overline = (effect & TextStyle.CHARACTER_ATTRIBUTE_OVERLINE) != 0;
+        if (underlineStyle == TextStyle.UNDERLINE_STYLE_NONE && !strikeThrough && !overline) {
             return;
         }
-        final int color = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0
-            ? dimForeColor(foreColor) : foreColor;
+        final int color = foreColor;
+        final int underlineDecorationColor = underlineColor == 0 ? color
+            : underlineColor;
+        final float overlineY = mVisualTextBaseline + mRenderAscent - mVisualTextOverlineShift;
         drawTextDecorations(canvas, visualTextColumnX(startColumn),
             visualTextColumnX(startColumn + runWidthColumns), mVisualTextBaseline,
-            color, underline, strikeThrough);
+            overlineY, mVisualTextCellWidth, color, underlineDecorationColor, underlineStyle,
+            strikeThrough, overline);
     }
 
     private Paint visualTextPaint(int effect, int foreColor) {
+        if (mLastVisualTextPaintSet
+                && mLastVisualTextEffect == effect
+                && mLastVisualTextForeColor == foreColor) {
+            return mLastVisualTextPaint;
+        }
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
             | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
-        final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
-        return vectorTextPaint(bold, false, italic, false,
-            dim ? dimForeColor(foreColor) : foreColor);
+        final long key = vectorPaintKey(foreColor, bold, false, italic, false);
+        if (mLastVisualTextPaintSet && mLastVisualTextPaintKey == key) {
+            mLastVisualTextEffect = effect;
+            mLastVisualTextForeColor = foreColor;
+            return mLastVisualTextPaint;
+        }
+        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor);
+        mLastVisualTextPaint = paint;
+        mLastVisualTextPaintKey = key;
+        mLastVisualTextEffect = effect;
+        mLastVisualTextForeColor = foreColor;
+        mLastVisualTextPaintSet = true;
+        return paint;
     }
 
     /**
@@ -3669,10 +4739,17 @@ public final class TerminalRenderer {
      */
     private void drawShapedRun(Canvas canvas, char[] text, int start, int count,
                                float x, float y, Paint paint, boolean asciiOnly) {
+        drawShapedRun(canvas, text, start, count, x, y, paint, asciiOnly,
+            usesDrawText(asciiOnly));
+    }
+
+    private static void drawShapedRun(Canvas canvas, char[] text, int start, int count,
+                                      float x, float y, Paint paint, boolean asciiOnly,
+                                      boolean drawText) {
         if (count <= 0) {
             return;
         }
-        if (usesDrawText(asciiOnly)) {
+        if (drawText) {
             canvas.drawText(text, start, count, x, y, paint);
         } else {
             canvas.drawTextRun(text, start, count, start, count, x, y, false, paint);
@@ -3683,10 +4760,25 @@ public final class TerminalRenderer {
         return mVisualTextGridLeft + column * mVisualTextCellWidth;
     }
 
-    private static void setPaintLetterSpacing(Paint paint, float spacing) {
-        if (paint.getLetterSpacing() != spacing) {
-            paint.setLetterSpacing(spacing);
+    private void setPaintLetterSpacing(Paint paint, float spacing) {
+        // The measuring paint always stays at zero spacing; the draw path only uses cached clones.
+        if (paint == mTextPaint && spacing == 0f) {
+            return;
         }
+        if (paint instanceof CachedVectorPaint) {
+            final CachedVectorPaint cached = (CachedVectorPaint) paint;
+            if (cached.letterSpacing != spacing) {
+                paint.setLetterSpacing(spacing);
+                cached.letterSpacing = spacing;
+            }
+            return;
+        }
+        if (paint == mLetterSpacingPaint && mLetterSpacingValue == spacing) {
+            return;
+        }
+        paint.setLetterSpacing(spacing);
+        mLetterSpacingPaint = paint;
+        mLetterSpacingValue = spacing;
     }
 
     private static boolean isUniformShadeRun(boolean blockFill, int codePoint,
@@ -3708,8 +4800,8 @@ public final class TerminalRenderer {
      */
     private void drawMinifontRun(Canvas canvas, char[] text, float y, int startColumn,
                                  int runWidthColumns, int startChar, int charCount,
-                                 int color, boolean blockFill,
-                                 boolean underline, boolean strikeThrough,
+                                 int color, int underlineColor, boolean blockFill,
+                                 int underlineStyle, boolean strikeThrough, boolean overline,
                                  int minifontUniform) {
         final int top = MinifontGeometry.cellTop(y, mRenderLineSpacing);
         final int bottom = MinifontGeometry.cellBottom(y);
@@ -3717,10 +4809,10 @@ public final class TerminalRenderer {
         final int end = startChar + charCount;
         final int left = MinifontGeometry.cellLeft(startColumn, mFontWidth);
         final int right = MinifontGeometry.cellRight(startColumn, runWidthColumns, mFontWidth);
-        // Every local graphic is BMP and one cell wide; the run builder already rejected clusters
-        // with continuations, so the direct char read is exact and avoids two code-point helper
-        // calls per glyph.
-        final int firstCodePoint = text[startChar];
+        // Every local graphic is one cell wide; the run builder already rejected clusters with
+        // continuations. BMP glyphs take one char, supplementary Symbols for Legacy Computing
+        // glyphs a surrogate pair, so decode the first code point for the uniform fast paths.
+        final int firstCodePoint = Character.codePointAt(text, startChar, end);
 
         if (isUniformShadeRun(blockFill, firstCodePoint, runWidthColumns, minifontUniform)) {
             Minifont.drawShadeRun(canvas, firstCodePoint, left, top, right, bottom,
@@ -3740,120 +4832,296 @@ public final class TerminalRenderer {
             drawState.begin(color, blockFill && translucent);
             int column = startColumn;
             int cellLeft = left;
-            for (int index = startChar; index < end; index++) {
+            int index = startChar;
+            while (index < end) {
+                final int codePoint = Character.codePointAt(text, index, end);
+                index += Character.charCount(codePoint);
                 final int cellRight = MinifontGeometry.cellLeft(++column, mFontWidth);
-                drawState.drawGlyph(canvas, text[index], cellLeft, top, cellRight, bottom,
+                drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight, bottom,
                     fontWidthPx);
                 cellLeft = cellRight;
             }
             drawState.end();
         }
 
-        if (underline || strikeThrough) {
-            drawMinifontDecorations(canvas, left, right, y, color, underline, strikeThrough);
+        if (underlineStyle != TextStyle.UNDERLINE_STYLE_NONE || strikeThrough || overline) {
+            drawMinifontDecorations(canvas, left, right, y, color, underlineColor,
+                underlineStyle, strikeThrough, overline);
         }
     }
 
     private void drawMinifontDecorations(Canvas canvas, int left, int right,
-                                         float y, int color,
-                                         boolean underline, boolean strikeThrough) {
-        drawTextDecorations(canvas, left, right, y - mRenderLineSpacingAndAscent,
-            color, underline, strikeThrough);
+                                         float y, int color, int underlineColor,
+                                         int underlineStyle, boolean strikeThrough,
+                                         boolean overline) {
+        final float baseline = y - mRenderLineSpacingAndAscent;
+        drawTextDecorations(canvas, left, right, baseline, baseline + mRenderAscent,
+            mFontWidth, color, underlineColor, underlineStyle, strikeThrough, overline);
     }
 
     /**
      * Shared decoration geometry for natural text, visual text and minifonts. All three use the
-     * same line height and stroke thickness; only the baseline differs.
+     * same line height and stroke thickness; only the baseline differs. Underline styles mirror
+     * Ghostty's sprite pass: double is a "negative" underline around the single position, curly
+     * is a one-cycle wave per cell, dotted uses round dots and dashed uses one-third-cell dashes.
      */
     private void drawTextDecorations(Canvas canvas, float left, float right, float baseline,
-                                     int color, boolean underline, boolean strikeThrough) {
-        if (!underline && !strikeThrough) {
+                                     float overlineY, float cellWidth, int color,
+                                     int underlineColor, int underlineStyle,
+                                     boolean strikeThrough, boolean overline) {
+        if (underlineStyle == TextStyle.UNDERLINE_STYLE_NONE && !strikeThrough && !overline) {
             return;
         }
-        final float cellHeight = mRenderLineSpacing;
-        final float thickness = Math.max(1f, mTextSizePx / 16f);
-        final float underlineY = baseline + Math.max(thickness, cellHeight * 0.125f);
-        final float strikeY = baseline - cellHeight * 0.2f;
-        drawMinifontDecorationRects(canvas, left, right, underlineY, strikeY,
-            thickness, color, underline, strikeThrough);
+        final float thickness = mTextDecorationThickness;
+        final float underlineY = baseline + mTextDecorationUnderlineGap;
+        final float strikeY = baseline - mTextDecorationStrikeOffset;
+        drawMinifontDecorationRects(canvas, left, right, underlineY, strikeY, overlineY,
+            thickness, cellWidth, color, underlineColor, underlineStyle, strikeThrough,
+            overline);
     }
 
     /**
-     * Shared rectangle pass for text and minifont decorations. Text decoration edges follow the
-     * exact cell pitch, like the text origins themselves; rounding them would reintroduce a
+     * Shared rectangle/curve pass for text and minifont decorations. Text decoration edges follow
+     * the exact cell pitch, like the text origins themselves; rounding them would reintroduce a
      * visible step.
      */
     private void drawMinifontDecorationRects(Canvas canvas, float left, float right,
-                                             float underlineY, float strikeY, float thickness,
-                                             int color, boolean underline,
-                                             boolean strikeThrough) {
-        if (!underline && !strikeThrough) {
+                                             float underlineY, float strikeY, float overlineY,
+                                             float thickness, float cellWidth, int color,
+                                             int underlineColor, int underlineStyle,
+                                             boolean strikeThrough, boolean overline) {
+        if (underlineStyle == TextStyle.UNDERLINE_STYLE_NONE && !strikeThrough && !overline) {
             return;
         }
         // Paint's default style is FILL; setting it here was a redundant native call per run.
+        final Paint textPaint = minifontDecorationPaint(color);
+        if (overline) {
+            canvas.drawRect(left, overlineY, right, overlineY + thickness, textPaint);
+        }
+        if (strikeThrough) {
+            canvas.drawRect(left, strikeY, right, strikeY + thickness, textPaint);
+        }
+        if (underlineStyle == TextStyle.UNDERLINE_STYLE_NONE) {
+            return;
+        }
+        final Paint paint = minifontDecorationPaint(underlineColor);
+        switch (underlineStyle) {
+            case TextStyle.UNDERLINE_STYLE_NONE:
+                break;
+            case TextStyle.UNDERLINE_STYLE_SINGLE:
+                canvas.drawRect(left, underlineY, right, underlineY + thickness, paint);
+                break;
+            case TextStyle.UNDERLINE_STYLE_DOUBLE:
+                // Ghostty places one line on each side of the single-underline position.
+                canvas.drawRect(left, underlineY - thickness, right, underlineY, paint);
+                canvas.drawRect(left, underlineY + thickness, right, underlineY + 2f * thickness,
+                    paint);
+                break;
+            case TextStyle.UNDERLINE_STYLE_DOTTED:
+                drawDottedUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                break;
+            case TextStyle.UNDERLINE_STYLE_DASHED:
+                drawDashedUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                break;
+            case TextStyle.UNDERLINE_STYLE_CURLY:
+                drawCurlyUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                break;
+            default:
+                canvas.drawRect(left, underlineY, right, underlineY + thickness, paint);
+                break;
+        }
+    }
+
+    /** Select the cached decoration paint with {@code color}, updating the cached colour only on change. */
+    private Paint minifontDecorationPaint(int color) {
         if (!mMinifontDecoColorSet || mMinifontDecoColor != color) {
             mMinifontDecoPaint.setColor(color);
             mMinifontDecoColor = color;
             mMinifontDecoColorSet = true;
         }
-        if (underline) {
-            canvas.drawRect(left, underlineY, right, underlineY + thickness,
-                mMinifontDecoPaint);
+        return mMinifontDecoPaint;
+    }
+
+    private static void drawDottedUnderline(Canvas canvas, float left, float right,
+                                            float underlineY, float thickness, float cellWidth,
+                                            Paint paint) {
+        final float radius = Math.max(0.7f * thickness, 0.5f);
+        final float spacing = Math.max(cellWidth / Math.max(1f, Math.round(cellWidth
+            / (4f * radius))), 2f * radius);
+        final float centerY = underlineY + thickness * 0.5f;
+        final boolean antiAlias = paint.isAntiAlias();
+        if (!antiAlias) {
+            paint.setAntiAlias(true);
         }
-        if (strikeThrough) {
-            canvas.drawRect(left, strikeY, right, strikeY + thickness,
-                mMinifontDecoPaint);
+        for (float x = left + spacing * 0.5f; x < right; x += spacing) {
+            canvas.drawCircle(x, centerY, radius, paint);
+        }
+        if (!antiAlias) {
+            paint.setAntiAlias(false);
         }
     }
 
-    /** Record one minifont run for the visual pass that runs after the row's scaled content. */
-    private void recordMinifontRun(char[] text, int startColumn, int startChar, int charCount,
-                                   int color, boolean underline, boolean strikeThrough) {
-        if (charCount <= 0) {
-            return;
+    private static void drawDashedUnderline(Canvas canvas, float left, float right,
+                                            float underlineY, float thickness, float cellWidth,
+                                            Paint paint) {
+        final float dash = Math.max(1f, cellWidth / 3f);
+        for (float x = left; x < right; x += dash * 2f) {
+            canvas.drawRect(x, underlineY, Math.min(right, x + dash),
+                underlineY + thickness, paint);
         }
+    }
+
+    private static void drawCurlyUnderline(Canvas canvas, float left, float right,
+                                           float underlineY, float thickness, float cellWidth,
+                                           Paint paint) {
+        final float amplitude = Math.max(thickness, cellWidth / (float) Math.PI * 0.5f);
+        final float top = underlineY;
+        final float bottom = top + amplitude;
+        final float width = Math.max(1f, cellWidth);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(thickness);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        final boolean antiAlias = paint.isAntiAlias();
+        if (!antiAlias) {
+            paint.setAntiAlias(true);
+        }
+        try {
+            // A fresh Path per run: a reused Path would be replayed later from the display
+            // list after this method has already rewritten it. One Path covers every cell of
+            // the run, so a long curly underline still records one draw command.
+            final Path path = new Path();
+            for (float x = left; x < right; x += width) {
+                final float w = Math.min(width, right - x);
+                final float half = w * 0.5f;
+                final float r = 0.4f;
+                path.moveTo(x, bottom);
+                path.cubicTo(x + half * r, bottom, x + half - half * r, top, x + half, top);
+                path.cubicTo(x + half + half * r, top, x + w - half * r, bottom, x + w, bottom);
+            }
+            canvas.drawPath(path, paint);
+        } finally {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            if (!antiAlias) {
+                paint.setAntiAlias(false);
+            }
+        }
+    }
+
+    private static int visualDecorationFlags(int effect) {
+        int flags = 0;
+        final int underlineStyle = TextStyle.decodeUnderlineStyle(effect);
+        if (underlineStyle != TextStyle.UNDERLINE_STYLE_NONE) {
+            flags |= VISUAL_GLYPH_UNDERLINE
+                | (underlineStyle << VISUAL_GLYPH_UNDERLINE_STYLE_SHIFT);
+        }
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0) {
+            flags |= VISUAL_GLYPH_STRIKE;
+        }
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_OVERLINE) != 0) {
+            flags |= VISUAL_GLYPH_OVERLINE;
+        }
+        return flags;
+    }
+
+    private static int visualUnderlineStyle(int flags) {
+        if ((flags & VISUAL_GLYPH_UNDERLINE) == 0) {
+            return TextStyle.UNDERLINE_STYLE_NONE;
+        }
+        final int style = (flags >>> VISUAL_GLYPH_UNDERLINE_STYLE_SHIFT) & 0b111;
+        return style == TextStyle.UNDERLINE_STYLE_NONE
+            ? TextStyle.UNDERLINE_STYLE_SINGLE : style;
+    }
+
+    /**
+     * Decode one minifont run and append its repeated-glyph spans to {@code glyphs}, returning
+     * the new span count. The visual pass precomputes these once per cached row.
+     */
+    private static int appendMinifontGlyphSpans(int[] glyphs, int glyphCount, char[] text,
+                                                int startColumn, int startChar, int charCount,
+                                                int color, int flags,
+                                                int underlineDecorationColor) {
         final int end = startChar + charCount;
-        final int flags = (underline ? VISUAL_GLYPH_UNDERLINE : 0)
-            | (strikeThrough ? VISUAL_GLYPH_STRIKE : 0);
-        // Reserve the whole run once. Only a run already classified as minifont reaches this
-        // method: every glyph is BMP and occupies one cell, so no per-glyph growth check,
-        // code-point decoding or Minifont.handles() re-check is needed.
-        ensureVisualGlyphCapacity(charCount);
         int column = startColumn;
-        int visualIndex = mVisualGlyphCount * VISUAL_GLYPH_STRIDE;
+        int visualIndex = glyphCount * VISUAL_GLYPH_STRIDE;
         int index = startChar;
         while (index < end) {
-            final int codePoint = text[index];
-            int count = 1;
-            index++;
-            while (index < end && text[index] == codePoint) {
-                count++;
-                index++;
+            final char first = text[index];
+            final int codePoint;
+            final char low;
+            final int step;
+            // Decode the first unit directly instead of paying codePointAt() and charCount()
+            // for every box-drawing/shade cell; a high surrogate only joins a low one.
+            if (Character.isHighSurrogate(first) && index + 1 < end
+                    && Character.isLowSurrogate(text[index + 1])) {
+                low = text[index + 1];
+                codePoint = Character.toCodePoint(first, low);
+                step = 2;
+            } else {
+                low = 0;
+                codePoint = first;
+                step = 1;
             }
-            mVisualGlyphs[visualIndex] = column;
-            mVisualGlyphs[visualIndex + 1] = codePoint;
-            mVisualGlyphs[visualIndex + 2] = color;
-            mVisualGlyphs[visualIndex + 3] = flags;
-            mVisualGlyphs[visualIndex + 4] = count;
+            index += step;
+            int count = 1;
+            // Compare the following code units directly instead of decoding every repeated
+            // glyph again; box-drawing/shade rows are long runs of one BMP code point.
+            if (step == 1) {
+                final char target = first;
+                while (index < end && text[index] == target) {
+                    index++;
+                    count++;
+                }
+            } else {
+                final char high = first;
+                while (index + 1 < end && text[index] == high && text[index + 1] == low) {
+                    index += 2;
+                    count++;
+                }
+            }
+            glyphs[visualIndex] = column;
+            glyphs[visualIndex + 1] = codePoint;
+            glyphs[visualIndex + 2] = color;
+            glyphs[visualIndex + 3] = flags | minifontGlyphCategory(codePoint);
+            glyphs[visualIndex + 4] = count;
+            glyphs[visualIndex + VISUAL_GLYPH_UNDERLINE_COLOR] = underlineDecorationColor;
             visualIndex += VISUAL_GLYPH_STRIDE;
             column += count;
-            mVisualGlyphCount++;
+            glyphCount++;
         }
+        return glyphCount;
     }
 
-    private void ensureVisualGlyphCapacity(int additional) {
-        final int needed = (mVisualGlyphCount + additional) * VISUAL_GLYPH_STRIDE;
-        if (needed <= mVisualGlyphs.length) {
-            return;
+    /** Classify a local-graphic code point once when its glyph span is decoded. */
+    private static int minifontGlyphCategory(int codePoint) {
+        int category = 0;
+        if (codePoint >= 0x2580 && codePoint <= 0x259F) {
+            category = VISUAL_GLYPH_BLOCK_FILL;
+            if (codePoint == 0x2588 || MinifontGeometry.isShade(codePoint)) {
+                category |= VISUAL_GLYPH_SOLID;
+            }
         }
-        int capacity = Math.max(64, mVisualGlyphs.length);
+        if (MinifontGeometry.isBraille(codePoint)) {
+            category |= VISUAL_GLYPH_BRAILLE;
+        }
+        return category;
+    }
+
+    private static int[] ensureGlyphArrayCapacity(int[] glyphs, int glyphCount,
+                                                  int additional) {
+        final int needed = (glyphCount + additional) * VISUAL_GLYPH_STRIDE;
+        if (glyphs != null && glyphs.length >= needed) {
+            return glyphs;
+        }
+        int capacity = glyphs == null ? 64 : Math.max(64, glyphs.length);
         while (capacity < needed) {
             capacity <<= 1;
         }
         final int[] grown = new int[capacity];
-        System.arraycopy(mVisualGlyphs, 0, grown, 0,
-            mVisualGlyphCount * VISUAL_GLYPH_STRIDE);
-        mVisualGlyphs = grown;
+        if (glyphs != null) {
+            System.arraycopy(glyphs, 0, grown, 0, glyphCount * VISUAL_GLYPH_STRIDE);
+        }
+        return grown;
     }
 
     /**
@@ -3864,23 +5132,18 @@ public final class TerminalRenderer {
      * its edges and brings back the hairline seams the masks exist to remove. This pass runs
      * after the row's scaled background/text content, in view coordinates, with one rounded
      * boundary per shared cell edge so neighbouring cells still meet exactly. It uses the spans
-     * recorded by {@link #recordMinifontRun}, so it never rescans the terminal row.</p>
+     * precomputed per cache entry, so it never rescans the terminal row.</p>
      */
-    private void drawVisualMinifontRow(Canvas canvas, int[] glyphs, int glyphCount,
-                                       float visualRowHeight, int top, int bottom) {
-        drawVisualMinifontRow(canvas, glyphs, 0, glyphCount, visualRowHeight, top, bottom,
-            false);
-    }
-
-    private void drawVisualMinifontRow(Canvas canvas, int[] glyphs, int glyphOffset, int glyphCount,
-                                       float visualRowHeight, int top, int bottom,
-                                       boolean matrixInstalled) {
+    private void drawVisualMinifontRow(Canvas canvas, VisualRunCacheEntry entry,
+                                       int top, int bottom) {
+        final int glyphCount = entry.minifontGlyphCount;
         if (!mVisualGrid || glyphCount <= 0 || !mVisualMinifontMetricsValid) {
             return;
         }
         if (bottom <= top) {
             return;
         }
+        final int[] glyphs = entry.minifontGlyphs;
 
         // Line thickness follows the visual cell width, not the natural advance: otherwise a
         // horizontally stretched grid would keep hairline-thin box borders while the cells grow.
@@ -3890,16 +5153,11 @@ public final class TerminalRenderer {
         final boolean translucent = mBackgroundAlpha > 0 && mBackgroundAlpha < 255;
         // The integer masks must not be resampled by the stretched-grid scale. Draw in the
         // caller's coordinate space, which is the space the rounded visual cell bounds above use.
-        // The frame-batched path has already installed that matrix once for all its rows. M2:
-        // switching back with setMatrix() is one native call instead of save/restore.
-        if (!matrixInstalled) {
-            canvas.setMatrix(mVisualCanvasMatrix);
-        }
+        // The whole visual text pass installs that matrix once, including batched rows.
         final Minifont.DrawState drawState = mVisualMinifontDrawState;
         int activeColor = mVisualMinifontColor;
         boolean activeAtop = mVisualMinifontAtop;
         boolean active = mVisualMinifontActive;
-        boolean hasDecoration = false;
         // M6: the frame-wide boundary table is guaranteed to cover 0..columns for a visual
         // frame. Keep it in locals so the per-cell path does not repeat a field load and a
         // bounds-checking helper call for every edge.
@@ -3909,214 +5167,184 @@ public final class TerminalRenderer {
         // the next left edge keeps the shared edge exact and saves a boundary-cache lookup.
         int previousColumn = -2;
         int previousRight = 0;
-        try {
-            int i = 0;
-            while (i < glyphCount) {
-                final int base = glyphOffset + i * VISUAL_GLYPH_STRIDE;
-                final int column = glyphs[base];
-                final int codePoint = glyphs[base + 1];
-                final int color = glyphs[base + 2];
-                final int flags = glyphs[base + 3];
-                final int count = glyphs[base + 4];
-                if (count <= 0) {
-                    i++;
-                    continue;
-                }
-                hasDecoration |= (flags & (VISUAL_GLYPH_UNDERLINE | VISUAL_GLYPH_STRIKE)) != 0;
-                final int lastColumn = column + count - 1;
-                final int left = column == previousColumn + 1
-                    ? previousRight
-                    : (column >= 0 && column < boundaryCount
-                        ? boundaries[column] : visualColumnX(column));
-                final int lastBoundary = lastColumn + 1;
-                final int right = lastBoundary >= 0 && lastBoundary < boundaryCount
-                    ? boundaries[lastBoundary] : visualColumnX(lastBoundary);
-                previousColumn = lastColumn;
-                previousRight = right;
-                if (right <= left) {
-                    i++;
-                    continue;
-                }
-
-                final boolean blockFill = codePoint >= 0x2580 && codePoint <= 0x259F;
-                final boolean atop = blockFill && translucent;
-                if (blockFill && (codePoint == 0x2588 || MinifontGeometry.isShade(codePoint))) {
-                    // Full blocks and shades are solid rectangles. Merge adjacent spans with the
-                    // same glyph/color into one rect, exactly like the natural minifont run fast
-                    // path, instead of paying a draw and a paint update per cell. Underline and
-                    // strike-through are batched separately, so they must not split this group.
-                    int last = i;
-                    int groupEndColumn = lastColumn;
-                    while (last + 1 < glyphCount) {
-                        final int nextBase = glyphOffset + (last + 1) * VISUAL_GLYPH_STRIDE;
-                        final int nextColumn = glyphs[nextBase];
-                        final int nextCount = glyphs[nextBase + 4];
-                        if (nextCount <= 0 || nextColumn != groupEndColumn + 1
-                                || glyphs[nextBase + 1] != codePoint
-                                || glyphs[nextBase + 2] != color) {
-                            break;
-                        }
-                        hasDecoration |= (glyphs[nextBase + 3]
-                            & (VISUAL_GLYPH_UNDERLINE | VISUAL_GLYPH_STRIKE)) != 0;
-                        last++;
-                        groupEndColumn += nextCount;
-                    }
-                    final int groupBoundary = groupEndColumn + 1;
-                    final int groupRight = groupBoundary >= 0 && groupBoundary < boundaryCount
-                        ? boundaries[groupBoundary] : visualColumnX(groupBoundary);
-                    if (codePoint == 0x2588) {
-                        drawState.drawFullBlock(canvas, left, top, groupRight, bottom,
-                            color, atop);
-                    } else {
-                        drawState.drawShade(canvas, codePoint, left, top, groupRight, bottom,
-                            color, atop);
-                    }
-                    previousColumn = groupEndColumn;
-                    previousRight = groupRight;
-                    i = last + 1;
-                    continue;
-                }
-
-                if (!active || color != activeColor || atop != activeAtop) {
-                    drawState.begin(color, atop);
-                    activeColor = color;
-                    activeAtop = atop;
-                    active = true;
-                    mVisualMinifontColor = color;
-                    mVisualMinifontAtop = atop;
-                    mVisualMinifontActive = true;
-                }
-
-                // M3: a repeated glyph over equally-wide cells can be painted as one tiled
-                // rectangle. The shader setup only pays off for a span longer than a few cells;
-                // unequal rounded widths keep the exact per-cell path. Braille is text: it never
-                // tiles, because its box is natural-sized and centred rather than cell-sized.
-                final boolean braille = MinifontGeometry.isBraille(codePoint);
-                boolean tiled = false;
-                if (!braille && count >= MIN_TILED_MINIFONT_GLYPHS) {
-                    final int firstBoundary = column + 1 < boundaryCount
-                        ? boundaries[column + 1] : visualColumnX(column + 1);
-                    final int cellWidth = firstBoundary - left;
-                    boolean uniform = cellWidth > 0;
-                    int boundary = firstBoundary;
-                    for (int cell = 1; cell < count && uniform; cell++) {
-                        final int nextBoundary = column + cell + 1 < boundaryCount
-                            ? boundaries[column + cell + 1] : visualColumnX(column + cell + 1);
-                        if (nextBoundary - boundary != cellWidth) {
-                            uniform = false;
-                        }
-                        boundary = nextBoundary;
-                    }
-                    if (uniform) {
-                        tiled = drawState.drawTiledGlyph(canvas, codePoint, left, top, right,
-                            bottom, cellWidth, fontWidthPx, color, atop);
-                    }
-                }
-                if (!tiled) {
-                    int cellLeft = left;
-                    for (int cell = 0; cell < count; cell++) {
-                        final int cellRight = cell == count - 1 ? right
-                            : (column + cell + 1 < boundaryCount
-                                ? boundaries[column + cell + 1]
-                                : visualColumnX(column + cell + 1));
-                        if (braille) {
-                            // Braille is text, not a cell-filling decoration: keep its natural
-                            // dot box centred instead of stretching it to the visual cell.
-                            drawState.drawBrailleGlyph(canvas, codePoint, cellLeft, top,
-                                cellRight, bottom, mNaturalFontWidthPx);
-                        } else {
-                            drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight,
-                                bottom, fontWidthPx);
-                        }
-                        cellLeft = cellRight;
-                    }
-                }
+        int i = 0;
+        while (i < glyphCount) {
+            final int base = i * VISUAL_GLYPH_STRIDE;
+            final int column = glyphs[base];
+            final int codePoint = glyphs[base + 1];
+            final int color = glyphs[base + 2];
+            final int flags = glyphs[base + 3];
+            final int count = glyphs[base + 4];
+            if (count <= 0) {
                 i++;
+                continue;
             }
-            if (hasDecoration) {
-                // Decorations are independent of the glyph shape. Merge every contiguous run
-                // with the same colour/effects into one line, including mixed box/shade cells,
-                // instead of setting the decoration paint once per cell.
-                final float rowScaleY = visualRowHeight / mRenderLineSpacing;
-                final float baseline = top - mRenderAscent * rowScaleY;
-                final float thickness = Math.max(1f, (mTextSizePx / 16f) * rowScaleY);
-                final float underlineY = baseline
-                    + Math.max(thickness, visualRowHeight * 0.125f);
-                final float strikeY = baseline - visualRowHeight * 0.2f;
-                drawVisualMinifontDecorations(canvas, glyphs, glyphOffset, glyphCount,
-                    underlineY, strikeY, thickness);
+            final int lastColumn = column + count - 1;
+            final int left = column == previousColumn + 1
+                ? previousRight
+                : (column >= 0 && column < boundaryCount
+                    ? boundaries[column] : visualColumnX(column));
+            final int lastBoundary = lastColumn + 1;
+            final int right = lastBoundary >= 0 && lastBoundary < boundaryCount
+                ? boundaries[lastBoundary] : visualColumnX(lastBoundary);
+            previousColumn = lastColumn;
+            previousRight = right;
+            if (right <= left) {
+                i++;
+                continue;
             }
-        } finally {
-            if (!matrixInstalled) {
-                canvas.setMatrix(mNaturalCanvasMatrix);
+
+            final boolean blockFill = (flags & VISUAL_GLYPH_BLOCK_FILL) != 0;
+            final boolean atop = blockFill && translucent;
+            if ((flags & VISUAL_GLYPH_SOLID) != 0) {
+                // Full blocks and shades are solid rectangles. Merge adjacent spans with the
+                // same glyph/color into one rect, exactly like the natural minifont run fast
+                // path, instead of paying a draw and a paint update per cell. Underline and
+                // strike-through are batched separately, so they must not split this group.
+                int last = i;
+                int groupEndColumn = lastColumn;
+                while (last + 1 < glyphCount) {
+                    final int nextBase = (last + 1) * VISUAL_GLYPH_STRIDE;
+                    final int nextColumn = glyphs[nextBase];
+                    final int nextCount = glyphs[nextBase + 4];
+                    if (nextCount <= 0 || nextColumn != groupEndColumn + 1
+                            || glyphs[nextBase + 1] != codePoint
+                            || glyphs[nextBase + 2] != color) {
+                        break;
+                    }
+                    last++;
+                    groupEndColumn += nextCount;
+                }
+                final int groupBoundary = groupEndColumn + 1;
+                final int groupRight = groupBoundary >= 0 && groupBoundary < boundaryCount
+                    ? boundaries[groupBoundary] : visualColumnX(groupBoundary);
+                if (codePoint == 0x2588) {
+                    drawState.drawFullBlock(canvas, left, top, groupRight, bottom,
+                        color, atop);
+                } else {
+                    drawState.drawShade(canvas, codePoint, left, top, groupRight, bottom,
+                        color, atop);
+                }
+                previousColumn = groupEndColumn;
+                previousRight = groupRight;
+                i = last + 1;
+                continue;
             }
+
+            if (!active || color != activeColor || atop != activeAtop) {
+                drawState.begin(color, atop);
+                activeColor = color;
+                activeAtop = atop;
+                active = true;
+                mVisualMinifontColor = color;
+                mVisualMinifontAtop = atop;
+                mVisualMinifontActive = true;
+            }
+
+            // M3: a repeated glyph over equally-wide cells can be painted as one tiled
+            // rectangle. The shader setup only pays off for a span longer than a few cells;
+            // unequal rounded widths keep the exact per-cell path. Braille is text: it never
+            // tiles, because its box is natural-sized and centred rather than cell-sized.
+            final boolean braille = (flags & VISUAL_GLYPH_BRAILLE) != 0;
+            boolean tiled = false;
+            if (!braille && count >= MIN_TILED_MINIFONT_GLYPHS) {
+                final int firstBoundary = column + 1 < boundaryCount
+                    ? boundaries[column + 1] : visualColumnX(column + 1);
+                final int cellWidth = firstBoundary - left;
+                boolean uniform = cellWidth > 0;
+                int boundary = firstBoundary;
+                for (int cell = 1; cell < count && uniform; cell++) {
+                    final int nextBoundary = column + cell + 1 < boundaryCount
+                        ? boundaries[column + cell + 1] : visualColumnX(column + cell + 1);
+                    if (nextBoundary - boundary != cellWidth) {
+                        uniform = false;
+                    }
+                    boundary = nextBoundary;
+                }
+                if (uniform) {
+                    tiled = drawState.drawTiledGlyph(canvas, codePoint, left, top, right,
+                        bottom, cellWidth, fontWidthPx, color, atop);
+                }
+            }
+            if (!tiled) {
+                int cellLeft = left;
+                for (int cell = 0; cell < count; cell++) {
+                    final int cellRight = cell == count - 1 ? right
+                        : (column + cell + 1 < boundaryCount
+                            ? boundaries[column + cell + 1]
+                            : visualColumnX(column + cell + 1));
+                    if (braille) {
+                        // Braille is text, not a cell-filling decoration: keep its natural
+                        // dot box centred instead of stretching it to the visual cell.
+                        drawState.drawBrailleGlyph(canvas, codePoint, cellLeft, top,
+                            cellRight, bottom, mNaturalFontWidthPx);
+                    } else {
+                        drawState.drawCellGlyph(canvas, codePoint, cellLeft, top, cellRight,
+                            bottom, fontWidthPx);
+                    }
+                    cellLeft = cellRight;
+                }
+            }
+            i++;
+        }
+        if (entry.minifontDecorationCount > 0) {
+            // Decorations are independent of the glyph shape. The coalesced contiguous runs
+            // were built once with the glyph spans, including mixed box/shade cells, so each
+            // line is drawn from cached columns without a second per-glyph scan. The row scale,
+            // thickness and gaps were derived once per frame with the row pitch.
+            final float baseline = top - mVisualMinifontAscentOffset;
+            final float underlineY = baseline + mVisualMinifontUnderlineGap;
+            final float strikeY = baseline - mVisualMinifontStrikeOffset;
+            drawVisualMinifontDecorations(canvas, entry, underlineY, strikeY, top,
+                mVisualMinifontThickness, fontWidthPx, boundaries, boundaryCount);
         }
     }
 
     private static boolean isSameDecorationRun(int runStartColumn, int flags, int runFlags,
-                                               int color, int runColor, int column,
+                                               int color, int runColor, int underlineColor,
+                                               int runUnderlineColor, int column,
                                                int runEndColumn) {
         return runStartColumn >= 0 && flags == runFlags && color == runColor
+                && underlineColor == runUnderlineColor
                 && column == runEndColumn + 1;
     }
 
-    private void drawVisualMinifontDecorations(Canvas canvas, int[] glyphs, int glyphOffset,
-                                               int glyphCount, float underlineY, float strikeY,
-                                               float thickness) {
-        int runStartColumn = -1;
-        int runEndColumn = -1;
-        int runColor = 0;
-        int runFlags = 0;
-        for (int i = 0; i < glyphCount; i++) {
-            final int base = glyphOffset + i * VISUAL_GLYPH_STRIDE;
-            final int column = glyphs[base];
-            final int color = glyphs[base + 2];
-            final int flags = glyphs[base + 3]
-                & (VISUAL_GLYPH_UNDERLINE | VISUAL_GLYPH_STRIKE);
-            final int count = glyphs[base + 4];
-            if (count <= 0) {
-                continue;
-            }
-            final int lastColumn = column + count - 1;
-            if (flags == 0) {
-                if (runStartColumn >= 0) {
-                    drawVisualMinifontDecorationRun(canvas, runStartColumn, runEndColumn,
-                        underlineY, strikeY, thickness, runColor, runFlags);
-                    runStartColumn = -1;
-                }
-                continue;
-            }
-            if (isSameDecorationRun(runStartColumn, flags, runFlags, color, runColor,
-                    column, runEndColumn)) {
-                runEndColumn = lastColumn;
-                continue;
-            }
-            if (runStartColumn >= 0) {
-                drawVisualMinifontDecorationRun(canvas, runStartColumn, runEndColumn,
-                    underlineY, strikeY, thickness, runColor, runFlags);
-            }
-            runStartColumn = column;
-            runEndColumn = lastColumn;
-            runColor = color;
-            runFlags = flags;
-        }
-        if (runStartColumn >= 0) {
-            drawVisualMinifontDecorationRun(canvas, runStartColumn, runEndColumn,
-                underlineY, strikeY, thickness, runColor, runFlags);
+    private void drawVisualMinifontDecorations(Canvas canvas, VisualRunCacheEntry entry,
+                                               float underlineY, float strikeY, float overlineY,
+                                               float thickness, float cellWidth,
+                                               int[] boundaries, int boundaryCount) {
+        final int count = entry.minifontDecorationCount;
+        final int[] decorations = entry.minifontDecorations;
+        for (int i = 0, offset = 0; i < count; i++, offset += VISUAL_DECORATION_STRIDE) {
+            drawVisualMinifontDecorationRun(canvas,
+                decorations[offset + VISUAL_DECORATION_START_COLUMN],
+                decorations[offset + VISUAL_DECORATION_END_COLUMN],
+                underlineY, strikeY, overlineY, thickness, cellWidth,
+                decorations[offset + VISUAL_DECORATION_COLOR],
+                decorations[offset + VISUAL_DECORATION_UNDERLINE_COLOR],
+                decorations[offset + VISUAL_DECORATION_FLAGS],
+                boundaries, boundaryCount);
         }
     }
 
     private void drawVisualMinifontDecorationRun(Canvas canvas, int startColumn, int endColumn,
                                                   float underlineY, float strikeY,
-                                                  float thickness, int color, int flags) {
-        final int left = visualColumnX(startColumn);
-        final int right = visualColumnX(endColumn + 1);
+                                                  float overlineY, float thickness,
+                                                  float cellWidth, int color,
+                                                  int underlineColor, int flags,
+                                                  int[] boundaries, int boundaryCount) {
+        final int left = startColumn >= 0 && startColumn < boundaryCount
+            ? boundaries[startColumn] : visualColumnX(startColumn);
+        final int endBoundary = endColumn + 1;
+        final int right = endBoundary >= 0 && endBoundary < boundaryCount
+            ? boundaries[endBoundary] : visualColumnX(endBoundary);
         if (right <= left) {
             return;
         }
-        drawMinifontDecorationRects(canvas, left, right, underlineY, strikeY, thickness, color,
-            (flags & VISUAL_GLYPH_UNDERLINE) != 0,
-            (flags & VISUAL_GLYPH_STRIKE) != 0);
+        drawMinifontDecorationRects(canvas, left, right, underlineY, strikeY, overlineY,
+            thickness, cellWidth, color, underlineColor, visualUnderlineStyle(flags),
+            (flags & VISUAL_GLYPH_STRIKE) != 0,
+            (flags & VISUAL_GLYPH_OVERLINE) != 0);
     }
 
     public float getFontWidth() {

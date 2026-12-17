@@ -36,5 +36,11 @@ public final class TerminalConstants {
     public static final int TERMINAL_CURSOR_STYLE_BLOCK = 0;
     public static final int TERMINAL_CURSOR_STYLE_UNDERLINE = 1;
     public static final int TERMINAL_CURSOR_STYLE_BAR = 2;
+    /**
+     * Renderer-only outline block cursor, matching Ghostty's {@code block_hollow}. Not a terminal
+     * mode value: the renderer substitutes it while the window is unfocused so the cursor stays
+     * visible without covering the character under it.
+     */
+    public static final int TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW = 3;
     public static final int DEFAULT_TERMINAL_CURSOR_STYLE = TERMINAL_CURSOR_STYLE_BLOCK;
 }

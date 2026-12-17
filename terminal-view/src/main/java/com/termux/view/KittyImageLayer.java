@@ -25,52 +25,87 @@ final class KittyImageLayer {
     }
 
     @Nullable
-    private final ScreenSnapshot mSnapshot;
+    private ScreenSnapshot mSnapshot;
     @Nullable
-    private final KittyImageFrame mFrame;
+    private KittyImageFrame mFrame;
     @Nullable
-    private final BitmapProvider mBitmaps;
+    private BitmapProvider mBitmaps;
     private final Paint mImagePaint =
         new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Rect mImageSrcRect = new Rect();
     private final Rect mImageDstRect = new Rect();
+    /**
+     * Layer boundaries of the placement list, mirroring Ghostty's {@code kitty_bg_end} and
+     * {@code kitty_text_end}. Placements are sorted by layer, so each draw pass is a contiguous
+     * range and the presence checks are O(1).
+     */
+    private int mBelowBackgroundEnd;
+    private int mBelowTextEnd;
 
-    KittyImageLayer(ScreenSnapshot snapshot, BitmapProvider bitmaps) {
+    KittyImageLayer() {
+    }
+
+    /**
+     * Bind this reusable layer to a published snapshot for the next draw. The Paint, rects and
+     * layer bounds live for the lifetime of the layer instead of being rebuilt every frame.
+     */
+    void bind(ScreenSnapshot snapshot, BitmapProvider bitmaps) {
         mSnapshot = snapshot;
         mFrame = null;
         mBitmaps = bitmaps;
+        computeLayerEnds();
     }
 
-    KittyImageLayer(KittyImageFrame frame) {
+    /** Bind this reusable layer to a captured immutable frame for one background raster. */
+    void bind(KittyImageFrame frame) {
         mSnapshot = null;
         mFrame = frame;
         mBitmaps = null;
+        computeLayerEnds();
+    }
+
+    /** Drop the bound snapshot/frame so an idle layer does not retain image state. */
+    void unbind() {
+        mSnapshot = null;
+        mFrame = null;
+        mBitmaps = null;
+        mBelowBackgroundEnd = 0;
+        mBelowTextEnd = 0;
+    }
+
+    private void computeLayerEnds() {
+        final int count = getImageCount();
+        int bgEnd = 0;
+        while (bgEnd < count
+                && placementAt(bgEnd).layer
+                    == ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND) {
+            bgEnd++;
+        }
+        int textEnd = bgEnd;
+        while (textEnd < count
+                && placementAt(textEnd).layer
+                    == ScreenSnapshot.ImagePlacement.LAYER_BELOW_TEXT) {
+            textEnd++;
+        }
+        mBelowBackgroundEnd = bgEnd;
+        mBelowTextEnd = textEnd;
     }
 
     int getImageCount() {
-        return mFrame != null ? mFrame.getImageCount() : mSnapshot.getImageCount();
+        if (mFrame != null) {
+            return mFrame.getImageCount();
+        }
+        return mSnapshot != null ? mSnapshot.getImageCount() : 0;
     }
 
-    /** Whether this frame has a placement that belongs below the glyph layer. */
-    boolean hasUnderlay() {
-        final int count = getImageCount();
-        for (int index = 0; index < count; index++) {
-            if (placementAt(index).isUnderlay()) {
-                return true;
-            }
-        }
-        return false;
+    /** Whether this frame has a placement that belongs below cell backgrounds. */
+    boolean hasBelowBackground() {
+        return mBelowBackgroundEnd > 0;
     }
 
-    /** Whether this frame has a placement that belongs above the glyph layer. */
-    boolean hasOverlay() {
-        final int count = getImageCount();
-        for (int index = 0; index < count; index++) {
-            if (!placementAt(index).isUnderlay()) {
-                return true;
-            }
-        }
-        return false;
+    /** Whether this frame has a placement that belongs above cell backgrounds and below text. */
+    boolean hasBelowText() {
+        return mBelowTextEnd > mBelowBackgroundEnd;
     }
 
     /**
@@ -85,14 +120,14 @@ final class KittyImageLayer {
      */
     boolean computeUnderlayBand(KittyImageGeometry geometry, int renderTopRow, int rowCount,
                                 int[] out) {
-        final int count = getImageCount();
-        if (count == 0 || geometry.cellHeight <= 0f || rowCount <= 0) {
+        final int underlayCount = mBelowTextEnd;
+        if (underlayCount == 0 || geometry.cellHeight <= 0f || rowCount <= 0) {
             return false;
         }
         final int snapshotOffset = snapshotTopRow() - renderTopRow;
         int first = Integer.MAX_VALUE;
         int end = Integer.MIN_VALUE;
-        for (int index = 0; index < count; index++) {
+        for (int index = 0; index < underlayCount; index++) {
             ScreenSnapshot.ImagePlacement placement = placementAt(index);
             if (!placement.isUnderlay()) {
                 continue;
@@ -122,24 +157,43 @@ final class KittyImageLayer {
     }
 
     /**
-     * Draw the two underlay bands ({@code below_background}, {@code below_text}). Ghostty's
-     * reference order is background fill, below_background images, cell backgrounds, below_text
-     * images, text; the renderer's split path draws both underlay bands between cell backgrounds
-     * and text, which keeps text legible and is the documented stage-1 approximation.
+     * Draw the {@code below_background} band after the base fill and before cell backgrounds.
+     * Explicit cell backgrounds, selection and cursor fills then paint over these placements.
      */
-    void drawUnderlay(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
-        draw(canvas, geometry, renderTopRow, true);
+    void drawBelowBackground(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
+        draw(canvas, geometry, renderTopRow,
+            ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND);
+    }
+
+    /**
+     * Draw the {@code below_text} band after cell backgrounds and before glyphs. This is the
+     * band the split row path once shared with {@code below_background}; keeping them separate
+     * matches Ghostty's three-layer order.
+     */
+    void drawBelowText(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
+        draw(canvas, geometry, renderTopRow, ScreenSnapshot.ImagePlacement.LAYER_BELOW_TEXT);
     }
 
     /** Draw the {@code above_text} band after glyphs and decorations. */
     void drawOverlay(Canvas canvas, KittyImageGeometry geometry, int renderTopRow) {
-        draw(canvas, geometry, renderTopRow, false);
+        draw(canvas, geometry, renderTopRow, ScreenSnapshot.ImagePlacement.LAYER_ABOVE_TEXT);
     }
 
     private void draw(Canvas canvas, KittyImageGeometry geometry, int renderTopRow,
-                      boolean underBand) {
-        final int count = getImageCount();
-        if (count == 0) {
+                      int targetLayer) {
+        final int startIndex;
+        final int endIndex;
+        if (targetLayer == ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND) {
+            startIndex = 0;
+            endIndex = mBelowBackgroundEnd;
+        } else if (targetLayer == ScreenSnapshot.ImagePlacement.LAYER_BELOW_TEXT) {
+            startIndex = mBelowBackgroundEnd;
+            endIndex = mBelowTextEnd;
+        } else {
+            startIndex = mBelowTextEnd;
+            endIndex = getImageCount();
+        }
+        if (endIndex <= startIndex) {
             return;
         }
         final float cellWidth = geometry.cellWidth;
@@ -155,9 +209,9 @@ final class KittyImageLayer {
             geometry.gridRight, geometry.gridBottom);
         try {
             final int snapshotTopRow = snapshotTopRow();
-            for (int index = 0; index < count; index++) {
+            for (int index = startIndex; index < endIndex; index++) {
                 ScreenSnapshot.ImagePlacement placement = placementAt(index);
-                if (placement.isUnderlay() != underBand) {
+                if (placement.layer != targetLayer) {
                     continue;
                 }
                 Bitmap bitmap = bitmapAt(index, placement);

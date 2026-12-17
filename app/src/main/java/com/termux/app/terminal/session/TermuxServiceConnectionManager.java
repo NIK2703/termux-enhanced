@@ -229,6 +229,10 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         if (restoredSessions.isEmpty()) {
             return;
         }
+        // Pair each newly created session with the process-local VT snapshot captured from the
+        // session it replaces. Missing/expired snapshots simply leave the new session clean.
+        final String[] stateRestoreTokens =
+                mActivity.consumeStateRestoreTokens(restoredSessions);
         // Restored sessions have no emulator yet (no JNI.createSubprocess / fork has run); an
         // immediate syncTerminalPagerToService() below would fork() them all on the UI thread
         // during the first layout pass and stutter. Initialize on a background thread, then defer
@@ -243,6 +247,9 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
                     ts.updateSize(80, 24, 10, 10);
                 }
             }
+            // Backends are live now; replay the old VT screen before the pager binds the pages.
+            TermuxSessionSnapshotManager.restoreStateSnapshots(
+                    restoredSessions, stateRestoreTokens);
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing()) {
                     return;

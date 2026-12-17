@@ -8,7 +8,7 @@ package com.termux.terminal;
  * <p>
  * The bit layout is:
  * </p>
- * - 16 flags (11 currently used).
+ * - 16 flags (bits 0-8 and 11-15 are cell effects; bits 9-10 mark truecolor fg/bg).
  * - 24 for foreground color (only 9 first bits if a color index).
  * - 24 for background color (only 9 first bits if a color index).
  */
@@ -35,6 +35,32 @@ public final class TextStyle {
     private final static int CHARACTER_ATTRIBUTE_TRUECOLOR_FOREGROUND = 1 << 9;
     /** If true (24-bit) color is used for the cell for background. */
     private final static int CHARACTER_ATTRIBUTE_TRUECOLOR_BACKGROUND= 1 << 10;
+    /** Draw a line above the cell text (SGR 53). */
+    public final static int CHARACTER_ATTRIBUTE_OVERLINE = 1 << 11;
+
+    /**
+     * Marks that the cell carries an explicit underline colour (SGR 58) in
+     * {@link TerminalRow#mUnderlineColor}. The colour value itself does not fit in the 64-bit
+     * style word, so it travels in the row's parallel colour array.
+     */
+    public final static int CHARACTER_ATTRIBUTE_UNDERLINE_COLOR = 1 << 15;
+
+    /**
+     * Underline style (SGR 4:x), stored in three bits above the legacy underline flag so a plain
+     * {@link #CHARACTER_ATTRIBUTE_UNDERLINE} still means a single underline. Values mirror
+     * Ghostty's {@code sgr.Attribute.Underline} enum.
+     */
+    public final static int UNDERLINE_STYLE_NONE = 0;
+    public final static int UNDERLINE_STYLE_SINGLE = 1;
+    public final static int UNDERLINE_STYLE_DOUBLE = 2;
+    public final static int UNDERLINE_STYLE_CURLY = 3;
+    public final static int UNDERLINE_STYLE_DOTTED = 4;
+    public final static int UNDERLINE_STYLE_DASHED = 5;
+    private final static int UNDERLINE_STYLE_SHIFT = 12;
+    private final static int UNDERLINE_STYLE_MASK = 0b111 << UNDERLINE_STYLE_SHIFT;
+
+    /** Effect bits that participate in {@link #encode}; bits 9-10 are managed from colors. */
+    private final static int EFFECT_MASK = 0b1111100111111111;
 
     public final static int COLOR_INDEX_FOREGROUND = 256;
     public final static int COLOR_INDEX_BACKGROUND = 257;
@@ -46,8 +72,18 @@ public final class TextStyle {
     /** Normal foreground and background colors and no effects. */
     final static long NORMAL = encode(COLOR_INDEX_FOREGROUND, COLOR_INDEX_BACKGROUND, 0);
 
+    /**
+     * True when the style carries any non-default colour or effect, mirroring Ghostty's
+     * {@code cell.raw.hasStyling()}. Cursor colours resolved against {@code cell-foreground} /
+     * {@code cell-background} use the cell style only when this is true; a plain cell keeps the
+     * effective terminal defaults (plus its inverse flag, which is part of the effect already).
+     */
+    public static boolean hasStyling(long style) {
+        return style != NORMAL;
+    }
+
     static long encode(int foreColor, int backColor, int effect) {
-        long result = effect & 0b111111111;
+        long result = effect & EFFECT_MASK;
         if ((TerminalConstants.TRUECOLOR_ALPHA_MASK & foreColor) == TerminalConstants.TRUECOLOR_ALPHA_MASK) {
             // 24-bit color.
             result |= CHARACTER_ATTRIBUTE_TRUECOLOR_FOREGROUND | ((foreColor & 0x00ffffffL) << 40L);
@@ -84,7 +120,16 @@ public final class TextStyle {
     }
 
     public static int decodeEffect(long style) {
-        return (int) (style & 0b11111111111);
+        return (int) (style & 0xFFFFL);
+    }
+
+    /** Returns one of the {@code UNDERLINE_STYLE_*} values for the given effect bits. */
+    public static int decodeUnderlineStyle(int effect) {
+        if ((effect & CHARACTER_ATTRIBUTE_UNDERLINE) == 0) {
+            return UNDERLINE_STYLE_NONE;
+        }
+        final int style = (effect & UNDERLINE_STYLE_MASK) >>> UNDERLINE_STYLE_SHIFT;
+        return style == UNDERLINE_STYLE_NONE ? UNDERLINE_STYLE_SINGLE : style;
     }
 
     private TextStyle() {}

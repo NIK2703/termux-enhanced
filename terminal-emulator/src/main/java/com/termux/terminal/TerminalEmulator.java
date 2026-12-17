@@ -56,6 +56,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private boolean mAllDirty = true;
 
     private boolean mAutoScrollDisabled;
+    private long mAppliedImageStateEpoch;
     private int mViewportTopRow = Integer.MIN_VALUE;
 
     TerminalEmulator(TerminalSession session, int columns, int rows) {
@@ -105,6 +106,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
             return;
         }
 
+        final long imageStateEpoch = mSession.getGhosttyImageStateEpoch();
+        if (imageStateEpoch != mAppliedImageStateEpoch) {
+            mAppliedImageStateEpoch = imageStateEpoch;
+            mFrameCache.getPayloadStore().clear();
+        }
         RenderFrameCache.ApplyResult result = mFrameCache.apply(delta);
         if (result.requiresFullRefresh()) {
             mSession.requestGhosttyFullSnapshotRefresh();
@@ -254,6 +260,11 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     @Override
+    public int getCursorOverrideColor() {
+        return mSession.getCursorOverrideColor();
+    }
+
+    @Override
     public int[] getPalette() {
         return mColors.mCurrentColors;
     }
@@ -371,6 +382,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         return mSession.isKeypadApplicationMode();
     }
 
+    @Override
     public boolean isCursorEnabled() {
         return mSession.isCursorEnabled();
     }

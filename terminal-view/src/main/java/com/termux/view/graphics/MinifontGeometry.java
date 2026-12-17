@@ -25,8 +25,55 @@ public final class MinifontGeometry {
     public static final int SCANLINE_END = 0x23BD;
     public static final int TRIANGLE_START = 0x25E2;
     public static final int TRIANGLE_END = 0x25E5;
+    public static final int TRIANGLE_OUTLINE_START = 0x25F8;
+    public static final int TRIANGLE_OUTLINE_END = 0x25FA;
     public static final int BRAILLE_START = 0x2800;
     public static final int BRAILLE_END = 0x28FF;
+    public static final int POWERLINE_START = 0xE0B0;
+    public static final int POWERLINE_END = 0xE0BF;
+    public static final int BRANCH_START = 0xF5D0;
+    public static final int BRANCH_END = 0xF60D;
+    public static final int LEGACY_SEXTANT_START = 0x1FB00;
+    public static final int LEGACY_SEXTANT_END = 0x1FB3B;
+    public static final int LEGACY_SMOOTH_MOSAIC_START = 0x1FB3C;
+    public static final int LEGACY_SMOOTH_MOSAIC_END = 0x1FB67;
+    public static final int LEGACY_EDGE_TRIANGLE_START = 0x1FB68;
+    public static final int LEGACY_EDGE_TRIANGLE_END = 0x1FB6F;
+    public static final int LEGACY_VERTICAL_EIGHTH_START = 0x1FB70;
+    public static final int LEGACY_VERTICAL_EIGHTH_END = 0x1FB75;
+    public static final int LEGACY_HORIZONTAL_EIGHTH_START = 0x1FB76;
+    public static final int LEGACY_HORIZONTAL_EIGHTH_END = 0x1FB7B;
+    public static final int LEGACY_BLOCK_START = 0x1FB7C;
+    public static final int LEGACY_BLOCK_END = 0x1FB97;
+    public static final int LEGACY_DIAGONAL_FILL_START = 0x1FB98;
+    public static final int LEGACY_DIAGONAL_FILL_END = 0x1FB99;
+    public static final int LEGACY_TRIANGLE_START = 0x1FB9A;
+    public static final int LEGACY_TRIANGLE_END = 0x1FB9F;
+    public static final int LEGACY_CORNER_DIAGONAL_START = 0x1FBA0;
+    public static final int LEGACY_CORNER_DIAGONAL_END = 0x1FBAE;
+    public static final int LEGACY_HEAVY_VERTICAL_LIGHT_HORIZONTAL = 0x1FBAF;
+    public static final int LEGACY_INVERTED_START = 0x1FBBD;
+    public static final int LEGACY_INVERTED_END = 0x1FBBF;
+    public static final int LEGACY_LEFT_BLOCK_START = 0x1FBCE;
+    public static final int LEGACY_LEFT_BLOCK_END = 0x1FBCF;
+    public static final int LEGACY_CELL_DIAGONAL_START = 0x1FBD0;
+    public static final int LEGACY_CELL_DIAGONAL_END = 0x1FBDF;
+    public static final int LEGACY_CIRCLE_BLOCK_START = 0x1FBE0;
+    public static final int LEGACY_CIRCLE_BLOCK_END = 0x1FBEF;
+    public static final int SUPPLEMENT_BOX_START = 0x1CC1B;
+    public static final int SUPPLEMENT_BOX_END = 0x1CC1E;
+    public static final int SUPPLEMENT_QUADRANT_START = 0x1CC21;
+    public static final int SUPPLEMENT_QUADRANT_END = 0x1CC2F;
+    public static final int SUPPLEMENT_CIRCLE_PIECE_START = 0x1CC30;
+    public static final int SUPPLEMENT_CIRCLE_PIECE_END = 0x1CC3F;
+    public static final int SUPPLEMENT_OCTANT_START = 0x1CD00;
+    public static final int SUPPLEMENT_OCTANT_END = 0x1CDE5;
+    public static final int SUPPLEMENT_VERTICAL_BOX_START = 0x1CE16;
+    public static final int SUPPLEMENT_VERTICAL_BOX_END = 0x1CE19;
+    public static final int SUPPLEMENT_SEXTANT_START = 0x1CE51;
+    public static final int SUPPLEMENT_SEXTANT_END = 0x1CE8F;
+    public static final int SUPPLEMENT_SIXTEENTH_START = 0x1CE90;
+    public static final int SUPPLEMENT_SIXTEENTH_END = 0x1CEAF;
 
     private MinifontGeometry() {
     }
@@ -43,7 +90,97 @@ public final class MinifontGeometry {
         if (isBoxDrawing(codePoint) || isBlockElement(codePoint) || isVerticalBoxLine(codePoint)) {
             return true;
         }
-        return isScanline(codePoint) || isTriangle(codePoint) || isBraille(codePoint);
+        return isScanline(codePoint) || isTriangle(codePoint) || isTriangleOutline(codePoint)
+            || isBraille(codePoint) || isPowerline(codePoint) || isBranch(codePoint)
+            || isLegacyComputing(codePoint) || isLegacyComputingSupplement(codePoint);
+    }
+
+    /**
+     * Symbols for Legacy Computing U+1FB00..U+1FBEF ported from Ghostty
+     * {@code font/sprite/draw/symbols_for_legacy_computing.zig}: sextants, smooth mosaics,
+     * edge triangles, one-eighth blocks, subdivided blocks, diagonals, triangles, circles
+     * and the unallocated/hole code points in the ranges Ghostty draws there. These are
+     * supplementary code points, so the renderer decodes their surrogate pairs before
+     * routing them to {@link Minifont}.
+     */
+    public static boolean isLegacyComputing(int codePoint) {
+        return codePoint >= LEGACY_SEXTANT_START && codePoint <= LEGACY_SEXTANT_END
+            || codePoint >= LEGACY_SMOOTH_MOSAIC_START
+                && codePoint <= LEGACY_SMOOTH_MOSAIC_END
+            || codePoint >= LEGACY_EDGE_TRIANGLE_START
+                && codePoint <= LEGACY_EDGE_TRIANGLE_END
+            || codePoint >= LEGACY_VERTICAL_EIGHTH_START
+                && codePoint <= LEGACY_HORIZONTAL_EIGHTH_END
+            || codePoint >= LEGACY_BLOCK_START && codePoint <= LEGACY_TRIANGLE_END
+            || codePoint >= LEGACY_CORNER_DIAGONAL_START
+                && codePoint <= LEGACY_CORNER_DIAGONAL_END
+            || codePoint == LEGACY_HEAVY_VERTICAL_LIGHT_HORIZONTAL
+            || codePoint >= LEGACY_INVERTED_START && codePoint <= LEGACY_INVERTED_END
+            || codePoint >= LEGACY_LEFT_BLOCK_START && codePoint <= LEGACY_LEFT_BLOCK_END
+            || codePoint >= LEGACY_CELL_DIAGONAL_START
+                && codePoint <= LEGACY_CIRCLE_BLOCK_END;
+    }
+
+    /**
+     * Symbols for Legacy Computing Supplement ported from Ghostty
+     * {@code font/sprite/draw/symbols_for_legacy_computing_supplement.zig}: octants
+     * U+1CD00..U+1CDE5, separated block quadrants/sextants, twelfth-circle pieces, sixteenth
+     * blocks, ellipses and the box-drawing additions Ghostty implements in U+1CC00..U+1CEAF.
+     * Unallocated or unimplemented code points in the block stay on the font.
+     */
+    public static boolean isLegacyComputingSupplement(int codePoint) {
+        return codePoint >= SUPPLEMENT_BOX_START && codePoint <= SUPPLEMENT_BOX_END
+            || codePoint >= SUPPLEMENT_QUADRANT_START
+                && codePoint <= SUPPLEMENT_QUADRANT_END
+            || codePoint >= SUPPLEMENT_CIRCLE_PIECE_START
+                && codePoint <= SUPPLEMENT_CIRCLE_PIECE_END
+            || codePoint >= SUPPLEMENT_OCTANT_START && codePoint <= SUPPLEMENT_OCTANT_END
+            || codePoint == 0x1CE00 || codePoint == 0x1CE01
+            || codePoint == 0x1CE0B || codePoint == 0x1CE0C
+            || codePoint >= SUPPLEMENT_VERTICAL_BOX_START
+                && codePoint <= SUPPLEMENT_VERTICAL_BOX_END
+            || codePoint >= SUPPLEMENT_SEXTANT_START && codePoint <= SUPPLEMENT_SEXTANT_END
+            || codePoint >= SUPPLEMENT_SIXTEENTH_START
+                && codePoint <= SUPPLEMENT_SIXTEENTH_END;
+    }
+
+    /**
+     * Start of a fraction block, matching Ghostty {@code Fraction.min}: the result is aligned
+     * with the complementary fraction's {@link #fractionMax} so a split cell has no gap or
+     * overlap beyond the single shared boundary pixel.
+     */
+    public static int fractionMin(int size, int numerator, int denominator) {
+        return (int) (size - Math.round(
+            (double) (denominator - numerator) * size / denominator));
+    }
+
+    /** End of a fraction block, matching Ghostty {@code Fraction.max}. */
+    public static int fractionMax(int size, int numerator, int denominator) {
+        return (int) Math.round((double) numerator * size / denominator);
+    }
+
+    /**
+     * Branch drawing characters U+F5D0..U+F60D (the Kitty/nerd-font git graph set) drawn
+     * procedurally following Ghostty {@code font/sprite/draw/branch.zig}.
+     */
+    public static boolean isBranch(int codePoint) {
+        return codePoint >= BRANCH_START && codePoint <= BRANCH_END;
+    }
+
+    /**
+     * Powerline and Powerline Extra geometric separators drawn procedurally like Ghostty
+     * {@code font/sprite/draw/powerline.zig}: U+E0B0..U+E0BF plus the U+E0D2/U+E0D4 dividers.
+     * The stylized Powerline Extra glyphs are deliberately not included.
+     */
+    public static boolean isPowerline(int codePoint) {
+        return codePoint >= POWERLINE_START && codePoint <= POWERLINE_END
+            || codePoint == 0xE0D2 || codePoint == 0xE0D4;
+    }
+
+    /** Powerline diagonals reuse the box-drawing diagonal renderer. */
+    public static boolean isPowerlineDiagonal(int codePoint) {
+        return codePoint == 0xE0B9 || codePoint == 0xE0BB
+            || codePoint == 0xE0BD || codePoint == 0xE0BF;
     }
 
     public static boolean isBraille(int codePoint) {
@@ -105,6 +242,12 @@ public final class MinifontGeometry {
 
     public static boolean isTriangle(int codePoint) {
         return codePoint >= TRIANGLE_START && codePoint <= TRIANGLE_END;
+    }
+
+    /** Outline corner triangles U+25F8..U+25FA and U+25FF, like Ghostty geometric_shapes.zig. */
+    public static boolean isTriangleOutline(int codePoint) {
+        return codePoint >= TRIANGLE_OUTLINE_START && codePoint <= TRIANGLE_OUTLINE_END
+            || codePoint == 0x25FF;
     }
 
     public static boolean isShade(int codePoint) {

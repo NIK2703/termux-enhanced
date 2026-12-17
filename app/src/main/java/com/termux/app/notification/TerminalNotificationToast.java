@@ -61,11 +61,17 @@ public final class TerminalNotificationToast {
     private static final int CORNER_RADIUS_DP = 14;
 
     /**
-     * A hard tick uses the system's sharp click primitive where available, or the predefined heavy
-     * click effect on vibrators that expose prebaked effects instead. The error variant plays a
-     * double tick. Devices without either effect fall back to a short maximum-amplitude pulse.
+     * A hard tick is a flat, maximum-amplitude drive of the actuator, not a predefined click.
+     *
+     * <p>A linear resonant actuator is a mass on a spring: it needs tens of milliseconds at full
+     * drive to reach its maximum travel. A 12 ms pulse only starts that movement, which is why it
+     * reads as a faint buzz. {@link #HARD_TICK_DRIVE_MS} is long enough to land the full stroke and
+     * then cuts the drive dead, so the mass is stopped by its own suspension: the result is the
+     * sharp thock of a heavy switch rather than a soft hum. The error variant repeats it once, with
+     * a silent gap long enough for the first hit to decay before the second starts.
      */
-    private static final long HARD_TICK_DURATION_MS = 12;
+    private static final long HARD_TICK_DRIVE_MS = 50;
+    private static final long HARD_TICK_TAIL_MS = 10;
     private static final int HARD_TICK_GAP_MS = 70;
     private static final int HARD_TICK_AMPLITUDE = 255;
     private static final float HARD_TICK_SCALE = 1.0f;
@@ -96,9 +102,10 @@ public final class TerminalNotificationToast {
      *
      * <p>{@code bellBehaviour} is the existing {@code bell-character} value
      * ({@link TermuxPropertyConstants#IVALUE_BELL_BEHAVIOUR_VIBRATE}, {@code ..._BEEP}, {@code
-     * ..._IGNORE}). Vibration uses the system's click primitive or predefined heavy click as a hard
-     * tick, doubled for an error notification, and falls back to a waveform pulse or the normal
-     * bell vibration on devices without those effects.
+     * ..._IGNORE}). Vibration is a hard tick: the click primitive where the vibrator exposes one,
+     * otherwise a full-amplitude drive long enough to move the actuator through its whole stroke.
+     * An error notification plays it twice. Devices with neither a primitive nor amplitude control
+     * fall back to a predefined click, then to the normal bell vibration.
      */
     public static void show(@NonNull Context context, @NonNull TerminalSession session,
                             @NonNull TerminalNotification notification, int bellBehaviour,
@@ -209,6 +216,11 @@ public final class TerminalNotificationToast {
     /**
      * Play one hard tick, or two for an error. Returns {@code false} when there is no usable
      * vibrator, so the caller can use the normal bell vibration instead.
+     *
+     * <p>The order is by how much control each path gives over the strength of the hit: a click
+     * primitive, then a hand-shaped full-amplitude waveform, then a predefined system click. Many
+     * vendor HALs, including the one on the Xiaomi device this was tuned on, expose no primitives
+     * at all, and their predefined {@code HEAVY_CLICK} is a short, soft tap.
      */
     private static boolean playHardTick(@NonNull Context context, boolean error) {
         Vibrator vibrator = getVibrator(context);
@@ -233,6 +245,9 @@ public final class TerminalNotificationToast {
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run hard tick", e);
             }
         }
+        if (playAmplitudeTick(vibrator, error)) {
+            return true;
+        }
         if (playPredefinedTick(vibrator, error)) {
             return true;
         }
@@ -240,8 +255,37 @@ public final class TerminalNotificationToast {
     }
 
     /**
-     * Prebaked system effect for vibrators whose HAL exposes haptic effects but no click primitive,
-     * as many vendor builds do. {@link VibrationEffect#createPredefined} still falls back to the
+     * The strongest tick the vibrator can produce through the waveform API: full amplitude for the
+     * whole stroke, then zero. Amplitude control is what makes the difference — without it the
+     * vibrator can only run at its one fixed strength, so a predefined click is a better bet.
+     */
+    private static boolean playAmplitudeTick(@NonNull Vibrator vibrator, boolean error) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !vibrator.hasAmplitudeControl()) {
+            return false;
+        }
+        try {
+            long[] timings;
+            int[] amplitudes;
+            if (error) {
+                timings = new long[] {HARD_TICK_DRIVE_MS, HARD_TICK_GAP_MS,
+                    HARD_TICK_DRIVE_MS, HARD_TICK_TAIL_MS};
+                amplitudes = new int[] {HARD_TICK_AMPLITUDE, 0,
+                    HARD_TICK_AMPLITUDE, 0};
+            } else {
+                timings = new long[] {HARD_TICK_DRIVE_MS, HARD_TICK_TAIL_MS};
+                amplitudes = new int[] {HARD_TICK_AMPLITUDE, 0};
+            }
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1));
+            return true;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run amplitude tick", e);
+            return false;
+        }
+    }
+
+    /**
+     * Prebaked system effect for vibrators that expose haptic effects but neither a click primitive
+     * nor amplitude control. {@link VibrationEffect#createPredefined} still falls back to the
      * platform's generic effect when a specific prebaked effect is missing.
      */
     private static boolean playPredefinedTick(@NonNull Vibrator vibrator, boolean error) {
@@ -260,26 +304,26 @@ public final class TerminalNotificationToast {
         }
     }
 
-    /** Short pulse fallback for devices that expose neither click primitive nor prebaked effects. */
+    /** Last resort for a vibrator with neither amplitude control nor prebaked effects. */
     private static boolean playPulseFallback(@NonNull Vibrator vibrator, boolean error) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 VibrationEffect effect;
                 if (error) {
                     effect = VibrationEffect.createWaveform(
-                        new long[] {0, HARD_TICK_DURATION_MS, HARD_TICK_GAP_MS,
-                            HARD_TICK_DURATION_MS},
-                        new int[] {0, HARD_TICK_AMPLITUDE, 0, HARD_TICK_AMPLITUDE}, -1);
+                        new long[] {HARD_TICK_DRIVE_MS, HARD_TICK_GAP_MS,
+                            HARD_TICK_DRIVE_MS},
+                        new int[] {HARD_TICK_AMPLITUDE, 0, HARD_TICK_AMPLITUDE}, -1);
                 } else {
                     effect = VibrationEffect.createOneShot(
-                        HARD_TICK_DURATION_MS, HARD_TICK_AMPLITUDE);
+                        HARD_TICK_DRIVE_MS, HARD_TICK_AMPLITUDE);
                 }
                 vibrator.vibrate(effect);
             } else if (error) {
-                vibrator.vibrate(new long[] {0, HARD_TICK_DURATION_MS, HARD_TICK_GAP_MS,
-                    HARD_TICK_DURATION_MS}, -1);
+                vibrator.vibrate(new long[] {0, HARD_TICK_DRIVE_MS, HARD_TICK_GAP_MS,
+                    HARD_TICK_DRIVE_MS}, -1);
             } else {
-                vibrator.vibrate(HARD_TICK_DURATION_MS);
+                vibrator.vibrate(HARD_TICK_DRIVE_MS);
             }
             return true;
         } catch (Exception e) {

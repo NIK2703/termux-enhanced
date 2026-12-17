@@ -565,6 +565,14 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeIsReverseVideo(mNativeHandle);
     }
 
+    /** Explicit OSC 12 cursor colour override, or 0 when none is active. */
+    public synchronized int getCursorOverrideColor() {
+        if (mNativeHandle == 0) {
+            return 0;
+        }
+        return GhosttyNative.nativeGetCursorOverrideColor(mNativeHandle);
+    }
+
     @Override
     public synchronized int getCursorRow() {
         if (mNativeHandle == 0) {

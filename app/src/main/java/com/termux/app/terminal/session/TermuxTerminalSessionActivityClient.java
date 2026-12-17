@@ -1451,8 +1451,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
-        // Drop the per-session saved text input for the removed session.
+        // Drop the per-session saved text input and in-memory VT snapshot for the removed session.
         mActivity.clearTextInputForSession(finishedSession);
+        TerminalStateSnapshotStore.shared().removeForSession(finishedSession);
 
         // Suppress IME/focus churn for the whole close sequence. The pager rebuild detaches
         // the closed page's view (the served IME target), which fires a focus LOSS and an

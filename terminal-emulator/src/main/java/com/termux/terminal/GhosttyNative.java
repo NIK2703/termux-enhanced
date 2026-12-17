@@ -271,6 +271,9 @@ public final class GhosttyNative {
 
     static native boolean nativeIsReverseVideo(long nativeHandle);
 
+    /** Explicit OSC 12 cursor colour override, or 0 when none is active. */
+    static native int nativeGetCursorOverrideColor(long nativeHandle);
+
     static native boolean nativeIsAlternateBufferActive(long nativeHandle);
 
     @Nullable

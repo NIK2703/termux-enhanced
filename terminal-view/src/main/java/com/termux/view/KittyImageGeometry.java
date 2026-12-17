@@ -5,8 +5,8 @@ package com.termux.view;
  *
  * <p>The text renderer already maps its natural cell grid into the caller's canvas with one
  * scale and translate. This value object carries exactly that mapping to the image pass, so both
- * hosts draw Kitty placements with the same cell pitch, origin and pixel scale. It is immutable
- * and deliberately has no Android dependencies.</p>
+ * hosts draw Kitty placements with the same cell pitch, origin and pixel scale. It is reused by
+ * the renderer across frames via {@link #set} and deliberately has no Android dependencies.</p>
  *
  * <p>{@code pixelScaleX/Y} convert Ghostty's terminal-pixel units into canvas pixels. They are
  * {@code cellWidth / terminalCellWidthPx}, not the view's content scale: the natural font cell and
@@ -16,29 +16,29 @@ package com.termux.view;
 final class KittyImageGeometry {
 
     /** X coordinate of the top-left corner of cell {@code (0, renderTopRow)}. */
-    final float gridLeft;
+    float gridLeft;
     /** Y coordinate of the top-left corner of cell {@code (0, renderTopRow)}. */
-    final float gridTop;
+    float gridTop;
     /** Right edge of the terminal cell grid (clip bound). */
-    final float gridRight;
+    float gridRight;
     /** Bottom edge of the terminal cell grid (clip bound). */
-    final float gridBottom;
+    float gridBottom;
     /** Cell width in canvas pixels. */
-    final float cellWidth;
+    float cellWidth;
     /** Cell height in canvas pixels. */
-    final float cellHeight;
+    float cellHeight;
     /** Ghostty cell width in terminal pixels; {@code <= 0} when unknown. */
-    final float terminalCellWidthPx;
+    float terminalCellWidthPx;
     /** Ghostty cell height in terminal pixels; {@code <= 0} when unknown. */
-    final float terminalCellHeightPx;
+    float terminalCellHeightPx;
     /** Scale from terminal image pixels to canvas pixels on the X axis. */
-    final float pixelScaleX;
+    float pixelScaleX;
     /** Scale from terminal image pixels to canvas pixels on the Y axis. */
-    final float pixelScaleY;
+    float pixelScaleY;
 
-    KittyImageGeometry(float gridLeft, float gridTop, float gridRight, float gridBottom,
-                       float cellWidth, float cellHeight, float terminalCellWidthPx,
-                       float terminalCellHeightPx) {
+    void set(float gridLeft, float gridTop, float gridRight, float gridBottom,
+             float cellWidth, float cellHeight, float terminalCellWidthPx,
+             float terminalCellHeightPx) {
         this.gridLeft = gridLeft;
         this.gridTop = gridTop;
         this.gridRight = gridRight;

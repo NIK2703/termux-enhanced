@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A terminal session, consisting of a process coupled to a terminal interface.
@@ -156,6 +157,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     private final Integer mTranscriptRows;
 
     final AtomicInteger mScrollCounter = new AtomicInteger(0);
+    /**
+     * Incremented when the native image state is replaced discontinuously (reset, state restore,
+     * alternate-screen switch), so decoded-bitmap and raw-payload caches can drop stale entries.
+     */
+    private final AtomicLong mGhosttyImageStateEpoch = new AtomicLong();
     volatile int mLastKnownGhosttyTranscriptRows;
     volatile int mLastKnownActiveRows;
     volatile int mGhosttyModeBits;
@@ -167,6 +173,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile int mGhosttyCursorRow;
     volatile int mGhosttyCursorCol;
     volatile int mGhosttyCursorStyle;
+    /** Explicit OSC 12 cursor colour override (ARGB), or 0 when none is active. */
+    volatile int mGhosttyCursorOverrideColor;
     volatile int mGhosttyPromptStartRow = GhosttyNative.NO_PROMPT_START_ROW;
     volatile int mGhosttyLastCommandExitCode = GhosttyNative.NO_COMMAND_EXIT_CODE;
     volatile long mGhosttyLastCommandGeneration;
@@ -453,6 +461,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     mGhosttyCursorRow = content.getCursorRow();
                     mGhosttyCursorCol = content.getCursorCol();
                     mGhosttyCursorStyle = content.getCursorStyle();
+                    mGhosttyCursorOverrideColor = content.getCursorOverrideColor();
                     mGhosttyPromptStartRow = content.getPromptStartRow();
                     mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
                     mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
@@ -640,6 +649,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mGhosttyCursorRow = mGhosttyTerminalContent.getCursorRow();
             mGhosttyCursorCol = mGhosttyTerminalContent.getCursorCol();
             mGhosttyCursorStyle = mGhosttyTerminalContent.getCursorStyle();
+            mGhosttyCursorOverrideColor = mGhosttyTerminalContent.getCursorOverrideColor();
             mGhosttyPromptStartRow = mGhosttyTerminalContent.getPromptStartRow();
             mGhosttyLastCommandExitCode = mGhosttyTerminalContent.getLastCommandExitCode();
             mGhosttyLastCommandGeneration = mGhosttyTerminalContent.getLastCommandGeneration();
@@ -876,6 +886,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return mGhosttyReverseVideo;
     }
 
+    /** Explicit OSC 12 cursor colour override, or 0 when none is active. */
+    public int getCursorOverrideColor() {
+        return mGhosttyCursorOverrideColor;
+    }
+
     public boolean isMouseTrackingActive() {
         return (mGhosttyModeBits & GhosttyNative.MODE_MOUSE_TRACKING) != 0;
     }
@@ -1020,19 +1035,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttySessionWorker.sendMouseEvent(event);
     }
 
-    public void sendGhosttyScrollEvent(GhosttyScrollEvent event) {
-        if (mGhosttySessionWorker == null) {
-            return;
-        }
-
-        mGhosttySessionWorker.sendScrollEvent(event);
-    }
-
     /**
-     * Routes a scroll through the worker and completes with the route it selected. Unlike
-     * {@link #sendGhosttyScrollEvent(GhosttyScrollEvent)} this lets the view reconcile a scroll
-     * that was decided as mouse tracking or alternate-buffer keys instead of assuming every
-     * wheel or drag moved the transcript.
+     * Routes a scroll through the worker and completes with the route it selected, so the view
+     * can reconcile a scroll that was decided as mouse tracking or alternate-buffer keys instead
+     * of assuming every wheel or drag moved the transcript.
      */
     public CompletableFuture<Integer> sendGhosttyScrollEventAwaitingRoute(GhosttyScrollEvent event) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
@@ -1139,6 +1145,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (mGhosttySessionWorker != null) {
             mGhosttySessionWorker.invalidateImagePayload(imageId, generation);
         }
+    }
+
+    /** Discontinuous native image-state epoch; changed on reset, restore and alt-screen switches. */
+    public long getGhosttyImageStateEpoch() {
+        return mGhosttyImageStateEpoch.get();
+    }
+
+    void invalidateGhosttyImageState() {
+        mGhosttyImageStateEpoch.incrementAndGet();
     }
 
     /** Start or stop Kitty animation ticks for this session's worker. */

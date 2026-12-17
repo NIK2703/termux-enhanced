@@ -568,6 +568,13 @@ public final class TerminalPreviewRenderer {
             };
 
     /**
+     * One reusable image layer per thread, matching {@link #RENDERER_CACHE}: the live view and the
+     * background preview rasterizer never share Paint/rect scratch state.
+     */
+    private static final ThreadLocal<KittyImageLayer> IMAGE_LAYER =
+            ThreadLocal.withInitial(KittyImageLayer::new);
+
+    /**
      * Density-independent variant of
      * {@link #fitGridRaster(int, int, int, int, int, Typeface)}.
      *
@@ -903,11 +910,20 @@ public final class TerminalPreviewRenderer {
         // The stretched visual grid is used by the live terminal, the resting stretched preview,
         // and both ends of an option-on flight. The option-off card-side flight keeps the natural
         // grid so it matches the resting preview and the option-off layout.
-        final KittyImageLayer imageLayer = images != null && images.getImageCount() > 0
-            ? new KittyImageLayer(images) : null;
-        renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
-                xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
-                null, false, false, scaleX, scaleY, stretchToFill, imageLayer);
+        KittyImageLayer imageLayer = null;
+        if (images != null && images.getImageCount() > 0) {
+            imageLayer = IMAGE_LAYER.get();
+            imageLayer.bind(images);
+        }
+        try {
+            renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
+                    xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
+                    null, false, false, scaleX, scaleY, stretchToFill, imageLayer);
+        } finally {
+            if (imageLayer != null) {
+                imageLayer.unbind();
+            }
+        }
     }
 
     /**

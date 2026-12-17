@@ -246,6 +246,13 @@ public final class TerminalView extends View {
     private boolean mPixelsValid = false;
 
     /**
+     * Whether this view's window currently has focus. Mirrors the flag handed to
+     * {@link TerminalRenderer#setFocused(boolean)}: the unfocused cursor is a hollow block that
+     * skips the blink repaint, and every newly built renderer has to inherit the current state.
+     */
+    private boolean mWindowFocused = true;
+
+    /**
      * Whether a full-width row damage rectangle is waiting for a frame.
      *
      * <p>Kept separately from the clip because an ancestor can clip the requested rectangle
@@ -630,6 +637,8 @@ public final class TerminalView extends View {
     private boolean mDrawProgressStrip = true;
     /** Kitty image bitmaps, decoded lazily from the published snapshot. */
     private TerminalImageCache mImageCache;
+    /** Reusable image pass; bound only on frames that carry Kitty placements. */
+    private final KittyImageLayer mKittyImageLayer = new KittyImageLayer();
     private final Runnable mImageDecodeInvalidation = this::postInvalidateOnAnimation;
     /**
      * Image storage generation last accounted for by a repaint.
@@ -977,11 +986,19 @@ public final class TerminalView extends View {
      * is asked for one coalesced full resend so any dropped payload can still come back.
      */
     public void trimImageCache() {
-        if (mImageCache != null) {
-            mImageCache.trimToSize(TerminalImageCache.DEFAULT_MAX_BYTES / 4);
-        }
+        trimDecodedImageCache();
         if (mEmulator != null) {
             mEmulator.trimImagePayloads();
+        }
+    }
+
+    /**
+     * Shrinks decoded Kitty bitmaps without dropping raw payloads. Used when the activity goes to
+     * the background: the LRU keeps the most recent (visible) frames and releases older ones.
+     */
+    public void trimDecodedImageCache() {
+        if (mImageCache != null) {
+            mImageCache.trimToSize(TerminalImageCache.DEFAULT_MAX_BYTES / 4);
         }
     }
 
@@ -1774,8 +1791,11 @@ public final class TerminalView extends View {
         int col = mEmulator.getCursorCol();
         int extRow = mEmulator.getCursorRow();
         final float cellWidth = visualCellWidth();
-        int left = (int) Math.floor(col * cellWidth + mGridOffsetX);
-        // Cover up to two cells so a block cursor over a wide (wcwidth==2) char is fully included.
+        // The renderer back-shifts the cursor onto the wide glyph's first cell when the terminal
+        // cursor sits on a wide character tail (Ghostty addCursor), so the painted block can start
+        // one column to the left of getCursorCol(). Damage one extra cell on both sides; the
+        // rectangle is still only a few cells wide at blink rate.
+        int left = (int) Math.floor((col - 1) * cellWidth + mGridOffsetX);
         int right = (int) Math.ceil((col + 2) * cellWidth + mGridOffsetX);
         int top = rowToPixelTop(extRow);
         int bottom = rowToPixelTop(extRow + 1);
@@ -1822,6 +1842,7 @@ public final class TerminalView extends View {
         mRenderer = new TerminalRenderer(textSizeDp, density,
                 mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
         mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        mRenderer.setFocused(mWindowFocused);
         updateSize();
     }
 
@@ -1841,6 +1862,7 @@ public final class TerminalView extends View {
         }
         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
         mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        mRenderer.setFocused(mWindowFocused);
         updateSize();
     }
 
@@ -1873,6 +1895,7 @@ public final class TerminalView extends View {
                 ? new TerminalRenderer(previous.mTextSizeDp, previous.mDensity, newTypeface)
                 : new TerminalRenderer(previous.mTextSizePx, newTypeface);
         mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        mRenderer.setFocused(mWindowFocused);
         updateSize();
         invalidate();
     }
@@ -4293,11 +4316,19 @@ public final class TerminalView extends View {
         if (imageCache != null) {
             imageCache.update(imageSnapshot);
         }
-        KittyImageLayer imageLayer = imageCache != null && imageSnapshot != null
-            && imageSnapshot.getImageCount() > 0
-            ? new KittyImageLayer(imageSnapshot, imageCache::bitmapFor)
-            : null;
-        this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer);
+        KittyImageLayer imageLayer = null;
+        if (imageCache != null && imageSnapshot != null
+                && imageSnapshot.getImageCount() > 0) {
+            mKittyImageLayer.bind(imageSnapshot, imageCache.bitmapProvider());
+            imageLayer = mKittyImageLayer;
+        }
+        try {
+            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer);
+        } finally {
+            if (imageLayer != null) {
+                mKittyImageLayer.unbind();
+            }
+        }
         drawOsc8Underlines(canvas, renderTopRow);
         if (isFullClip) {
             this.mPixelsValid = true;
@@ -5042,10 +5073,16 @@ public final class TerminalView extends View {
                 if (this.mEmulator != null) {
                     this.mCursorVisible = !this.mCursorVisible;
                     this.mEmulator.setCursorBlinkState(this.mCursorVisible);
-                    TerminalView.this.invalidateCursorCell();
+                    // An unfocused window draws the hollow cursor regardless of the blink phase,
+                    // so ticking the worker state is enough; repainting that cell would redraw
+                    // identical pixels every interval while another window owns focus.
+                    if (TerminalView.this.mWindowFocused) {
+                        TerminalView.this.invalidateCursorCell();
+                    }
                 }
             } finally {
-                if (this.mEmulator != null && this.mEmulator.isCursorBlinkingEnabled()) {
+                if (this.mEmulator != null && this.mEmulator.isCursorBlinkingEnabled()
+                        && TerminalView.this.mWindowFocused) {
                     TerminalView.this.mTerminalCursorBlinkerHandler.postDelayed(this, this.mBlinkRate);
                 }
             }
@@ -5254,6 +5291,39 @@ public final class TerminalView extends View {
         if (mTextSelectionCursorController != null) {
             getViewTreeObserver().addOnTouchModeChangeListener(mTextSelectionCursorController);
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (mWindowFocused == hasWindowFocus) {
+            return;
+        }
+        mWindowFocused = hasWindowFocus;
+        if (mRenderer != null) {
+            mRenderer.setFocused(hasWindowFocus);
+        }
+        if (!hasWindowFocus) {
+            // Ghostty cancels the blink timer while unfocused: the hollow block is static, so
+            // waking the main thread and the worker for a hidden phase would only burn battery.
+            if (mTerminalCursorBlinkerHandler != null && mTerminalCursorBlinkerRunnable != null) {
+                mTerminalCursorBlinkerHandler.removeCallbacks(mTerminalCursorBlinkerRunnable);
+            }
+            invalidateCursorCell();
+            return;
+        }
+        if (mEmulator != null && mTerminalCursorBlinkerRunnable != null
+                && mTerminalCursorBlinkerHandler != null
+                && mEmulator.isCursorBlinkingEnabled()) {
+            // Ghostty shows the focused cursor immediately and restarts the blink interval from
+            // the beginning, so sync the runnable's own phase and reschedule its next tick.
+            mTerminalCursorBlinkerRunnable.mCursorVisible = true;
+            mEmulator.setCursorBlinkState(true);
+            mTerminalCursorBlinkerHandler.removeCallbacks(mTerminalCursorBlinkerRunnable);
+            mTerminalCursorBlinkerHandler.postDelayed(mTerminalCursorBlinkerRunnable,
+                mTerminalCursorBlinkerRunnable.mBlinkRate);
+        }
+        invalidateCursorCell();
     }
 
     @Override

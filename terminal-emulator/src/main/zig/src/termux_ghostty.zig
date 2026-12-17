@@ -80,13 +80,16 @@ const text_style_inverse: u16 = 1 << 4;
 const text_style_invisible: u16 = 1 << 5;
 const text_style_strikethrough: u16 = 1 << 6;
 const text_style_dim: u16 = 1 << 8;
+const text_style_overline: u16 = 1 << 11;
+const text_style_underline_style_shift: u4 = 12;
+const text_style_underline_color: u16 = 1 << 15;
 
 const termux_default_foreground: u32 = 256;
 const termux_default_background: u32 = 257;
 const termux_default_cursor: u32 = 258;
 const termux_palette_len: usize = 259;
 
-const snapshot_magic: u32 = 0x54475833;
+const snapshot_magic: u32 = 0x54475835;
 const snapshot_flag_full_rebuild: u32 = 1 << 0;
 const snapshot_metadata_palette: u32 = 1 << 0;
 const snapshot_metadata_render: u32 = 1 << 1;
@@ -96,7 +99,7 @@ const snapshot_header_bytes: usize = @sizeOf(u32) + @sizeOf(i32) + (5 * @sizeOf(
 const snapshot_render_metadata_bytes: usize = (3 * @sizeOf(i32)) + (2 * @sizeOf(u32));
 const snapshot_mode_bits_bytes: usize = @sizeOf(u32);
 const snapshot_row_header_bytes: usize = 2 * @sizeOf(u32) + @sizeOf(u64);
-const snapshot_images_header_bytes: usize = 2 * @sizeOf(u32) + @sizeOf(u64);
+const snapshot_images_header_bytes: usize = 4 * @sizeOf(u32) + 2 * @sizeOf(u64);
 const snapshot_image_placement_bytes: usize = @sizeOf(SnapshotImagePlacement);
 const snapshot_image_payload_bytes: usize = 8 * @sizeOf(u32);
 const kitty_image_storage_limit: usize = 64 * 1024 * 1024;
@@ -305,6 +308,7 @@ pub const Session = struct {
     scratch_cell_lengths: std.ArrayListUnmanaged(u16) = .empty,
     scratch_cell_widths: std.ArrayListUnmanaged(u8) = .empty,
     scratch_cell_styles: std.ArrayListUnmanaged(u64) = .empty,
+    scratch_cell_underline_colors: std.ArrayListUnmanaged(u32) = .empty,
     scratch_viewport_link_records: std.ArrayListUnmanaged(ViewportLinkRecord) = .empty,
     scratch_viewport_link_strings: std.ArrayListUnmanaged(ViewportLinkStringEntry) = .empty,
     colors_changed: bool = false,
@@ -376,7 +380,16 @@ pub const Session = struct {
     kitty_section_pending: bool = false,
     kitty_sent_screen_alt: bool = false,
     kitty_sent_screen_initialized: bool = false,
+    /// Monotonic counter for the live image-id inventory sent with an images section.
+    kitty_inventory_generation: u64 = 0,
+    kitty_inventory_storage_generation: u64 = 0,
+    kitty_inventory_alt: bool = false,
+    kitty_inventory_valid: bool = false,
+    kitty_inventory_changed: bool = false,
     sent_images: std.AutoHashMapUnmanaged(u32, u64) = .empty,
+    /// Sorted ids currently present in the active screen's image storage.
+    kitty_live_images: std.ArrayListUnmanaged(u32) = .empty,
+    scratch_kitty_live_images: std.ArrayListUnmanaged(u32) = .empty,
     scratch_kitty_placements: std.ArrayListUnmanaged(SnapshotImagePlacement) = .empty,
     scratch_kitty_payloads: std.ArrayListUnmanaged(SnapshotImagePayload) = .empty,
     /// True after the running program sends CSI > u, CSI < u or CSI = u. The
@@ -402,10 +415,13 @@ pub const Session = struct {
         self.scratch_cell_lengths.deinit(self.alloc);
         self.scratch_cell_widths.deinit(self.alloc);
         self.scratch_cell_styles.deinit(self.alloc);
+        self.scratch_cell_underline_colors.deinit(self.alloc);
         self.scratch_viewport_link_records.deinit(self.alloc);
         self.scratch_viewport_link_strings.deinit(self.alloc);
         self.scratch_kitty_placements.deinit(self.alloc);
         self.scratch_kitty_payloads.deinit(self.alloc);
+        self.kitty_live_images.deinit(self.alloc);
+        self.scratch_kitty_live_images.deinit(self.alloc);
         self.sent_images.deinit(self.alloc);
         self.clearProgramRecords(null);
         self.program_records.deinit(self.alloc);
@@ -428,6 +444,7 @@ pub const Session = struct {
         self.kitty_placements_valid = false;
         self.kitty_section_pending = false;
         self.kitty_sent_screen_initialized = false;
+        self.kitty_inventory_valid = false;
         if (self.sent_images.capacity() > 0) {
             self.sent_images.clearRetainingCapacity();
         }
@@ -780,6 +797,7 @@ pub const Session = struct {
         self.serialized_metadata_valid = false;
         self.kitty_placements_valid = false;
         self.kitty_section_pending = false;
+        self.kitty_inventory_valid = false;
         if (self.sent_images.capacity() > 0) {
             self.sent_images.clearRetainingCapacity();
         }
@@ -984,6 +1002,7 @@ pub const Session = struct {
             self.kitty_placements_valid = true;
             self.kitty_serialized_placements_generation = self.kitty_pending_placements_generation;
             self.kitty_section_pending = false;
+            self.kitty_inventory_changed = false;
         }
         self.serialized_metadata_valid = true;
     }
@@ -1053,7 +1072,7 @@ pub const Session = struct {
 
         const base_size = snapshot_row_header_bytes + (cols * 4) + (cols * 2) + (cols * 1);
         const styles_padding = (8 - (base_size % 8)) % 8;
-        return base_size + styles_padding + (cols * 8) + (chars * 2);
+        return base_size + styles_padding + (cols * 8) + (cols * 4) + (chars * 2);
     }
 
     fn kittyPixelFormat(image: anytype) u32 {
@@ -1136,8 +1155,37 @@ pub const Session = struct {
         } else if (self.kitty_sent_screen_alt != alternate) {
             self.kitty_sent_screen_alt = alternate;
             self.kitty_placements_valid = false;
+            self.kitty_inventory_valid = false;
             if (self.sent_images.capacity() > 0) {
                 self.sent_images.clearRetainingCapacity();
+            }
+        }
+
+        // Image ids are screen-local storage keys. An authoritative live-id list lets Java drop
+        // decoded bitmaps/payloads of deleted images while keeping scrollback images (still in
+        // storage) warm. Scrolling/resizing only moves pins and does not change `generation`.
+        const active_storage = &self.terminal.screens.active.kitty_images;
+        if (!self.kitty_inventory_valid
+            or self.kitty_inventory_alt != alternate
+            or self.kitty_inventory_storage_generation != active_storage.generation)
+        {
+            self.scratch_kitty_live_images.clearRetainingCapacity();
+            var live_it = active_storage.images.keyIterator();
+            while (live_it.next()) |image_id| {
+                try self.scratch_kitty_live_images.append(self.alloc, image_id.*);
+            }
+            std.mem.sort(u32, self.scratch_kitty_live_images.items, {}, struct {
+                fn lessThan(_: void, a: u32, b: u32) bool {
+                    return a < b;
+                }
+            }.lessThan);
+            self.kitty_inventory_valid = true;
+            self.kitty_inventory_alt = alternate;
+            self.kitty_inventory_storage_generation = active_storage.generation;
+            if (!std.mem.eql(u32, self.kitty_live_images.items, self.scratch_kitty_live_images.items)) {
+                std.mem.swap(std.ArrayListUnmanaged(u32), &self.kitty_live_images, &self.scratch_kitty_live_images);
+                self.kitty_inventory_generation +%= 1;
+                self.kitty_inventory_changed = true;
             }
         }
 
@@ -1154,7 +1202,7 @@ pub const Session = struct {
         self.kitty_pending_placements_generation = placements_generation;
 
         if (self.scratch_kitty_placements.items.len > 0) {
-            const storage = &self.terminal.screens.active.kitty_images;
+            const payload_storage = &self.terminal.screens.active.kitty_images;
             for (self.scratch_kitty_placements.items) |placement| {
                 if (self.hasSentImage(&placement)) continue;
                 var duplicate = false;
@@ -1166,7 +1214,7 @@ pub const Session = struct {
                 }
                 if (duplicate) continue;
 
-                const image = storage.images.getPtr(placement.image_id) orelse continue;
+                const image = payload_storage.images.getPtr(placement.image_id) orelse continue;
                 const render_data = image.renderData();
                 const pixel_bytes = render_data.bytes() orelse continue;
                 if (pixel_bytes.len == 0) continue;
@@ -1198,7 +1246,8 @@ pub const Session = struct {
         self.frame_perf.last_kitty_payload_bytes = std.math.cast(u32, payload_offset) orelse std.math.maxInt(u32);
         self.frame_perf.last_kitty_placements_generation = placements_generation;
         self.frame_perf.last_kitty_section = full_rebuild or full_render_rebuild or must_rebuild or
-            self.scratch_kitty_payloads.items.len > 0 or self.kitty_section_pending;
+            self.scratch_kitty_payloads.items.len > 0 or self.kitty_section_pending
+            or self.kitty_inventory_changed;
 
         if (self.scratch_kitty_payloads.items.len > 0) {
             const additional: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
@@ -1216,6 +1265,8 @@ pub const Session = struct {
         total = (total + 7) & ~@as(usize, 7);
         total += self.scratch_kitty_payloads.items.len * snapshot_image_payload_bytes;
         total = (total + 7) & ~@as(usize, 7);
+        total += self.kitty_live_images.items.len * @sizeOf(u32);
+        total = (total + 7) & ~@as(usize, 7);
         for (self.scratch_kitty_payloads.items) |payload| {
             total += payload.length;
         }
@@ -1225,9 +1276,13 @@ pub const Session = struct {
     fn writeKittyImages(self: *Session, writer: *BufferWriter) !void {
         const placement_count: u32 = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse return error.InvalidSnapshotRow;
         const payload_count: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
+        const live_image_count: u32 = std.math.cast(u32, self.kitty_live_images.items.len) orelse return error.InvalidSnapshotRow;
         try writer.writeU32(placement_count);
         try writer.writeU32(payload_count);
         try writer.writeU64(self.kitty_pending_placements_generation);
+        try writer.writeU64(self.kitty_inventory_generation);
+        try writer.writeU32(live_image_count);
+        try writer.writeU32(0);
 
         for (self.scratch_kitty_placements.items) |placement| {
             try writer.writeU32(placement.image_id);
@@ -1269,6 +1324,9 @@ pub const Session = struct {
             try writer.writeU32(payload.offset_in_section);
             try writer.writeU32(payload.length);
         }
+        for (self.kitty_live_images.items) |image_id| {
+            try writer.writeU32(image_id);
+        }
         while (writer.offset % 8 != 0) {
             try writer.writeU8(0);
         }
@@ -1294,6 +1352,7 @@ pub const Session = struct {
         self.scratch_cell_lengths.clearRetainingCapacity();
         self.scratch_cell_widths.clearRetainingCapacity();
         self.scratch_cell_styles.clearRetainingCapacity();
+        self.scratch_cell_underline_colors.clearRetainingCapacity();
 
         const row_data = self.render_state.row_data.slice();
         const row_rows = row_data.items(.raw);
@@ -1332,6 +1391,7 @@ pub const Session = struct {
             if (width == 0) {
                 try self.scratch_cell_lengths.append(self.alloc, 0);
                 try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+                try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
                 continue;
             }
             if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
@@ -1343,6 +1403,7 @@ pub const Session = struct {
                 }
                 try self.scratch_cell_lengths.append(self.alloc, @intCast(width));
                 try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+                try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
                 continue;
             }
 
@@ -1356,11 +1417,12 @@ pub const Session = struct {
             const length = self.scratch_utf16.items.len - @as(usize, @intCast(self.scratch_cell_starts.items[self.scratch_cell_starts.items.len - 1]));
             try self.scratch_cell_lengths.append(self.alloc, std.math.cast(u16, length) orelse return error.InvalidSnapshotRow);
             try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+            try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
         }
 
-        if (self.scratch_cell_starts.items.len != self.render_state.cols or self.scratch_cell_lengths.items.len != self.render_state.cols or self.scratch_cell_widths.items.len != self.render_state.cols or self.scratch_cell_styles.items.len != self.render_state.cols) {
+        if (self.scratch_cell_starts.items.len != self.render_state.cols or self.scratch_cell_lengths.items.len != self.render_state.cols or self.scratch_cell_widths.items.len != self.render_state.cols or self.scratch_cell_styles.items.len != self.render_state.cols or self.scratch_cell_underline_colors.items.len != self.render_state.cols) {
             ghostty_log.err(
-                "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} starts={} lengths={} widths={} styles={}",
+                "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} starts={} lengths={} widths={} styles={} underlineColors={}",
                 .{
                     @intFromPtr(self),
                     row_index,
@@ -1369,6 +1431,7 @@ pub const Session = struct {
                     self.scratch_cell_lengths.items.len,
                     self.scratch_cell_widths.items.len,
                     self.scratch_cell_styles.items.len,
+                    self.scratch_cell_underline_colors.items.len,
                 },
             );
             return error.InvalidSnapshotRow;
@@ -1385,6 +1448,9 @@ pub const Session = struct {
         }
         for (self.scratch_cell_styles.items) |style| {
             hash = mixHash(hash, style);
+        }
+        for (self.scratch_cell_underline_colors.items) |color| {
+            hash = mixHash(hash, color);
         }
         for (0..self.render_state.cols) |i| {
             // Safe sign-extension conversion from i32 to i64, then bitcast to u64
@@ -1410,6 +1476,9 @@ pub const Session = struct {
         }
         for (0..self.render_state.cols) |column| {
             try writer.writeU64(self.scratch_cell_styles.items[column]);
+        }
+        for (0..self.render_state.cols) |column| {
+            try writer.writeU32(self.scratch_cell_underline_colors.items[column]);
         }
         for (self.scratch_utf16.items) |unit| {
             try writer.writeU16(unit);
@@ -2698,6 +2767,7 @@ pub export fn termux_ghostty_session_create(
     session.scratch_cell_lengths = .empty;
     session.scratch_cell_widths = .empty;
     session.scratch_cell_styles = .empty;
+    session.scratch_cell_underline_colors = .empty;
     session.scratch_viewport_link_records = .empty;
     session.scratch_viewport_link_strings = .empty;
     session.scratch_kitty_placements = .empty;
@@ -2709,6 +2779,13 @@ pub export fn termux_ghostty_session_create(
     session.kitty_section_pending = false;
     session.kitty_sent_screen_alt = false;
     session.kitty_sent_screen_initialized = false;
+    session.kitty_inventory_generation = 0;
+    session.kitty_inventory_storage_generation = 0;
+    session.kitty_inventory_alt = false;
+    session.kitty_inventory_valid = false;
+    session.kitty_inventory_changed = false;
+    session.kitty_live_images = .empty;
+    session.scratch_kitty_live_images = .empty;
     session.colors_changed = false;
     session.bell_pending = false;
     session.progress_state = .none;
@@ -3575,6 +3652,15 @@ pub export fn termux_ghostty_session_is_reverse_video(session: ?*const Session) 
     return handle.reverseVideo();
 }
 
+/// The explicit OSC 12 cursor colour override, or 0 when none is active. The theme/default
+/// cursor and the configured cursor colour are resolved on the Java side so the renderer can
+/// give the override precedence over the configured colour.
+pub export fn termux_ghostty_session_get_cursor_override_color(session: ?*const Session) u32 {
+    const handle = session orelse return 0;
+    const override = handle.terminal.colors.cursor.override orelse return 0;
+    return rgbToArgb(override);
+}
+
 pub export fn termux_ghostty_session_is_alternate_buffer_active(session: ?*const Session) bool {
     const handle = session orelse return false;
     return handle.alternateBufferActive();
@@ -3985,6 +4071,14 @@ fn encodeTermuxColor(color: ghostty.Style.Color, default_index: u32) u32 {
     };
 }
 
+fn encodeTermuxUnderlineColor(style: ghostty.Style) u32 {
+    return switch (style.underline_color) {
+        .none => 0,
+        .palette => |index| index,
+        .rgb => |rgb| rgbToArgb(rgb),
+    };
+}
+
 fn encodeTermuxStyle(cell: ghostty.Cell, style: ghostty.Style) u64 {
     var effect: u16 = 0;
     if (style.flags.bold) effect |= text_style_bold;
@@ -3994,7 +4088,20 @@ fn encodeTermuxStyle(cell: ghostty.Cell, style: ghostty.Style) u64 {
     if (style.flags.inverse) effect |= text_style_inverse;
     if (style.flags.invisible) effect |= text_style_invisible;
     if (style.flags.strikethrough) effect |= text_style_strikethrough;
-    if (style.flags.underline != .none) effect |= text_style_underline;
+    if (style.flags.overline) effect |= text_style_overline;
+    const underline_style: u16 = switch (style.flags.underline) {
+        .none => 0,
+        .single => 1,
+        .double => 2,
+        .curly => 3,
+        .dotted => 4,
+        .dashed => 5,
+    };
+    if (underline_style != 0) {
+        effect |= text_style_underline;
+        effect |= underline_style << text_style_underline_style_shift;
+    }
+    if (style.underline_color != .none) effect |= text_style_underline_color;
 
     const foreground = encodeTermuxColor(style.fg_color, termux_default_foreground);
     const background = encodeBackgroundColor(cell, style);
