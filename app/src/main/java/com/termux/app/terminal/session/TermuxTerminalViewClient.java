@@ -1544,7 +1544,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 lv.setOnItemLongClickListener((parent, view, position, id) -> {
                     dialog.dismiss();
                     String url = (String) urls[position];
-                    ShareUtils.openUrl(mActivity, url);
+                    openUrlWithoutDialog(url);
                     return true;
                 });
             }
