@@ -4262,7 +4262,24 @@ public final class TerminalRenderer {
             return;
         }
 
-        final Paint textPaint = vectorTextPaintForEffect(effect, foreColor, underlineColor != 0);
+        // H1: a block element (U+2580..U+259F) paints a solid or dithered *area*, so on a
+        // translucent terminal it is a background in everything but name. Leaving it opaque
+        // punches a fully saturated hole through the wallpaper — the visible symptom was an
+        // opencode input-box border drawn as a row of U+2580, 16 px of flat (245,245,245)
+        // with row std 0.00 while every neighbouring row sat at 10..39. SRC_ATOP is the mode
+        // that does it in one draw; see SRC_ATOP_XFERMODE for the arithmetic and for why the
+        // alternatives lose.
+        //
+        // The paint keeps its normal *opaque* colour: the transparency is contributed by the
+        // destination alpha, not by the ink. Adding mBackgroundAlpha here would re-introduce
+        // the doubled-alpha error at the rim.
+        //
+        // At a fully transparent background (alpha 0) SRC_ATOP would multiply the glyph by
+        // a zero destination alpha and erase block art. Flight snapshots use that mode to
+        // let the ghost view supply the terminal background, so keep blocks opaque there.
+        final boolean blockTranslucent = isBlockTranslucent(blockFill);
+        final Paint textPaint = vectorTextPaintForEffect(effect, foreColor,
+            underlineColor != 0, blockTranslucent);
         // The paint cache is shared with the visual text pass, which applies letter spacing to
         // the same style entries. Natural text must always draw at the font's own advance.
         setPaintLetterSpacing(textPaint, 0f);
@@ -4289,30 +4306,8 @@ public final class TerminalRenderer {
 
         // The text alignment is the default Paint.Align.LEFT.
         final float textY = y - mRenderLineSpacingAndAscent;
-        // H1: a block element (U+2580..U+259F) paints a solid or dithered *area*, so on a
-        // translucent terminal it is a background in everything but name. Leaving it opaque
-        // punches a fully saturated hole through the wallpaper — the visible symptom was an
-        // opencode input-box border drawn as a row of U+2580, 16 px of flat (245,245,245)
-        // with row std 0.00 while every neighbouring row sat at 10..39. SRC_ATOP is the mode
-        // that does it in one draw; see SRC_ATOP_XFERMODE for the arithmetic and for why the
-        // alternatives lose.
-        //
-        // The paint keeps its normal *opaque* colour: the transparency is contributed by the
-        // destination alpha, not by the ink. Adding mBackgroundAlpha here would re-introduce
-        // the doubled-alpha error at the rim.
-        //
-        // At a fully transparent background (alpha 0) SRC_ATOP would multiply the glyph by
-        // a zero destination alpha and erase block art. Flight snapshots use that mode to
-        // let the ghost view supply the terminal background, so keep blocks opaque there.
-        final boolean blockTranslucent = isBlockTranslucent(blockFill);
-        if (blockTranslucent) {
-            textPaint.setXfermode(SRC_ATOP_XFERMODE);
-        }
         drawShapedRun(canvas, text, startCharIndex, runWidthChars, textX, textY,
             textPaint, asciiOnly);
-        if (blockTranslucent) {
-            textPaint.setXfermode(null);
-        }
         if (fitMatrix) {
             canvas.restore();
         }
@@ -4340,7 +4335,8 @@ public final class TerminalRenderer {
     }
 
     private Paint vectorTextPaintForEffect(int effect, int foreColor,
-                                           boolean customUnderlineColor) {
+                                           boolean customUnderlineColor,
+                                           boolean srcAtop) {
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
                 | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         // Paint can only draw a plain single underline in the text colour. Styled underlines,
@@ -4350,18 +4346,22 @@ public final class TerminalRenderer {
             && TextStyle.decodeUnderlineStyle(effect) == TextStyle.UNDERLINE_STYLE_SINGLE;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
-        return vectorTextPaint(bold, underline, italic, strikeThrough, foreColor);
+        return vectorTextPaint(bold, underline, italic, strikeThrough, foreColor, srcAtop);
     }
 
     /**
      * B4/P2b: return a fully configured vector-text paint. Cache hits avoid all native Paint
      * setters and key boxing; misses clone the measuring paint once and apply the complete style.
      * The open-addressed table is bounded, so a pathological truecolor frame cannot grow it
-     * without limit.
+     * without limit. The translucent-block xfermode is part of the key, so a block run never
+     * mutates a cached paint's mode on every draw.
      */
     private Paint vectorTextPaint(boolean bold, boolean underline, boolean italic,
-                                  boolean strikeThrough, int foreColor) {
-        final long key = vectorPaintKey(foreColor, bold, underline, italic, strikeThrough);
+                                  boolean strikeThrough, int foreColor, boolean srcAtop) {
+        long key = vectorPaintKey(foreColor, bold, underline, italic, strikeThrough);
+        if (srcAtop) {
+            key |= 1L << 36;
+        }
         final int start = vectorPaintSlot(key);
         int slot = start;
         Paint paint = mVectorPaintValues[slot];
@@ -4383,6 +4383,9 @@ public final class TerminalRenderer {
         paint.setUnderlineText(underline);
         paint.setTextSkewX(italic ? CachedVectorPaint.ITALIC_SKEW_X : 0f);
         paint.setStrikeThruText(strikeThrough);
+        if (srcAtop) {
+            paint.setXfermode(SRC_ATOP_XFERMODE);
+        }
         mVectorPaintKeys[slot] = key;
         mVectorPaintValues[slot] = paint;
         mVectorPaintCacheSize++;
@@ -4715,7 +4718,7 @@ public final class TerminalRenderer {
             mLastVisualTextForeColor = foreColor;
             return mLastVisualTextPaint;
         }
-        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor);
+        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor, false);
         mLastVisualTextPaint = paint;
         mLastVisualTextPaintKey = key;
         mLastVisualTextEffect = effect;
