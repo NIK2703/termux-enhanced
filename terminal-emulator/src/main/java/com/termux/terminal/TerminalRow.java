@@ -1,6 +1,7 @@
 package com.termux.terminal;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A row in a terminal, composed of a fixed number of cells.
@@ -10,6 +11,7 @@ import java.util.Arrays;
 public final class TerminalRow {
 
     private static final float SPARE_CAPACITY_FACTOR = 1.5f;
+    private static final AtomicLong NEXT_ROW_ID = new AtomicLong(1);
 
     /**
      * Max combining characters per column, separate from the base character; extras are ignored.
@@ -87,18 +89,40 @@ public final class TerminalRow {
 
     /**
      * Generation of the backend snapshot this row was last copied from, or {@code 0} when the
-     * row is owned by the Java emulator. Used by the Ghostty adapter to skip unchanged rows.
+     * row is owned by the Java emulator or was mutated locally. A snapshot generation is shared
+     * by copies of the same content in different viewport slots, which lets renderer caches
+     * reuse a recorded row when it scrolls to another slot. Any local mutation clears it so the
+     * row falls back to its own identity plus {@link #mContentVersion}.
      */
     long mSourceGeneration;
+
+    /** Unique identity of this row object, used only for locally owned (non-snapshot) rows. */
+    private final long mRowGeneration = NEXT_ROW_ID.getAndIncrement();
 
     /** Bumped by every pixel-affecting mutation; see {@link #mContentVersion}. */
     void noteContentChanged() {
         mContentVersion++;
+        mSourceGeneration = 0;
     }
 
     /** Version of this row's rendered content. */
     public long getContentVersion() {
         return mContentVersion;
+    }
+
+    /**
+     * Stable identity of this row's current content across viewport slots.
+     *
+     * <p>Snapshot-backed rows carry the snapshot's content generation, which is preserved when
+     * the same line shifts to another screen row during scrolling. Locally constructed rows use
+     * a negative key derived from their unique object identity and mutation count, so a key can
+     * never collide with a positive snapshot generation or another row object.</p>
+     */
+    public long getContentGeneration() {
+        if (mSourceGeneration != 0) {
+            return mSourceGeneration;
+        }
+        return -((mRowGeneration << 32) | (mContentVersion & 0xFFFFFFFFL));
     }
 
     /**
@@ -170,6 +194,7 @@ public final class TerminalRow {
         mBlankAndUniform = source.mBlankAndUniform;
         mStyleUniformFrom = source.mStyleUniformFrom;
         mContentVersion = source.mContentVersion;
+        mSourceGeneration = source.mSourceGeneration;
     }
 
     /**
@@ -854,9 +879,10 @@ public final class TerminalRow {
      * Replace this row's content with a backend snapshot row.
      *
      * <p>The snapshot cell layout is the same packed layout this class keeps in {@link #mText},
-     * so the copy is a pair of array copies plus the derived fast-path flags. The caller owns
-     * row identity; the row is reused across frames so the renderer's row-picture cache keeps
-     * working, and {@link #mContentVersion} invalidates it when the pixels changed.</p>
+     * so the copy is a pair of array copies plus the derived fast-path flags. The row adopts the
+     * snapshot row's content generation so renderer caches can follow the same content when it
+     * moves to another viewport slot during scrolling; {@link #mContentVersion} also advances so
+     * any caller comparing versions still sees a fresh row.</p>
      */
     void copyFromSnapshot(ScreenSnapshot.RowSnapshot source) {
         final int columns = source.getColumns();

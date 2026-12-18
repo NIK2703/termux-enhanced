@@ -382,19 +382,22 @@ public final class TerminalRenderer {
      * Clean-row run-metadata cache for the stretched grid. The row-picture cache cannot be used
      * there because it bakes rounded view coordinates into the record. Run metadata is
      * coordinate-independent, so it can be replayed at any scroll offset. Entries are bounded and
-     * keyed by row identity plus the per-row inputs that affect the run list; the row's monotonic
-     * content version catches cell/style mutations.
+     * keyed by row content generation plus the per-row inputs that affect the run list; the
+     * generation is preserved across viewport shifts and changes on cell/style mutations.
      */
     private final VisualRunCacheTable mVisualRunCache = new VisualRunCacheTable();
 
     /**
-     * Fixed-bucket LRU cache keyed by {@link TerminalRow} identity, mirroring Ghostty's
-     * {@code CacheTable} (power-of-two buckets, a small LRU list per bucket). Every bucket hit
-     * rotates the entry to the newest slot in plain arrays, avoiding the linked-list node
-     * unlink/relink that an access-ordered {@link LinkedHashMap} performs for every visible row
-     * on every frame. The 64 buckets of 8 entries keep active screen rows comfortably below the
-     * per-bucket capacity while bounding memory to 512 entries; old rows are replaced instead of
-     * growing the table. Entry validity is still verified by {@link VisualRunCacheEntry#matches}.
+     * Fixed-bucket LRU cache keyed by {@link TerminalRow#getContentGeneration()}, mirroring
+     * Ghostty's {@code CacheTable} (power-of-two buckets, a small LRU list per bucket). Every
+     * bucket hit rotates the entry to the newest slot in plain arrays, avoiding the linked-list
+     * node unlink/relink that an access-ordered {@link LinkedHashMap} performs for every visible
+     * row on every frame. The content generation is preserved when a snapshot row shifts into a
+     * different viewport slot during scrolling, so a shifted row reuses its recorded run metadata
+     * instead of re-recording it under the slot's new {@link TerminalRow} object. The 64 buckets
+     * of 8 entries keep active screen rows comfortably below the per-bucket capacity while
+     * bounding memory to 512 entries; old rows are replaced instead of growing the table. Entry
+     * validity is still verified by {@link VisualRunCacheEntry#matches}.
      */
     private static final class VisualRunCacheTable {
         private static final int BUCKET_COUNT = 64;
@@ -402,7 +405,7 @@ public final class TerminalRenderer {
         private static final int BUCKET_MASK = BUCKET_COUNT - 1;
         private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
 
-        private final TerminalRow[] mKeys = new TerminalRow[SLOT_COUNT];
+        private final long[] mKeys = new long[SLOT_COUNT];
         private final VisualRunCacheEntry[] mValues = new VisualRunCacheEntry[SLOT_COUNT];
         private final byte[] mLengths = new byte[BUCKET_COUNT];
         /**
@@ -433,17 +436,20 @@ public final class TerminalRenderer {
             }
         }
 
-        private static int bucketOf(TerminalRow line) {
-            return System.identityHashCode(line) & BUCKET_MASK;
+        private static int bucketOf(long contentGeneration) {
+            long hash = contentGeneration * 0x9E3779B97F4A7C15L;
+            hash ^= hash >>> 32;
+            return (int) hash & BUCKET_MASK;
         }
 
         VisualRunCacheEntry get(TerminalRow line) {
-            final int bucket = bucketOf(line);
+            final long key = line.getContentGeneration();
+            final int bucket = bucketOf(key);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
             for (int i = length - 1; i >= 0; i--) {
                 final int slot = base + i;
-                if (mKeys[slot] != line) {
+                if (mKeys[slot] != key) {
                     continue;
                 }
                 final VisualRunCacheEntry value = mValues[slot];
@@ -452,7 +458,7 @@ public final class TerminalRenderer {
                     final int moved = length - 1 - i;
                     System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
                     System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                    mKeys[base + length - 1] = line;
+                    mKeys[base + length - 1] = key;
                     mValues[base + length - 1] = value;
                 }
                 return value;
@@ -461,12 +467,13 @@ public final class TerminalRenderer {
         }
 
         void put(TerminalRow line, VisualRunCacheEntry value) {
-            final int bucket = bucketOf(line);
+            final long key = line.getContentGeneration();
+            final int bucket = bucketOf(key);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
             for (int i = length - 1; i >= 0; i--) {
                 final int slot = base + i;
-                if (mKeys[slot] != line) {
+                if (mKeys[slot] != key) {
                     continue;
                 }
                 final VisualRunCacheEntry previous = mValues[slot];
@@ -474,7 +481,7 @@ public final class TerminalRenderer {
                     final int moved = length - 1 - i;
                     System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
                     System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                    mKeys[base + length - 1] = line;
+                    mKeys[base + length - 1] = key;
                 }
                 mValues[base + length - 1] = value;
                 if (previous != value) {
@@ -483,7 +490,7 @@ public final class TerminalRenderer {
                 return;
             }
             if (length < BUCKET_SIZE) {
-                mKeys[base + length] = line;
+                mKeys[base + length] = key;
                 mValues[base + length] = value;
                 mLengths[bucket] = (byte) (length + 1);
                 return;
@@ -493,13 +500,13 @@ public final class TerminalRenderer {
             final VisualRunCacheEntry evicted = mValues[base];
             System.arraycopy(mKeys, base + 1, mKeys, base, last);
             System.arraycopy(mValues, base + 1, mValues, base, last);
-            mKeys[base + last] = line;
+            mKeys[base + last] = key;
             mValues[base + last] = value;
             recycle(evicted);
         }
 
         void clear() {
-            Arrays.fill(mKeys, null);
+            Arrays.fill(mKeys, 0L);
             Arrays.fill(mValues, null);
             Arrays.fill(mLengths, (byte) 0);
             Arrays.fill(mFreeEntries, null);
@@ -565,7 +572,7 @@ public final class TerminalRenderer {
      */
     static final class VisualRunCacheEntry {
         int count;
-        long version;
+        long generation;
         boolean hasVectorText;
         int cursorRunIndex = -1;
         int cursorRunCount;
@@ -636,7 +643,7 @@ public final class TerminalRenderer {
 
         private boolean lineAndCursorMatch(TerminalRow line, int columns, int cursorX,
                                            int cursorShape, int selectionX1, int selectionX2) {
-            final boolean lineMatches = version == line.getContentVersion()
+            final boolean lineMatches = generation == line.getContentGeneration()
                 && this.columns == columns
                 && this.cursorX == cursorX;
             // Ignore the shape on rows without a cursor so a DECSCUSR or focus change only
@@ -1839,15 +1846,6 @@ public final class TerminalRenderer {
         if (fullFrame) {
             canvas.save();
             canvas.clipRect(0f, gridTop, clipRight, gridBottom);
-            // The view clears the buffer's dirty set after a full-clip frame. That set also covers
-            // screen rows below the viewport while the user is scrolled into history; those rows
-            // were not drawn, so a cached picture for one of them would survive the clear and be
-            // replayed after its content changed. Drop those entries before the clear happens.
-            // Split underlay frames do not replay the cache, but their clear is still global, so
-            // stale offscreen entries must be dropped for the next unsplit frame as well.
-            if (allowRowCache || splitForOverlay) {
-                mRowCache.removeDirtyOffscreen(source, topRow, endRow);
-            }
         }
 
         // Local image layers in the reference order: base fill, below_background images,
@@ -3001,7 +2999,9 @@ public final class TerminalRenderer {
             drawVisualBackgrounds(canvas, cachedRuns);
             return cachedRuns;
         }
-        if (cachedRuns == null) {
+        if (cachedRuns == null || cachedRuns.pinned) {
+            // A pinned entry is still referenced by the text pass for a row already painted in
+            // this frame; recording over it in place would replace that row's runs.
             cachedRuns = mVisualRunCache.createEntry();
         }
         cachedRuns.ensureCapacity(columns);
@@ -3416,7 +3416,7 @@ public final class TerminalRenderer {
                                     int cursorX, int cursorShape, int selectionX1,
                                     int selectionX2, boolean reverseVideo, long paletteHash) {
         entry.count = mRunCount;
-        entry.version = line.getContentVersion();
+        entry.generation = line.getContentGeneration();
         entry.hasVectorText = mRunHasVectorText;
         entry.cursorRunIndex = mRunCursorIndex;
         entry.cursorRunCount = mRunCursorCount;

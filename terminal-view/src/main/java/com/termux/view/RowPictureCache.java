@@ -11,13 +11,16 @@ import java.util.Arrays;
 /**
  * Bounded live-view cache of one display list per unchanged terminal row.
  *
- * <p>The key is the row object identity: {@link TerminalRow} does not override equals/hashCode,
- * and a ring slot keeps its identity while the screen scrolls. A row that the buffer marked dirty
- * is never taken from this cache, so an entry only ever describes the content it was recorded
- * from. The table is a fixed array of small LRU buckets (the same layout as Ghostty's
- * {@code CacheTable} and the renderer's visual-run cache), so a frame's row lookups avoid
- * {@link java.util.LinkedHashMap} node unlink/relink work and the cache never grows with the
- * transcript.</p>
+ * <p>The key is {@link TerminalRow#getContentGeneration()}, a stable identity of the row's
+ * content rather than its viewport slot: when a Ghostty snapshot row shifts to another screen
+ * row during scrolling, the new {@link TerminalRow} carries the same generation, so its
+ * recorded picture is reused instead of re-recorded. Local Java rows fall back to a unique
+ * negative key per row object and mutation count. A row that the buffer marked dirty is never
+ * taken from this cache, and {@link #matches} checks the recorded generation, so an entry only
+ * ever describes the content it was recorded from. The table is a fixed array of small LRU
+ * buckets (the same layout as Ghostty's {@code CacheTable} and the renderer's visual-run cache),
+ * so a frame's row lookups avoid {@link java.util.LinkedHashMap} node unlink/relink work and the
+ * cache never grows with the transcript.</p>
  *
  * <p>Frame-wide inputs (grid width/height, reverse video and palette hash) that change the
  * rendered pixels are tracked here. Selection bounds are not frame-wide: each record stores the
@@ -112,7 +115,7 @@ final class RowPictureCache {
         RecordBudget() {}
     }
 
-    private final TerminalRow[] mKeys = new TerminalRow[SLOT_COUNT];
+    private final long[] mKeys = new long[SLOT_COUNT];
     private final Entry[] mValues = new Entry[SLOT_COUNT];
     private final byte[] mLengths = new byte[BUCKET_COUNT];
     /**
@@ -125,9 +128,10 @@ final class RowPictureCache {
     private int mFreeCount;
     private int mSize;
 
-    private static int bucketOf(TerminalRow row) {
-        final int hash = System.identityHashCode(row);
-        return (hash ^ (hash >>> 16)) & BUCKET_MASK;
+    private static int bucketOf(long contentGeneration) {
+        long hash = contentGeneration * 0x9E3779B97F4A7C15L;
+        hash ^= hash >>> 32;
+        return (int) hash & BUCKET_MASK;
     }
 
     private boolean mInitialized;
@@ -144,12 +148,13 @@ final class RowPictureCache {
     private long mEvictions;
 
     Entry get(TerminalRow row) {
-        final int bucket = bucketOf(row);
+        final long key = row.getContentGeneration();
+        final int bucket = bucketOf(key);
         final int base = bucket * BUCKET_SIZE;
         final int length = mLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
             final int slot = base + i;
-            if (mKeys[slot] != row) {
+            if (mKeys[slot] != key) {
                 continue;
             }
             final Entry value = mValues[slot];
@@ -158,7 +163,7 @@ final class RowPictureCache {
                 final int moved = length - 1 - i;
                 System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
                 System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                mKeys[base + length - 1] = row;
+                mKeys[base + length - 1] = key;
                 mValues[base + length - 1] = value;
             }
             return value;
@@ -167,12 +172,13 @@ final class RowPictureCache {
     }
 
     void put(TerminalRow row, Entry entry) {
-        final int bucket = bucketOf(row);
+        final long key = row.getContentGeneration();
+        final int bucket = bucketOf(key);
         final int base = bucket * BUCKET_SIZE;
         final int length = mLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
             final int slot = base + i;
-            if (mKeys[slot] != row) {
+            if (mKeys[slot] != key) {
                 continue;
             }
             final Entry previous = mValues[slot];
@@ -180,7 +186,7 @@ final class RowPictureCache {
                 final int moved = length - 1 - i;
                 System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
                 System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                mKeys[base + length - 1] = row;
+                mKeys[base + length - 1] = key;
             }
             mValues[base + length - 1] = entry;
             if (previous != entry) {
@@ -189,7 +195,7 @@ final class RowPictureCache {
             return;
         }
         if (length < BUCKET_SIZE) {
-            mKeys[base + length] = row;
+            mKeys[base + length] = key;
             mValues[base + length] = entry;
             mLengths[bucket] = (byte) (length + 1);
             mSize++;
@@ -200,35 +206,10 @@ final class RowPictureCache {
         final Entry evicted = mValues[base];
         System.arraycopy(mKeys, base + 1, mKeys, base, last);
         System.arraycopy(mValues, base + 1, mValues, base, last);
-        mKeys[base + last] = row;
+        mKeys[base + last] = key;
         mValues[base + last] = entry;
         recycle(evicted);
         mEvictions++;
-    }
-
-    void remove(TerminalRow row) {
-        final int bucket = bucketOf(row);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            if (mKeys[slot] != row) {
-                continue;
-            }
-            final int moved = length - 1 - i;
-            if (moved > 0) {
-                System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-            }
-            mKeys[base + length - 1] = null;
-            final Entry removed = mValues[base + length - 1];
-            mValues[base + length - 1] = null;
-            mLengths[bucket] = (byte) (length - 1);
-            mSize--;
-            mEvictions++;
-            recycle(removed);
-            return;
-        }
     }
 
     void onHit() {
@@ -239,31 +220,9 @@ final class RowPictureCache {
         mMisses++;
     }
 
-    /**
-     * Drop entries for dirty screen rows that a full frame does not draw.
-     *
-     * <p>The view calls {@link TerminalRenderSource#clearRowDirty(int)} wholesale after a
-     * full-clip frame. Screen rows below the viewport can be dirty while the user is scrolled
-     * into history; they are not drawn, so dropping their cache entries keeps the table from
-     * retaining known-stale pictures. The row content version is the final correctness check for
-     * dirty rows that moved into the transcript before the clear.</p>
-     */
-    void removeDirtyOffscreen(TerminalRenderSource source, int topRow, int endRow) {
-        final int rows = source.getRows();
-        // At the live bottom (the common case) every screen row is in the frame.
-        if (topRow <= 0 && endRow >= rows) {
-            return;
-        }
-        for (int row = 0; row < rows; row++) {
-            if ((row < topRow || row >= endRow) && source.isRowDirty(row)) {
-                remove(source.getLineOrBlank(row));
-            }
-        }
-    }
-
     /** Drop every entry and force the next frame to reinitialise the frame-wide inputs. */
     void clear() {
-        Arrays.fill(mKeys, null);
+        Arrays.fill(mKeys, 0L);
         Arrays.fill(mValues, null);
         Arrays.fill(mLengths, (byte) 0);
         Arrays.fill(mFreeEntries, null);
@@ -291,7 +250,7 @@ final class RowPictureCache {
                 && paletteHash == mPaletteHash) {
             return;
         }
-        Arrays.fill(mKeys, null);
+        Arrays.fill(mKeys, 0L);
         Arrays.fill(mValues, null);
         Arrays.fill(mLengths, (byte) 0);
         mSize = 0;
@@ -326,7 +285,7 @@ final class RowPictureCache {
     boolean matches(Entry cached, TerminalRow lineObject, int columns, int cursorX,
                     int cursorStyle, int selectionX1, int selectionX2) {
         final boolean pictureMatches = cached.picture != null
-                && cached.version == lineObject.getContentVersion()
+                && cached.version == lineObject.getContentGeneration()
                 && cached.columns == columns;
         // The cursor style only affects the row that actually owns the cursor. A style change
         // (DECSCUSR or focus switching to the hollow block) must not invalidate every cached row
@@ -392,7 +351,7 @@ final class RowPictureCache {
             cached.cursorStyle = cursorShape;
             cached.selectionX1 = selx1;
             cached.selectionX2 = selx2;
-            cached.version = lineObject.getContentVersion();
+            cached.version = lineObject.getContentGeneration();
         }
     }
     RowPictureCache() {}
