@@ -24,6 +24,7 @@ import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.terminal.overview.preview.SessionOverviewPreviewThrottle;
 import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
 import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
@@ -32,7 +33,6 @@ import com.termux.shared.theme.NightMode;
 import android.app.AlertDialog;
 import android.text.InputType;
 import android.widget.EditText;
-import android.widget.Toast;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -577,7 +577,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                         updateIntEditSummary(pref, currentRef.get());
                         updateStyling();
                     } catch (NumberFormatException e) {
-                        Toast.makeText(ctx, R.string.invalid_number, Toast.LENGTH_SHORT).show();
+                        ToastUtils.showToast(ctx, ctx.getString(R.string.invalid_number), false);
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)

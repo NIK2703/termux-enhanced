@@ -6,11 +6,9 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
-import android.widget.ImageButton;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import com.termux.shared.R;
 
@@ -21,8 +19,8 @@ import java.util.Map;
 
 /**
  * Rows of the font picker: one entry per selectable font, drawn <b>in that font</b>, so the list
- * is a set of samples rather than a list of names. Imported fonts get a delete button at the end
- * of their row.
+ * is a set of samples rather than a list of names. Imported fonts are removed from this list when
+ * deleted via the picker's long-press confirmation.
  *
  * <p>The typefaces are loaded lazily — a row only pays for its own font the first time it is shown —
  * and memoized in the adapter, which means they are released together with the dialog. That is
@@ -31,17 +29,9 @@ import java.util.Map;
  */
 public final class FontPreviewAdapter extends BaseAdapter {
 
-    /** Called when the user taps the delete button of an imported font row. */
-    interface FontDeleteListener {
-        /** @return {@code true} if the row should be removed from the adapter. */
-        boolean onDeleteFont(@NonNull String fontEntry);
-    }
-
     private final Context mContext;
     private final List<String> mFontNames;
     private final LayoutInflater mInflater;
-    @Nullable
-    private final FontDeleteListener mDeleteListener;
 
     /** Loaded typefaces by font entry; lives exactly as long as the dialog. */
     private final Map<String, Typeface> mTypefaces = new HashMap<>();
@@ -51,17 +41,11 @@ public final class FontPreviewAdapter extends BaseAdapter {
      * @param fontNames the entries returned by the font picker list.
      */
     public FontPreviewAdapter(@NonNull Context context, @NonNull String[] fontNames) {
-        this(context, fontNames, null);
-    }
-
-    FontPreviewAdapter(@NonNull Context context, @NonNull String[] fontNames,
-                       @Nullable FontDeleteListener deleteListener) {
         mContext = context;
         mFontNames = new ArrayList<>(fontNames.length);
         for (String name : fontNames) {
             mFontNames.add(name);
         }
-        mDeleteListener = deleteListener;
 
         mInflater = LayoutInflater.from(context);
     }
@@ -81,6 +65,13 @@ public final class FontPreviewAdapter extends BaseAdapter {
         return mFontNames.get(position);
     }
 
+    /** Remove a deleted font entry from the list and refresh the rows. */
+    void removeEntry(@NonNull String entry) {
+        if (mFontNames.remove(entry)) {
+            notifyDataSetChanged();
+        }
+    }
+
     @Override
     public long getItemId(int position) {
         return position;
@@ -88,37 +79,16 @@ public final class FontPreviewAdapter extends BaseAdapter {
 
     @Override
     public View getView(int position, View convertView, ViewGroup parent) {
-        final View row;
+        final TextView row;
         if (convertView == null) {
-            row = mInflater.inflate(R.layout.termux_shared_dialog_font_item, parent, false);
+            row = (TextView) mInflater.inflate(R.layout.termux_shared_dialog_font_item, parent, false);
         } else {
-            row = convertView;
+            row = (TextView) convertView;
         }
 
-        final TextView nameView = row.findViewById(R.id.font_name);
-        final ImageButton deleteButton = row.findViewById(R.id.font_delete);
         final String entry = mFontNames.get(position);
-
-        nameView.setText(FontUtils.fontDisplayName(mContext, entry));
-        nameView.setTypeface(typefaceFor(entry));
-
-        final boolean deletable = mDeleteListener != null && FontUtils.isImportedFontEntry(entry);
-        if (deletable) {
-            deleteButton.setVisibility(View.VISIBLE);
-            deleteButton.setOnClickListener(v -> {
-                if (position >= mFontNames.size()) {
-                    return;
-                }
-                final String currentEntry = mFontNames.get(position);
-                if (currentEntry.equals(entry) && mDeleteListener.onDeleteFont(entry)) {
-                    mFontNames.remove(position);
-                    notifyDataSetChanged();
-                }
-            });
-        } else {
-            deleteButton.setVisibility(View.GONE);
-            deleteButton.setOnClickListener(null);
-        }
+        row.setText(FontUtils.fontDisplayName(mContext, entry));
+        row.setTypeface(typefaceFor(entry));
         return row;
     }
 

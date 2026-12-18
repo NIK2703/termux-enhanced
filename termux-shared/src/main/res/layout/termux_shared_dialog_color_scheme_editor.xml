@@ -1,21 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Editor for a user-defined color scheme. The two top rows pick the terminal foreground and
-  background; the 16 ANSI colors are edited by tapping cells of the shared ColorSchemePaletteView;
-  the multiline field at the bottom shows the exact colors.properties text that will be saved.
+  Editor for a user-defined color scheme. The name field sits at the top, followed by the two
+  rows that pick the terminal foreground and background; the 16 ANSI colors are edited by
+  tapping cells of the shared ColorSchemePaletteView; the action bar sits directly above the
+  multiline field that shows the exact colors.properties text that will be saved.
 -->
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.termux.shared.termux.extrakeys.ColorSchemeEditorScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
-    <LinearLayout
+    <view class="com.termux.shared.termux.extrakeys.ColorSchemeEditorScrollView$Content"
+        android:id="@+id/color_scheme_content"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="20dp"
+        android:paddingStart="16dp"
         android:paddingTop="8dp"
-        android:paddingEnd="20dp"
+        android:paddingEnd="16dp"
         android:paddingBottom="8dp">
+
+        <EditText
+            android:id="@+id/color_scheme_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:hint="@string/color_scheme_editor_name_hint"
+            android:imeOptions="actionNext"
+            android:importantForAutofill="no"
+            android:inputType="textCapWords|textNoSuggestions"
+            android:maxLines="1"
+            android:singleLine="true" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -33,8 +47,8 @@
 
             <View
                 android:id="@+id/color_scheme_foreground"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:clickable="true"
                 android:contentDescription="@string/color_scheme_editor_foreground"
                 android:focusable="false" />
@@ -56,80 +70,116 @@
 
             <View
                 android:id="@+id/color_scheme_background"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:clickable="true"
                 android:contentDescription="@string/color_scheme_editor_background"
                 android:focusable="false" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/color_scheme_editor_palette"
-            android:textColor="?attr/textColorAlertDialogListItem"
-            android:textSize="16sp" />
-
+        <!-- Each cell is 32dp x 32dp, matching the foreground/background swatches above. -->
         <com.termux.shared.termux.extrakeys.ColorSchemePaletteView
             android:id="@+id/color_scheme_palette"
-            android:layout_width="match_parent"
-            android:layout_height="80dp"
+            android:layout_width="256dp"
+            android:layout_height="64dp"
+            android:layout_gravity="center_horizontal"
             android:layout_marginTop="4dp"
             android:contentDescription="@string/color_scheme_editor_palette" />
+
+        <LinearLayout
+            android:id="@+id/color_scheme_io_actions"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/color_scheme_copy"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:text="@string/action_copy"
+                android:textColor="?attr/textColorAlertDialogListItem"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/color_scheme_paste"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:text="@string/action_paste"
+                android:textColor="?attr/textColorAlertDialogListItem"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/color_scheme_import"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:text="@string/color_scheme_import"
+                android:textColor="?attr/textColorAlertDialogListItem"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/color_scheme_export"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:text="@string/color_scheme_export"
+                android:textColor="?attr/textColorAlertDialogListItem"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <EditText
             android:id="@+id/color_scheme_text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/termux_shared_color_scheme_editor_input"
             android:fontFamily="monospace"
             android:gravity="top|start"
+            android:importantForAutofill="no"
             android:inputType="textMultiLine|textNoSuggestions"
-            android:maxLines="12"
-            android:minLines="8"
+            android:minLines="4"
+            android:paddingLeft="8dp"
+            android:paddingTop="0dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="0dp"
             android:scrollbars="vertical"
             android:textColor="?attr/textColorAlertDialogListItem"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:id="@+id/color_scheme_io_actions"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="end"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/color_scheme_import"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackground"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/color_scheme_import"
-                android:textColor="?attr/textColorAlertDialogListItem"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/color_scheme_export"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginStart="4dp"
-                android:background="?attr/selectableItemBackground"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="@string/color_scheme_export"
-                android:textColor="?attr/textColorAlertDialogListItem"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
-</ScrollView>
+            android:textSize="16sp" />
+    </view>
+</com.termux.shared.termux.extrakeys.ColorSchemeEditorScrollView>

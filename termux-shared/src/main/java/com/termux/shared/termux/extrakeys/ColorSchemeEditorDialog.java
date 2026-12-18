@@ -1,5 +1,7 @@
 package com.termux.shared.termux.extrakeys;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -12,8 +14,6 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
-import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResultLauncher;
@@ -25,6 +25,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.shared.R;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 
 import java.io.ByteArrayOutputStream;
@@ -32,17 +33,16 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Properties;
 
 /**
  * Editor for a new user-defined color scheme. The editor starts from the scheme currently
  * selected for the active theme (Default, Monet, Termux:Style or a previously saved custom
  * scheme), resolved to the exact colors the terminal is painting, so the user edits a copy of
- * what they currently see. The foreground/background swatches and every ANSI palette cell open
- * {@link ColorPickerDialog}; the multiline field at the bottom shows and accepts the exact
- * {@code colors.properties} representation, kept in sync with the swatches.
+ * what they currently see. The top field names the scheme; the foreground/background swatches
+ * and every ANSI palette cell open {@link ColorPickerDialog}; the multiline field at the bottom
+ * shows and accepts the exact {@code colors.properties} representation, kept in sync with the
+ * swatches.
  */
 public final class ColorSchemeEditorDialog {
 
@@ -62,11 +62,26 @@ public final class ColorSchemeEditorDialog {
 
     public static void show(@NonNull Context context, boolean isNight,
                             @Nullable Runnable onApplied) {
+        show(context, isNight, onApplied, null);
+    }
+
+    /** Open the editor for an existing user-created scheme (long-press in the picker). */
+    static void showForEdit(@NonNull Context context, boolean isNight, @NonNull String entry,
+                            @Nullable Runnable onApplied) {
+        show(context, isNight, onApplied, entry);
+    }
+
+    private static void show(@NonNull Context context, boolean isNight,
+                             @Nullable Runnable onApplied, @Nullable String editEntry) {
         final Context dialogContext = ColorSchemeUtils.createDialogContext(context);
-        // Seed the editor from the scheme currently selected for this theme, so the new scheme
-        // starts as a copy of what the terminal is showing right now.
-        final ColorSchemePreview preview = ColorSchemePreview.resolve(context, isNight,
-            ColorSchemeUtils.getSelectedSchemeName(context, isNight));
+        final boolean isEdit = editEntry != null && ColorSchemeUtils.isCustomScheme(editEntry)
+            && ColorSchemeUtils.customSchemeFile(editEntry) != null
+            && ColorSchemeUtils.customSchemeFile(editEntry).isFile();
+        // Seed the editor from the edited scheme, or for a new scheme from the one currently
+        // selected for this theme, so the new scheme starts as a copy of what is shown right now.
+        final String seedScheme = isEdit ? editEntry
+            : ColorSchemeUtils.getSelectedSchemeName(context, isNight);
+        final ColorSchemePreview preview = ColorSchemePreview.resolve(context, isNight, seedScheme);
 
         final int[] colors = new int[COLOR_COUNT];
         colors[FOREGROUND_INDEX] = preview.foreground;
@@ -79,10 +94,12 @@ public final class ColorSchemeEditorDialog {
         final View foregroundSwatch = content.findViewById(R.id.color_scheme_foreground);
         final View backgroundSwatch = content.findViewById(R.id.color_scheme_background);
         final ColorSchemePaletteView paletteView = content.findViewById(R.id.color_scheme_palette);
+        final EditText nameInput = content.findViewById(R.id.color_scheme_name);
         final EditText textInput = content.findViewById(R.id.color_scheme_text);
-        final View ioActions = content.findViewById(R.id.color_scheme_io_actions);
-        final TextView importButton = content.findViewById(R.id.color_scheme_import);
-        final TextView exportButton = content.findViewById(R.id.color_scheme_export);
+        final View importButton = content.findViewById(R.id.color_scheme_import);
+        final View exportButton = content.findViewById(R.id.color_scheme_export);
+        final View copyButton = content.findViewById(R.id.color_scheme_copy);
+        final View pasteButton = content.findViewById(R.id.color_scheme_paste);
 
         final boolean[] updatingText = {false};
 
@@ -93,6 +110,16 @@ public final class ColorSchemeEditorDialog {
         updatingText[0] = true;
         textInput.setText(formatProperties(colors));
         updatingText[0] = false;
+
+        if (isEdit && editEntry != null) {
+            final String storedName = ColorSchemeUtils.getCustomSchemeName(editEntry);
+            nameInput.setText(storedName != null ? storedName
+                : ColorSchemeUtils.schemeDisplayName(dialogContext, editEntry));
+            nameInput.setSelection(nameInput.length());
+        } else if (!isEdit) {
+            nameInput.setText(ColorSchemeUtils.nextCustomSchemeName());
+            nameInput.setSelection(nameInput.length());
+        }
 
         foregroundSwatch.setOnClickListener(v ->
             ColorPickerDialog.show(dialogContext, colors[FOREGROUND_INDEX], picked -> {
@@ -138,17 +165,56 @@ public final class ColorSchemeEditorDialog {
             }
         });
 
-        final AlertDialog dialog = new MaterialAlertDialogBuilder(dialogContext)
-            .setTitle(R.string.color_scheme_editor_title)
+        final MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(dialogContext)
+            .setTitle(isEdit ? R.string.color_scheme_editor_edit_title
+                : R.string.color_scheme_add)
             .setView(content)
             .setPositiveButton(R.string.action_save, null)
-            .setNegativeButton(R.string.action_cancel, null)
-            .create();
+            .setNegativeButton(R.string.action_cancel, null);
+        if (isEdit) {
+            builder.setNeutralButton(R.string.action_delete, null);
+        }
+        final AlertDialog dialog = builder.create();
+
+        final ClipboardManager clipboard =
+            (ClipboardManager) dialogContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        copyButton.setOnClickListener(v -> {
+            if (clipboard == null) {
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("color scheme",
+                textInput.getText().toString()));
+            ToastUtils.showToast(dialogContext,
+                dialogContext.getString(R.string.color_scheme_copied), false);
+        });
+        pasteButton.setOnClickListener(v -> {
+            if (clipboard == null || !clipboard.hasPrimaryClip()) {
+                return;
+            }
+            final ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                return;
+            }
+            final CharSequence pasted = clip.getItemAt(0).coerceToText(dialogContext);
+            if (pasted == null || pasted.length() == 0) {
+                return;
+            }
+            final String pastedText = pasted.toString();
+            final int[] parsed = new int[COLOR_COUNT];
+            if (!parseProperties(pastedText, parsed)) {
+                textInput.setError(dialogContext.getString(
+                    R.string.color_scheme_editor_invalid));
+                return;
+            }
+            textInput.setText(pastedText);
+            textInput.setSelection(textInput.length());
+        });
 
         final ComponentActivity activity = findComponentActivity(context);
         if (activity == null) {
-            // The system document picker needs an Activity result registry.
-            ioActions.setVisibility(View.GONE);
+            // The system document picker needs an Activity result registry; copy/paste still work.
+            importButton.setVisibility(View.GONE);
+            exportButton.setVisibility(View.GONE);
         } else {
             final ActivityResultRegistry registry = activity.getActivityResultRegistry();
             final long requestId = ++sRequestKeyCounter;
@@ -161,16 +227,16 @@ public final class ColorSchemeEditorDialog {
                     final String imported = readTextFromUri(dialogContext, uri);
                     final int[] parsed = new int[COLOR_COUNT];
                     if (imported == null || !parseProperties(imported, parsed)) {
-                        Toast.makeText(dialogContext, R.string.color_scheme_import_failed,
-                            Toast.LENGTH_LONG).show();
+                        ToastUtils.showToast(dialogContext,
+                            dialogContext.getString(R.string.color_scheme_import_failed), true);
                         return;
                     }
                     System.arraycopy(parsed, 0, colors, 0, COLOR_COUNT);
                     refreshViews.run();
                     updateText(textInput, updatingText, formatProperties(parsed));
                     textInput.setError(null);
-                    Toast.makeText(dialogContext, R.string.color_scheme_imported,
-                        Toast.LENGTH_SHORT).show();
+                    ToastUtils.showToast(dialogContext,
+                        dialogContext.getString(R.string.color_scheme_imported), false);
                 });
             final ActivityResultLauncher<String> exportLauncher = registry.register(
                 "termux_color_scheme_export_" + requestId,
@@ -185,12 +251,12 @@ public final class ColorSchemeEditorDialog {
                         return;
                     }
                     if (!writeTextToUri(dialogContext, uri, formatProperties(parsed))) {
-                        Toast.makeText(dialogContext, R.string.color_scheme_export_failed,
-                            Toast.LENGTH_LONG).show();
+                        ToastUtils.showToast(dialogContext,
+                            dialogContext.getString(R.string.color_scheme_export_failed), true);
                         return;
                     }
-                    Toast.makeText(dialogContext, R.string.color_scheme_exported,
-                        Toast.LENGTH_SHORT).show();
+                    ToastUtils.showToast(dialogContext,
+                        dialogContext.getString(R.string.color_scheme_exported), false);
                 });
 
             importButton.setOnClickListener(v ->
@@ -213,18 +279,92 @@ public final class ColorSchemeEditorDialog {
 
         dialog.show();
 
+        if (isEdit) {
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                if (editEntry == null) {
+                    return;
+                }
+                final boolean selectedCurrent =
+                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, isNight));
+                final boolean selectedOther =
+                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, !isNight));
+                if (!ColorSchemeUtils.deleteCustomScheme(editEntry)) {
+                    ToastUtils.showToast(dialogContext,
+                        dialogContext.getString(R.string.color_scheme_delete_failed), true);
+                    return;
+                }
+                if (selectedCurrent) {
+                    ColorSchemeUtils.applyStylingScheme(context, isNight,
+                        ColorSchemeUtils.SCHEME_DEFAULT);
+                    ColorSchemeUtils.persistSelection(isNight, ColorSchemeUtils.SCHEME_DEFAULT);
+                }
+                if (selectedOther) {
+                    ColorSchemeUtils.applyStylingScheme(context, !isNight,
+                        ColorSchemeUtils.SCHEME_DEFAULT);
+                    ColorSchemeUtils.persistSelection(!isNight, ColorSchemeUtils.SCHEME_DEFAULT);
+                }
+                ToastUtils.showToast(dialogContext,
+                    dialogContext.getString(R.string.color_scheme_deleted), false);
+                dialog.dismiss();
+                if (selectedCurrent && onApplied != null) {
+                    onApplied.run();
+                }
+            });
+        }
+
         final Window window = dialog.getWindow();
         if (window != null) {
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
 
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            final String schemeName =
+                ColorSchemeUtils.sanitizeSchemeName(nameInput.getText().toString());
+            if (schemeName.isEmpty()) {
+                nameInput.setError(dialogContext.getString(
+                    R.string.color_scheme_editor_name_required));
+                nameInput.requestFocus();
+                return;
+            }
+            nameInput.setError(null);
             final int[] parsed = new int[COLOR_COUNT];
             if (!parseProperties(textInput.getText().toString(), parsed)) {
                 textInput.setError(dialogContext.getString(R.string.color_scheme_editor_invalid));
                 return;
             }
-            final String entry = ColorSchemeUtils.saveNewCustomScheme(formatProperties(parsed));
+            final String propertiesText = formatProperties(parsed);
+            if (isEdit) {
+                if (editEntry == null) {
+                    return;
+                }
+                if (!ColorSchemeUtils.overwriteCustomScheme(editEntry, schemeName,
+                        propertiesText)) {
+                    textInput.setError(dialogContext.getString(
+                        R.string.color_scheme_editor_save_failed));
+                    return;
+                }
+                final boolean selectedCurrent =
+                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, isNight));
+                final boolean selectedOther =
+                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, !isNight));
+                if (selectedCurrent && !ColorSchemeUtils.applyStylingScheme(
+                        context, isNight, editEntry)) {
+                    textInput.setError(dialogContext.getString(
+                        R.string.color_scheme_editor_save_failed));
+                    return;
+                }
+                if (selectedOther) {
+                    ColorSchemeUtils.applyStylingScheme(context, !isNight, editEntry);
+                }
+                dialog.dismiss();
+                if (selectedCurrent && onApplied != null) {
+                    onApplied.run();
+                }
+                return;
+            }
+            final String entry = ColorSchemeUtils.saveNewCustomScheme(schemeName, propertiesText);
             if (entry == null) {
                 textInput.setError(dialogContext.getString(R.string.color_scheme_editor_save_failed));
                 return;
@@ -319,9 +459,9 @@ public final class ColorSchemeEditorDialog {
                                      @NonNull View foregroundSwatch, @NonNull View backgroundSwatch,
                                      @NonNull ColorSchemePaletteView paletteView) {
         foregroundSwatch.setBackground(
-            ColorPickerDialog.createSwatchDrawable(context, colors[FOREGROUND_INDEX]));
+            ColorPickerDialog.createSquareSwatchDrawable(context, colors[FOREGROUND_INDEX]));
         backgroundSwatch.setBackground(
-            ColorPickerDialog.createSwatchDrawable(context, colors[BACKGROUND_INDEX]));
+            ColorPickerDialog.createSquareSwatchDrawable(context, colors[BACKGROUND_INDEX]));
 
         final int[] palette = new int[ColorSchemePaletteView.CELL_COUNT];
         System.arraycopy(colors, PALETTE_OFFSET, palette, 0,
@@ -357,28 +497,99 @@ public final class ColorSchemeEditorDialog {
     }
 
     static boolean parseProperties(@NonNull String text, @NonNull int[] out) {
-        final Properties props = new Properties();
-        try (StringReader reader = new StringReader(text)) {
-            props.load(reader);
-        } catch (IOException | IllegalArgumentException e) {
-            return false;
-        }
-        final int foreground = ColorSchemeUtils.parseHexColor(props.getProperty("foreground"));
-        final int background = ColorSchemeUtils.parseHexColor(props.getProperty("background"));
-        if (foreground == 0 || background == 0) {
-            return false;
-        }
-        final int[] palette = new int[ColorSchemePaletteView.CELL_COUNT];
-        for (int i = 0; i < palette.length; i++) {
-            final int color = ColorSchemeUtils.parseHexColor(props.getProperty("color" + i));
+        final int[] parsed = new int[COLOR_COUNT];
+        final boolean[] seen = new boolean[COLOR_COUNT];
+        final int length = text.length();
+        int i = 0;
+        while (i < length) {
+            while (i < length && isSeparator(text.charAt(i))) {
+                i++;
+            }
+            if (i >= length) {
+                break;
+            }
+            final char first = text.charAt(i);
+            if (first == '#' || first == '!') {
+                // Accept colors.properties-style comment lines; skip to the end of the line.
+                while (i < length && text.charAt(i) != '\n' && text.charAt(i) != '\r') {
+                    i++;
+                }
+                continue;
+            }
+            final int keyStart = i;
+            while (i < length && isKeyChar(text.charAt(i))) {
+                i++;
+            }
+            if (i == keyStart) {
+                return false;
+            }
+            final String key = text.substring(keyStart, i);
+            while (i < length && isSeparator(text.charAt(i))) {
+                i++;
+            }
+            if (i >= length || text.charAt(i) != '=') {
+                return false;
+            }
+            i++;
+            while (i < length && isSeparator(text.charAt(i))) {
+                i++;
+            }
+            final int valueStart = i;
+            while (i < length && !isSeparator(text.charAt(i))) {
+                i++;
+            }
+            if (i == valueStart) {
+                return false;
+            }
+            final int index = colorIndexForKey(key);
+            if (index < 0) {
+                // Ignore unrelated colors.properties keys such as cursor=...
+                continue;
+            }
+            final int color = ColorSchemeUtils.parseHexColor(text.substring(valueStart, i));
             if (color == 0) {
                 return false;
             }
-            palette[i] = color;
+            parsed[index] = color;
+            seen[index] = true;
         }
-        out[FOREGROUND_INDEX] = foreground;
-        out[BACKGROUND_INDEX] = background;
-        System.arraycopy(palette, 0, out, PALETTE_OFFSET, palette.length);
+        for (int j = 0; j < COLOR_COUNT; j++) {
+            if (!seen[j]) {
+                return false;
+            }
+        }
+        System.arraycopy(parsed, 0, out, 0, COLOR_COUNT);
         return true;
+    }
+
+    private static boolean isSeparator(char c) {
+        return Character.isWhitespace(c) || c == ',' || c == ';';
+    }
+
+    private static boolean isKeyChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.';
+    }
+
+    private static int colorIndexForKey(@NonNull String key) {
+        if ("foreground".equals(key)) {
+            return FOREGROUND_INDEX;
+        }
+        if ("background".equals(key)) {
+            return BACKGROUND_INDEX;
+        }
+        if (!key.startsWith("color") || key.length() <= 5 || key.length() > 7) {
+            return -1;
+        }
+        final String suffix = key.substring(5);
+        for (int i = 0; i < suffix.length(); i++) {
+            if (suffix.charAt(i) < '0' || suffix.charAt(i) > '9') {
+                return -1;
+            }
+        }
+        final int ansiIndex = Integer.parseInt(suffix);
+        if (ansiIndex < 0 || ansiIndex >= ColorSchemePaletteView.CELL_COUNT) {
+            return -1;
+        }
+        return PALETTE_OFFSET + ansiIndex;
     }
 }

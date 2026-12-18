@@ -23,8 +23,14 @@ import java.util.concurrent.ThreadFactory;
  */
 final class KittyImageDecoder {
 
-    /** Maximum decoded pixels for a single image (ARGBA_8888: ~32 MiB at 8M px). */
+    /** Maximum decoded pixels for a single image (ARGB_8888: 8 MiB at 2M px). */
     private static final int MAX_PIXELS_PER_IMAGE = 8 * 1024 * 1024 / 4;
+
+    /** Smallest pixel budget retried after an allocation fails under memory pressure. */
+    private static final int MIN_RETRY_PIXELS = 1024;
+
+    /** Maximum temporary RGB pixel buffer used to upload rows (256 KiB). */
+    private static final int PIXEL_CHUNK_SIZE = 64 * 1024;
 
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2,
         new ThreadFactory() {
@@ -78,39 +84,112 @@ final class KittyImageDecoder {
             return null;
         }
 
+        final byte[] data = payload.data;
+        int pixelLimit = Math.max(1, Math.min(MAX_PIXELS_PER_IMAGE, maxPixels));
+        while (true) {
+            final int step = computeStep(width, height, maxDimensionPx, pixelLimit);
+            final int targetWidth = Math.max(1, (int) (((long) width + step - 1) / step));
+            final int targetHeight = Math.max(1, (int) (((long) height + step - 1) / step));
+            try {
+                return decodePixels(data, width, height, bytesPerPixel, step,
+                    targetWidth, targetHeight);
+            } catch (OutOfMemoryError error) {
+                final long currentPixels = (long) targetWidth * targetHeight;
+                if (currentPixels <= MIN_RETRY_PIXELS) {
+                    return null;
+                }
+                pixelLimit = (int) Math.max(MIN_RETRY_PIXELS,
+                    Math.min(pixelLimit / 2L, currentPixels / 2L));
+            } catch (RuntimeException error) {
+                return null;
+            }
+        }
+    }
+
+    private static int computeStep(int width, int height, int maxDimensionPx, int maxPixels) {
         int step = 1;
         if (maxDimensionPx > 0) {
             final int longest = Math.max(width, height);
-            step = Math.max(1, (longest + maxDimensionPx - 1) / maxDimensionPx);
+            step = (int) Math.max(1L, ((long) longest + maxDimensionPx - 1) / maxDimensionPx);
         }
-        final int targetPixels = Math.max(1, Math.min(MAX_PIXELS_PER_IMAGE, maxPixels));
-        final long decimatedPixels = (long) ((width + step - 1) / step) * ((height + step - 1) / step);
-        if (decimatedPixels > targetPixels) {
-            final int pixelStep = (int) Math.ceil(Math.sqrt((double) decimatedPixels / (double) targetPixels));
-            step = Math.max(step, pixelStep);
-        }
-        final int targetWidth = Math.max(1, (width + step - 1) / step);
-        final int targetHeight = Math.max(1, (height + step - 1) / step);
-        final int[] argb = new int[targetWidth * targetHeight];
-        final byte[] data = payload.data;
-        int out = 0;
-        for (int ty = 0; ty < targetHeight; ty++) {
-            final int sy = Math.min(height - 1, ty * step);
-            int base = sy * width * bytesPerPixel;
-            for (int tx = 0; tx < targetWidth; tx++) {
-                final int sx = Math.min(width - 1, tx * step);
-                final int index = base + sx * bytesPerPixel;
-                final int r = data[index] & 0xFF;
-                final int g = data[index + 1] & 0xFF;
-                final int b = data[index + 2] & 0xFF;
-                final int a = bytesPerPixel == 4 ? data[index + 3] & 0xFF : 0xFF;
-                argb[out++] = (a << 24) | (r << 16) | (g << 8) | b;
+        final int maxStep = Math.max(width, height);
+        long pixels = targetPixels(width, height, step);
+        while (pixels > maxPixels && step < maxStep) {
+            final double factor = Math.sqrt((double) pixels / (double) maxPixels);
+            long next = (long) Math.ceil(step * factor);
+            if (next <= step) {
+                next = step + 1L;
             }
+            if (next > maxStep) {
+                next = maxStep;
+            }
+            step = (int) next;
+            pixels = targetPixels(width, height, step);
         }
+        return step;
+    }
+
+    private static long targetPixels(int width, int height, int step) {
+        return (((long) width + step - 1) / step) * (((long) height + step - 1) / step);
+    }
+
+    private static Bitmap decodePixels(byte[] data, int width, int height, int bytesPerPixel,
+                                       int step, int targetWidth, int targetHeight) {
+        Bitmap bitmap = null;
         try {
-            return Bitmap.createBitmap(argb, targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            if (targetWidth <= PIXEL_CHUNK_SIZE) {
+                final int rowsPerChunk =
+                    Math.max(1, Math.min(targetHeight, PIXEL_CHUNK_SIZE / targetWidth));
+                final int[] buffer = new int[targetWidth * rowsPerChunk];
+                for (int y0 = 0; y0 < targetHeight; y0 += rowsPerChunk) {
+                    final int rows = Math.min(rowsPerChunk, targetHeight - y0);
+                    int out = 0;
+                    for (int row = 0; row < rows; row++) {
+                        final int ty = y0 + row;
+                        final int sy = Math.min(height - 1, ty * step);
+                        final int base = sy * width * bytesPerPixel;
+                        for (int tx = 0; tx < targetWidth; tx++) {
+                            final int sx = Math.min(width - 1, tx * step);
+                            final int index = base + sx * bytesPerPixel;
+                            buffer[out++] = argb(data, index, bytesPerPixel);
+                        }
+                    }
+                    bitmap.setPixels(buffer, 0, targetWidth, 0, y0, targetWidth, rows);
+                }
+            } else {
+                // Extremely wide, short decodes would otherwise allocate a row buffer as large as
+                // the full bitmap; upload them in bounded horizontal slices instead.
+                final int[] buffer = new int[PIXEL_CHUNK_SIZE];
+                for (int ty = 0; ty < targetHeight; ty++) {
+                    final int sy = Math.min(height - 1, ty * step);
+                    final int base = sy * width * bytesPerPixel;
+                    for (int x0 = 0; x0 < targetWidth; x0 += PIXEL_CHUNK_SIZE) {
+                        final int chunkWidth = Math.min(PIXEL_CHUNK_SIZE, targetWidth - x0);
+                        int out = 0;
+                        for (int i = 0; i < chunkWidth; i++) {
+                            final int sx = Math.min(width - 1, (x0 + i) * step);
+                            final int index = base + sx * bytesPerPixel;
+                            buffer[out++] = argb(data, index, bytesPerPixel);
+                        }
+                        bitmap.setPixels(buffer, 0, chunkWidth, x0, ty, chunkWidth, 1);
+                    }
+                }
+            }
+            return bitmap;
         } catch (OutOfMemoryError | RuntimeException error) {
-            return null;
+            if (bitmap != null) {
+                bitmap.recycle();
+            }
+            throw error;
         }
+    }
+
+    private static int argb(byte[] data, int index, int bytesPerPixel) {
+        final int r = data[index] & 0xFF;
+        final int g = data[index + 1] & 0xFF;
+        final int b = data[index + 2] & 0xFF;
+        final int a = bytesPerPixel == 4 ? data[index + 3] & 0xFF : 0xFF;
+        return (a << 24) | (r << 16) | (g << 8) | b;
     }
 }

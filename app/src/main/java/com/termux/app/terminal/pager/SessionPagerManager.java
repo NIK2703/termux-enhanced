@@ -1204,13 +1204,29 @@ public final class SessionPagerManager {
      * With a single real session (and no placeholder) there is nothing to swipe between, so
      * stretch/bounce edge effects must be suppressed. The trailing placeholder page counts as a
      * page, so when the setting is on a single real session still has a "next page" to reveal.
+     *
+     * <p>With the over-terminal tab panel enabled, however, a horizontal drag is also the way to
+     * reveal the panel. Keep pager input enabled for a single page in that case, even when the
+     * right-swipe-to-create-tab placeholder is disabled: the drag then enters the pager's
+     * DRAGGING state (showing the strip) and the existing elastic over-drag gives feedback before
+     * springing back to the same page.</p>
      */
     private void updatePagerUserInputEnabled() {
         if (mTerminalPager == null) {
             return;
         }
         int count = (mTerminalPagerAdapter != null) ? mTerminalPagerAdapter.getItemCount() : 0;
-        mTerminalPager.setUserInputEnabled(count >= 2);
+        final boolean revealPanelOnSinglePage = count == 1
+                && mActivity.isTabPanelOverTerminal();
+        mTerminalPager.setUserInputEnabled(count >= 2 || revealPanelOnSinglePage);
+    }
+
+    /**
+     * Re-evaluate pager touch input after an external condition changed (for example when the
+     * over-terminal tab-panel preference or orientation changes with a single session).
+     */
+    public void refreshPagerUserInputEnabled() {
+        updatePagerUserInputEnabled();
     }
 
     /**

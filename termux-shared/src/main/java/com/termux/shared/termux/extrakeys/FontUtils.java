@@ -14,6 +14,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
@@ -218,15 +219,9 @@ public final class FontUtils {
             return;
         }
 
-        // The framework's plain item rows cannot carry a per-row typeface or a delete action, so
-        // the picker supplies its own adapter.
-        final FontPreviewAdapter adapter = new FontPreviewAdapter(dialogContext, fonts, entry -> {
-            final int result = deleteImportedFont(entry);
-            if (result == DELETE_FONT_REMOVED_ACTIVE && onApplied != null) {
-                onApplied.run();
-            }
-            return result != DELETE_FONT_FAILED;
-        });
+        // The framework's plain item rows cannot carry a per-row typeface, so the picker supplies
+        // its own adapter.
+        final FontPreviewAdapter adapter = new FontPreviewAdapter(dialogContext, fonts);
 
         AlertDialog d = ColorSchemeUtils.showListDialog(dialogContext,
             dialogContext.getString(com.termux.shared.R.string.title_select_font),
@@ -251,7 +246,42 @@ public final class FontUtils {
         final ListView list = d.getListView();
         if (list != null) {
             PickerDialogList.boundHeightToWindow(list);
+            // Imported fonts are deleted from their own rows via a long-press confirmation, so
+            // ordinary rows stay plain list items and remain selectable as a whole.
+            list.setOnItemLongClickListener((parent, view, position, id) -> {
+                if (position < 0 || position >= adapter.getCount()) {
+                    return false;
+                }
+                final String entry = adapter.entryAt(position);
+                if (!isImportedFontEntry(entry)) {
+                    return false;
+                }
+                showDeleteImportedFontDialog(dialogContext, adapter, entry, onApplied);
+                return true;
+            });
         }
+    }
+
+    /** Confirm and delete an imported font chosen by long-pressing its picker row. */
+    private static void showDeleteImportedFontDialog(@NonNull Context dialogContext,
+                                                     @NonNull FontPreviewAdapter adapter,
+                                                     @NonNull String entry,
+                                                     @Nullable Runnable onApplied) {
+        new MaterialAlertDialogBuilder(dialogContext)
+            .setTitle(com.termux.shared.R.string.font_picker_delete_title)
+            .setMessage(fontDisplayName(dialogContext, entry))
+            .setPositiveButton(com.termux.shared.R.string.action_delete, (dialog, which) -> {
+                final int result = deleteImportedFont(entry);
+                if (result == DELETE_FONT_FAILED) {
+                    return;
+                }
+                adapter.removeEntry(entry);
+                if (result == DELETE_FONT_REMOVED_ACTIVE && onApplied != null) {
+                    onApplied.run();
+                }
+            })
+            .setNegativeButton(com.termux.shared.R.string.action_cancel, null)
+            .show();
     }
 
     /**

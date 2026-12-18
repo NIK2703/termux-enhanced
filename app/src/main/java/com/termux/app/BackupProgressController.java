@@ -5,13 +5,13 @@ import android.content.DialogInterface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.FragmentActivity;
 
 import com.termux.R;
+import com.termux.shared.interact.ToastUtils;
 
 import java.lang.ref.WeakReference;
 
@@ -230,8 +230,8 @@ public final class BackupProgressController {
         // Give immediate feedback — "Operation cancelled" toast, matching the notification path.
         FragmentActivity activity = mActivityRef.get();
         if (activity != null && !activity.isFinishing()) {
-            Toast.makeText(activity, activity.getString(R.string.backup_restore_cancelled),
-                Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(activity,
+                activity.getString(R.string.backup_restore_cancelled), true);
         }
         notifyClosed();
     }
@@ -277,7 +277,7 @@ public final class BackupProgressController {
         }
         CharSequence toastText = TermuxBackupService.buildResultToastText(activity, mBackupIsRestore, result);
         if (toastText != null) {
-            Toast.makeText(activity, toastText, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(activity, toastText, true);
         }
         if ((result == null || result.isSuccess()) && mBackupLaunchTermuxOnSuccess) {
             TermuxActivity.startTermuxActivityWithSessionReset(activity);

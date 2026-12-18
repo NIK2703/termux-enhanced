@@ -3859,6 +3859,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         {
             mTabPanelOverlayController.setEnabled(overTerminal);
         }
+        // The over-terminal strip relies on a pager drag to reveal it. Toggling the setting (or
+        // rotating into/out of the landscape-only mode) must therefore re-evaluate pager input
+        // for the single-session case where the placeholder may be disabled.
+        if (mSessionPagerManager != null) {
+            mSessionPagerManager.refreshPagerUserInputEnabled();
+        }
 
         RelativeLayout.LayoutParams tabsLp = (RelativeLayout.LayoutParams) tabsContainer.getLayoutParams();
         RelativeLayout.LayoutParams pagerLp = (RelativeLayout.LayoutParams) pager.getLayoutParams();
@@ -4786,7 +4792,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 AttachmentPicker.REQUEST_PICK_FILES);
         } catch (ActivityNotFoundException e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "No system document picker available", e);
-            Toast.makeText(this, R.string.attachment_picker_error, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(this, getString(R.string.attachment_picker_error), true);
         }
     }
 
@@ -4796,7 +4802,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 AttachmentPicker.REQUEST_PICK_DIRECTORY);
         } catch (ActivityNotFoundException e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "No system document-tree picker available", e);
-            Toast.makeText(this, R.string.attachment_picker_error, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(this, getString(R.string.attachment_picker_error), true);
         }
     }
 
@@ -4813,8 +4819,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         return;
                     }
                     if (paths.isEmpty()) {
-                        Toast.makeText(TermuxActivity.this,
-                            R.string.attachment_picker_empty, Toast.LENGTH_LONG).show();
+                        ToastUtils.showToast(TermuxActivity.this,
+                            getString(R.string.attachment_picker_empty), true);
                         return;
                     }
                     insertPathsIntoTextInput(paths);
@@ -4835,7 +4841,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
-            Toast.makeText(this, messageResId, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(this, getString(messageResId), true);
         });
     }
 
@@ -6470,7 +6476,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             startActivityForResult(intent, REQUEST_IMPORT_FONT);
         } catch (ActivityNotFoundException e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "No system document picker available", e);
-            Toast.makeText(this, R.string.msg_font_import_failed, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(this, getString(R.string.msg_font_import_failed), true);
         }
     }
 
@@ -6731,7 +6737,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     TermuxActivityUtils.updateTermuxActivityStyling(this, false);
                     showToast(getString(R.string.msg_terminal_font_applied), true);
                 } else {
-                    Toast.makeText(this, R.string.msg_font_import_failed, Toast.LENGTH_LONG).show();
+                    ToastUtils.showToast(this, getString(R.string.msg_font_import_failed), true);
                 }
             }
         }

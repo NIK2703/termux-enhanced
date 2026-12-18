@@ -640,7 +640,7 @@ public final class TerminalImageCache {
         Bitmap bitmap;
         try {
             bitmap = KittyImageDecoder.decode(payload, maxPixels, maxDimensionPx);
-        } catch (RuntimeException error) {
+        } catch (OutOfMemoryError | RuntimeException error) {
             bitmap = null;
         }
         mDecodeCount++;

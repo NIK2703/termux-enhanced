@@ -96,13 +96,27 @@ public final class ColorPickerDialog {
         });
     }
 
-    /** Rounded color square with a contrasting border, used by the picker preview and editor rows. */
+    /** Rounded color square with a contrasting border, used by the picker preview. */
     @NonNull
     static GradientDrawable createSwatchDrawable(@NonNull Context context, int color) {
+        return createSwatchDrawable(context, color, 4f);
+    }
+
+    /** Square color swatch with no rounded corners, used by the editor's foreground/background rows. */
+    @NonNull
+    static GradientDrawable createSquareSwatchDrawable(@NonNull Context context, int color) {
+        return createSwatchDrawable(context, color, 0f);
+    }
+
+    @NonNull
+    private static GradientDrawable createSwatchDrawable(@NonNull Context context, int color,
+                                                         float cornerRadiusDp) {
         final float density = context.getResources().getDisplayMetrics().density;
         final GradientDrawable drawable = new GradientDrawable();
         drawable.setShape(GradientDrawable.RECTANGLE);
-        drawable.setCornerRadius(4f * density);
+        if (cornerRadiusDp > 0f) {
+            drawable.setCornerRadius(cornerRadiusDp * density);
+        }
         drawable.setColor(color);
         final int borderColor = ColorSchemeUtils.isColorLight(color)
             ? 0x66000000 : 0x66FFFFFF;

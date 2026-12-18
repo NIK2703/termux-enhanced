@@ -15,7 +15,6 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.Spinner;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -24,6 +23,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxAppConstants;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 
@@ -288,8 +288,8 @@ final class ExtraKeysProfileController {
                     return;
                 }
                 if (Store.get(mPrefs, name) != null) {
-                    Toast.makeText(mContext,
-                        R.string.extra_keys_editor_profile_exists, Toast.LENGTH_SHORT).show();
+                    ToastUtils.showToast(mContext,
+                        mContext.getString(R.string.extra_keys_editor_profile_exists), false);
                     return;
                 }
                 // Start from the configured default panel (extra-keys), not the base constant
@@ -356,22 +356,22 @@ final class ExtraKeysProfileController {
 
     private void onExportFinished(@Nullable String errorMsg) {
         if (errorMsg == null) {
-            Toast.makeText(mContext, R.string.extra_keys_editor_profile_export_success,
-                Toast.LENGTH_SHORT).show();
+            ToastUtils.showToast(mContext,
+                mContext.getString(R.string.extra_keys_editor_profile_export_success), false);
         } else {
-            Toast.makeText(mContext,
+            ToastUtils.showToast(mContext,
                 mContext.getString(R.string.extra_keys_editor_profile_export_failed) + ": " + errorMsg,
-                Toast.LENGTH_LONG).show();
+                true);
         }
     }
 
     private void onImportFinished(@Nullable String name, @Nullable String layout,
                                   @Nullable List<String> prefixes, @Nullable String errorMsg) {
         if (errorMsg != null || layout == null) {
-            Toast.makeText(mContext,
+            ToastUtils.showToast(mContext,
                 mContext.getString(R.string.extra_keys_editor_profile_import_failed) + ": "
                     + (errorMsg != null ? errorMsg : ""),
-                Toast.LENGTH_LONG).show();
+                true);
             return;
         }
         String finalName = name != null ? name.trim() : "";
@@ -381,9 +381,9 @@ final class ExtraKeysProfileController {
         Store.put(mPrefs, finalName, layout, prefixes != null ? prefixes : new ArrayList<>());
         selectProfile(finalName);
         TermuxActivity.updateTermuxActivityStyling(mContext, true);
-        Toast.makeText(mContext,
+        ToastUtils.showToast(mContext,
             mContext.getString(R.string.extra_keys_editor_profile_import_success, finalName),
-            Toast.LENGTH_SHORT).show();
+            false);
     }
 
     private void showProgressDialog(int msgRes) {

@@ -1,7 +1,6 @@
 package com.termux.shared.settings.properties;
 
 import android.content.Context;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -9,6 +8,7 @@ import androidx.annotation.Nullable;
 import com.google.common.collect.BiMap;
 import com.google.common.collect.ImmutableBiMap;
 import com.termux.shared.file.FileUtils;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.file.filesystem.FileType;
 import com.termux.shared.logger.Logger;
 
@@ -75,7 +75,7 @@ public class SharedProperties {
         } catch (Exception e) {
             if (context != null)
             {
-                Toast.makeText(context, context.getString(com.termux.shared.R.string.error_could_not_open_properties_file, propertiesFile.getAbsolutePath(), e.getMessage()), Toast.LENGTH_LONG).show();
+                ToastUtils.showToast(context, context.getString(com.termux.shared.R.string.error_could_not_open_properties_file, propertiesFile.getAbsolutePath(), e.getMessage()), true);
             }
             Logger.logStackTraceWithMessage(LOG_TAG, "Error loading properties file \"" + propertiesFile.getAbsolutePath() + "\"", e);
             return null;

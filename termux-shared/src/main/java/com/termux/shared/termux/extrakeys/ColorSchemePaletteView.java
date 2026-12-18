@@ -42,17 +42,14 @@ public class ColorSchemePaletteView extends View {
     private final int[] mColors = new int[CELL_COUNT];
     private final Paint mCellPaint = new Paint();
     private final Paint mFramePaint = new Paint();
-    private final Paint mSelectionPaint = new Paint();
 
     private final float mDefaultWidth;
     private final float mDefaultHeight;
-    private final float mSelectionStrokeWidth;
 
     private int mFrameColor;
     private boolean mHasColors;
     @Nullable
     private OnCellClickListener mCellClickListener;
-    private int mSelectedCell = -1;
     private int mTouchCell = -1;
 
     public ColorSchemePaletteView(Context context) {
@@ -78,11 +75,6 @@ public class ColorSchemePaletteView extends View {
         mFramePaint.setStyle(Paint.Style.STROKE);
         mFramePaint.setAntiAlias(false);
         mFramePaint.setStrokeWidth(Math.max(1f, density));
-
-        mSelectionStrokeWidth = Math.max(2f, 2f * density);
-        mSelectionPaint.setStyle(Paint.Style.STROKE);
-        mSelectionPaint.setAntiAlias(false);
-        mSelectionPaint.setStrokeWidth(mSelectionStrokeWidth);
     }
 
     /**
@@ -113,16 +105,6 @@ public class ColorSchemePaletteView extends View {
         if (listener == null) {
             mTouchCell = -1;
         }
-    }
-
-    /** Highlight one cell, or pass {@code -1} to clear the highlight. */
-    public void setSelectedCell(int index) {
-        final int selected = index >= 0 && index < CELL_COUNT ? index : -1;
-        if (mSelectedCell == selected) {
-            return;
-        }
-        mSelectedCell = selected;
-        invalidate();
     }
 
     @Override
@@ -158,21 +140,6 @@ public class ColorSchemePaletteView extends View {
             }
         }
 
-        if (mSelectedCell >= 0 && mSelectedCell < CELL_COUNT) {
-            final int row = mSelectedCell / COLUMNS;
-            final int column = mSelectedCell % COLUMNS;
-            final float left = column * cellWidth;
-            final float top = row * cellHeight;
-            final float right = (column == COLUMNS - 1) ? width : left + cellWidth;
-            final float bottom = (row == ROWS - 1) ? height : top + cellHeight;
-            final float inset = mSelectionStrokeWidth / 2f;
-            final int cellColor = mColors[mSelectedCell];
-            mSelectionPaint.setColor(ColorSchemeUtils.isColorLight(cellColor)
-                    ? Color.BLACK : Color.WHITE);
-            canvas.drawRect(left + inset, top + inset, right - inset, bottom - inset,
-                    mSelectionPaint);
-        }
-
         if (Color.alpha(mFrameColor) != 0) {
             final float inset = mFramePaint.getStrokeWidth() / 2f;
             mFramePaint.setColor(mFrameColor);
@@ -194,7 +161,6 @@ public class ColorSchemePaletteView extends View {
             case MotionEvent.ACTION_UP:
                 final int cell = cellAt(event.getX(), event.getY());
                 if (cell >= 0 && cell == mTouchCell) {
-                    setSelectedCell(cell);
                     mCellClickListener.onCellClick(cell, mColors[cell]);
                 }
                 mTouchCell = -1;

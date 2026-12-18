@@ -331,12 +331,12 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     }
 
     private void showToast(FragmentActivity activity, int resId) {
-        android.widget.Toast.makeText(activity, activity.getString(resId),
-            android.widget.Toast.LENGTH_LONG).show();
+        com.termux.shared.interact.ToastUtils.showToast(activity,
+            activity.getString(resId), true);
     }
 
     private void showToast(FragmentActivity activity, String text) {
-        android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_LONG).show();
+        com.termux.shared.interact.ToastUtils.showToast(activity, text, true);
     }
 
     // ---- Lifecycle ----

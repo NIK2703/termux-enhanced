@@ -14,7 +14,6 @@ import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.view.inputmethod.InputMethodManager;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -42,6 +41,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.termux.extrakeys.BindingTokenizer;
 import com.termux.shared.termux.extrakeys.KeyCombination;
 
@@ -487,8 +487,8 @@ public class SignalPickerDialogFragment extends DialogFragment {
             openDelayInputDialog("100");
         } else {
             if (mSelected.size() >= 8) {
-                Toast.makeText(requireContext(),
-                        getString(R.string.extra_keys_editor_max_signals), Toast.LENGTH_SHORT).show();
+                ToastUtils.showToast(requireContext(),
+                        getString(R.string.extra_keys_editor_max_signals), false);
                 return;
             }
             mSelected.add(value);
@@ -533,11 +533,13 @@ public class SignalPickerDialogFragment extends DialogFragment {
         }
 
         if (!KeyCombination.hasLeadingModifier(mSelected)) {
-            Toast.makeText(requireContext(), R.string.session_shortcut_needs_modifier, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(requireContext(),
+                getString(R.string.session_shortcut_needs_modifier), true);
             return false;
         }
         if (!KeyCombination.hasKey(mSelected)) {
-            Toast.makeText(requireContext(), R.string.session_shortcut_needs_key, Toast.LENGTH_LONG).show();
+            ToastUtils.showToast(requireContext(),
+                getString(R.string.session_shortcut_needs_key), true);
             return false;
         }
         return true;
@@ -665,17 +667,17 @@ public class SignalPickerDialogFragment extends DialogFragment {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String text = editText.getText().toString().trim();
                 if (text.isEmpty()) {
-                    Toast.makeText(context, getString(R.string.extra_keys_editor_delay_hint), Toast.LENGTH_SHORT).show();
+                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
                     return;
                 }
                 try {
                     int ms = Integer.parseInt(text);
                     if (ms < 1 || ms > 1000) {
-                        Toast.makeText(context, getString(R.string.extra_keys_editor_delay_hint), Toast.LENGTH_SHORT).show();
+                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
                         return;
                     }
                     if (mEditingDelayIndex < 0 && mSelected.size() >= 8) {
-                        Toast.makeText(context, getString(R.string.extra_keys_editor_max_signals), Toast.LENGTH_SHORT).show();
+                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_max_signals), false);
                         return;
                     }
                     String delayToken = BindingTokenizer.delayToken(ms);
@@ -690,7 +692,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
                     rebuildChipsWithGrouping();
                     updateDoneButton();
                 } catch (NumberFormatException e) {
-                    Toast.makeText(context, getString(R.string.extra_keys_editor_delay_hint), Toast.LENGTH_SHORT).show();
+                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
                 }
             });
         });
@@ -756,7 +758,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
             return true;
         }
         if (mSelected.size() >= 8) {
-            Toast.makeText(requireContext(), getString(R.string.extra_keys_editor_max_signals), Toast.LENGTH_SHORT).show();
+            ToastUtils.showToast(requireContext(), getString(R.string.extra_keys_editor_max_signals), false);
             return false;
         }
         // Spaces are allowed: a custom binding such as "ls -la" is stored as a single

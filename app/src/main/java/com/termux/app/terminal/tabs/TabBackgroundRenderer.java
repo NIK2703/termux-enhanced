@@ -188,6 +188,10 @@ public final class TabBackgroundRenderer {
         }
         final TabProgressDrawable drawable = obtainDrawable(state);
         drawable.setSelectionRatio(activeRatio);
+        // The height can change without an appearance change (single-line <-> two-line), which
+        // shrinks or grows the clamped corner radius. Keep the installed drawable in step even
+        // when the early-out below finds the fill and surface unchanged.
+        drawable.setCornerRadius(mHost.effectiveCornerRadiusPx());
         final AppearanceSpec spec = resolveAppearance(activeRatio, color);
         if (isAppearanceInstalled(state, drawable, view, spec)) {
             // Nothing to do — the drawable already carries this exact appearance and is still
@@ -200,6 +204,24 @@ public final class TabBackgroundRenderer {
         // Mutate the SAME drawable instead of allocating a fresh one per call.
         applyFill(drawable, view, state, spec);
         applySurface(view, state, spec);
+    }
+
+    /** Refresh the installed background's corner radius after the tab height changed. */
+    public void applyCornerRadius(@Nullable View view) {
+        if (view == null) {
+            return;
+        }
+        final TabStripRenderer.State state = TabStripRenderer.State.fromView(view);
+        TabProgressDrawable drawable = state != null ? state.bgDrawable : null;
+        if (drawable == null && view.getBackground() instanceof TabProgressDrawable) {
+            drawable = (TabProgressDrawable) view.getBackground();
+            if (state != null) {
+                state.bgDrawable = drawable;
+            }
+        }
+        if (drawable != null) {
+            drawable.setCornerRadius(mHost.effectiveCornerRadiusPx());
+        }
     }
 
     private TabProgressDrawable obtainDrawable(@Nullable TabStripRenderer.State state) {

@@ -11,12 +11,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ListView;
-import android.widget.Toast;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.shell.ShellUtils;
 import com.termux.shared.termux.TermuxBootstrap;
@@ -421,7 +421,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      */
     private void openUrlWithoutDialog(String url) {
         if (!isAllowedUrlScheme(url)) {
-            Toast.makeText(mActivity, R.string.msg_url_scheme_not_allowed, Toast.LENGTH_SHORT).show();
+            ToastUtils.showToast(mActivity, mActivity.getString(R.string.msg_url_scheme_not_allowed), false);
             return;
         }
         ShareUtils.openUrl(mActivity, url);

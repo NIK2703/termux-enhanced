@@ -1,43 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  One entry of the font picker: the font's name, drawn IN that font (see FontPreviewAdapter),
-  plus an optional delete button for fonts imported by the user. The typeface is set
-  programmatically; the text color is pinned to the very attribute the framework's own item layout
-  (select_dialog_item_material) used. It must not be left to the theme's default, which resolves to
-  the runtime Termux:Style scheme overlay's colorOnSurface — white for light schemes, i.e.
-  white-on-white rows in light theme.
+  One entry of the font picker: the font's name, drawn IN that font (see FontPreviewAdapter).
+  The typeface is set programmatically; the text color is pinned to the very attribute the
+  framework's own item layout (select_dialog_item_material) used. It must not be left to the
+  theme's default, which resolves to the runtime Termux:Style scheme overlay's colorOnSurface —
+  white for light schemes, i.e. white-on-white rows in light theme.
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/font_name"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:minHeight="@dimen/termux_shared_picker_row_min_height"
-    android:orientation="horizontal"
-    android:gravity="center_vertical"
     android:paddingStart="@dimen/termux_shared_picker_row_padding"
-    android:paddingEnd="4dp">
-
-    <TextView
-        android:id="@+id/font_name"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textColor="?attr/textColorAlertDialogListItem"
-        android:textSize="@dimen/termux_shared_picker_row_text_size" />
-
-    <!-- focusable="false" is required: a focusable child makes ListView treat the row as
-         focusable and swallow item clicks, so the imported font could never be selected again. -->
-    <ImageButton
-        android:id="@+id/font_delete"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:padding="12dp"
-        android:src="@drawable/ic_font_delete"
-        android:contentDescription="@string/font_picker_delete"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:focusable="false"
-        android:focusableInTouchMode="false"
-        android:visibility="gone" />
-</LinearLayout>
+    android:paddingEnd="@dimen/termux_shared_picker_row_padding"
+    android:gravity="center_vertical"
+    android:maxLines="1"
+    android:ellipsize="end"
+    android:textColor="?attr/textColorAlertDialogListItem"
+    android:textSize="@dimen/termux_shared_picker_row_text_size" />

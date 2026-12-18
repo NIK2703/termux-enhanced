@@ -21,6 +21,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.R;
 import com.termux.shared.errors.Error;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.TermuxConstants;
@@ -178,7 +179,11 @@ public final class TermuxBackupService extends Service {
     }
 
     private void showBottomToast(CharSequence text, int duration) {
-        Toast bottomToast = Toast.makeText(this, text, duration);
+        Toast bottomToast = ToastUtils.makeStyledToast(this, text,
+            duration == Toast.LENGTH_LONG);
+        if (bottomToast == null) {
+            return;
+        }
         bottomToast.setGravity(Gravity.BOTTOM, 0, 0);
         bottomToast.show();
     }

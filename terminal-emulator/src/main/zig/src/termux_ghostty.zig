@@ -733,6 +733,19 @@ pub const Session = struct {
         self.prompt_rows_changed = true;
     }
 
+    /// Moves a row pin back to the first visual row of its soft-wrapped
+    /// logical line. Explicit newlines and PS2 continuation lines do not set
+    /// `wrap_continuation`, so they stay separate labels.
+    fn softWrappedLineStart(pin: ghostty.Pin) ghostty.Pin {
+        var start = pin;
+        while (start.rowAndCell().row.wrap_continuation) {
+            const prior = start.up(1) orelse break;
+            if (!prior.rowAndCell().row.wrap) break;
+            start = prior;
+        }
+        return start;
+    }
+
     /// Fills external-row coordinates for every prompt start in the active
     /// screen, newest last. The iterator walks the active screen's history and
     /// visible rows, so live prompts (`row >= 0`) are intentionally included:
@@ -753,7 +766,14 @@ pub const Session = struct {
         var it = bottom_right.promptIterator(.left_up, null);
         var written: usize = 0;
         while (it.next()) |pin| {
-            const point = pages.pointFromPin(.screen, pin) orelse continue;
+            // A prompt continuation whose first row lost its `.prompt` mark
+            // still belongs to the same logical line. Only continuation marks
+            // climb, so an explicit `.prompt` mark keeps its own row.
+            const line_pin = if (pin.rowAndCell().row.semantic_prompt == .prompt_continuation)
+                softWrappedLineStart(pin)
+            else
+                pin;
+            const point = pages.pointFromPin(.screen, line_pin) orelse continue;
             const screen_row = std.math.cast(i32, point.screen.y) orelse continue;
             out[written] = screen_row - history;
             written += 1;
@@ -2055,16 +2075,22 @@ pub const Session = struct {
         return copyOwnedUtf8(self.alloc, text);
     }
 
-    /// Returns the full logical line starting at the given external row,
-    /// including any soft-wrapped continuation rows, trimmed. This is used for
-    /// scrollbar prompt labels so a command wrapped by the display width is
-    /// not truncated to its first visual row.
+    /// Returns the full logical line for the given external row, including any
+    /// soft-wrapped continuation rows, trimmed. This is used for scrollbar
+    /// prompt labels so a command wrapped by the display width is not
+    /// truncated to one visual row, and a mark landing on a continuation row
+    /// still resolves to the start of its soft-wrapped line.
     fn promptLabelText(self: *Session, external_row: i32) ?[:0]u8 {
         const screen = self.terminal.screens.active;
-        const start_pin = screen.pages.pin(.{ .screen = .{
+        const row_pin = screen.pages.pin(.{ .screen = .{
             .x = 0,
             .y = self.absoluteScreenRowForExternal(external_row),
         } }) orelse return null;
+        var start_pin = if (row_pin.rowAndCell().row.semantic_prompt == .prompt_continuation)
+            softWrappedLineStart(row_pin)
+        else
+            row_pin;
+        start_pin.x = 0;
 
         var end_pin = start_pin;
         while (true) {

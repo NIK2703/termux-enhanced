@@ -4334,6 +4334,11 @@ public final class TerminalView extends View {
         // same pty resize while the worker is still publishing the frame for it.
         this.mTermSession.updateSize(newColumns, newRows, metrics.cellWidthPx, metrics.lineSpacing);
         this.mEmulator = this.mTermSession.getEmulator();
+        if (this.mEmulator == null) {
+            // The session is closing or its backend could not be initialized; there is no
+            // published frame to measure or scroll.
+            return;
+        }
         this.mClient.onEmulatorSet(this);
         if (this.mTerminalCursorBlinkerRunnable != null) {
             this.mTerminalCursorBlinkerRunnable.setEmulator(this.mEmulator);

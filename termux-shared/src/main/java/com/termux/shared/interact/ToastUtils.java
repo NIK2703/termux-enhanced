@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -11,6 +12,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.shared.R;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TextStyle;
@@ -25,9 +27,12 @@ import com.termux.terminal.TextStyle;
  * ({@code textColorPrimary} = scheme foreground). When the app theme and the terminal scheme
  * disagree, that is white text on a white popup.
  *
- * <p>{@link #styleToast(Toast)} therefore paints both halves itself: background = scheme
- * background, text = {@link ColorSchemeUtils#getSchemeForeground()} (which is guaranteed to
- * contrast with the scheme background).
+ * <p>It also inflates the platform's fixed-height toast template, which leaves a wide empty
+ * band below short content. {@link #makeStyledToast} therefore inflates
+ * {@code termux_shared_toast}, a compact card wrapping only its message, and paints both
+ * halves itself: background = scheme background, text =
+ * {@link ColorSchemeUtils#getSchemeForeground()} (which is guaranteed to contrast with the
+ * scheme background).
  */
 public final class ToastUtils {
 
@@ -82,9 +87,18 @@ public final class ToastUtils {
             return null;
         }
 
-        Toast toast = Toast.makeText(context, text,
-                longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
-        styleToast(toast);
+        View view = LayoutInflater.from(context)
+                .inflate(R.layout.termux_shared_toast, null, false);
+        TextView message = view.findViewById(R.id.termux_shared_toast_message);
+        if (message == null) {
+            return null;
+        }
+        message.setText(text);
+        styleToastView(context, view, message);
+
+        Toast toast = new Toast(context);
+        toast.setDuration(longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
+        toast.setView(view);
         return toast;
     }
 
@@ -98,9 +112,11 @@ public final class ToastUtils {
         if (view == null) {
             return;
         } // Nothing to recolor — leave the system toast alone.
+        styleToastView(view.getContext(), view, findMessageTextView(view));
+    }
 
-        final Context context = view.getContext();
-
+    private static void styleToastView(@NonNull final Context context, @NonNull final View view,
+                                       @Nullable final TextView message) {
         // Force the background opaque: a translucent scheme background over the system toast
         // frame would again produce an arbitrary, unreadable mix.
         final int background =
@@ -114,7 +130,6 @@ public final class ToastUtils {
         drawable.setCornerRadius(CORNER_RADIUS_DP * context.getResources().getDisplayMetrics().density);
         view.setBackground(drawable);
 
-        TextView message = findMessageTextView(view);
         if (message != null) {
             message.setTextColor(foreground);
             // The platform toast draws a black text shadow; on light text it only muddies it.

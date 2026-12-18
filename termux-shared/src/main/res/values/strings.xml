@@ -146,11 +146,13 @@
     <!-- FontUtils.java -->
     <string name="title_select_font">Select a font</string>
     <string name="font_picker_add">Add font…</string>
-    <string name="font_picker_delete">Delete font</string>
+    <string name="font_picker_delete_title">Delete imported font?</string>
 
     <!-- Color scheme picker / editor -->
     <string name="color_scheme_add">Add color scheme</string>
-    <string name="color_scheme_editor_title">Add color scheme</string>
+    <string name="color_scheme_editor_edit_title">Edit color scheme</string>
+    <string name="color_scheme_editor_name_hint">Scheme name</string>
+    <string name="color_scheme_editor_name_required">Enter a scheme name</string>
     <string name="color_scheme_editor_foreground">Text color</string>
     <string name="color_scheme_editor_background">Background color</string>
     <string name="color_scheme_editor_palette">Palette</string>
@@ -162,7 +164,12 @@
     <string name="color_scheme_exported">Color scheme exported</string>
     <string name="color_scheme_import_failed">Failed to import color scheme</string>
     <string name="color_scheme_export_failed">Failed to export color scheme</string>
+    <string name="color_scheme_copied">Color scheme copied</string>
+    <string name="color_scheme_deleted">Color scheme deleted</string>
+    <string name="color_scheme_delete_failed">Failed to delete color scheme</string>
     <string name="action_save">Save</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_delete">Delete</string>
     <string name="color_picker_title">Select color</string>
     <string name="color_picker_hex_hint">#RRGGBB</string>
     <string name="color_picker_invalid">Enter a color as #RRGGBB</string>

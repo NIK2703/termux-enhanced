@@ -646,6 +646,7 @@ public final class TabStripRenderer {
                 continue;
             }
             applyTabHeight(tabView, heightPx);
+            mBackground.applyCornerRadius(tabView);
             final State state = State.forView(tabView);
             final boolean closeVisible = state.closeButton != null
                     && state.closeButton.getVisibility() == View.VISIBLE;

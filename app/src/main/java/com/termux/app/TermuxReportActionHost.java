@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -15,6 +14,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.termux.R;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.errors.Error;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.models.ReportAction;
 import com.termux.shared.models.ReportInfo;
@@ -113,8 +113,8 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
      * the operation independent of the screen's lifetime.
      */
     private static void exportSettings(@NonNull final Context appContext, @NonNull final Uri uri) {
-        Toast.makeText(appContext, appContext.getString(R.string.settings_backup_progress),
-            Toast.LENGTH_SHORT).show();
+        ToastUtils.showToast(appContext,
+            appContext.getString(R.string.settings_backup_progress), false);
 
         new Thread(() -> {
             Error error = null;
@@ -133,12 +133,12 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
             }
 
             final Error result = error;
-            new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(appContext,
+            new Handler(Looper.getMainLooper()).post(() -> ToastUtils.showToast(appContext,
                 result == null
                     ? appContext.getString(R.string.settings_backup_success)
                     : appContext.getString(R.string.settings_backup_failed)
                         + ": " + Error.getMinimalErrorString(result),
-                Toast.LENGTH_LONG).show());
+                true));
         }, "ReportSettingsExport").start();
     }
 

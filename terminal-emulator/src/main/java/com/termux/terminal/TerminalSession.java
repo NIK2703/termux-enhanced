@@ -343,50 +343,52 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     /** Inform the attached pty of the new size or initialize the Ghostty backend. */
     public void updateSize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        if (mClosed) {
-            return;
-        }
-        if (!hasActiveTerminalBackend()) {
-            GhosttyLog.info("Initializing terminal backend columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-            initializeTerminalBackend(columns, rows, cellWidthPixels, cellHeightPixels);
-            return;
-        }
+        synchronized (mBackendInitLock) {
+            if (mClosed) {
+                return;
+            }
+            if (!hasActiveTerminalBackend() || mEmulator == null) {
+                GhosttyLog.info("Initializing terminal backend columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+                initializeTerminalBackendLocked(columns, rows, cellWidthPixels, cellHeightPixels);
+                return;
+            }
 
-        android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-        if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)) {
-            return;
-        }
-        if (mIsCustomIO) {
+            android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+            if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)) {
+                return;
+            }
+            if (mIsCustomIO) {
+                this.mColumns = columns;
+                this.mRows = rows;
+                this.mCellWidthPixels = cellWidthPixels;
+                this.mCellHeightPixels = cellHeightPixels;
+                this.mLastKnownActiveRows = rows;
+                if (mGhosttySessionWorker != null) {
+                    mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+                    applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
+                }
+                if (mIoHandler != null) {
+                    mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
+                }
+                return;
+            }
+
             this.mColumns = columns;
             this.mRows = rows;
             this.mCellWidthPixels = cellWidthPixels;
             this.mCellHeightPixels = cellHeightPixels;
             this.mLastKnownActiveRows = rows;
+
+            synchronized (this) {
+                if (!mProcessResourcesClosed && mTerminalFileDescriptor >= 0) {
+                    JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+                }
+            }
             if (mGhosttySessionWorker != null) {
+                GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
                 mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
                 applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
             }
-            if (mIoHandler != null) {
-                mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
-            }
-            return;
-        }
-
-        this.mColumns = columns;
-        this.mRows = rows;
-        this.mCellWidthPixels = cellWidthPixels;
-        this.mCellHeightPixels = cellHeightPixels;
-        this.mLastKnownActiveRows = rows;
-
-        synchronized (this) {
-            if (!mProcessResourcesClosed && mTerminalFileDescriptor >= 0) {
-                JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
-            }
-        }
-        if (mGhosttySessionWorker != null) {
-            GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-            mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-            applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
     }
 

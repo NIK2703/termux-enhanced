@@ -126,10 +126,13 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Выберите шрифт</string>
+    <string name="font_picker_delete_title">Удалить импортированный шрифт?</string>
 
     <!-- Color scheme picker / editor -->
     <string name="color_scheme_add">Добавить цветовую схему</string>
-    <string name="color_scheme_editor_title">Добавить цветовую схему</string>
+    <string name="color_scheme_editor_edit_title">Изменить цветовую схему</string>
+    <string name="color_scheme_editor_name_hint">Имя цветовой схемы</string>
+    <string name="color_scheme_editor_name_required">Введите имя цветовой схемы</string>
     <string name="color_scheme_editor_foreground">Цвет текста</string>
     <string name="color_scheme_editor_background">Цвет фона</string>
     <string name="color_scheme_editor_palette">Палитра</string>
@@ -141,7 +144,12 @@
     <string name="color_scheme_exported">Цветовая схема экспортирована</string>
     <string name="color_scheme_import_failed">Не удалось импортировать цветовую схему</string>
     <string name="color_scheme_export_failed">Не удалось экспортировать цветовую схему</string>
+    <string name="color_scheme_copied">Цветовая схема скопирована</string>
+    <string name="color_scheme_deleted">Цветовая схема удалена</string>
+    <string name="color_scheme_delete_failed">Не удалось удалить цветовую схему</string>
     <string name="action_save">Сохранить</string>
+    <string name="action_paste">Вставить</string>
+    <string name="action_delete">Удалить</string>
     <string name="color_picker_title">Выберите цвет</string>
     <string name="color_picker_hex_hint">#RRGGBB</string>
     <string name="color_picker_invalid">Введите цвет в формате #RRGGBB</string>

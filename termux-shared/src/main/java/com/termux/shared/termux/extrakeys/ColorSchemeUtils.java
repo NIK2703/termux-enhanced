@@ -26,11 +26,13 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -467,6 +469,12 @@ public final class ColorSchemeUtils {
     /** Prefix marking a scheme entry stored in {@code ~/.termux/color-schemes/}. */
     public static final String CUSTOM_SCHEME_PREFIX = "custom:";
 
+    /** UTF-8 header line storing the user-visible name of a custom scheme file. */
+    private static final String CUSTOM_SCHEME_NAME_PREFIX = "# termux-color-scheme-name:";
+
+    /** Default display name for newly created custom schemes. */
+    private static final String DEFAULT_CUSTOM_SCHEME_NAME_PREFIX = "Custom ";
+
     /** Whether {@code schemeName} is an entry created in the custom color-scheme editor. */
     public static boolean isCustomScheme(@Nullable String schemeName) {
         return schemeName != null && schemeName.startsWith(CUSTOM_SCHEME_PREFIX);
@@ -508,6 +516,90 @@ public final class ColorSchemeUtils {
             return null;
         }
         return new File(TermuxConstants.TERMUX_COLOR_SCHEMES_DIR, name);
+    }
+
+    /**
+     * Read the user-visible name stored at the top of a custom scheme file, or {@code null} when
+     * the file has no name header (e.g. schemes created before the editor gained a name field).
+     */
+    @Nullable
+    private static String readCustomSchemeName(@NonNull File file) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new FileInputStream(file), StandardCharsets.UTF_8))) {
+            final String line = reader.readLine();
+            if (line == null || !line.startsWith(CUSTOM_SCHEME_NAME_PREFIX)) {
+                return null;
+            }
+            final String name = sanitizeSchemeName(
+                line.substring(CUSTOM_SCHEME_NAME_PREFIX.length()));
+            return name.isEmpty() ? null : name;
+        } catch (IOException e) {
+            Logger.logError(LOG_TAG, "Failed to read custom color scheme name \""
+                + file + "\": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** The stored name of a custom scheme entry, or {@code null} if it has none. */
+    @Nullable
+    static String getCustomSchemeName(@Nullable String entry) {
+        final File file = customSchemeFile(entry);
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        return readCustomSchemeName(file);
+    }
+
+    /**
+     * The next default custom scheme name, e.g. {@code Custom 3} when the highest existing
+     * {@code Custom #} entry is {@code Custom 2}. Existing schemes with other names are ignored.
+     */
+    @NonNull
+    static String nextCustomSchemeName() {
+        long highest = 0;
+        for (String entry : listCustomSchemeEntries()) {
+            final String name = schemeDisplayName(null, entry).trim();
+            if (!name.regionMatches(true, 0, DEFAULT_CUSTOM_SCHEME_NAME_PREFIX, 0,
+                    DEFAULT_CUSTOM_SCHEME_NAME_PREFIX.length())) {
+                continue;
+            }
+            final String suffix =
+                name.substring(DEFAULT_CUSTOM_SCHEME_NAME_PREFIX.length()).trim();
+            if (suffix.isEmpty()) {
+                continue;
+            }
+            boolean digits = true;
+            for (int i = 0; i < suffix.length(); i++) {
+                final char c = suffix.charAt(i);
+                if (c < '0' || c > '9') {
+                    digits = false;
+                    break;
+                }
+            }
+            if (!digits) {
+                continue;
+            }
+            try {
+                highest = Math.max(highest, Long.parseLong(suffix));
+            } catch (NumberFormatException ignored) {
+                // Ignore an absurdly large number and keep scanning the other entries.
+            }
+        }
+        return DEFAULT_CUSTOM_SCHEME_NAME_PREFIX + (highest + 1);
+    }
+
+    /** Collapse line breaks and other control characters so a name fits on the header line. */
+    @NonNull
+    static String sanitizeSchemeName(@Nullable String name) {
+        if (name == null) {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            final char c = name.charAt(i);
+            sb.append(Character.isISOControl(c) ? ' ' : c);
+        }
+        return sb.toString().trim();
     }
 
     /**
@@ -715,6 +807,20 @@ public final class ColorSchemeUtils {
             // ...and the list must not be allowed to measure itself taller than the dialog, or its
             // last entry ends up drawn past the bottom edge with nothing left to scroll.
             PickerDialogList.boundHeightToWindow(list);
+            // Long-press on a user-created scheme opens the same editor to change its colors or
+            // delete it. Built-in / Monet / Termux:Style entries are read-only here.
+            list.setOnItemLongClickListener((parent, view, position, id) -> {
+                if (position < 0 || position >= schemes.length) {
+                    return false;
+                }
+                final String selected = schemes[position];
+                if (!isCustomScheme(selected)) {
+                    return false;
+                }
+                d.dismiss();
+                ColorSchemeEditorDialog.showForEdit(context, isNight, selected, onApplied);
+                return true;
+            });
         }
     }
 
@@ -758,9 +864,14 @@ public final class ColorSchemeUtils {
         if (isMonetScheme(fileName)) {
             return monetDisplayName(monetVariantOf(fileName));
         }
-        final String name = isCustomScheme(fileName)
-            ? fileName.substring(CUSTOM_SCHEME_PREFIX.length()) : fileName;
-        return styleAssetDisplayName(name);
+        if (isCustomScheme(fileName)) {
+            final String storedName = getCustomSchemeName(fileName);
+            if (storedName != null) {
+                return storedName;
+            }
+            return styleAssetDisplayName(fileName.substring(CUSTOM_SCHEME_PREFIX.length()));
+        }
+        return styleAssetDisplayName(fileName);
     }
 
     static String styleAssetDisplayName(String fileName) {
@@ -899,6 +1010,20 @@ public final class ColorSchemeUtils {
      */
     @Nullable
     public static String saveNewCustomScheme(@NonNull String propertiesText) {
+        return saveNewCustomScheme(null, propertiesText);
+    }
+
+    /**
+     * Save a new custom color scheme with the given user-visible name. The name is stored as a
+     * comment header, so the file stays a valid {@code colors.properties} file.
+     *
+     * @param schemeName the name shown in the scheme picker; may be {@code null}.
+     * @param propertiesText the scheme's colors.properties representation.
+     * @return The new picker entry, or {@code null} if the file could not be written.
+     */
+    @Nullable
+    public static String saveNewCustomScheme(@Nullable String schemeName,
+                                             @NonNull String propertiesText) {
         final File dir = TermuxConstants.TERMUX_COLOR_SCHEMES_DIR;
         if (!dir.isDirectory() && !dir.mkdirs()) {
             Logger.logError(LOG_TAG, "Failed to create the custom color schemes directory \"" + dir + "\"");
@@ -909,22 +1034,71 @@ public final class ColorSchemeUtils {
         while ((target = new File(dir, "custom-" + index + ".properties")).exists()) {
             index++;
         }
+        if (!writeCustomSchemeFile(target, schemeName, propertiesText)) {
+            return null;
+        }
+        return CUSTOM_SCHEME_PREFIX + target.getName();
+    }
+
+    /** Overwrite an existing user-created scheme in place, keeping its picker entry and name. */
+    public static boolean overwriteCustomScheme(@Nullable String entry,
+                                                @NonNull String propertiesText) {
+        final File target = customSchemeFile(entry);
+        if (target == null || !target.isFile()) {
+            return false;
+        }
+        return writeCustomSchemeFile(target, readCustomSchemeName(target), propertiesText);
+    }
+
+    /** Overwrite an existing user-created scheme in place, updating its displayed name too. */
+    public static boolean overwriteCustomScheme(@Nullable String entry,
+                                                @Nullable String schemeName,
+                                                @NonNull String propertiesText) {
+        final File target = customSchemeFile(entry);
+        if (target == null || !target.isFile()) {
+            return false;
+        }
+        return writeCustomSchemeFile(target, schemeName, propertiesText);
+    }
+
+    /** Delete a user-created scheme file. */
+    public static boolean deleteCustomScheme(@Nullable String entry) {
+        final File target = customSchemeFile(entry);
+        if (target == null || !target.isFile() || !target.delete()) {
+            return false;
+        }
+        ColorSchemePreview.clearCache();
+        return true;
+    }
+
+    private static boolean writeCustomSchemeFile(@NonNull File target,
+                                                 @Nullable String schemeName,
+                                                 @NonNull String propertiesText) {
+        final File dir = target.getParentFile();
+        if (dir == null || (!dir.isDirectory() && !dir.mkdirs())) {
+            Logger.logError(LOG_TAG, "Failed to create the custom color schemes directory \""
+                + dir + "\"");
+            return false;
+        }
+        final String sanitizedName = sanitizeSchemeName(schemeName);
+        final String fileText = sanitizedName.isEmpty() ? propertiesText
+            : CUSTOM_SCHEME_NAME_PREFIX + ' ' + sanitizedName + '\n' + propertiesText;
         File temp = null;
         try {
             temp = File.createTempFile(".color-scheme-", ".tmp", dir);
             try (FileOutputStream out = new FileOutputStream(temp)) {
-                out.write(propertiesText.getBytes(StandardCharsets.UTF_8));
+                out.write(fileText.getBytes(StandardCharsets.UTF_8));
             }
             if (!temp.renameTo(target)) {
                 Logger.logError(LOG_TAG, "Failed to store the custom color scheme \"" + target + "\"");
-                return null;
+                return false;
             }
             temp = null;
             ColorSchemePreview.clearCache();
-            return CUSTOM_SCHEME_PREFIX + target.getName();
+            return true;
         } catch (IOException e) {
             Logger.logError(LOG_TAG, "Failed to save the custom color scheme: " + e.getMessage());
-            return null;
+            return false;
         } finally {
             if (temp != null) {
                 temp.delete();
