@@ -197,7 +197,7 @@ final class RowPictureCache {
         }
         // Full bucket: evict the least-recently-used entry and append the new one.
         final int last = BUCKET_SIZE - 1;
-        final Entry evicted = mValues[base + last];
+        final Entry evicted = mValues[base];
         System.arraycopy(mKeys, base + 1, mKeys, base, last);
         System.arraycopy(mValues, base + 1, mValues, base, last);
         mKeys[base + last] = row;

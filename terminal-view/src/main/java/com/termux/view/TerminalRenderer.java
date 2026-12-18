@@ -424,7 +424,11 @@ public final class TerminalRenderer {
         }
 
         private void recycle(VisualRunCacheEntry entry) {
-            if (entry != null && mFreeCount < mFreeEntries.length) {
+            // A row processed earlier in the current visual frame is still referenced by
+            // mVisualRowEntries until the text pass finishes. Reusing an evicted entry now would
+            // let the next miss overwrite that row's spans and decorations; only recycle entries
+            // no current frame can still read.
+            if (entry != null && !entry.pinned && mFreeCount < mFreeEntries.length) {
                 mFreeEntries[mFreeCount++] = entry;
             }
         }
@@ -486,7 +490,7 @@ public final class TerminalRenderer {
             }
             // Full bucket: evict the least-recently-used entry and append the new one.
             final int last = BUCKET_SIZE - 1;
-            final VisualRunCacheEntry evicted = mValues[base + last];
+            final VisualRunCacheEntry evicted = mValues[base];
             System.arraycopy(mKeys, base + 1, mKeys, base, last);
             System.arraycopy(mValues, base + 1, mValues, base, last);
             mKeys[base + last] = line;
@@ -610,6 +614,8 @@ public final class TerminalRenderer {
          */
         int[] backgroundRects;
         int backgroundRectCount;
+        /** Set while the current visual frame still references this entry from its row list. */
+        boolean pinned;
 
         void ensureCapacity(int columns) {
             final int needed = Math.max(1, columns) * RUN_STRIDE;
@@ -2084,6 +2090,7 @@ public final class TerminalRenderer {
         mDrawRowBackgrounds = true;
         if (mVisualGrid) {
             flushVisualMinifontBatch(canvas, visualBatchStartIndex);
+            releaseVisualFrameEntries();
             endVisualMinifontFrame();
             if (cursorVisible && cursorShape == TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
                     && cursorRow >= topRow && cursorRow < endRow
@@ -2942,6 +2949,7 @@ public final class TerminalRenderer {
                 final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source, lineObject,
                     mVisualRunCache.get(lineObject), columns, cursorX, cursorShape, selx1, selx2,
                     reverseVideo, palette, rawBgColor, paletteHash);
+                painted.pinned = true;
                 mVisualRowEntries[visualRowIndex] = painted;
                 mVisualRowLines[visualRowIndex] = lineObject;
                 if (painted.hasVectorText) {
@@ -3371,6 +3379,16 @@ public final class TerminalRenderer {
         mVisualRunRows = rows;
         Arrays.fill(mVisualRowEntries, 0, rows, null);
         Arrays.fill(mVisualRowLines, 0, rows, null);
+    }
+
+    /** Unpin this frame's row entries once the visual text/minifont passes are done reading them. */
+    private void releaseVisualFrameEntries() {
+        for (int i = 0; i < mVisualRunRows; i++) {
+            final VisualRunCacheEntry entry = mVisualRowEntries[i];
+            if (entry != null) {
+                entry.pinned = false;
+            }
+        }
     }
 
     /**
