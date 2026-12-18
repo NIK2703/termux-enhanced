@@ -19,9 +19,9 @@
 #   ./scripts/user-tests/osc99-osc133-notification-matrix.sh --case 5
 #
 # Expected matrix:
-#   OSC 99,  title + body        -> one card with both title and body
-#   OSC 99,  title only          -> one card with title only, no empty body line
-#   OSC 99,  body only           -> one card showing the body, without empty title
+#   OSC 99,  title + body        -> one card: title heading, body content
+#   OSC 99,  title only          -> heading = session title, content = the title text
+#   OSC 99,  body only           -> heading = session title, content = the body text
 #   OSC 99,  neither             -> no new card at all
 #   OSC 133, cmdline, success    -> title = command, body = localised Success
 #   OSC 133, no cmdline, success -> title = session title, body = Success
@@ -176,23 +176,23 @@ printf 'Prefix filters must not match these sample titles.\n'
 
 if case_enabled 1; then
     header 1 "OSC 99: title + body"
-    note "Expected: one card with title 'OSC 99 matrix title' and body 'OSC 99 matrix body'."
-    osc99 "i=matrix-osc99-both:o=always:p=title;OSC 99 matrix title"
+    note "Expected: one card or toast: heading 'OSC 99 matrix title', content 'OSC 99 matrix body'."
+    osc99 "i=matrix-osc99-both:o=always:p=title:d=0;OSC 99 matrix title"
     osc99 "i=matrix-osc99-both:o=always:p=body;OSC 99 matrix body"
     pause
 fi
 
 if case_enabled 2; then
     header 2 "OSC 99: title only"
-    note "Expected: one card with title 'OSC 99 title only', no empty or duplicated body line."
+    note "Expected: heading = session title, content 'OSC 99 title only', no empty second line."
     osc99 "i=matrix-osc99-title:o=always:p=title;OSC 99 title only"
     pause
 fi
 
 if case_enabled 3; then
     header 3 "OSC 99: body only"
-    note "Expected: one card showing 'OSC 99 body only' without an empty title line."
-    note "The text must not be duplicated as both title and body."
+    note "Expected: heading = session title, content 'OSC 99 body only'."
+    note "The text must not be duplicated as both heading and content."
     osc99 "i=matrix-osc99-body:o=always:p=body;OSC 99 body only"
     pause
 fi

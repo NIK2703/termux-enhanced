@@ -226,7 +226,7 @@ printf 'Notifications stay in the shade; clear old test cards when the list gets
 if case_enabled 1; then
     header 1 "Title-only one-liner (defaults i=0, p=title, d=1)"
     note "Wire form: OSC 99 ;; text. No metadata, no explicit id, no d key."
-    note "Expected: one card whose title is the text; no body line."
+    note "Expected: heading = session title, content = the text, no duplicate line."
     osc99 "One-line OSC 99 notification"
     pause
 fi
@@ -241,7 +241,7 @@ fi
 
 if case_enabled 3; then
     header 3 "Title only"
-    note "Expected: one title line, no empty or duplicated body line."
+    note "Expected: heading = session title, content 'Build ready', no duplicate line."
     osc99 "i=title-only:p=title;Build ready"
     pause
 fi
@@ -259,7 +259,7 @@ fi
 
 if case_enabled 5; then
     header 5 "BEL-terminated body-only notification"
-    note "Expected: one card showing the body, without an empty title line."
+    note "Expected: heading = session title, content 'BEL-terminated notification'."
     osc99_body_bel "BEL-terminated notification"
     pause
 fi

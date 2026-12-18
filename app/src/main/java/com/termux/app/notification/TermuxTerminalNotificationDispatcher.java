@@ -333,17 +333,61 @@ public final class TermuxTerminalNotificationDispatcher {
         return false;
     }
 
+    /**
+     * The two visible lines shared by the system card and the toast: a heading and one content
+     * line.
+     */
+    static final class DisplayContent {
+        @Nullable final CharSequence title;
+        @Nullable final CharSequence text;
+
+        DisplayContent(@Nullable CharSequence title, @Nullable CharSequence text) {
+            this.title = title;
+            this.text = text;
+        }
+    }
+
+    /**
+     * Compose a notification the same way for both delivery modes:
+     * with a title and a body, the title is the heading and the body is the content; with only one
+     * field, that text becomes the content and the sending session's name is the heading.
+     */
+    @NonNull
+    static DisplayContent resolveDisplayContent(@NonNull TerminalNotification notification,
+                                                @NonNull TerminalSession session) {
+        CharSequence title = nonBlank(notification.getTitle());
+        CharSequence body = nonBlank(notification.getBody());
+        if (title != null && body != null) {
+            return new DisplayContent(title, body);
+        }
+        CharSequence text = title != null ? title : body;
+        if (text == null) {
+            return new DisplayContent(null, null);
+        }
+        return new DisplayContent(sessionSubText(session), text);
+    }
+
+    @Nullable
+    private static CharSequence nonBlank(@Nullable CharSequence text) {
+        if (text == null || text.toString().trim().isEmpty()) {
+            return null;
+        }
+        return text;
+    }
+
     private static Notification.Builder buildNotification(Context context,
                                                           TermuxAppSharedPreferences prefs,
                                                           TerminalSession session,
                                                           TerminalNotification notification,
                                                           int id) {
-        // bigText is the body only when a title exists, so a one-field notification is not printed
-        // twice.
-        CharSequence title = notification.getTitle();
-        CharSequence body = notification.getBody();
-        CharSequence summary = title == null ? body : title;
-        CharSequence bigText = title == null || body == null ? null : body;
+        DisplayContent display = resolveDisplayContent(notification, session);
+        CharSequence title = display.title;
+        CharSequence body = display.text;
+        if (title == null && body == null) {
+            return null;
+        }
+        CharSequence summary = title;
+        CharSequence bigText = body;
         boolean silent = notification.isSilent();
 
         // The `s` key, honoured on the builder: below API 26 that is what decides, from API 26 the
@@ -368,7 +412,7 @@ public final class TermuxTerminalNotificationDispatcher {
         // Only reached by a re-send of the same i=, which is an update of a card already on screen.
         builder.setOnlyAlertOnce(true);
         // No setShortcutId and no setGroup: either would make the platform collect these together.
-        applySubText(builder, session);
+        applySubText(builder, session, title);
 
         // From the multi-process preferences, since the service posts and must see the value as it is
         // on disk now.
@@ -399,9 +443,10 @@ public final class TermuxTerminalNotificationDispatcher {
             PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
     }
 
-    private static void applySubText(Notification.Builder builder, TerminalSession session) {
+    private static void applySubText(Notification.Builder builder, TerminalSession session,
+                                     @Nullable CharSequence heading) {
         CharSequence subText = sessionSubText(session);
-        if (subText != null) {
+        if (subText != null && (heading == null || !subText.toString().equals(heading.toString()))) {
             builder.setSubText(subText);
         }
     }

@@ -41,10 +41,12 @@ import com.termux.terminal.TextStyle;
  * do — a toast cannot be tapped, so this mode is a signal, not a link to the session: no activation
  * report is sent and the terminal is not opened.
  *
- * <p>The toast is a compact card with the notification title in bold above its body, sized to its
- * text rather than to a fixed system template. A notification without an explicit title uses the
- * title of the session that produced it. Its signal reuses the existing {@code bell-character}
- * setting instead of a second option of its own: vibrate, beep or ignore.
+ * <p>The toast is a compact card with a bold heading above one content line, sized to its text
+ * rather than to a fixed system template. A notification with both a title and a body uses the
+ * title as the heading and the body as the content; a notification with only one field shows that
+ * text as the content and the sending session's title as the heading. Its signal reuses the
+ * existing {@code bell-character} setting instead of a second option of its own: vibrate, beep or
+ * ignore.
  */
 public final class TerminalNotificationToast {
 
@@ -96,9 +98,9 @@ public final class TerminalNotificationToast {
      * notification, or the same alert would arrive twice. A repeated identical notification is
      * dropped here instead.
      *
-     * <p>An explicit notification title wins; when it is absent or blank the session's title is
-     * used instead, so a body-only notification still has the same heading context in the toast
-     * that the system card shows as its subtext.
+     * <p>The two lines use the same composition as the system card: with a title and a body the
+     * title is the bold heading and the body follows; with only one field, that text becomes the
+     * content and the sending session's name is the heading.
      *
      * <p>{@code bellBehaviour} is the existing {@code bell-character} value
      * ({@link TermuxPropertyConstants#IVALUE_BELL_BEHAVIOUR_VIBRATE}, {@code ..._BEEP}, {@code
@@ -110,13 +112,11 @@ public final class TerminalNotificationToast {
     public static void show(@NonNull Context context, @NonNull TerminalSession session,
                             @NonNull TerminalNotification notification, int bellBehaviour,
                             boolean error) {
-        CharSequence title = notification.getTitle();
-        if (isBlank(title)) {
-            String sessionTitle = session.getTitle();
-            title = isBlank(sessionTitle) ? null : sessionTitle;
-        }
-        CharSequence body = notification.getBody();
-        if (isBlank(title) && isBlank(body)) {
+        TermuxTerminalNotificationDispatcher.DisplayContent display =
+            TermuxTerminalNotificationDispatcher.resolveDisplayContent(notification, session);
+        CharSequence title = display.title;
+        CharSequence body = display.text;
+        if (title == null && body == null) {
             return;
         }
         if (isRepeat(notification.getId() + "\n" + title + "\n" + body)) {
@@ -158,9 +158,9 @@ public final class TerminalNotificationToast {
         toast.show();
     }
 
-    /** A blank field collapses, so a body-only notification does not leave an empty first line. */
+    /** A missing field collapses, so a one-field notification does not leave an empty line. */
     private static void bind(@NonNull TextView view, @Nullable CharSequence text) {
-        if (isBlank(text)) {
+        if (text == null) {
             view.setVisibility(View.GONE);
         } else {
             view.setText(text);
@@ -380,9 +380,5 @@ public final class TerminalNotificationToast {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to stop notification toast sound", e);
         }
         sRingtone = null;
-    }
-
-    private static boolean isBlank(@Nullable CharSequence text) {
-        return text == null || text.toString().trim().isEmpty();
     }
 }
