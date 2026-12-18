@@ -628,6 +628,10 @@ public final class TermuxConstants {
     public static final String TERMUX_COLOR_DARK_PROPERTIES_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/colors.dark.properties";
     public static final File TERMUX_COLOR_DARK_PROPERTIES_FILE = new File(TERMUX_COLOR_DARK_PROPERTIES_FILE_PATH);
 
+    /** Folder under {@code ~/.termux} holding color schemes created in the scheme editor. */
+    public static final String TERMUX_COLOR_SCHEMES_DIR_PATH = TERMUX_DATA_HOME_DIR_PATH + "/color-schemes";
+    public static final File TERMUX_COLOR_SCHEMES_DIR = new File(TERMUX_COLOR_SCHEMES_DIR_PATH);
+
     /** Termux app and Termux:Styling font.ttf file path */
     public static final String TERMUX_FONT_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font.ttf";
     /** Termux app and Termux:Styling font.ttf file */

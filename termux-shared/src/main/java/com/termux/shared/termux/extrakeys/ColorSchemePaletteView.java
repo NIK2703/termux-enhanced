@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.util.AttributeSet;
+import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
@@ -29,6 +30,11 @@ public class ColorSchemePaletteView extends View {
     /** {@code color0}..{@code color15}. */
     public static final int CELL_COUNT = COLUMNS * ROWS;
 
+    /** Called when the user taps one of the palette cells. */
+    public interface OnCellClickListener {
+        void onCellClick(int index, int color);
+    }
+
     /** Cell size used when the view is measured with {@code wrap_content}. */
     private static final float CELL_WIDTH_DP = 12f;
     private static final float CELL_HEIGHT_DP = 11f;
@@ -36,12 +42,18 @@ public class ColorSchemePaletteView extends View {
     private final int[] mColors = new int[CELL_COUNT];
     private final Paint mCellPaint = new Paint();
     private final Paint mFramePaint = new Paint();
+    private final Paint mSelectionPaint = new Paint();
 
     private final float mDefaultWidth;
     private final float mDefaultHeight;
+    private final float mSelectionStrokeWidth;
 
     private int mFrameColor;
     private boolean mHasColors;
+    @Nullable
+    private OnCellClickListener mCellClickListener;
+    private int mSelectedCell = -1;
+    private int mTouchCell = -1;
 
     public ColorSchemePaletteView(Context context) {
         this(context, null);
@@ -66,6 +78,11 @@ public class ColorSchemePaletteView extends View {
         mFramePaint.setStyle(Paint.Style.STROKE);
         mFramePaint.setAntiAlias(false);
         mFramePaint.setStrokeWidth(Math.max(1f, density));
+
+        mSelectionStrokeWidth = Math.max(2f, 2f * density);
+        mSelectionPaint.setStyle(Paint.Style.STROKE);
+        mSelectionPaint.setAntiAlias(false);
+        mSelectionPaint.setStrokeWidth(mSelectionStrokeWidth);
     }
 
     /**
@@ -87,6 +104,24 @@ public class ColorSchemePaletteView extends View {
      */
     public void setFrameColor(int color) {
         mFrameColor = color;
+        invalidate();
+    }
+
+    /** Make cells tappable, reporting the ANSI index and current color of the tapped cell. */
+    public void setOnCellClickListener(@Nullable OnCellClickListener listener) {
+        mCellClickListener = listener;
+        if (listener == null) {
+            mTouchCell = -1;
+        }
+    }
+
+    /** Highlight one cell, or pass {@code -1} to clear the highlight. */
+    public void setSelectedCell(int index) {
+        final int selected = index >= 0 && index < CELL_COUNT ? index : -1;
+        if (mSelectedCell == selected) {
+            return;
+        }
+        mSelectedCell = selected;
         invalidate();
     }
 
@@ -123,10 +158,63 @@ public class ColorSchemePaletteView extends View {
             }
         }
 
+        if (mSelectedCell >= 0 && mSelectedCell < CELL_COUNT) {
+            final int row = mSelectedCell / COLUMNS;
+            final int column = mSelectedCell % COLUMNS;
+            final float left = column * cellWidth;
+            final float top = row * cellHeight;
+            final float right = (column == COLUMNS - 1) ? width : left + cellWidth;
+            final float bottom = (row == ROWS - 1) ? height : top + cellHeight;
+            final float inset = mSelectionStrokeWidth / 2f;
+            final int cellColor = mColors[mSelectedCell];
+            mSelectionPaint.setColor(ColorSchemeUtils.isColorLight(cellColor)
+                    ? Color.BLACK : Color.WHITE);
+            canvas.drawRect(left + inset, top + inset, right - inset, bottom - inset,
+                    mSelectionPaint);
+        }
+
         if (Color.alpha(mFrameColor) != 0) {
             final float inset = mFramePaint.getStrokeWidth() / 2f;
             mFramePaint.setColor(mFrameColor);
             canvas.drawRect(inset, inset, width - inset, height - inset, mFramePaint);
         }
+    }
+
+    @Override
+    public boolean onTouchEvent(@NonNull MotionEvent event) {
+        if (mCellClickListener == null || !mHasColors) {
+            return super.onTouchEvent(event);
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                mTouchCell = cellAt(event.getX(), event.getY());
+                return mTouchCell >= 0;
+            case MotionEvent.ACTION_MOVE:
+                return mTouchCell >= 0;
+            case MotionEvent.ACTION_UP:
+                final int cell = cellAt(event.getX(), event.getY());
+                if (cell >= 0 && cell == mTouchCell) {
+                    setSelectedCell(cell);
+                    mCellClickListener.onCellClick(cell, mColors[cell]);
+                }
+                mTouchCell = -1;
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                mTouchCell = -1;
+                return true;
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    private int cellAt(float x, float y) {
+        final int width = getWidth();
+        final int height = getHeight();
+        if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) {
+            return -1;
+        }
+        final int column = Math.min(COLUMNS - 1, (int) (x * COLUMNS / width));
+        final int row = Math.min(ROWS - 1, (int) (y * ROWS / height));
+        return row * COLUMNS + column;
     }
 }

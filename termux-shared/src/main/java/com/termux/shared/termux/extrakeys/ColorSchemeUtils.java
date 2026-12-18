@@ -18,6 +18,7 @@ import com.termux.shared.logger.Logger;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.shared.R;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.monet.MonetSchemeStore;
 import com.termux.shared.termux.monet.SchemeVariant;
@@ -31,9 +32,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 
 /**
@@ -158,6 +161,55 @@ public final class ColorSchemeUtils {
         return TerminalColors.getPerceivedBrightnessOfColor(argb) >= LIGHTNESS_THRESHOLD;
     }
 
+    /** Format an RGB color as the {@code #rrggbb} value used by colors.properties files. */
+    @NonNull
+    public static String formatHexColor(int color) {
+        return String.format(Locale.ROOT, "#%06x", color & 0xFFFFFF);
+    }
+
+    /**
+     * Parse a {@code #rrggbb} (or {@code #rgb}) color value as used in colors.properties files.
+     *
+     * @return The opaque ARGB color, or {@code 0} if the value is not a valid hex color.
+     */
+    public static int parseHexColor(@Nullable String value) {
+        if (value == null) {
+            return 0;
+        }
+        String text = value.trim();
+        if (text.startsWith("#")) {
+            text = text.substring(1);
+        }
+        if (text.length() == 3) {
+            final StringBuilder expanded = new StringBuilder(6);
+            for (int i = 0; i < 3; i++) {
+                final char c = text.charAt(i);
+                if (!isHexDigit(c)) {
+                    return 0;
+                }
+                expanded.append(c).append(c);
+            }
+            text = expanded.toString();
+        }
+        if (text.length() != 6) {
+            return 0;
+        }
+        for (int i = 0; i < 6; i++) {
+            if (!isHexDigit(text.charAt(i))) {
+                return 0;
+            }
+        }
+        try {
+            return 0xFF000000 | Integer.parseInt(text, 16);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
     /**
      * @return Whether the currently applied terminal color scheme (the static
      *         {@link TerminalColors#COLOR_SCHEME}) is light, based on its background color.
@@ -226,7 +278,12 @@ public final class ColorSchemeUtils {
         if (!hasRealColors(props)) {
             return false;
         }
-        TerminalColors.COLOR_SCHEME.updateWith(props);
+        try {
+            TerminalColors.COLOR_SCHEME.updateWith(props);
+        } catch (RuntimeException e) {
+            Logger.logError(LOG_TAG, "Failed to parse color scheme \"" + file + "\": " + e.getMessage());
+            return false;
+        }
         return true;
     }
 
@@ -404,6 +461,55 @@ public final class ColorSchemeUtils {
      */
     public static final String SCHEME_DEFAULT = "Default";
 
+    /** Internal sentinel row that opens the custom color-scheme editor. */
+    static final String SCHEME_ADD = "\u0000add_color_scheme";
+
+    /** Prefix marking a scheme entry stored in {@code ~/.termux/color-schemes/}. */
+    public static final String CUSTOM_SCHEME_PREFIX = "custom:";
+
+    /** Whether {@code schemeName} is an entry created in the custom color-scheme editor. */
+    public static boolean isCustomScheme(@Nullable String schemeName) {
+        return schemeName != null && schemeName.startsWith(CUSTOM_SCHEME_PREFIX);
+    }
+
+    /** Whether {@code schemeName} is the internal "Add color scheme" picker row. */
+    static boolean isAddSchemeEntry(@Nullable String schemeName) {
+        return SCHEME_ADD.equals(schemeName);
+    }
+
+    @NonNull
+    private static List<String> listCustomSchemeEntries() {
+        final List<String> entries = new ArrayList<>();
+        final File[] files = TermuxConstants.TERMUX_COLOR_SCHEMES_DIR.listFiles();
+        if (files == null) {
+            return entries;
+        }
+        final List<String> names = new ArrayList<>();
+        for (File file : files) {
+            if (file.isFile() && file.length() > 0 && file.getName().endsWith(".properties")) {
+                names.add(file.getName());
+            }
+        }
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        for (String name : names) {
+            entries.add(CUSTOM_SCHEME_PREFIX + name);
+        }
+        return entries;
+    }
+
+    @Nullable
+    static File customSchemeFile(@Nullable String entry) {
+        if (!isCustomScheme(entry)) {
+            return null;
+        }
+        final String name = entry.substring(CUSTOM_SCHEME_PREFIX.length());
+        if (name.isEmpty() || !name.endsWith(".properties")
+                || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            return null;
+        }
+        return new File(TermuxConstants.TERMUX_COLOR_SCHEMES_DIR, name);
+    }
+
     /**
      * Sentinel value for {@code color-scheme-light} / {@code color-scheme-dark} selecting the
      * wallpaper-derived "Monet" scheme in the <b>system</b> flavour — the palette is read
@@ -483,22 +589,30 @@ public final class ColorSchemeUtils {
     private static final String STYLING_COLORS_ASSET_DIR = "colors";
 
     /**
-     * List the color schemes shipped by the installed Termux:Style app, read directly from its
-     * assets (no duplication, always current). The returned array is the asset file names (e.g.
-     * {@code solarized-dark.properties}) sorted alphabetically, with {@link #SCHEME_DEFAULT} first.
+     * List the color schemes available for selection: {@link #SCHEME_DEFAULT}, custom schemes
+     * created in the editor, the generated Monet variants and the schemes shipped by the
+     * installed Termux:Style app, read directly from its assets (no duplication, always current).
+     * The returned array contains entry identifiers sorted by group, with {@link #SCHEME_DEFAULT}
+     * first.
      *
-     * @return The scheme file names, or {@code null} if Termux:Style is not installed / has no assets.
+     * @return The scheme entries, or {@code null} if no styling plugin is installed and there are
+     *         no custom or Monet schemes.
      */
     public static String[] listStylingColorSchemes(Context context) {
-        Context stylingContext = getStylingContext(context);
-        List<String> schemes = new ArrayList<>();
+        return listColorSchemes(context, false);
+    }
+
+    @Nullable
+    private static String[] listColorSchemes(Context context, boolean includeAddRow) {
+        final Context stylingContext = getStylingContext(context);
+        final List<String> styling = new ArrayList<>();
         if (stylingContext != null) {
             try {
-                String[] files = stylingContext.getAssets().list(STYLING_COLORS_ASSET_DIR);
+                final String[] files = stylingContext.getAssets().list(STYLING_COLORS_ASSET_DIR);
                 if (files != null) {
                     for (String f : files) {
                         if (f.endsWith(".properties")) {
-                            schemes.add(f);
+                            styling.add(f);
                         }
                     }
                 }
@@ -506,23 +620,30 @@ public final class ColorSchemeUtils {
                 Logger.logError(LOG_TAG, "Failed to list Termux:Style color assets: " + e.getMessage());
             }
         }
+        Collections.sort(styling, String.CASE_INSENSITIVE_ORDER);
+
+        final List<String> custom = listCustomSchemeEntries();
+
         // Monet does NOT depend on Termux:Style — it is generated from the system palette,
         // so it is offered even when the plugin is missing (and it is the only entry then).
         // One entry per variant: choosing the variant IS choosing the scheme.
         final boolean monet = MonetSchemeStore.isSupported();
-        if (schemes.isEmpty() && !monet) {
+        if (styling.isEmpty() && custom.isEmpty() && !monet && !includeAddRow) {
             return null;
         }
-        Collections.sort(schemes, String.CASE_INSENSITIVE_ORDER);
-        // Order: "Default" first, then the Monet variants (they need no plugin and are the
-        // interesting new option), then the Termux:Style schemes.
-        schemes.add(0, SCHEME_DEFAULT);
+
+        final List<String> schemes = new ArrayList<>();
+        schemes.add(SCHEME_DEFAULT);
+        if (includeAddRow) {
+            schemes.add(SCHEME_ADD);
+        }
+        schemes.addAll(custom);
         if (monet) {
-            int index = 1;
             for (SchemeVariant variant : SchemeVariant.values()) {
-                schemes.add(index++, monetSchemeName(variant));
+                schemes.add(monetSchemeName(variant));
             }
         }
+        schemes.addAll(styling);
         return schemes.toArray(new String[0]);
     }
 
@@ -540,7 +661,7 @@ public final class ColorSchemeUtils {
      */
     public static void showColorSchemeDialog(Context context, boolean isNight, CharSequence title,
                                              CharSequence notInstalledMessage, Runnable onApplied) {
-        final String[] schemes = listStylingColorSchemes(context);
+        final String[] schemes = listColorSchemes(context, true);
         final Context dialogContext = createDialogContext(context);
         if (schemes == null) {
             showNotInstalledDialog(dialogContext, notInstalledMessage);
@@ -564,11 +685,19 @@ public final class ColorSchemeUtils {
             new ColorSchemePreviewAdapter(dialogContext, isNight, schemes, checkedItem);
 
         AlertDialog d = showListDialog(dialogContext, title, adapter, (dialog, which) -> {
+            final String selected = schemes[which];
+            if (SCHEME_ADD.equals(selected)) {
+                dialog.dismiss();
+                ColorSchemeEditorDialog.show(context, isNight, onApplied);
+                return;
+            }
             adapter.setCheckedPosition(which);
-            persistSelection(isNight, schemes[which]);
-            applyStylingScheme(context, isNight, schemes[which]);
-            if (onApplied != null) {
-                onApplied.run();
+            final boolean applied = applyStylingScheme(context, isNight, selected);
+            if (applied) {
+                persistSelection(isNight, selected);
+                if (onApplied != null) {
+                    onApplied.run();
+                }
             }
             dialog.dismiss();
         });
@@ -609,17 +738,29 @@ public final class ColorSchemeUtils {
     }
 
     /**
-     * Turn a Termux:Style scheme asset file name into a human-readable label, matching Termux:Style's
-     * own display formatting: strip the extension, replace '-' with spaces and title-case words.
+     * Turn a scheme entry into a human-readable label, matching Termux:Style's own display
+     * formatting: strip the extension, replace '-' with spaces and title-case words.
      */
     public static String schemeDisplayName(String fileName) {
+        return schemeDisplayName(null, fileName);
+    }
+
+    /** Context-aware variant used for localized synthetic entries such as "Add color scheme". */
+    public static String schemeDisplayName(@Nullable Context context, String fileName) {
         if (SCHEME_DEFAULT.equals(fileName)) {
             return SCHEME_DEFAULT;
+        }
+        if (SCHEME_ADD.equals(fileName)) {
+            return context != null
+                ? context.getString(R.string.color_scheme_add)
+                : "Add color scheme";
         }
         if (isMonetScheme(fileName)) {
             return monetDisplayName(monetVariantOf(fileName));
         }
-        return styleAssetDisplayName(fileName);
+        final String name = isCustomScheme(fileName)
+            ? fileName.substring(CUSTOM_SCHEME_PREFIX.length()) : fileName;
+        return styleAssetDisplayName(name);
     }
 
     static String styleAssetDisplayName(String fileName) {
@@ -681,6 +822,21 @@ public final class ColorSchemeUtils {
             return true;
         }
 
+        if (isCustomScheme(fileName)) {
+            final File customFile = customSchemeFile(fileName);
+            if (customFile == null || !customFile.isFile()) {
+                return false;
+            }
+            try (InputStream in = new FileInputStream(customFile);
+                 FileOutputStream out = new FileOutputStream(perThemeFile)) {
+                copyStream(in, out);
+                return true;
+            } catch (IOException e) {
+                Logger.logError(LOG_TAG, "Failed to apply custom color scheme \"" + fileName + "\": " + e.getMessage());
+                return false;
+            }
+        }
+
         Context stylingContext = getStylingContext(context);
         if (stylingContext == null) {
             return false;
@@ -735,17 +891,73 @@ public final class ColorSchemeUtils {
     }
 
     /**
-     * Read a Termux:Style color scheme's raw properties from the plugin's assets.
+     * Save a new custom color scheme created in the editor under
+     * {@code ~/.termux/color-schemes/custom-N.properties}.
+     *
+     * @param propertiesText the scheme's colors.properties representation.
+     * @return The new picker entry, or {@code null} if the file could not be written.
+     */
+    @Nullable
+    public static String saveNewCustomScheme(@NonNull String propertiesText) {
+        final File dir = TermuxConstants.TERMUX_COLOR_SCHEMES_DIR;
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            Logger.logError(LOG_TAG, "Failed to create the custom color schemes directory \"" + dir + "\"");
+            return null;
+        }
+        int index = 1;
+        File target;
+        while ((target = new File(dir, "custom-" + index + ".properties")).exists()) {
+            index++;
+        }
+        File temp = null;
+        try {
+            temp = File.createTempFile(".color-scheme-", ".tmp", dir);
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(propertiesText.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!temp.renameTo(target)) {
+                Logger.logError(LOG_TAG, "Failed to store the custom color scheme \"" + target + "\"");
+                return null;
+            }
+            temp = null;
+            ColorSchemePreview.clearCache();
+            return CUSTOM_SCHEME_PREFIX + target.getName();
+        } catch (IOException e) {
+            Logger.logError(LOG_TAG, "Failed to save the custom color scheme: " + e.getMessage());
+            return null;
+        } finally {
+            if (temp != null) {
+                temp.delete();
+            }
+        }
+    }
+
+    /**
+     * Read a Termux:Style color scheme's raw properties from the plugin's assets, or a custom
+     * scheme's properties from {@code ~/.termux/color-schemes/}.
      *
      * <p>Shared by the apply path and the picker's preview, so the colors a scheme is previewed
      * with and the colors it is applied with can only ever come from the same bytes.
      *
-     * @param fileName the asset file name as returned by {@link #listStylingColorSchemes}.
-     * @return The scheme's properties, or {@code null} when Termux:Style is not installed or the
-     *         asset cannot be read.
+     * @param fileName the entry returned by {@link #listStylingColorSchemes}.
+     * @return The scheme's properties, or {@code null} when the scheme cannot be read.
      */
     @Nullable
     static Properties loadStylingSchemeProperties(@Nullable Context context, @NonNull String fileName) {
+        if (isCustomScheme(fileName)) {
+            final File customFile = customSchemeFile(fileName);
+            if (customFile == null || !customFile.isFile()) {
+                return null;
+            }
+            try (InputStream in = new FileInputStream(customFile)) {
+                final Properties props = new Properties();
+                props.load(in);
+                return props;
+            } catch (IOException | IllegalArgumentException e) {
+                Logger.logError(LOG_TAG, "Failed to read custom color scheme \"" + fileName + "\": " + e.getMessage());
+                return null;
+            }
+        }
         final Context stylingContext = getStylingContext(context);
         if (stylingContext == null) {
             return null;

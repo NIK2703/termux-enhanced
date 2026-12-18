@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.CheckedTextView;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.core.widget.TextViewCompat;
@@ -21,9 +22,13 @@ import com.termux.shared.R;
  *
  * <p>Custom adapter because a framework single-choice row cannot carry a per-row background; it
  * also owns the single-choice radio, drawn by the row layout from
- * {@code ?android:attr/listChoiceIndicatorSingle} and tinted to the row's foreground.
+ * {@code ?android:attr/listChoiceIndicatorSingle} and tinted to the row's foreground. The
+ * "Add color scheme" row is a plain text row of its own view type.
  */
 public final class ColorSchemePreviewAdapter extends BaseAdapter {
+
+    private static final int VIEW_TYPE_SCHEME = 0;
+    private static final int VIEW_TYPE_ADD = 1;
 
     /** How far the pressed background is pulled from the scheme background towards its foreground. */
     private static final float PRESSED_BLEND = 0.18f;
@@ -54,7 +59,7 @@ public final class ColorSchemePreviewAdapter extends BaseAdapter {
         // bind — the rows are re-bound on every scroll.
         mLabels = new String[schemeNames.length];
         for (int i = 0; i < schemeNames.length; i++) {
-            mLabels[i] = ColorSchemeUtils.schemeDisplayName(schemeNames[i]);
+            mLabels[i] = ColorSchemeUtils.schemeDisplayName(context, schemeNames[i]);
         }
 
         mInflater = LayoutInflater.from(context);
@@ -85,7 +90,30 @@ public final class ColorSchemePreviewAdapter extends BaseAdapter {
     }
 
     @Override
+    public int getViewTypeCount() {
+        return 2;
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return ColorSchemeUtils.isAddSchemeEntry(mSchemeNames[position])
+                ? VIEW_TYPE_ADD : VIEW_TYPE_SCHEME;
+    }
+
+    @Override
     public View getView(int position, View convertView, ViewGroup parent) {
+        if (getItemViewType(position) == VIEW_TYPE_ADD) {
+            final TextView addRow;
+            if (convertView == null) {
+                addRow = (TextView) mInflater.inflate(
+                        R.layout.termux_shared_dialog_color_scheme_add_item, parent, false);
+            } else {
+                addRow = (TextView) convertView;
+            }
+            addRow.setText(mLabels[position]);
+            return addRow;
+        }
+
         final RowHolder holder;
         if (convertView == null) {
             convertView = mInflater.inflate(R.layout.termux_shared_dialog_color_scheme_item, parent, false);

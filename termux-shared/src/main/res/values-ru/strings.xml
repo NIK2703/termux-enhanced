@@ -127,6 +127,25 @@
     <!-- FontUtils.java -->
     <string name="title_select_font">Выберите шрифт</string>
 
+    <!-- Color scheme picker / editor -->
+    <string name="color_scheme_add">Добавить цветовую схему</string>
+    <string name="color_scheme_editor_title">Добавить цветовую схему</string>
+    <string name="color_scheme_editor_foreground">Цвет текста</string>
+    <string name="color_scheme_editor_background">Цвет фона</string>
+    <string name="color_scheme_editor_palette">Палитра</string>
+    <string name="color_scheme_editor_invalid">Некорректная цветовая схема</string>
+    <string name="color_scheme_editor_save_failed">Не удалось сохранить цветовую схему</string>
+    <string name="color_scheme_import">Импорт</string>
+    <string name="color_scheme_export">Экспорт</string>
+    <string name="color_scheme_imported">Цветовая схема импортирована</string>
+    <string name="color_scheme_exported">Цветовая схема экспортирована</string>
+    <string name="color_scheme_import_failed">Не удалось импортировать цветовую схему</string>
+    <string name="color_scheme_export_failed">Не удалось экспортировать цветовую схему</string>
+    <string name="action_save">Сохранить</string>
+    <string name="color_picker_title">Выберите цвет</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Введите цвет в формате #RRGGBB</string>
+
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Ввод текста</string>
 

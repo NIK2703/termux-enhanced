@@ -148,6 +148,25 @@
     <string name="font_picker_add">Add font…</string>
     <string name="font_picker_delete">Delete font</string>
 
+    <!-- Color scheme picker / editor -->
+    <string name="color_scheme_add">Add color scheme</string>
+    <string name="color_scheme_editor_title">Add color scheme</string>
+    <string name="color_scheme_editor_foreground">Text color</string>
+    <string name="color_scheme_editor_background">Background color</string>
+    <string name="color_scheme_editor_palette">Palette</string>
+    <string name="color_scheme_editor_invalid">Invalid color scheme</string>
+    <string name="color_scheme_editor_save_failed">Failed to save color scheme</string>
+    <string name="color_scheme_import">Import</string>
+    <string name="color_scheme_export">Export</string>
+    <string name="color_scheme_imported">Color scheme imported</string>
+    <string name="color_scheme_exported">Color scheme exported</string>
+    <string name="color_scheme_import_failed">Failed to import color scheme</string>
+    <string name="color_scheme_export_failed">Failed to export color scheme</string>
+    <string name="action_save">Save</string>
+    <string name="color_picker_title">Select color</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Enter a color as #RRGGBB</string>
+
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Text Input</string>
 
