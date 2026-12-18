@@ -85,10 +85,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     private boolean mSwipeSuppressed;
     /** Force a full rescan on the next update, e.g. after a swipe replaces text. */
     private boolean mForceFullRescan;
-    /** True after a downward swipe hid the popup; it stays hidden until the set grows or a new sentence starts. */
+    /** True after a downward swipe hid the popup; it stays hidden until the next committed text edit. */
     private boolean mPopupSwipeDismissed;
-    /** Candidate count when the swipe hid the popup; the baseline for detecting a later expansion. */
-    private int mSwipeDismissedCandidateCount;
 
     /** Set when the caret returns to the end, to bypass the unchanged-text early skip. */
     private boolean mForceRescanOnNextUpdate;
@@ -289,30 +287,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         if (!isShowing()) {
             return;
         }
-        // Capture the baseline before dismissAutoCompleteSuggestions() clears the list.
-        mSwipeDismissedCandidateCount = mCandidates.size();
         mPopupSwipeDismissed = true;
         mPopupManager.dismissWithSwipeAnimation();
-    }
-
-    /**
-     * A swipe-hidden popup may only reappear when this update actually expanded the
-     * candidate set (e.g. after backspace). A shrinking or unchanged set keeps it hidden.
-     *
-     * @return whether the caller may show/update the popup normally.
-     */
-    private boolean revealAfterSwipeIfExpanded(int countBefore) {
-        if (!mPopupSwipeDismissed) {
-            return true;
-        }
-        final int now = mCandidates.size();
-        if (now > countBefore) {
-            mPopupSwipeDismissed = false;
-            mSwipeDismissedCandidateCount = 0;
-            return true;
-        }
-        mSwipeDismissedCandidateCount = now;
-        return false;
     }
 
     /** Reuses the suggestion word-restore swipe for an input-history row; only rightward motion engages. */
@@ -587,10 +563,11 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         final int changeCount = mAutoCompleteChangeCount;
         final boolean textChanged = mAutoCompleteTextChanged;
         mAutoCompleteTextChanged = false;
-        // After a swipe dismissal the candidate list was cleared, so compare the new
-        // count against the captured baseline instead of the (empty) live list.
-        final int candidateCountBefore = mPopupSwipeDismissed
-                ? mSwipeDismissedCandidateCount : mCandidates.size();
+        // The next committed edit is the signal that re-enables a popup the user
+        // swiped away: it shows again even if the candidate set did not grow.
+        if (textChanged) {
+            mPopupSwipeDismissed = false;
+        }
 
         final Editable editable = inputField.getText();
         if (isEmptyEditable(editable)) {
@@ -664,14 +641,13 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
         runCompletion(text, inputField, caret, lineStart, lineLen, tailStart, tailLen,
                 prevLineStart, prevLineLen, prevTailStart, prevTailLen, maxCount,
-                candidateCountBefore, endAppendOne, deletion);
+                endAppendOne, deletion);
     }
 
     private void runCompletion(@NonNull CharSequence text, @NonNull EditText inputField, int caret,
                                int lineStart, int lineLen, int tailStart, int tailLen,
                                int prevLineStart, int prevLineLen, int prevTailStart,
-                               int prevTailLen, int maxCount, int candidateCountBefore,
-                               boolean endAppendOne, boolean deletion) {
+                               int prevTailLen, int maxCount, boolean endAppendOne, boolean deletion) {
         // A new line or sentence boundary invalidates the old candidate set.
         final boolean structural = isStructuralChange(lineStart, prevLineStart, tailStart,
                 prevTailStart);
@@ -688,13 +664,13 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         if (shouldRebuildOnDeletion(additive, structural, deletion, lineStart, prevLineStart,
                 lineLen, prevLineLen, tailStart, tailLen, prevTailStart, prevTailLen)) {
             rebuildAndFinish(text, inputField, lineStart, lineLen, tailStart, tailLen,
-                maxCount, candidateCountBefore, false);
+                maxCount, false);
         } else if (needsFullRebuild(additive)) {
             rebuildAndFinish(text, inputField, lineStart, lineLen, tailStart, tailLen,
-                maxCount, candidateCountBefore, true);
+                maxCount, true);
         } else {
             filterAdditiveChange(text, inputField, caret, lineLen, tailLen, maxCount,
-                prevLineLen, prevTailLen, candidateCountBefore);
+                prevLineLen, prevTailLen);
         }
     }
 
@@ -912,10 +888,12 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
     private void rebuildAndFinish(@NonNull CharSequence text, @NonNull EditText inputField,
                                   int lineStart, int lineLen, int tailStart, int tailLen,
-                                  int maxCount, int candidateCountBefore, boolean showPopup) {
+                                  int maxCount, boolean showPopup) {
         rebuildCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
         mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
-        if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {
+        // Non-edit updates (caret tap, layout, IME re-compose) must not resurrect a
+        // popup the user swiped away; only a committed edit clears the flag above.
+        if (mPopupSwipeDismissed) {
             return;
         }
         if (mCandidates.isEmpty()) {
@@ -931,8 +909,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
     private void filterAdditiveChange(@NonNull CharSequence text, @NonNull EditText inputField,
                                       int caret, int lineLen, int tailLen, int maxCount,
-                                      int prevLineLen, int prevTailLen,
-                                      int candidateCountBefore) {
+                                      int prevLineLen, int prevTailLen) {
         // Path B: filter the additive change. The longer-prefix candidates are a
         // subset of the current ones, so this costs O(maxCount) with no allocations.
         final char newChar = text.charAt(caret - 1);
@@ -953,9 +930,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         }
         mLastBuiltHistoryVersion = mMessageHistoryCtrl.getHistoryVersion();
 
-        if (!revealAfterSwipeIfExpanded(candidateCountBefore)) {
-            return;
-        }
+        // This path is only reachable for an additive edit, which already cleared
+        // mPopupSwipeDismissed at the top of updateAutoCompleteSuggestions().
         if (mCandidates.isEmpty()) {
             dismissAutoCompleteSuggestions();
             return;
@@ -1035,9 +1011,9 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
     /** Drop candidates and the resumable scan cursor, keeping the current text bases. */
     private void resetCandidates() {
-        // A reset means a new sentence/line, empty input or a fresh setup: the
-        // swipe suppression no longer applies.
-        mPopupSwipeDismissed = false;
+        // Do not clear mPopupSwipeDismissed here: a caret tap or an empty input
+        // can reset candidates without being the edit that should reveal the
+        // popup again. Only a committed text change clears that flag.
         mCandidates.clear();
         mCurrentSuggestions.clear();
         mScanPos.reset();
