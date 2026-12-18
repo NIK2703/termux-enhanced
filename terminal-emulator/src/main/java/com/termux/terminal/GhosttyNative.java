@@ -60,6 +60,9 @@ public final class GhosttyNative {
     /** Whether the loaded native library can enumerate prompt starts for scrollbar marks. */
     static final boolean PROMPT_MARKS_APIS_AVAILABLE;
 
+    /** Whether the loaded native library can extract a soft-wrapped prompt label line. */
+    static final boolean PROMPT_LABEL_APIS_AVAILABLE;
+
     static {
         boolean loaded;
         try {
@@ -112,6 +115,21 @@ public final class GhosttyNative {
             }
         }
         PROMPT_MARKS_APIS_AVAILABLE = available;
+    }
+
+    static {
+        boolean available = false;
+        if (LIBRARY_LOADED) {
+            try {
+                nativeGetPromptLabelText(0L, 0);
+                available = true;
+            } catch (UnsatisfiedLinkError error) {
+                GhosttyLog.warn(
+                    "Native library lacks prompt-label APIs; labels fall back to one row",
+                    error);
+            }
+        }
+        PROMPT_LABEL_APIS_AVAILABLE = available;
     }
 
     private GhosttyNative() {
@@ -189,6 +207,9 @@ public final class GhosttyNative {
     static native int nativeFillPromptRows(long nativeHandle, int[] out, int capacity);
 
     static native long nativeGetPromptRowsGeneration(long nativeHandle);
+
+    @Nullable
+    static native String nativeGetPromptLabelText(long nativeHandle, int externalRow);
 
     static native int nativeTryPromptClick(long nativeHandle, int column, int externalRow);
 

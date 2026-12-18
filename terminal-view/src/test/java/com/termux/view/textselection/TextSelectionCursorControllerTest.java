@@ -11,7 +11,7 @@ public class TextSelectionCursorControllerTest {
     public void emptySelectionStaysEmpty() {
         assertEquals("", TextSelectionCursorController.joinLinesIntoOneLine(null));
         assertEquals("", TextSelectionCursorController.joinLinesIntoOneLine(""));
-        assertEquals("   ", TextSelectionCursorController.joinLinesIntoOneLine("   "));
+        assertEquals("", TextSelectionCursorController.joinLinesIntoOneLine("   "));
     }
 
     @Test
@@ -39,11 +39,17 @@ public class TextSelectionCursorControllerTest {
     @Test
     public void spacesAwayFromLineBreaksArePreserved() {
         assertEquals("a  bc", TextSelectionCursorController.joinLinesIntoOneLine("a  b\nc"));
-        assertEquals("  a b  ", TextSelectionCursorController.joinLinesIntoOneLine("  a \n b  "));
+        assertEquals("a b", TextSelectionCursorController.joinLinesIntoOneLine("  a \n b  "));
     }
 
     @Test
     public void leadingAndTrailingLineBreaksDoNotLeaveSpaces() {
         assertEquals("text", TextSelectionCursorController.joinLinesIntoOneLine("\n\ntext\n\n"));
+    }
+
+    @Test
+    public void leadingAndTrailingSpacesAreTrimmed() {
+        assertEquals("hello", TextSelectionCursorController.joinLinesIntoOneLine("  hello  "));
+        assertEquals("hello world", TextSelectionCursorController.joinLinesIntoOneLine("\thello world\t"));
     }
 }

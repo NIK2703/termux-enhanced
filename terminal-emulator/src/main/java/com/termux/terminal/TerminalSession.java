@@ -840,6 +840,18 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             : mGhosttyTerminalContent.getSelectedText(startColumn, startRow, endColumn, endRow);
     }
 
+    /**
+     * Returns the full logical prompt line at {@code externalRow}, following
+     * soft-wrapped continuation rows. Returns {@code null} when the native API
+     * is unavailable or the row has no text.
+     */
+    @Nullable
+    public String getPromptLabelText(int externalRow) {
+        return mGhosttyTerminalContent == null
+            ? null
+            : mGhosttyTerminalContent.getPromptLabelText(externalRow);
+    }
+
     public int getActiveRows() {
         return mGhosttyTerminalContent == null ? 0 : mLastKnownActiveRows;
     }

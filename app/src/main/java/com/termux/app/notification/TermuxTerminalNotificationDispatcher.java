@@ -203,11 +203,12 @@ public final class TermuxTerminalNotificationDispatcher {
      */
     public static int post(@NonNull Context context, @NonNull TerminalSession session,
                            @NonNull TerminalNotification notification) {
-        return post(context, session, notification, false);
+        return post(context, session, notification, false, false);
     }
 
     private static int post(@NonNull Context context, @NonNull TerminalSession session,
-                            @NonNull TerminalNotification notification, boolean error) {
+                            @NonNull TerminalNotification notification, boolean error,
+                            boolean commandNotification) {
         if (!shouldShow(notification.getOccasions())) {
             Logger.logDebug(LOG_TAG, "Suppressed notification " + notification.getId()
                 + " for " + session.mHandle + ": occasions not satisfied");
@@ -227,7 +228,10 @@ public final class TermuxTerminalNotificationDispatcher {
             return -1;
         }
 
-        if (prefs != null && prefs.isNotificationToastMode(true)) {
+        boolean toastMode = prefs != null && (commandNotification
+            ? prefs.isNotificationOsc133ToastMode(true)
+            : prefs.isNotificationToastMode(true));
+        if (toastMode) {
             TerminalNotificationToast.show(context, session, notification,
                 prefs.getBellBehaviour(), error);
             // A toast is an alert too: with deduplication on, a burst must not produce a queue of
@@ -246,8 +250,9 @@ public final class TermuxTerminalNotificationDispatcher {
 
     /**
      * Post an OSC 133 command completion notification through the same pipeline and channel as
-     * OSC 99 program notifications, so the same delivery mode, deduplication, prefix filters,
-     * inline reply setting and per-session limits apply unchanged.
+     * OSC 99 program notifications, so deduplication, prefix filters, inline reply setting and
+     * per-session limits apply unchanged. Delivery mode is controlled by the separate OSC 133
+     * setting.
      *
      * <p>The only visibility filter is the session itself: a completion is suppressed when that
      * session is the one currently on screen, and is shown when another session is on screen or
@@ -275,7 +280,7 @@ public final class TermuxTerminalNotificationDispatcher {
             : R.string.command_notification_success);
         TerminalNotification notification = TerminalNotification.forTerminalEvent(
             "133;" + COMMAND_NOTIFICATION_SEQUENCE.incrementAndGet(), title, body);
-        return post(context, session, notification, error);
+        return post(context, session, notification, error, true);
     }
 
     private static int postAsNotification(@NonNull Context context,

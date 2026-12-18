@@ -61,6 +61,8 @@ public final class TerminalNotificationToast {
 
     /** Corner radius and vertical/horizontal breathing room of the card, in dp. */
     private static final int CORNER_RADIUS_DP = 14;
+    /** Gap between the toast card and the bottom screen edge, in dp. */
+    private static final int BOTTOM_MARGIN_DP = 24;
 
     /**
      * A hard tick is a flat, maximum-amplitude drive of the actuator, not a predefined click.
@@ -154,7 +156,9 @@ public final class TerminalNotificationToast {
         Toast toast = new Toast(context.getApplicationContext());
         toast.setDuration(Toast.LENGTH_LONG);
         toast.setView(view);
-        toast.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0);
+        int bottomMargin = Math.round(BOTTOM_MARGIN_DP
+            * context.getResources().getDisplayMetrics().density);
+        toast.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, bottomMargin);
         toast.show();
     }
 

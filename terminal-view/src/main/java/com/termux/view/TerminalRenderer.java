@@ -579,6 +579,8 @@ public final class TerminalRenderer {
         int columns;
         int cursorX;
         int cursorShape;
+        /** OSC 12 override resolved into a cursor run; ignored on rows without the cursor. */
+        int cursorOverrideColor;
         int selectionX1;
         int selectionX2;
         boolean reverseVideo;
@@ -633,22 +635,27 @@ public final class TerminalRenderer {
         }
 
         boolean matches(TerminalRow line, int columns, int cursorX, int cursorShape,
-                        int selectionX1, int selectionX2, boolean reverseVideo,
-                        long paletteHash, int textSizePx, float fontWidth, Typeface typeface,
-                        boolean cellFitted) {
-            return lineAndCursorMatch(line, columns, cursorX, cursorShape, selectionX1, selectionX2)
+                        int cursorOverrideColor, int selectionX1, int selectionX2,
+                        boolean reverseVideo, long paletteHash, int textSizePx,
+                        float fontWidth, Typeface typeface, boolean cellFitted) {
+            return lineAndCursorMatch(line, columns, cursorX, cursorShape, cursorOverrideColor,
+                    selectionX1, selectionX2)
                 && modeAndFontMatch(reverseVideo, paletteHash, textSizePx, fontWidth, typeface,
                         cellFitted);
         }
 
         private boolean lineAndCursorMatch(TerminalRow line, int columns, int cursorX,
-                                           int cursorShape, int selectionX1, int selectionX2) {
+                                           int cursorShape, int cursorOverrideColor,
+                                           int selectionX1, int selectionX2) {
             final boolean lineMatches = generation == line.getContentGeneration()
                 && this.columns == columns
                 && this.cursorX == cursorX;
-            // Ignore the shape on rows without a cursor so a DECSCUSR or focus change only
-            // invalidates the one row the cursor is actually drawn in.
-            final boolean cursorMatches = (cursorX < 0 || this.cursorShape == cursorShape)
+            // Cursor-only inputs never invalidate the other rows: the shape and OSC 12 colour
+            // are baked into a cursor run only when the row owns the cursor, so a DECSCUSR,
+            // focus or cursor-colour change re-records just the one row that draws it.
+            final boolean cursorMatches = (cursorX < 0
+                    || (this.cursorShape == cursorShape
+                        && this.cursorOverrideColor == cursorOverrideColor))
                 && this.selectionX1 == selectionX1
                 && this.selectionX2 == selectionX2;
             return lineMatches && cursorMatches;
@@ -1406,16 +1413,15 @@ public final class TerminalRenderer {
 
     /**
      * Set whether the owning window has focus. The live view updates this when its window focus
-     * changes and invalidates the cursor cell. Cached row pictures bake the cursor fill/outline
-     * at the effective focused/unfocused alpha, so a focus flip drops them; the visual run cache
-     * stores unalphaed run data and therefore stays valid.
+     * changes and invalidates the cursor cell. Focus only changes the cursor shape/visibility,
+     * which both caches validate per row for the row that owns the cursor; clean rows keep their
+     * recorded pictures and runs instead of being dropped on every focus flip.
      */
     public void setFocused(boolean focused) {
         if (mFocused == focused) {
             return;
         }
         mFocused = focused;
-        clearRowCache();
     }
 
     /**
@@ -1707,8 +1713,9 @@ public final class TerminalRenderer {
             // underlay band and draws only the band itself split.
             allowRowCache = !visualGrid && (!splitForOverlay || bandedUnderlay);
             if (allowRowCache) {
-                mRowCache.prepare(columns, source.getRows(), reverseVideo,
-                        source.getPaletteHash(source.getCursorOverrideColor()));
+                // The palette hash is the palette alone; the cursor colour is checked per row
+                // below so an OSC 12 change only re-records the row that owns the cursor.
+                mRowCache.prepare(columns, reverseVideo, source.getPaletteHash(0));
             }
         }
 
@@ -1969,6 +1976,7 @@ public final class TerminalRenderer {
             // avoiding two canvas state calls per cached row on a full or sparse frame.
             boolean cachedBatchOpen = false;
             float cachedBatchTop = 0f;
+            final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
             for (int row = startRow; row < stopRow; row++) {
                 heightOffset += mRenderLineSpacing;
                 final int viewportRow = row - topRow;
@@ -2016,7 +2024,7 @@ public final class TerminalRenderer {
                 if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
                     cached = mRowCache.get(lineObject);
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
-                            cursorShape, selx1, selx2)) {
+                            cursorShape, selx1, selx2, cursorOverrideColor)) {
                         mRowCache.onHit();
                         final float pictureTop = rowTop - mRenderLineSpacing;
                         if (!cachedBatchOpen) {
@@ -2063,8 +2071,9 @@ public final class TerminalRenderer {
                         cached = mRowCache.createEntry();
                     }
                     mRowCache.record(cached, source, lineObject, columns, cursorX,
-                            selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor,
-                            mRenderLineSpacing, mFontWidth, mRowPictureRenderer);
+                            selx1, selx2, cursorShape, cursorOverrideColor, reverseVideo,
+                            palette, rawBgColor, mRenderLineSpacing, mFontWidth,
+                            mRowPictureRenderer);
                     mRowCache.put(lineObject, cached);
                     mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
                     mRowCache.onRowRecorded(rowDirty);
@@ -2922,7 +2931,8 @@ public final class TerminalRenderer {
                                          boolean forceDraw) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
         // once avoids a save/setMatrix/restore pair for every row's background and selection.
-        final long paletteHash = source.getPaletteHash(source.getCursorOverrideColor());
+        final long paletteHash = source.getPaletteHash(0);
+        final int cursorOverrideColor = source.getCursorOverrideColor();
         canvas.save();
         canvas.setMatrix(mVisualCanvasMatrix);
         try {
@@ -2945,8 +2955,9 @@ public final class TerminalRenderer {
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
                 final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source, lineObject,
-                    mVisualRunCache.get(lineObject), columns, cursorX, cursorShape, selx1, selx2,
-                    reverseVideo, palette, rawBgColor, paletteHash);
+                    mVisualRunCache.get(lineObject), columns, cursorX, cursorShape,
+                    cursorOverrideColor, selx1, selx2, reverseVideo, palette, rawBgColor,
+                    paletteHash);
                 painted.pinned = true;
                 mVisualRowEntries[visualRowIndex] = painted;
                 mVisualRowLines[visualRowIndex] = lineObject;
@@ -2987,13 +2998,14 @@ public final class TerminalRenderer {
     private VisualRunCacheEntry paintRowBackgrounds(Canvas canvas, TerminalRenderSource source,
                                                     TerminalRow lineObject,
                                                     VisualRunCacheEntry cachedRuns, int columns,
-                                                    int cursorX, int cursorShape, int selx1,
+                                                    int cursorX, int cursorShape,
+                                                    int cursorOverrideColor, int selx1,
                                                     int selx2, boolean reverseVideo,
                                                     int[] palette, int rawBgColor,
                                                     long paletteHash) {
         if (cachedRuns != null && cachedRuns.matches(lineObject, columns, cursorX,
-                cursorShape, selx1, selx2, reverseVideo, paletteHash, mTextSizePx,
-                mFontWidth, mTypeface, mCellFitted)) {
+                cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash,
+                mTextSizePx, mFontWidth, mTypeface, mCellFitted)) {
             // B1/B5: draw the backgrounds straight from the cache entry and expose the
             // same entry to the text pass. No run data is copied.
             drawVisualBackgrounds(canvas, cachedRuns);
@@ -3016,8 +3028,8 @@ public final class TerminalRenderer {
         } finally {
             swapRunDataWithCacheEntry(cachedRuns);
         }
-        saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape, selx1, selx2,
-            reverseVideo, paletteHash);
+        saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape,
+            cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash);
         mVisualRunCache.put(lineObject, cachedRuns);
         return cachedRuns;
     }
@@ -3413,8 +3425,9 @@ public final class TerminalRenderer {
      * records the metadata that decides whether the entry can be replayed.
      */
     private void saveVisualRunCache(VisualRunCacheEntry entry, TerminalRow line, int columns,
-                                    int cursorX, int cursorShape, int selectionX1,
-                                    int selectionX2, boolean reverseVideo, long paletteHash) {
+                                    int cursorX, int cursorShape, int cursorOverrideColor,
+                                    int selectionX1, int selectionX2, boolean reverseVideo,
+                                    long paletteHash) {
         entry.count = mRunCount;
         entry.generation = line.getContentGeneration();
         entry.hasVectorText = mRunHasVectorText;
@@ -3423,6 +3436,7 @@ public final class TerminalRenderer {
         entry.columns = columns;
         entry.cursorX = cursorX;
         entry.cursorShape = cursorShape;
+        entry.cursorOverrideColor = cursorOverrideColor;
         entry.selectionX1 = selectionX1;
         entry.selectionX2 = selectionX2;
         entry.reverseVideo = reverseVideo;

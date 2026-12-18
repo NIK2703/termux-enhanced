@@ -17,8 +17,11 @@ interface AutoCompleteDataProvider {
     /** Suggestion strings: full entries first, then sentences; newest first per tier. */
     @NonNull ArrayList<String> getSuggestions();
 
-    /** Max number of suggestions to RENDER (user setting). */
+    /** Max number of suggestions to render (user setting plus any active expansion). */
     int getDisplayMax();
+
+    /** True while an upward swipe has doubled the row limit until the next edit. */
+    boolean isPopupExpanded();
 
     /** The EditText the popups are anchored to. */
     @Nullable EditText getInputField();
@@ -51,6 +54,9 @@ interface AutoCompleteDataProvider {
 
     /** Callback run when the popup content is swiped downward to hide it. */
     void onSuggestionsPopupSwipedDown();
+
+    /** Callback run when the popup content is swiped upward to show more suggestions. */
+    void onSuggestionsPopupSwipedUp();
 
     /** True while a swipe-to-select gesture is in progress (popup must survive). */
     boolean isSwipeActive();

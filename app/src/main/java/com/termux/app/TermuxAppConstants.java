@@ -163,6 +163,8 @@ public final class TermuxAppConstants {
     /** Message-history autocomplete tuning shared by the controller and the popup. */
     public static final class Autocomplete {
         public static final int POPUP_SLIDE_DURATION_MS = 140;
+        /** One upward swipe doubles the configured row limit until the next text edit. */
+        public static final int EXPAND_FACTOR = 2;
 
         private Autocomplete() {}
     }

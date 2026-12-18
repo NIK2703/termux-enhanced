@@ -2055,6 +2055,36 @@ pub const Session = struct {
         return copyOwnedUtf8(self.alloc, text);
     }
 
+    /// Returns the full logical line starting at the given external row,
+    /// including any soft-wrapped continuation rows, trimmed. This is used for
+    /// scrollbar prompt labels so a command wrapped by the display width is
+    /// not truncated to its first visual row.
+    fn promptLabelText(self: *Session, external_row: i32) ?[:0]u8 {
+        const screen = self.terminal.screens.active;
+        const start_pin = screen.pages.pin(.{ .screen = .{
+            .x = 0,
+            .y = self.absoluteScreenRowForExternal(external_row),
+        } }) orelse return null;
+
+        var end_pin = start_pin;
+        while (true) {
+            if (!end_pin.rowAndCell().row.wrap) break;
+            const next = end_pin.down(1) orelse break;
+            if (!next.rowAndCell().row.wrap_continuation) break;
+            end_pin = next;
+        }
+        end_pin.x = end_pin.node.cols() - 1;
+
+        const selection = ghostty.Selection.init(start_pin, end_pin, false);
+        const text = screen.selectionString(self.alloc, .{
+            .sel = selection,
+            .trim = true,
+        }) catch return null;
+        // The selection string is already owned by self.alloc (the native allocator
+        // the JNI layer frees with), so hand it over without an extra copy.
+        return @constCast(text);
+    }
+
     fn wordAtLocation(self: *Session, column: i32, row: i32) ?[:0]u8 {
         const point = self.transcriptPoint(column, row) orelse return null;
         const pin = self.terminal.screens.active.pages.pin(point) orelse return null;
@@ -3303,6 +3333,14 @@ pub export fn termux_ghostty_session_fill_prompt_rows(
 pub export fn termux_ghostty_session_prompt_rows_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
     return handle.prompt_rows_generation;
+}
+
+pub fn termux_ghostty_session_get_prompt_label_text(
+    session: ?*Session,
+    external_row: i32,
+) ?[:0]u8 {
+    const handle = session orelse return null;
+    return handle.promptLabelText(external_row);
 }
 
 pub export fn termux_ghostty_session_try_prompt_click(

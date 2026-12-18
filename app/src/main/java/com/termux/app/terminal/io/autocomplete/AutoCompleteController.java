@@ -87,6 +87,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     private boolean mForceFullRescan;
     /** True after a downward swipe hid the popup; it stays hidden until the next committed text edit. */
     private boolean mPopupSwipeDismissed;
+    /** True after an upward swipe expanded the popup; the next text edit collapses it. */
+    private boolean mPopupExpanded;
 
     /** Set when the caret returns to the end, to bypass the unchanged-text early skip. */
     private boolean mForceRescanOnNextUpdate;
@@ -252,7 +254,12 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     }
 
     @Override @NonNull public ArrayList<String> getSuggestions() { return mCurrentSuggestions; }
-    @Override public int getDisplayMax() { return mDisplayMax; }
+    @Override public int getDisplayMax() {
+        return mPopupExpanded
+                ? mDisplayMax * TermuxAppConstants.Autocomplete.EXPAND_FACTOR
+                : mDisplayMax;
+    }
+    @Override public boolean isPopupExpanded() { return mPopupExpanded; }
     @Override public boolean isSwipeActive() { return mSwipeHandler.isEngaged(); }
     @Override @Nullable public EditText getInputField() { return mInputField; }
     @Override @NonNull public TextView buildSuggestionTextView(@NonNull String suggestion, @NonNull String input) {
@@ -281,6 +288,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mCurrentSuggestions.clear();
         mCandidates.clear();
         mSuggestionsVersion++;
+        mPopupExpanded = false;
     }
 
     @Override public void onSuggestionsPopupSwipedDown() {
@@ -289,6 +297,42 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         }
         mPopupSwipeDismissed = true;
         mPopupManager.dismissWithSwipeAnimation();
+    }
+
+    /**
+     * One-shot swipe-up expansion: double the configured row limit from the resumable
+     * scan cursor and re-render the same popup. Repeated up-swipes do nothing until the
+     * next text edit collapses the popup back to the user setting.
+     */
+    @Override public void onSuggestionsPopupSwipedUp() {
+        if (!isShowing() || mPopupExpanded || mPopupSwipeDismissed || mDisplayMax == 0) {
+            return;
+        }
+        final EditText inputField = mInputField;
+        final Editable text = inputField != null ? inputField.getText() : null;
+        if (text == null) {
+            return;
+        }
+        final int expandedMax = mDisplayMax
+                * TermuxAppConstants.Autocomplete.EXPAND_FACTOR;
+        boolean added = false;
+        if (mCandidates.size() < expandedMax && !mScannedAll) {
+            ensureSnapshot();
+            added = topUpCandidates(text, mTypedLineLen, mTypedTailLen, expandedMax);
+        }
+        // No hidden or newly found candidates beyond the normal cap: the gesture is a no-op.
+        if (mCandidates.size() <= mDisplayMax) {
+            return;
+        }
+        mPopupExpanded = true;
+        if (added) {
+            rebuildSuggestionStrings();
+        } else {
+            // Extra candidates survived hidden after a previous expansion collapsed;
+            // bump the version so the popup rebuilds with the larger row cap.
+            mSuggestionsVersion++;
+        }
+        mPopupManager.update(mRowTail, inputField);
     }
 
     /** Reuses the suggestion word-restore swipe for an input-history row; only rightward motion engages. */
@@ -310,6 +354,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mSwipeSuppressed = false;
         mSuppressAutoComplete = false;
         mPopupSwipeDismissed = false;
+        mPopupExpanded = false;
         if (mComposingCoalesce != null) { mImeHandler.removeCallbacks(mComposingCoalesce);
             mComposingCoalesce = null; }
     }
@@ -393,6 +438,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         mSwipeHandler.resetIfEngaged();
         mSwipeSuppressed = false;
         mPopupSwipeDismissed = false;
+        mPopupExpanded = false;
         dismissAutoCompleteSuggestions();
     }
 
@@ -567,6 +613,12 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         // swiped away: it shows again even if the candidate set did not grow.
         if (textChanged) {
             mPopupSwipeDismissed = false;
+            if (mPopupExpanded) {
+                mPopupExpanded = false;
+                // Force the popup to rebuild at the normal row cap and shrink even
+                // when the surviving candidate strings themselves did not change.
+                mSuggestionsVersion++;
+            }
         }
 
         final Editable editable = inputField.getText();
@@ -595,7 +647,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
             return;
         }
 
-        final int maxCount = mDisplayMax;
+        final int maxCount = getDisplayMax();
         if (maxCount == 0) {
             dismissAutoCompleteSuggestions();
             resetCandidates();

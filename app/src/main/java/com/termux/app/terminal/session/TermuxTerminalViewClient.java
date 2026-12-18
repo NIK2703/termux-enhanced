@@ -487,8 +487,17 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (mActivity.getTerminalToolbarContainer() == null) {
             return true;
         }
-        TerminalView terminalView = mActivity.getTerminalView();
-        return terminalView == null || terminalView.hasFocus();
+        // A TerminalView must advertise TYPE_NULL unless the shared text-input panel is the
+        // actual input target. Do not key this off mActivity.getTerminalView().hasFocus():
+        // during a tab switch setTerminalView() re-points to the landing page before focus
+        // moves there, and hiding the panel clears the EditText's focus before the terminal
+        // regains it. In that window the old check returned false, so
+        // TerminalView.onCreateInputConnection() reported TYPE_CLASS_TEXT and the IME stayed
+        // in autocorrect/composing mode on a tab with no input panel (typed text was held in
+        // the composing buffer until commitText on space/suggestion). Checking the only
+        // competing target directly (the EditText) is stable across the whole handoff.
+        final EditText textInput = mActivity.getTerminalToolbarTextInput();
+        return textInput == null || !textInput.hasFocus() || !textInput.isShown();
     }
 
     @Override

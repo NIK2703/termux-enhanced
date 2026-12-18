@@ -326,6 +326,13 @@ public final class TermuxPreferenceConstants {
         public static final String VALUE_NOTIFICATION_DELIVERY_MODE_TOAST = "toast";
 
         /**
+         * Same delivery choice for OSC 133 command completion notifications, kept separate from
+         * OSC 99. Defaults to the toast so a finished command is announced unobtrusively.
+         */
+        public static final String KEY_NOTIFICATION_OSC133_DELIVERY_MODE = "notification_osc133_delivery_mode";
+        public static final String DEFAULT_VALUE_NOTIFICATION_OSC133_DELIVERY_MODE = VALUE_NOTIFICATION_DELIVERY_MODE_TOAST;
+
+        /**
          * Defines the key for the background transparency (alpha) of inactive panel elements
          * (bottom buttons, scrollbar thumb). Stored as an integer percentage 0–10, where 5 means
          * ~5% alpha (0x0D = ~13/255). Applied ONCE when the setting changes.

@@ -27,6 +27,8 @@
         android:textColor="?attr/textColorAlertDialogListItem"
         android:textSize="@dimen/termux_shared_picker_row_text_size" />
 
+    <!-- focusable="false" is required: a focusable child makes ListView treat the row as
+         focusable and swallow item clicks, so the imported font could never be selected again. -->
     <ImageButton
         android:id="@+id/font_delete"
         android:layout_width="48dp"
@@ -35,5 +37,7 @@
         android:src="@drawable/ic_font_delete"
         android:contentDescription="@string/font_picker_delete"
         android:background="?attr/selectableItemBackgroundBorderless"
+        android:focusable="false"
+        android:focusableInTouchMode="false"
         android:visibility="gone" />
 </LinearLayout>

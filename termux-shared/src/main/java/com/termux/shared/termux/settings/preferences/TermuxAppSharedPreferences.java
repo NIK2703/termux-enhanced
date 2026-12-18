@@ -665,22 +665,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      *                     posts and must see a change made in the settings screen at once.
      */
     public String getNotificationDeliveryMode(boolean readFromFile) {
-        String value;
-        if (readFromFile)
-        {
-            value = SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, false);
-        }
-        else
-        {
-            value = SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, false);
-        }
-        // The first build of this setting called the possibility "popup". The delivery is now a
-        // system toast under the value "toast"; keep a device that already chose it on that path
-        // instead of silently falling back to notifications.
-        if ("popup".equals(value)) {
-            return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST;
-        }
-        return value;
+        return getNotificationDeliveryMode(TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, readFromFile);
     }
 
     public boolean isNotificationToastMode(boolean readFromFile) {
@@ -690,6 +676,44 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public void setNotificationDeliveryMode(String value) {
         setGenericString(TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE, value);
+    }
+
+    /**
+     * The mode an OSC 133 command completion notification is delivered in. Separate from OSC 99
+     * and defaults to the toast.
+     */
+    public String getNotificationOsc133DeliveryMode(boolean readFromFile) {
+        return getNotificationDeliveryMode(TERMUX_APP.KEY_NOTIFICATION_OSC133_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_OSC133_DELIVERY_MODE, readFromFile);
+    }
+
+    public boolean isNotificationOsc133ToastMode(boolean readFromFile) {
+        return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST
+            .equals(getNotificationOsc133DeliveryMode(readFromFile));
+    }
+
+    public void setNotificationOsc133DeliveryMode(String value) {
+        setGenericString(TERMUX_APP.KEY_NOTIFICATION_OSC133_DELIVERY_MODE, value);
+    }
+
+    private String getNotificationDeliveryMode(String key, String defaultValue,
+                                               boolean readFromFile) {
+        String value;
+        if (readFromFile)
+        {
+            value = SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, key, defaultValue, false);
+        }
+        else
+        {
+            value = SharedPreferenceUtils.getString(mSharedPreferences, key, defaultValue, false);
+        }
+        // The first build of this setting called the possibility "popup". The delivery is now a
+        // system toast under the value "toast"; keep a device that already chose it on that path
+        // instead of silently falling back to notifications.
+        if ("popup".equals(value)) {
+            return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST;
+        }
+        return value;
     }
 
     /* Settings migrated from ~/.termux/termux.properties — keys intentionally match the old

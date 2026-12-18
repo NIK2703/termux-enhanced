@@ -71,6 +71,23 @@ static int create_subprocess(JNIEnv* env,
         sigfillset(&signals_to_unblock);
         sigprocmask(SIG_UNBLOCK, &signals_to_unblock, 0);
 
+        // Reset signal dispositions inherited from the Android app process (e.g. SIGHUP may be
+        // ignored there). Some shells (such as fish) don't restore it, so foreground children
+        // would inherit SIG_IGN and survive terminal close instead of terminating on hangup.
+        struct sigaction default_action;
+        memset(&default_action, 0, sizeof(default_action));
+        default_action.sa_handler = SIG_DFL;
+        sigemptyset(&default_action.sa_mask);
+#ifdef NSIG
+        const int signal_limit = NSIG;
+#else
+        const int signal_limit = 65;
+#endif
+        for (int sig = 1; sig < signal_limit; sig++) {
+            if (sig == SIGKILL || sig == SIGSTOP) continue;
+            sigaction(sig, &default_action, NULL);
+        }
+
         close(ptm);
         setsid();
 

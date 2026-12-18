@@ -90,6 +90,11 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             R.array.notification_delivery_mode_values,
             value -> prefs.setNotificationDeliveryMode(value), false);
 
+        configureListPreference("notification_osc133_delivery_mode",
+            prefs.getNotificationOsc133DeliveryMode(false),
+            R.array.notification_delivery_mode_values,
+            value -> prefs.setNotificationOsc133DeliveryMode(value), false);
+
         configureSwitch("notification_inline_reply_enabled", prefs.areNotificationInlineRepliesEnabled(false),
             value -> prefs.setNotificationInlineRepliesEnabled(value), false);
 

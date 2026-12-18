@@ -133,6 +133,11 @@ final class AutoCompletePopupManager {
         mData.onSuggestionsPopupSwipedDown();
     }
 
+    /** Popup content reported an upward swipe; the controller tops up the candidate list. */
+    private void onPopupSwipeUp() {
+        mData.onSuggestionsPopupSwipedUp();
+    }
+
     /**
      * Hide with a subtle downward slide plus a fade. The animation runs on the popup's decor view
      * (so the rounded background fades with the rows); window animations are deliberately not used
@@ -251,20 +256,43 @@ final class AutoCompletePopupManager {
     }
 
     private int calcPopupY(@NonNull EditText inputField, int popupHeight, int popupWidth, int locX, int locY) {
-        int cursorPos = inputField.getSelectionStart();
-        Layout layout = inputField.getLayout();
+        final int lineTop = anchorLineTop(inputField, locY);
+        // Anchor the popup to the caret: it appears ABOVE the caret's line in the
+        // input field. If there is no room above (it would fall above the allowed
+        // minimum), show it BELOW the caret line instead — so it never covers the caret.
+        int popupY = lineTop - popupHeight - mPopupYOffsetPx;
+        if (popupY < mPopupMinYPx) {
+            popupY = lineTop + mPopupEdgeMarginPx;
+        }
+        return popupY;
+    }
+
+    /** Window-Y of the top of the caret's line in the input field. */
+    private int anchorLineTop(@NonNull EditText inputField, int locY) {
+        final int cursorPos = inputField.getSelectionStart();
+        final Layout layout = inputField.getLayout();
         float cursorY = 0;
         if (layout != null && cursorPos >= 0) {
             cursorY = layout.getLineTop(layout.getLineForOffset(cursorPos));
         }
-        // Anchor the popup to the caret: it appears ABOVE the caret's line in the
-        // input field. If there is no room above (it would fall above the allowed
-        // minimum), show it BELOW the caret line instead — so it never covers the caret.
-        int popupY = locY + (int) cursorY - inputField.getScrollY() - popupHeight - mPopupYOffsetPx;
-        if (popupY < mPopupMinYPx) {
-            popupY = locY + (int) cursorY - inputField.getScrollY() + mPopupEdgeMarginPx;
+        return locY + (int) cursorY - inputField.getScrollY();
+    }
+
+    /**
+     * An expanded popup is capped to the room above the anchor line, so its bottom
+     * edge stays pinned just above that line instead of flipping below and covering
+     * it; any extra rows scroll inside the same window.
+     */
+    private int resolvePopupHeight(@NonNull EditText inputField, int contentHeight, int locY) {
+        if (!mData.isPopupExpanded()) {
+            return contentHeight;
         }
-        return popupY;
+        final int availableAbove = anchorLineTop(inputField, locY)
+                - mPopupYOffsetPx - mPopupMinYPx;
+        if (availableAbove <= 0 || contentHeight <= availableAbove) {
+            return contentHeight;
+        }
+        return availableAbove;
     }
 
     // ── Show / build ──
@@ -359,8 +387,12 @@ final class AutoCompletePopupManager {
         }
         int[] loc = mTmpLoc;
         inputField.getLocationInWindow(loc);
+        final int windowH = h > 0 ? resolvePopupHeight(inputField, h, loc[1]) : h;
+        if (h > 0 && windowH != h) {
+            popup.setHeight(windowH);
+        }
         int x = calcPopupX(inputField, w, loc[0], loc[1]);
-        int y = calcPopupY(inputField, h, w, loc[0], loc[1]);
+        int y = calcPopupY(inputField, windowH, w, loc[0], loc[1]);
         try {
             popup.showAtLocation(inputField, Gravity.NO_GRAVITY, x, y);
         } catch (Exception ignored) {
@@ -372,7 +404,8 @@ final class AutoCompletePopupManager {
     private PopupWindow buildPopupWindow(@NonNull LinearLayout content) {
         int sumWidth = computePopupWidth(mData.getInputField());
 
-        SwipeDownScrollView scroll = new SwipeDownScrollView(mContext, this::onPopupSwipeDown);
+        SwipeGestureScrollView scroll = new SwipeGestureScrollView(mContext,
+                this::onPopupSwipeDown, this::onPopupSwipeUp);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(content, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -488,7 +521,8 @@ final class AutoCompletePopupManager {
         int[] loc = mTmpLoc;
         inputField.getLocationInWindow(loc);
 
-        final int historyH = measureHistoryHeight(w);
+        final int contentH = measureHistoryHeight(w);
+        final int historyH = resolvePopupHeight(inputField, contentH, loc[1]);
         int historyX = calcPopupX(inputField, w, loc[0], loc[1]);
         int historyY = calcPopupY(inputField, historyH, w, loc[0], loc[1]);
 
@@ -627,8 +661,10 @@ final class AutoCompletePopupManager {
         if (maxCount < 0) {
             maxCount = 0;
         }
-        if (maxCount > TermuxPreferenceConstants.TERMUX_APP.SUGGESTIONS_MAX_COUNT_MAX) {
-            maxCount = TermuxPreferenceConstants.TERMUX_APP.SUGGESTIONS_MAX_COUNT_MAX;
+        final int absoluteMax = TermuxPreferenceConstants.TERMUX_APP.SUGGESTIONS_MAX_COUNT_MAX
+                * TermuxAppConstants.Autocomplete.EXPAND_FACTOR;
+        if (maxCount > absoluteMax) {
+            maxCount = absoluteMax;
         }
         return maxCount;
     }
@@ -670,20 +706,21 @@ final class AutoCompletePopupManager {
         }
     }
 
-    // ── Swipe-down-to-hide gesture ──
+    // ── Swipe-down-to-hide / swipe-up-to-expand gestures ──
 
     /**
-     * Popup content that turns a deliberate downward drag into a dismissal. Horizontal
-     * drags stay with the row's word-restore/delete handlers (they disallow interception);
-     * an upward drag still belongs to the ScrollView.
+     * Popup content that turns a deliberate downward drag at the top into a dismissal
+     * and an upward drag at the bottom into a list expansion. Horizontal drags stay
+     * with the row's word-restore/delete handlers (they disallow interception).
      */
-    private static final class SwipeDownScrollView extends ScrollView {
+    private static final class SwipeGestureScrollView extends ScrollView {
 
-        /** Downward travel that turns the gesture into a popup dismissal. */
-        private static final int DISMISS_THRESHOLD_DP = 16;
+        /** Vertical travel that turns the gesture into a popup action. */
+        private static final int SWIPE_THRESHOLD_DP = 16;
 
         @NonNull private final Runnable mOnSwipeDown;
-        /** Cached dismiss threshold in pixels. */
+        @NonNull private final Runnable mOnSwipeUp;
+        /** Cached gesture threshold in pixels. */
         private final int mThresholdPx;
 
         private float mDownX;
@@ -691,13 +728,15 @@ final class AutoCompletePopupManager {
         private boolean mTracking;
         private boolean mConsumingGesture;
 
-        SwipeDownScrollView(@NonNull Context context, @NonNull Runnable onSwipeDown) {
+        SwipeGestureScrollView(@NonNull Context context, @NonNull Runnable onSwipeDown,
+                               @NonNull Runnable onSwipeUp) {
             super(context);
             mOnSwipeDown = onSwipeDown;
-            mThresholdPx = TermuxActivityUtils.dpToPx(context, DISMISS_THRESHOLD_DP);
+            mOnSwipeUp = onSwipeUp;
+            mThresholdPx = TermuxActivityUtils.dpToPx(context, SWIPE_THRESHOLD_DP);
         }
 
-        /** Returns true once the downward gesture has been taken over. */
+        /** Returns true once a downward or upward gesture has been taken over. */
         private boolean trackSwipe(@NonNull MotionEvent ev) {
             final int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
@@ -714,6 +753,15 @@ final class AutoCompletePopupManager {
                     mConsumingGesture = true;
                     // Dismiss on the next frame instead of inside touch dispatch.
                     post(mOnSwipeDown);
+                    return true;
+                }
+                // Upward, clearly vertical, and no content left to scroll down.
+                if (dy < -mThresholdPx && -dy > Math.abs(dx) * 1.4f
+                        && !canScrollVertically(1)) {
+                    mTracking = false;
+                    mConsumingGesture = true;
+                    // Expand on the next frame instead of inside touch dispatch.
+                    post(mOnSwipeUp);
                     return true;
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {

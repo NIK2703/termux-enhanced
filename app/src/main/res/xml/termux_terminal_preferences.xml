@@ -51,6 +51,16 @@
             android:persistent="false"
             app:iconSpaceReserved="false" />
 
+        <ListPreference
+            app:key="notification_osc133_delivery_mode"
+            app:defaultValue="toast"
+            app:title="@string/termux_notification_osc133_delivery_mode_title"
+            app:useSimpleSummaryProvider="true"
+            app:entries="@array/notification_delivery_mode_entries"
+            app:entryValues="@array/notification_delivery_mode_values"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
         <!-- Off by default: the field types into a shell, which is the user's call, not the program's. -->
         <SwitchPreferenceCompat
             app:key="notification_inline_reply_enabled"

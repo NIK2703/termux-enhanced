@@ -837,6 +837,7 @@
     <string name="termux_notification_deduplication_summary">Отбрасывать уведомления, приходящие в течение %1$d миллисекунд от последнего отправленного</string>
 
     <string name="termux_notification_delivery_mode_title">Доставка уведомлений OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">Доставка уведомлений OSC 133</string>
     <string name="termux_notification_delivery_mode_notification">Системное уведомление</string>
     <string name="termux_notification_delivery_mode_toast">Всплывающее сообщение</string>
 

@@ -415,6 +415,23 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptRowsGenerati
     ));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptLabelText(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    external_row: jint,
+) c.jstring {
+    _ = clazz;
+
+    const jni = env orelse return null;
+    const owned = core.termux_ghostty_session_get_prompt_label_text(
+        sessionFromHandle(native_handle),
+        external_row,
+    ) orelse return null;
+    defer native_allocator.free(owned);
+    return newJStringFromUtf8(jni, owned);
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeTryPromptClick(
     env: ?*c.JNIEnv,
     clazz: c.jclass,

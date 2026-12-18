@@ -10,13 +10,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ComposeShader;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -551,17 +548,6 @@ public final class TerminalView extends View {
     private static final int PROMPT_LABEL_MAX_LINES = 2;
     /** Base opacity of the label backing before the drag fade is applied at draw time. */
     private static final int PROMPT_LABEL_BACKGROUND_ALPHA = 0xE6;
-    /**
-     * Allowed overlap between two label boxes. The backing fades to zero alpha at every edge,
-     * so neighbouring translucent edges can share space without touching their text; this lets
-     * dense transcripts show more labels instead of leaving large transparent gaps.
-     */
-    private static final float PROMPT_LABEL_VERTICAL_OVERLAP_DP = 6f;
-    /**
-     * Width of the soft alpha falloff on every side of a label backing. The backing has no
-     * stroke: its terminal-background fill reaches zero alpha on all four edges.
-     */
-    private static final float PROMPT_LABEL_EDGE_FADE_DP = 8f;
     /** Time for the label layer to reach full opacity when a thumb drag starts, or zero when it ends. */
     private static final long PROMPT_LABEL_FADE_DURATION_MS = 180L;
     /** Inactive labels stay at 50% opacity; the label under the handle is fully opaque. */
@@ -583,10 +569,13 @@ public final class TerminalView extends View {
     /** Interspersed top/bottom pairs of already placed labels, in pixels. */
     private final float[] mPromptLabelOccupied = new float[PROMPT_LABEL_MAX_COUNT * 2];
     private int mPromptLabelOccupiedCount;
-    /** Prompt text keyed by the mark's fill-time row, which survives history growth. */
+    /** Prompt text keyed by the mark's index in the published prompt list. */
     private final SparseArray<String> mPromptLabelCache = new SparseArray<>();
     private long mPromptLabelCacheGeneration = Long.MIN_VALUE;
     private int mPromptLabelCacheColumns = -1;
+    /** Snapshot the label cache was last validated against; used to keep stable marks. */
+    @Nullable
+    private PromptMarksSnapshot mPromptLabelCacheSnapshot;
     /** Visible labels for the current snapshot and view geometry, in top-down order. */
     private final ArrayList<PromptLabel> mPromptLabels = new ArrayList<>();
     /** Per-label emphasis in [0, 1]; 1 is fully opaque, 0 is the 50% inactive level. */
@@ -613,8 +602,6 @@ public final class TerminalView extends View {
     private final float mPromptLabelPaddingHorizontalPx;
     private final float mPromptLabelPaddingVerticalPx;
     private final float mPromptLabelScrollbarGapPx;
-    private final float mPromptLabelVerticalOverlapPx;
-    private final float mPromptLabelEdgeFadePx;
     private final float mPromptLabelScreenMarginPx;
 
     /** Paint for the scrollbar track (a thin vertical strip). */
@@ -948,8 +935,6 @@ public final class TerminalView extends View {
         mPromptLabelPaddingHorizontalPx = dpToPx(PROMPT_LABEL_PADDING_HORIZONTAL_DP, mDensity);
         mPromptLabelPaddingVerticalPx = dpToPx(PROMPT_LABEL_PADDING_VERTICAL_DP, mDensity);
         mPromptLabelScrollbarGapPx = dpToPx(PROMPT_LABEL_SCROLLBAR_GAP_DP, mDensity);
-        mPromptLabelVerticalOverlapPx = dpToPx(PROMPT_LABEL_VERTICAL_OVERLAP_DP, mDensity);
-        mPromptLabelEdgeFadePx = dpToPx(PROMPT_LABEL_EDGE_FADE_DP, mDensity);
         mPromptLabelScreenMarginPx = dpToPx(PROMPT_LABEL_SCREEN_MARGIN_DP, mDensity);
         mProgressStripHeight = Math.max(2f, dpToPx(3f, mDensity));
         mScrollbarMarkRearmPx = dpToPx(SCROLLBAR_MARK_REARM_DP, mDensity);
@@ -1075,6 +1060,7 @@ public final class TerminalView extends View {
         mPromptLabelCache.clear();
         mPromptLabelCacheGeneration = Long.MIN_VALUE;
         mPromptLabelCacheColumns = -1;
+        mPromptLabelCacheSnapshot = null;
         mPromptLabelLayoutSnapshot = null;
         mPromptLabels.clear();
         resetPromptLabelEmphasis();
@@ -3257,7 +3243,7 @@ public final class TerminalView extends View {
      * The text emphasis cross-fades when the handle moves between labels, while every backing
      * keeps the same layer opacity so the row of labels does not flicker as a whole.</p>
      *
-     * <p>The layout and the per-label background shader are immutable while the snapshot and
+     * <p>The layout and the per-label background paint are immutable while the snapshot and
      * view geometry stay unchanged, so the fade animation, text emphasis and thumb movement only
      * change the paint alpha.</p>
      */
@@ -3308,15 +3294,16 @@ public final class TerminalView extends View {
             if (textAlpha <= 0) {
                 continue;
             }
-            // Each label owns its background paint/shader and text paint copy: the shader is
-            // installed once at layout time and the alpha is pushed only when the fade or the
-            // label's emphasis changes, so a steady frame performs no Paint setters at all.
-            if (label.appliedBackgroundAlpha != baseAlpha) {
-                label.backgroundPaint.setAlpha(baseAlpha);
-                label.appliedBackgroundAlpha = baseAlpha;
+            // Each label owns its background paint and text paint copy: the fill colour is set
+            // once at layout time and the alpha is pushed only when the layer fade changes, so
+            // a steady frame performs no Paint setters at all.
+            int backgroundAlpha = scaledPromptLabelAlpha(label.backgroundColorAlpha);
+            if (label.appliedBackgroundAlpha != backgroundAlpha) {
+                label.backgroundPaint.setAlpha(backgroundAlpha);
+                label.appliedBackgroundAlpha = backgroundAlpha;
             }
-            canvas.drawRect(label.left, label.top, label.right, label.bottom,
-                label.backgroundPaint);
+            canvas.drawRoundRect(label.left, label.top, label.right, label.bottom,
+                label.cornerRadius, label.cornerRadius, label.backgroundPaint);
             TextPaint textPaint = label.textPaint;
             if (!label.textStyleApplied) {
                 textPaint.setColor(textColor);
@@ -3378,17 +3365,34 @@ public final class TerminalView extends View {
         for (int index = 0; index < rowCount
                 && mPromptLabels.size() < PROMPT_LABEL_MAX_COUNT; index++) {
             float markY = mScrollbarMarkProjection[index];
-            if (Float.isNaN(markY)) {
+            if (Float.isNaN(markY) || promptLabelCenterAlreadyOccupied(markY)) {
                 continue;
             }
-            int snapshotRow = snapshot.getRow(index);
-            PromptLabel label = buildScrollbarPromptLabel(snapshotRow, snapshotRow + rowOffset,
+            int cacheKey = index;
+            int effectiveRow = snapshot.getRow(index) + rowOffset;
+            PromptLabel label = buildScrollbarPromptLabel(cacheKey, effectiveRow,
                 markY, labelRight, maxLabelWidth, viewHeight, columns, backgroundColor);
             if (label != null) {
                 mPromptLabels.add(label);
             }
         }
         resetPromptLabelEmphasisForLayout();
+    }
+
+    /**
+     * A label centered at {@code centerY} always covers that center. If the center is already
+     * inside an occupied label's overlap core, the new label is guaranteed to be rejected by
+     * {@link #promptLabelOverlaps}. Check this before extracting and laying out its text.
+     */
+    private boolean promptLabelCenterAlreadyOccupied(float centerY) {
+        for (int index = 0; index < mPromptLabelOccupiedCount; index++) {
+            float top = mPromptLabelOccupied[index * 2];
+            float bottom = mPromptLabelOccupied[index * 2 + 1];
+            if (centerY > top && centerY < bottom) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Builds one cached preview label if it does not collide with an already placed label. */
@@ -3428,14 +3432,12 @@ public final class TerminalView extends View {
         }
 
         float baseline = top + mPromptLabelPaddingVerticalPx - mPromptLabelFontMetrics.ascent;
-        Shader background = buildPromptLabelBackgroundShader(left, top, labelRight, bottom,
-            backgroundColor);
         int pair = mPromptLabelOccupiedCount * 2;
         mPromptLabelOccupied[pair] = top;
         mPromptLabelOccupied[pair + 1] = bottom;
         mPromptLabelOccupiedCount++;
         return new PromptLabel(textLayout, textPaint, markY, left, top, labelRight, bottom,
-            left + mPromptLabelPaddingHorizontalPx, baseline, background);
+            left + mPromptLabelPaddingHorizontalPx, baseline, backgroundColor);
     }
 
     /**
@@ -3502,8 +3504,7 @@ public final class TerminalView extends View {
         for (int index = 0; index < mPromptLabelOccupiedCount; index++) {
             float otherTop = mPromptLabelOccupied[index * 2];
             float otherBottom = mPromptLabelOccupied[index * 2 + 1];
-            if (top < otherBottom - mPromptLabelVerticalOverlapPx
-                    && bottom > otherTop + mPromptLabelVerticalOverlapPx) {
+            if (top < otherBottom && bottom > otherTop) {
                 return true;
             }
         }
@@ -3516,34 +3517,111 @@ public final class TerminalView extends View {
         if (cached != null) {
             return cached.isEmpty() ? null : cached;
         }
-        String selected = mTermSession.getSelectedText(
-            0, effectiveRow, Math.max(0, columns - 1), effectiveRow);
+        String selected = readPromptLabelText(effectiveRow, columns);
+        mPromptLabelCache.put(cacheKey, selected);
+        return selected.isEmpty() ? null : selected;
+    }
+
+    /** Reads and normalizes the label source text for one prompt row. */
+    private String readPromptLabelText(int effectiveRow, int columns) {
+        String selected = mTermSession.getPromptLabelText(effectiveRow);
+        if (selected == null) {
+            selected = mTermSession.getSelectedText(
+                0, effectiveRow, Math.max(0, columns - 1), effectiveRow);
+        }
         if (selected != null) {
             selected = selected.trim();
             if (selected.length() > PROMPT_LABEL_MAX_SOURCE_CHARS) {
                 selected = selected.substring(0, PROMPT_LABEL_MAX_SOURCE_CHARS);
             }
         }
-        if (selected == null) {
-            selected = "";
-        }
-        mPromptLabelCache.put(cacheKey, selected);
-        return selected.isEmpty() ? null : selected;
+        return selected == null ? "" : selected;
     }
 
     /**
-     * Returns true when the prompt text cache was invalidated by a new snapshot generation or
-     * column count. Reflow can change the text on a row without changing the mark set.
+     * The newest prompt mark is the live prompt, so its row text can change while the user
+     * types without changing the prompt-mark generation. Re-read just that mark when a drag
+     * starts; finalized marks stay cached. The layout is rebuilt only when its text changed.
+     */
+    private void refreshNewestPromptLabel() {
+        if (mTermSession == null || mEmulator == null) {
+            return;
+        }
+        PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
+        int count = snapshot.getRowCount();
+        int columns = mEmulator.mColumns;
+        if (count == 0 || columns <= 0
+                || snapshot.getGeneration() != mPromptLabelCacheGeneration
+                || columns != mPromptLabelCacheColumns) {
+            return;
+        }
+        int key = count - 1;
+        String cached = mPromptLabelCache.get(key);
+        if (cached == null) {
+            return;
+        }
+        int effectiveRow = snapshot.getRow(key) + snapshot.getRowOffset();
+        String fresh = readPromptLabelText(effectiveRow, columns);
+        if (!fresh.equals(cached)) {
+            mPromptLabelCache.put(key, fresh);
+            mPromptLabelLayoutSnapshot = null;
+        }
+    }
+
+    /**
+     * Returns true when the prompt text cache was invalidated or validated for a new snapshot
+     * generation or column count. Reflow can change the text on a row without changing the mark
+     * set. Across a new prompt generation, labels for already-finalized marks can be kept when
+     * their absolute screen row is unchanged; the newest old mark is dropped because it was the
+     * live prompt and its text may have changed while the user was typing or wrapping it.
      */
     private boolean ensurePromptLabelCache(PromptMarksSnapshot snapshot, int columns) {
         long generation = snapshot.getGeneration();
         if (generation == mPromptLabelCacheGeneration && columns == mPromptLabelCacheColumns) {
+            mPromptLabelCacheSnapshot = snapshot;
             return false;
         }
-        mPromptLabelCache.clear();
+        if (columns == mPromptLabelCacheColumns) {
+            retainPromptLabelsForNewSnapshot(snapshot, generation);
+        } else {
+            mPromptLabelCache.clear();
+        }
         mPromptLabelCacheGeneration = generation;
         mPromptLabelCacheColumns = columns;
+        mPromptLabelCacheSnapshot = snapshot;
         return true;
+    }
+
+    private void retainPromptLabelsForNewSnapshot(PromptMarksSnapshot snapshot, long generation) {
+        PromptMarksSnapshot previous = mPromptLabelCacheSnapshot;
+        if (previous == null || mPromptLabelCacheGeneration == Long.MIN_VALUE) {
+            mPromptLabelCache.clear();
+            return;
+        }
+        int previousCount = previous.getRowCount();
+        int newCount = snapshot.getRowCount();
+        int addedCount = newCount - previousCount;
+        // Keep entries only when the generation advanced once per appended mark. Reset,
+        // scrollback trim, alt-screen switches and state restores bump generation extra or
+        // change the mark list independently, so they must clear the cache.
+        if (addedCount <= 0 || generation - mPromptLabelCacheGeneration != addedCount) {
+            mPromptLabelCache.clear();
+            return;
+        }
+        // A mark's absolute screen row is stable across output growth:
+        // fill-time row + row offset + transcript rows.
+        long previousBase = (long) previous.getRowOffset() + previous.getTranscriptRows();
+        long newBase = (long) snapshot.getRowOffset() + snapshot.getTranscriptRows();
+        int lastPreviousIndex = previousCount - 1;
+        for (int i = mPromptLabelCache.size() - 1; i >= 0; i--) {
+            int key = mPromptLabelCache.keyAt(i);
+            boolean keep = key >= 0 && key < newCount && key < lastPreviousIndex
+                && (long) previous.getRow(key) + previousBase
+                    == (long) snapshot.getRow(key) + newBase;
+            if (!keep) {
+                mPromptLabelCache.removeAt(i);
+            }
+        }
     }
 
     private int labelBackgroundColor(int color) {
@@ -3696,48 +3774,22 @@ public final class TerminalView extends View {
         mPromptLabelEmphasisAnimator = null;
     }
 
-    /**
-     * Builds the terminal-background backing with a soft alpha falloff on all four sides.
-     *
-     * <p>A horizontal {@link LinearGradient} carries the fill colour and its left/right fade;
-     * a vertical gradient supplies only an alpha mask through {@link PorterDuff.Mode#DST_IN}.
-     * The result has no stroke or hard boundary: each edge reaches zero alpha. The animation
-     * alpha is applied by the label's own cached paint at draw time, so the shader stays
-     * installed for the whole label lifetime without a per-frame setShader().</p>
-     */
-    private Shader buildPromptLabelBackgroundShader(float left, float top, float right,
-                                                    float bottom, int backgroundColor) {
-        float width = right - left;
-        float height = bottom - top;
-        float fadeX = Math.min(mPromptLabelEdgeFadePx, width / 3f);
-        float fadeY = Math.min(mPromptLabelEdgeFadePx, height / 3f);
-        int transparentBackground = backgroundColor & 0x00FFFFFF;
-        Shader horizontal = new LinearGradient(
-            left, top, right, top,
-            new int[]{transparentBackground, backgroundColor, backgroundColor,
-                transparentBackground},
-            new float[]{0f, fadeX / width, 1f - fadeX / width, 1f},
-            Shader.TileMode.CLAMP);
-        Shader verticalAlpha = new LinearGradient(
-            left, top, left, bottom,
-            new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
-            new float[]{0f, fadeY / height, 1f - fadeY / height, 1f},
-            Shader.TileMode.CLAMP);
-        return new ComposeShader(horizontal, verticalAlpha, PorterDuff.Mode.DST_IN);
-    }
-
     private static final class PromptLabel {
         final StaticLayout textLayout;
         /** This label's own paint copy, so per-label colour/alpha caches stay isolated. */
         final TextPaint textPaint;
-        /** Background paint carrying this label's gradient shader for its whole lifetime. */
+        /** Background paint carrying this label's fill colour for its whole lifetime. */
         final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        /** Base backing alpha before the drag visibility fade is applied. */
+        final int backgroundColorAlpha;
         /** Projected Y of the prompt mark this label is centred on. */
         final float markY;
         final float left;
         final float top;
         final float right;
         final float bottom;
+        /** Fully rounded pill radius: half the shorter side, which is the label height. */
+        final float cornerRadius;
         final float textX;
         /** Draw-time translate y: places the first line baseline at the label baseline. */
         final float baselineOffset;
@@ -3750,7 +3802,7 @@ public final class TerminalView extends View {
 
         PromptLabel(StaticLayout textLayout, TextPaint textPaint, float markY, float left,
                     float top, float right, float bottom, float textX, float baseline,
-                    Shader backgroundShader) {
+                    int backgroundColor) {
             this.textLayout = textLayout;
             this.textPaint = textPaint;
             this.markY = markY;
@@ -3758,10 +3810,12 @@ public final class TerminalView extends View {
             this.top = top;
             this.right = right;
             this.bottom = bottom;
+            this.cornerRadius = Math.min(right - left, bottom - top) / 2f;
             this.textX = textX;
             this.baselineOffset = baseline - textLayout.getLineBaseline(0);
+            this.backgroundColorAlpha = Color.alpha(backgroundColor);
             this.backgroundPaint.setStyle(Paint.Style.FILL);
-            this.backgroundPaint.setShader(backgroundShader);
+            this.backgroundPaint.setColor(backgroundColor);
         }
     }
 
@@ -3782,6 +3836,7 @@ public final class TerminalView extends View {
         requestParentDisallowIntercept(true);
         this.mScrollbarDragging = true;
         this.mScrollbarDragCenterY = fingerY;
+        refreshNewestPromptLabel();
         resetScrollbarMarkFeedback();
         animatePromptLabelVisibility(1f);
         updateScrollbarMarks();

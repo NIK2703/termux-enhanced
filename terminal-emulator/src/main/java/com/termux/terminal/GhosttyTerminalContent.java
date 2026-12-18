@@ -130,6 +130,19 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     /**
+     * Returns the full logical line at {@code externalRow}, including soft-wrapped
+     * continuation rows, trimmed. Returns {@code null} when the optional native
+     * prompt-label API is unavailable so callers can fall back to one row.
+     */
+    @Nullable
+    public synchronized String getPromptLabelText(int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.PROMPT_LABEL_APIS_AVAILABLE) {
+            return null;
+        }
+        return GhosttyNative.nativeGetPromptLabelText(mNativeHandle, externalRow);
+    }
+
+    /**
      * Lets the shell handle a click inside the current prompt area. Returns
      * {@code 1} when the click was consumed, {@code 0} when it was not a prompt
      * click, and a negative value on failure.

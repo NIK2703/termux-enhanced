@@ -22,11 +22,13 @@ import java.util.Arrays;
  * so a frame's row lookups avoid {@link java.util.LinkedHashMap} node unlink/relink work and the
  * cache never grows with the transcript.</p>
  *
- * <p>Frame-wide inputs (grid width/height, reverse video and palette hash) that change the
- * rendered pixels are tracked here. Selection bounds are not frame-wide: each record stores the
- * row-local {@code selx1/selx2} span it was recorded with, and {@link #matches} compares that
- * span per row. A selection drag therefore only re-records the rows whose own span changed
- * instead of wiping every clean row picture. {@code dirtyRect} and {@code pixelsValid} stay
+ * <p>Frame-wide inputs (grid width, reverse video and base palette hash) that change the
+ * rendered pixels are tracked here. Selection bounds, cursor style and the OSC 12 cursor-colour
+ * override are not frame-wide: each record stores the row-local inputs it was recorded with,
+ * and {@link #matches} compares them per row. A selection drag, DECSCUSR/focus change or
+ * cursor-colour change therefore re-records only the row whose own inputs changed instead of
+ * wiping every clean row picture. Viewport height is not a cache input either: a row picture
+ * is row-local and replays at any row count. {@code dirtyRect} and {@code pixelsValid} stay
  * inputs to the renderer: they decide whether a row may be read, not what the cached picture
  * contains.</p>
  */
@@ -43,6 +45,7 @@ final class RowPictureCache {
         int columns;
         int cursorX;
         int cursorStyle;
+        int cursorOverrideColor;
         int selectionX1;
         int selectionX2;
         long version;
@@ -136,7 +139,6 @@ final class RowPictureCache {
 
     private boolean mInitialized;
     private int mColumns;
-    private int mRows;
     private boolean mReverseVideo;
     private long mPaletteHash;
     private final RecordBudget mRecordBudget = new RecordBudget();
@@ -235,17 +237,15 @@ final class RowPictureCache {
      * Drop entries when a frame-wide input changes. Row content itself is invalidated by the
      * buffer's dirty bits, and selection is validated per row by {@link #matches}, not here.
      */
-    void prepare(int columns, int rows, boolean reverseVideo, long paletteHash) {
+    void prepare(int columns, boolean reverseVideo, long paletteHash) {
         if (!mInitialized) {
             mInitialized = true;
             mColumns = columns;
-            mRows = rows;
             mReverseVideo = reverseVideo;
             mPaletteHash = paletteHash;
             return;
         }
         if (columns == mColumns
-                && rows == mRows
                 && reverseVideo == mReverseVideo
                 && paletteHash == mPaletteHash) {
             return;
@@ -255,7 +255,6 @@ final class RowPictureCache {
         Arrays.fill(mLengths, (byte) 0);
         mSize = 0;
         mColumns = columns;
-        mRows = rows;
         mReverseVideo = reverseVideo;
         mPaletteHash = paletteHash;
     }
@@ -283,15 +282,18 @@ final class RowPictureCache {
 
     /** Whether a cached picture still describes this row's current inputs. */
     boolean matches(Entry cached, TerminalRow lineObject, int columns, int cursorX,
-                    int cursorStyle, int selectionX1, int selectionX2) {
+                    int cursorStyle, int selectionX1, int selectionX2,
+                    int cursorOverrideColor) {
         final boolean pictureMatches = cached.picture != null
                 && cached.version == lineObject.getContentGeneration()
                 && cached.columns == columns;
-        // The cursor style only affects the row that actually owns the cursor. A style change
-        // (DECSCUSR or focus switching to the hollow block) must not invalidate every cached row
-        // whose cursorX is -1 and whose picture has no cursor in it.
+        // Cursor-only inputs affect the row that actually owns the cursor. A style change
+        // (DECSCUSR or focus switching to the hollow block) or an OSC 12 colour change must not
+        // invalidate every cached row whose cursorX is -1 and whose picture has no cursor in it.
         final boolean cursorMatches = cached.cursorX == cursorX
-                && (cursorX < 0 || cached.cursorStyle == cursorStyle);
+                && (cursorX < 0
+                    || (cached.cursorStyle == cursorStyle
+                        && cached.cursorOverrideColor == cursorOverrideColor));
         final boolean selectionMatches = cached.selectionX1 == selectionX1
                 && cached.selectionX2 == selectionX2;
         return pictureMatches && cursorMatches && selectionMatches;
@@ -326,9 +328,9 @@ final class RowPictureCache {
      * scroll position.</p>
      */
     void record(Entry cached, TerminalRenderSource source, TerminalRow lineObject, int columns,
-                int cursorX, int selx1, int selx2, int cursorShape, boolean reverseVideo,
-                int[] palette, int rawBgColor, float lineSpacing, float fontWidth,
-                RowRenderer renderer) {
+                int cursorX, int selx1, int selx2, int cursorShape, int cursorOverrideColor,
+                boolean reverseVideo, int[] palette, int rawBgColor, float lineSpacing,
+                float fontWidth, RowRenderer renderer) {
         final float gridRight = columns * fontWidth;
         final int width = Math.max(1, (int) Math.ceil(gridRight));
         final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
@@ -349,6 +351,7 @@ final class RowPictureCache {
             cached.columns = columns;
             cached.cursorX = cursorX;
             cached.cursorStyle = cursorShape;
+            cached.cursorOverrideColor = cursorOverrideColor;
             cached.selectionX1 = selx1;
             cached.selectionX2 = selx2;
             cached.version = lineObject.getContentGeneration();

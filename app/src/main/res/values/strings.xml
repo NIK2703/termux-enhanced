@@ -875,6 +875,7 @@
          behaviour and needs only notification permission. The toast's vibration/sound is the
          existing "Bell behavior" setting, so no signal option is repeated here. -->
     <string name="termux_notification_delivery_mode_title">OSC 99 notification delivery</string>
+    <string name="termux_notification_osc133_delivery_mode_title">OSC 133 notification delivery</string>
     <string name="termux_notification_delivery_mode_notification">System notification</string>
     <string name="termux_notification_delivery_mode_toast">Popup toast</string>
 

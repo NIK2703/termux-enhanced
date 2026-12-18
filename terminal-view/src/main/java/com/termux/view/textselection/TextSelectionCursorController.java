@@ -508,7 +508,8 @@ public class TextSelectionCursorController implements CursorController {
      *
      * <p>A line break is removed. When spaces/tabs sit next to the break, the whole run collapses
      * to one space; a bare newline becomes nothing, so words are never glued together by an
-     * inserted space. Ordinary runs of spaces elsewhere are left as they were.</p>
+     * inserted space. Ordinary runs of spaces elsewhere are left as they were. Whitespace at the
+     * start and end of the resulting line is trimmed.</p>
      */
     static String joinLinesIntoOneLine(@Nullable String text) {
         if (text == null || text.isEmpty()) {
@@ -545,7 +546,7 @@ public class TextSelectionCursorController implements CursorController {
                 out.append(text, start, i);
             }
         }
-        return out.toString();
+        return out.toString().trim();
     }
 
     /** Get the currently selected text. */
