@@ -87,6 +87,22 @@ public final class MinifontGeometry {
     }
 
     public static boolean isLocalGraphic(int codePoint) {
+        // Routed for every non-ASCII cell. The implemented ranges occupy only a few narrow
+        // bands, so ordinary Cyrillic/CJK text and emoji reject with one or two comparisons
+        // instead of walking every range predicate below. Keep the outer bounds and gap checks
+        // in sync when adding a new local-graphic range (LEGACY_CIRCLE_BLOCK_END is the
+        // current maximum).
+        if (codePoint < VERTICAL_BOX_LINE_START || codePoint > LEGACY_CIRCLE_BLOCK_END) {
+            return false;
+        }
+        if (codePoint > BRAILLE_END && (codePoint < POWERLINE_START
+                || codePoint > 0xE0D4 && codePoint < BRANCH_START
+                || codePoint > BRANCH_END
+                    && (codePoint < SUPPLEMENT_BOX_START
+                        || codePoint > SUPPLEMENT_SIXTEENTH_END
+                            && codePoint < LEGACY_SEXTANT_START))) {
+            return false;
+        }
         if (isBoxDrawing(codePoint) || isBlockElement(codePoint) || isVerticalBoxLine(codePoint)) {
             return true;
         }

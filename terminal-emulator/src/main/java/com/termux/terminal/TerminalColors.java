@@ -28,6 +28,9 @@ public final class TerminalColors {
     /** Notified when the palette is changed outside the backend, so it can be pushed to Ghostty. */
     private Runnable mChangeListener;
 
+    /** Bumped on every mutation so renderers can cache the palette hash across frames. */
+    private long mVersion;
+
     public TerminalColors() {
         reset();
     }
@@ -49,9 +52,23 @@ public final class TerminalColors {
     }
 
     private void notifyChanged() {
+        markPaletteChanged();
         if (mChangeListener != null) {
             mChangeListener.run();
         }
+    }
+
+    /**
+     * Mark the palette contents as changed after direct writes to {@link #mCurrentColors}.
+     * Renderer-side palette-hash caches key on {@link #getVersion()} so they stay in sync
+     * without hashing every colour on each frame.
+     */
+    void markPaletteChanged() {
+        mVersion++;
+    }
+
+    long getVersion() {
+        return mVersion;
     }
 
     /**

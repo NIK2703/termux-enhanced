@@ -65,6 +65,7 @@ import com.termux.terminal.TerminalColors;
 import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalInputItem;
+import com.termux.terminal.TerminalRow;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.ViewportLinkSnapshot;
@@ -578,7 +579,6 @@ public final class TerminalView extends View {
     @Nullable
     private ValueAnimator mPromptLabelFadeAnimator;
     private final TextPaint mPromptLabelTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint mPromptLabelBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics mPromptLabelFontMetrics = new Paint.FontMetrics();
     /** Interspersed top/bottom pairs of already placed labels, in pixels. */
     private final float[] mPromptLabelOccupied = new float[PROMPT_LABEL_MAX_COUNT * 2];
@@ -615,18 +615,29 @@ public final class TerminalView extends View {
     private final float mPromptLabelScrollbarGapPx;
     private final float mPromptLabelVerticalOverlapPx;
     private final float mPromptLabelEdgeFadePx;
+    private final float mPromptLabelScreenMarginPx;
 
     /** Paint for the scrollbar track (a thin vertical strip). */
     private final Paint mScrollbarTrackPaint;
     /** OSC 8 link underline, tinted with the cell foreground like the Compose renderer. */
     private final Paint mOsc8UnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int mOsc8UnderlinePaintColor;
+    private boolean mOsc8UnderlinePaintColorSet;
     /**
      * Alpha for the top-edge progress fill. This strip is drawn over the terminal grid, so keep
      * it half transparent; the status-bar version in the window background stays opaque.
      */
     private static final int PROGRESS_STRIP_FILL_ALPHA = 0x80;
     /** OSC 9;4 progress strip painted along the top edge, like the Compose terminal pane. */
-    private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mProgressTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mProgressFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Last colours pushed into the two progress-strip paints, to skip per-frame setColor(). */
+    private int mProgressTrackPaintColor;
+    private boolean mProgressTrackPaintColorSet;
+    private int mProgressFillPaintColor;
+    private boolean mProgressFillPaintColorSet;
+    /** The strip height is a dp constant; resolve it once instead of every frame. */
+    private final float mProgressStripHeight;
     /** Smooths colour, fill position and fade for the top-edge strip. */
     private final ProgressTransition mProgressTransition =
         new ProgressTransition(this::invalidateProgressStrip);
@@ -657,6 +668,17 @@ public final class TerminalView extends View {
     private final Paint mScrollbarThumbActivePaint;
     /** Paint for the thumb outline in resting state (coloured with the active colour). */
     private final Paint mScrollbarThumbStrokePaint;
+    /** Last colours pushed into the three scrollbar paints, to skip per-frame setColor(). */
+    private int mScrollbarThumbPaintColor;
+    private boolean mScrollbarThumbPaintColorSet;
+    private int mScrollbarThumbActivePaintColor;
+    private boolean mScrollbarThumbActivePaintColorSet;
+    private int mScrollbarThumbStrokePaintColor;
+    private boolean mScrollbarThumbStrokePaintColorSet;
+    /** Cached fallback thumb base colour and the scheme background it was derived from. */
+    private int mFallbackScrollbarBackgroundColor;
+    private int mFallbackScrollbarBaseColor;
+    private boolean mFallbackScrollbarBaseColorSet;
     /** B7: reusable scrollbar-thumb rectangle — avoids allocating a new {@link RectF} every frame
      * (drawScrollbar + isOnThumb both used to construct one per call). */
     private final RectF mThumbRect = new RectF();
@@ -928,10 +950,11 @@ public final class TerminalView extends View {
         mPromptLabelScrollbarGapPx = dpToPx(PROMPT_LABEL_SCROLLBAR_GAP_DP, mDensity);
         mPromptLabelVerticalOverlapPx = dpToPx(PROMPT_LABEL_VERTICAL_OVERLAP_DP, mDensity);
         mPromptLabelEdgeFadePx = dpToPx(PROMPT_LABEL_EDGE_FADE_DP, mDensity);
+        mPromptLabelScreenMarginPx = dpToPx(PROMPT_LABEL_SCREEN_MARGIN_DP, mDensity);
+        mProgressStripHeight = Math.max(2f, dpToPx(3f, mDensity));
         mScrollbarMarkRearmPx = dpToPx(SCROLLBAR_MARK_REARM_DP, mDensity);
         mPromptLabelTextPaint.setTextSize(mPromptLabelTextSizePx);
         mPromptLabelTextPaint.setTypeface(Typeface.MONOSPACE);
-        mPromptLabelBackgroundPaint.setStyle(Paint.Style.FILL);
     }
 
     /**
@@ -1613,7 +1636,7 @@ public final class TerminalView extends View {
      * the Canvas path has no row-plan object, so the line is painted over the already rendered
      * row. Cells that already carry a real underline are skipped to avoid a double line.
      */
-    private void drawOsc8Underlines(Canvas canvas, int renderTopRow) {
+    private void drawOsc8Underlines(Canvas canvas, int renderTopRow, Rect dirtyRect) {
         if (mTermSession == null || mEmulator == null || mRenderer == null) {
             return;
         }
@@ -1639,9 +1662,17 @@ public final class TerminalView extends View {
         final int[] palette = mEmulator.getPalette();
         final float thickness = Math.max(1f, mRenderer.mTextSizePx / 14f);
         final float halfThickness = Math.max(1f, thickness * 0.5f);
+        final float gridOffsetX = mGridOffsetX;
+        final float gridTop = glyphYOffset();
+        // Adjacent segments usually share a row. getLineOrBlank() still does a snapshot
+        // generation check and a row-cache lookup on every call, so remember the last row
+        // instead of repeating it for each segment on the same line.
+        TerminalRow lastRow = null;
+        int lastAbsoluteRow = Integer.MIN_VALUE;
         for (int index = 0; index < segmentCount; index++) {
             ViewportLinkSnapshot.Segment segment = links.getSegment(index);
-            int screenRow = links.getTopRow() + segment.getRow() - renderTopRow;
+            final int absoluteRow = links.getTopRow() + segment.getRow();
+            int screenRow = absoluteRow - renderTopRow;
             if (screenRow < 0 || screenRow >= rows) {
                 continue;
             }
@@ -1650,7 +1681,26 @@ public final class TerminalView extends View {
             if (start >= end) {
                 continue;
             }
-            long style = mEmulator.getLineOrBlank(renderTopRow + screenRow).getStyle(start);
+            float left = gridOffsetX + start * cellWidth;
+            float right = gridOffsetX + end * cellWidth;
+            float bottom = gridTop + (screenRow + 1) * rowHeight - halfThickness;
+            float top = bottom - thickness;
+            // A partial repaint only needs underlines inside the dirty clip; clean segments
+            // already have their pixels on screen, matching Ghostty's dirty-gated highlighter.
+            // The canvas clips the same region, so skipping them changes no visible pixel.
+            if (dirtyRect != null && (right <= dirtyRect.left || left >= dirtyRect.right
+                    || bottom <= dirtyRect.top || top >= dirtyRect.bottom)) {
+                continue;
+            }
+            final TerminalRow row;
+            if (absoluteRow == lastAbsoluteRow) {
+                row = lastRow;
+            } else {
+                row = mEmulator.getLineOrBlank(absoluteRow);
+                lastRow = row;
+                lastAbsoluteRow = absoluteRow;
+            }
+            long style = row.getStyle(start);
             int effect = TextStyle.decodeEffect(style);
             if ((effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0) {
                 continue;
@@ -1667,11 +1717,12 @@ public final class TerminalView extends View {
                 }
                 color = palette[color];
             }
-            mOsc8UnderlinePaint.setColor(color);
-            float left = mGridOffsetX + start * cellWidth;
-            float right = mGridOffsetX + end * cellWidth;
-            float bottom = glyphYOffset() + (screenRow + 1) * rowHeight - halfThickness;
-            canvas.drawRect(left, bottom - thickness, right, bottom, mOsc8UnderlinePaint);
+            if (!mOsc8UnderlinePaintColorSet || mOsc8UnderlinePaintColor != color) {
+                mOsc8UnderlinePaint.setColor(color);
+                mOsc8UnderlinePaintColor = color;
+                mOsc8UnderlinePaintColorSet = true;
+            }
+            canvas.drawRect(left, top, right, bottom, mOsc8UnderlinePaint);
         }
     }
 
@@ -1714,22 +1765,33 @@ public final class TerminalView extends View {
     private void drawTerminalProgress(Canvas canvas) {
         updateProgressTransition();
 
-        final float visibility = mProgressTransition.visibility();
+        mProgressTransition.updateNow();
+        final float visibility = mProgressTransition.currentVisibility();
         final float width = getWidth();
         if (visibility <= 0f || width <= 0f) {
             return;
         }
-        final float height = Math.max(2f, dpToPx(3f, getResources().getDisplayMetrics().density));
-        final float left = width * mProgressTransition.startFraction();
-        final float right = width * mProgressTransition.endFraction();
-        final int progressColor = mProgressTransition.color();
-        final int trackAlpha = Math.round(0x33 * visibility);
-        mProgressPaint.setColor((progressColor & 0x00FFFFFF) | (trackAlpha << 24));
-        canvas.drawRect(0f, 0f, width, height, mProgressPaint);
+        final float height = mProgressStripHeight;
+        final float left = width * mProgressTransition.currentStartFraction();
+        final float right = width * mProgressTransition.currentEndFraction();
+        final int progressColor = mProgressTransition.currentColor();
+        final int trackColor = (progressColor & 0x00FFFFFF)
+            | (Math.round(0x33 * visibility) << 24);
+        if (!mProgressTrackPaintColorSet || mProgressTrackPaintColor != trackColor) {
+            mProgressTrackPaint.setColor(trackColor);
+            mProgressTrackPaintColor = trackColor;
+            mProgressTrackPaintColorSet = true;
+        }
+        canvas.drawRect(0f, 0f, width, height, mProgressTrackPaint);
         if (right > left) {
-            final int fillAlpha = Math.round(PROGRESS_STRIP_FILL_ALPHA * visibility);
-            mProgressPaint.setColor((progressColor & 0x00FFFFFF) | (fillAlpha << 24));
-            canvas.drawRect(left, 0f, right, height, mProgressPaint);
+            final int fillColor = (progressColor & 0x00FFFFFF)
+                | (Math.round(PROGRESS_STRIP_FILL_ALPHA * visibility) << 24);
+            if (!mProgressFillPaintColorSet || mProgressFillPaintColor != fillColor) {
+                mProgressFillPaint.setColor(fillColor);
+                mProgressFillPaintColor = fillColor;
+                mProgressFillPaintColorSet = true;
+            }
+            canvas.drawRect(left, 0f, right, height, mProgressFillPaint);
         }
     }
 
@@ -3218,26 +3280,23 @@ public final class TerminalView extends View {
         }
 
         float labelRight = viewWidth - mScrollbarWidth - mPromptLabelScrollbarGapPx;
-        float maxLabelWidth = labelRight
-            - dpToPx(PROMPT_LABEL_SCREEN_MARGIN_DP, mDensity);
+        float maxLabelWidth = labelRight - mPromptLabelScreenMarginPx;
         if (maxLabelWidth <= mPromptLabelPaddingHorizontalPx * 2f) {
             return;
         }
 
-        mPromptLabelTextPaint.setColor(
-            mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]);
-        mPromptLabelBackgroundPaint.setColor(labelBackgroundColor(
-            mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]));
+        final int textColor =
+            mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND];
+        final int backgroundColor = labelBackgroundColor(
+            mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
         ensurePromptLabelLayout(snapshot, viewWidth, viewHeight, columns, labelRight,
-            maxLabelWidth, mPromptLabelBackgroundPaint.getColor());
+            maxLabelWidth, backgroundColor);
         if (mPromptLabels.isEmpty()) {
-            mPromptLabelBackgroundPaint.setShader(null);
             return;
         }
 
         int baseAlpha = scaledPromptLabelAlpha(255);
         if (baseAlpha <= 0) {
-            mPromptLabelBackgroundPaint.setShader(null);
             return;
         }
         for (int index = 0; index < mPromptLabels.size(); index++) {
@@ -3249,20 +3308,37 @@ public final class TerminalView extends View {
             if (textAlpha <= 0) {
                 continue;
             }
-            mPromptLabelTextPaint.setAlpha(textAlpha);
-            mPromptLabelBackgroundPaint.setAlpha(baseAlpha);
-            mPromptLabelBackgroundPaint.setShader(label.backgroundShader);
+            // Each label owns its background paint/shader and text paint copy: the shader is
+            // installed once at layout time and the alpha is pushed only when the fade or the
+            // label's emphasis changes, so a steady frame performs no Paint setters at all.
+            if (label.appliedBackgroundAlpha != baseAlpha) {
+                label.backgroundPaint.setAlpha(baseAlpha);
+                label.appliedBackgroundAlpha = baseAlpha;
+            }
             canvas.drawRect(label.left, label.top, label.right, label.bottom,
-                mPromptLabelBackgroundPaint);
-            TextPaint textPaint = label.textLayout.getPaint();
-            textPaint.setColor(mPromptLabelTextPaint.getColor());
-            textPaint.setAlpha(textAlpha);
+                label.backgroundPaint);
+            TextPaint textPaint = label.textPaint;
+            if (!label.textStyleApplied) {
+                textPaint.setColor(textColor);
+                textPaint.setAlpha(textAlpha);
+                label.appliedTextColor = textColor;
+                label.appliedTextAlpha = textAlpha;
+                label.textStyleApplied = true;
+            } else {
+                if (label.appliedTextColor != textColor) {
+                    textPaint.setColor(textColor);
+                    label.appliedTextColor = textColor;
+                }
+                if (label.appliedTextAlpha != textAlpha) {
+                    textPaint.setAlpha(textAlpha);
+                    label.appliedTextAlpha = textAlpha;
+                }
+            }
             canvas.save();
-            canvas.translate(label.textX, label.baseline - label.textLayout.getLineBaseline(0));
+            canvas.translate(label.textX, label.baselineOffset);
             label.textLayout.draw(canvas);
             canvas.restore();
         }
-        mPromptLabelBackgroundPaint.setShader(null);
     }
 
     /**
@@ -3326,7 +3402,8 @@ public final class TerminalView extends View {
             return null;
         }
         float maxTextWidth = maxLabelWidth - mPromptLabelPaddingHorizontalPx * 2f;
-        StaticLayout textLayout = buildPromptLabelText(text, maxTextWidth);
+        TextPaint textPaint = new TextPaint(mPromptLabelTextPaint);
+        StaticLayout textLayout = buildPromptLabelText(text, maxTextWidth, textPaint);
         if (textLayout == null) {
             return null;
         }
@@ -3357,7 +3434,7 @@ public final class TerminalView extends View {
         mPromptLabelOccupied[pair] = top;
         mPromptLabelOccupied[pair + 1] = bottom;
         mPromptLabelOccupiedCount++;
-        return new PromptLabel(textLayout, markY, left, top, labelRight, bottom,
+        return new PromptLabel(textLayout, textPaint, markY, left, top, labelRight, bottom,
             left + mPromptLabelPaddingHorizontalPx, baseline, background);
     }
 
@@ -3367,9 +3444,10 @@ public final class TerminalView extends View {
      * code points fade instead of ending in an ellipsis.
      */
     @Nullable
-    private StaticLayout buildPromptLabelText(String source, float maxTextWidth) {
+    private StaticLayout buildPromptLabelText(String source, float maxTextWidth,
+                                              TextPaint textPaint) {
         StaticLayout full = buildPromptLabelTextLayout(
-            source, maxTextWidth, PROMPT_LABEL_MAX_LINES + 1);
+            source, maxTextWidth, PROMPT_LABEL_MAX_LINES + 1, textPaint);
         if (full.getLineCount() <= PROMPT_LABEL_MAX_LINES) {
             return full;
         }
@@ -3390,7 +3468,8 @@ public final class TerminalView extends View {
         }
         SpannableString faded = new SpannableString(source.substring(0, end));
         TextFade.fadeTail(faded, faded.length());
-        return buildPromptLabelTextLayout(faded, maxTextWidth, PROMPT_LABEL_MAX_LINES);
+        return buildPromptLabelTextLayout(faded, maxTextWidth, PROMPT_LABEL_MAX_LINES,
+            textPaint);
     }
 
     private float widestPromptLabelLine(StaticLayout layout) {
@@ -3402,11 +3481,11 @@ public final class TerminalView extends View {
     }
 
     private StaticLayout buildPromptLabelTextLayout(CharSequence text, float maxWidthPx,
-                                                    int maxLines) {
+                                                    int maxLines, TextPaint textPaint) {
         final int width = Math.max(1, (int) Math.ceil(maxWidthPx));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             return StaticLayout.Builder.obtain(
-                    text, 0, text.length(), mPromptLabelTextPaint, width)
+                    text, 0, text.length(), textPaint, width)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
                 .setLineSpacing(0f, 1f)
@@ -3414,7 +3493,7 @@ public final class TerminalView extends View {
                 .setMaxLines(maxLines)
                 .build();
         }
-        return new StaticLayout(text, mPromptLabelTextPaint, width,
+        return new StaticLayout(text, textPaint, width,
             Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
     }
 
@@ -3623,8 +3702,8 @@ public final class TerminalView extends View {
      * <p>A horizontal {@link LinearGradient} carries the fill colour and its left/right fade;
      * a vertical gradient supplies only an alpha mask through {@link PorterDuff.Mode#DST_IN}.
      * The result has no stroke or hard boundary: each edge reaches zero alpha. The animation
-     * alpha is applied by the paint at draw time, so the shader can be cached for the whole
-     * label lifetime.</p>
+     * alpha is applied by the label's own cached paint at draw time, so the shader stays
+     * installed for the whole label lifetime without a per-frame setShader().</p>
      */
     private Shader buildPromptLabelBackgroundShader(float left, float top, float right,
                                                     float bottom, int backgroundColor) {
@@ -3649,6 +3728,10 @@ public final class TerminalView extends View {
 
     private static final class PromptLabel {
         final StaticLayout textLayout;
+        /** This label's own paint copy, so per-label colour/alpha caches stay isolated. */
+        final TextPaint textPaint;
+        /** Background paint carrying this label's gradient shader for its whole lifetime. */
+        final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         /** Projected Y of the prompt mark this label is centred on. */
         final float markY;
         final float left;
@@ -3656,21 +3739,29 @@ public final class TerminalView extends View {
         final float right;
         final float bottom;
         final float textX;
-        final float baseline;
-        final Shader backgroundShader;
+        /** Draw-time translate y: places the first line baseline at the label baseline. */
+        final float baselineOffset;
+        /** Last alpha pushed into the background paint, to skip repeated setters. */
+        int appliedBackgroundAlpha = -1;
+        /** Last text colour/alpha pushed into the label's paint, to skip repeated setters. */
+        int appliedTextColor;
+        int appliedTextAlpha;
+        boolean textStyleApplied;
 
-        PromptLabel(StaticLayout textLayout, float markY, float left, float top,
-                    float right, float bottom, float textX, float baseline,
+        PromptLabel(StaticLayout textLayout, TextPaint textPaint, float markY, float left,
+                    float top, float right, float bottom, float textX, float baseline,
                     Shader backgroundShader) {
             this.textLayout = textLayout;
+            this.textPaint = textPaint;
             this.markY = markY;
             this.left = left;
             this.top = top;
             this.right = right;
             this.bottom = bottom;
             this.textX = textX;
-            this.baseline = baseline;
-            this.backgroundShader = backgroundShader;
+            this.baselineOffset = baseline - textLayout.getLineBaseline(0);
+            this.backgroundPaint.setStyle(Paint.Style.FILL);
+            this.backgroundPaint.setShader(backgroundShader);
         }
     }
 
@@ -4329,7 +4420,7 @@ public final class TerminalView extends View {
                 mKittyImageLayer.unbind();
             }
         }
-        drawOsc8Underlines(canvas, renderTopRow);
+        drawOsc8Underlines(canvas, renderTopRow, dirtyRect);
         if (isFullClip) {
             this.mPixelsValid = true;
             this.mUncoveredRecoveryClip.setEmpty();
@@ -4653,12 +4744,33 @@ public final class TerminalView extends View {
         this.mLastThumbTop = (int) Math.floor(thumbRect.top);
         this.mLastThumbBottom = (int) Math.ceil(thumbRect.bottom);
         int color = scrollbarThumbFillColor();
-        Paint paint = this.mScrollbarDragging ? this.mScrollbarThumbActivePaint : this.mScrollbarThumbPaint;
-        paint.setColor(color);
+        final Paint paint;
+        if (this.mScrollbarDragging) {
+            if (!mScrollbarThumbActivePaintColorSet
+                    || mScrollbarThumbActivePaintColor != color) {
+                this.mScrollbarThumbActivePaint.setColor(color);
+                mScrollbarThumbActivePaintColor = color;
+                mScrollbarThumbActivePaintColorSet = true;
+            }
+            paint = this.mScrollbarThumbActivePaint;
+        } else {
+            if (!mScrollbarThumbPaintColorSet || mScrollbarThumbPaintColor != color) {
+                this.mScrollbarThumbPaint.setColor(color);
+                mScrollbarThumbPaintColor = color;
+                mScrollbarThumbPaintColorSet = true;
+            }
+            paint = this.mScrollbarThumbPaint;
+        }
         float radius = ScrollbarThumbGeometry.cornerRadius(thumbRect.width(), thumbRect.height());
         canvas.drawRoundRect(thumbRect, radius, radius, paint);
         if (!this.mScrollbarDragging) {
-            this.mScrollbarThumbStrokePaint.setColor(scrollbarThumbStrokeColor());
+            final int strokeColor = scrollbarThumbStrokeColor();
+            if (!mScrollbarThumbStrokePaintColorSet
+                    || mScrollbarThumbStrokePaintColor != strokeColor) {
+                this.mScrollbarThumbStrokePaint.setColor(strokeColor);
+                mScrollbarThumbStrokePaintColor = strokeColor;
+                mScrollbarThumbStrokePaintColorSet = true;
+            }
             canvas.drawRoundRect(thumbRect, radius, radius, this.mScrollbarThumbStrokePaint);
         }
     }
@@ -4674,11 +4786,18 @@ public final class TerminalView extends View {
         return this.mScrollbarColorsSet ? this.mScrollbarActiveColor : fallbackScrollbarColor(31);
     }
 
-    private static int fallbackScrollbarColor(int alpha) {
-        int bg = TerminalColors.COLOR_SCHEME.mDefaultColors[257];
-        boolean isLight = TerminalColors.getPerceivedBrightnessOfColor(bg) >= 130;
-        int base = isLight ? 0 : 16777215;
-        return (alpha << 24) | base;
+    private int fallbackScrollbarColor(int alpha) {
+        final int bg = TerminalColors.COLOR_SCHEME.mDefaultColors[257];
+        if (!mFallbackScrollbarBaseColorSet || mFallbackScrollbarBackgroundColor != bg) {
+            // The scheme background only changes on a theme/scheme swap. Computing its
+            // perceived brightness costs three Math.pow() calls, so keep the derived base
+            // colour until the background actually changes.
+            mFallbackScrollbarBaseColor =
+                TerminalColors.getPerceivedBrightnessOfColor(bg) >= 130 ? 0 : 16777215;
+            mFallbackScrollbarBackgroundColor = bg;
+            mFallbackScrollbarBaseColorSet = true;
+        }
+        return (alpha << 24) | mFallbackScrollbarBaseColor;
     }
 
     private void clearThumbExtent() {

@@ -161,6 +161,15 @@ public final class Minifont {
         private final Matrix tiledMatrix = new Matrix();
         private BitmapShader tiledShader;
         private Mask tiledMask;
+        /**
+         * Last translation pushed into {@link #tiledMatrix}. Static frames redraw the same tiled
+         * spans at the same cell coordinates, so the matrix and shader local-matrix stay put
+         * instead of paying two JNI calls per span. Replaced shader resets the cache because a new
+         * BitmapShader starts with an identity local matrix.
+         */
+        private int tiledMatrixLeft;
+        private int tiledMatrixTop;
+        private boolean tiledMatrixValid;
         private int tiledColor;
         private boolean tiledColorSet;
         private boolean tiledAtop;
@@ -173,6 +182,9 @@ public final class Minifont {
         /** Last xfermode applied to {@link #tint}; end() restores it to null (atop=false). */
         private boolean tintAtop;
         private boolean tintAtopSet;
+        /** Last colour filter applied to {@link #tint}; end() invalidates it. */
+        private int tintColor;
+        private boolean tintColorSet;
         private final LruCache<Integer, PorterDuffColorFilter> colorFilters = new LruCache<>(256);
         /** Last tint filter, avoiding the synchronized LruCache for adjacent same-colour runs. */
         private PorterDuffColorFilter lastColorFilter;
@@ -214,7 +226,11 @@ public final class Minifont {
 
         /** Configure the tint for one run. Must be paired with {@link #end()}. */
         public void begin(int color, boolean srcAtop) {
-            tint.setColorFilter(getColorFilter(color));
+            if (!tintColorSet || tintColor != color) {
+                tint.setColorFilter(getColorFilter(color));
+                tintColor = color;
+                tintColorSet = true;
+            }
             // Colour changes between spans must not repeat the same native setXfermode()
             // call; frame-level callers keep the mode active across rows.
             if (!tintAtopSet || tintAtop != srcAtop) {
@@ -332,6 +348,7 @@ public final class Minifont {
                 tiledShader = new BitmapShader(mask.bitmap,
                     Shader.TileMode.REPEAT, Shader.TileMode.CLAMP);
                 tiled.setShader(tiledShader);
+                tiledMatrixValid = false;
             }
             if (!tiledColorSet || tiledColor != color) {
                 tiled.setColorFilter(getColorFilter(color));
@@ -343,8 +360,13 @@ public final class Minifont {
                 tiledAtop = srcAtop;
                 tiledAtopSet = true;
             }
-            tiledMatrix.setTranslate(left, top);
-            tiledShader.setLocalMatrix(tiledMatrix);
+            if (!tiledMatrixValid || tiledMatrixLeft != left || tiledMatrixTop != top) {
+                tiledMatrix.setTranslate(left, top);
+                tiledShader.setLocalMatrix(tiledMatrix);
+                tiledMatrixLeft = left;
+                tiledMatrixTop = top;
+                tiledMatrixValid = true;
+            }
             canvas.drawRect(left, top, right, bottom, tiled);
             return true;
         }
@@ -391,7 +413,10 @@ public final class Minifont {
                 tint.setXfermode(null);
                 tintAtop = false;
             }
-            tint.setColorFilter(null);
+            if (tintColorSet) {
+                tint.setColorFilter(null);
+                tintColorSet = false;
+            }
         }
 
         private ColorFilter getColorFilter(int color) {

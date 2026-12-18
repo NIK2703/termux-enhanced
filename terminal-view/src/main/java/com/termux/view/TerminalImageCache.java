@@ -2,7 +2,6 @@ package com.termux.view;
 
 import android.graphics.Bitmap;
 import android.util.Log;
-import android.util.LruCache;
 import android.util.SparseArray;
 
 import androidx.annotation.Nullable;
@@ -148,14 +147,211 @@ public final class TerminalImageCache {
         }
     }
 
-    private final LruCache<Integer, Entry> mEntries;
+    /**
+     * Byte-budgeted LRU cache keyed by primitive {@code int} image ids.
+     *
+     * <p>Replaces {@code android.util.LruCache<Integer, Entry>} on the draw path: lookups avoid
+     * {@link Integer} boxing and synchronized map/list mutation while preserving the same
+     * access-order promotion and byte-budget eviction (least-recently-used tail first). The
+     * cache is main-thread-only like its owner, and eviction only drops its reference to an
+     * entry; bitmaps are never recycled while a frame may still be sampling them.</p>
+     */
+    private static final class IntKeyLruCache {
+        private static final class Node {
+            final int key;
+            final Entry value;
+            Node hashNext;
+            Node prev;
+            Node next;
+
+            Node(int key, Entry value) {
+                this.key = key;
+                this.value = value;
+            }
+        }
+
+        private Node[] mBuckets = new Node[16];
+        private int mThreshold = 12;
+        private Node mHead;
+        private Node mTail;
+        private long mSize;
+        private int mCount;
+        private final int mMaxSize;
+        private final Runnable mOnRemoved;
+
+        IntKeyLruCache(int maxSize, Runnable onRemoved) {
+            mMaxSize = maxSize;
+            mOnRemoved = onRemoved;
+        }
+
+        private static int spread(int key) {
+            final int hash = key * 0x9E3779B9;
+            return hash ^ (hash >>> 16);
+        }
+
+        @Nullable
+        private Node findNode(int key) {
+            final int bucket = spread(key) & (mBuckets.length - 1);
+            for (Node node = mBuckets[bucket]; node != null; node = node.hashNext) {
+                if (node.key == key) {
+                    return node;
+                }
+            }
+            return null;
+        }
+
+        @Nullable
+        Entry get(int key) {
+            final Node node = findNode(key);
+            if (node == null) {
+                return null;
+            }
+            moveToHead(node);
+            return node.value;
+        }
+
+        void put(int key, Entry value) {
+            final Node existing = findNode(key);
+            if (existing != null) {
+                removeNode(existing);
+            }
+            final Node node = new Node(key, value);
+            final int bucket = spread(key) & (mBuckets.length - 1);
+            node.hashNext = mBuckets[bucket];
+            mBuckets[bucket] = node;
+            linkHead(node);
+            mSize += value.sizeBytes();
+            mCount++;
+            if (mCount > mThreshold) {
+                rehash(mBuckets.length * 2);
+            }
+            trimToSize(mMaxSize);
+        }
+
+        @Nullable
+        Entry remove(int key) {
+            final Node node = findNode(key);
+            if (node == null) {
+                return null;
+            }
+            final Entry value = node.value;
+            removeNode(node);
+            return value;
+        }
+
+        void evictAll() {
+            while (mTail != null) {
+                removeNode(mTail);
+            }
+        }
+
+        void trimToSize(int maxSize) {
+            while (mSize > maxSize && mTail != null) {
+                removeNode(mTail);
+            }
+        }
+
+        int size() {
+            return (int) Math.min(Integer.MAX_VALUE, mSize);
+        }
+
+        Map<Integer, Entry> snapshot() {
+            final Map<Integer, Entry> result =
+                new HashMap<>(Math.max(4, (int) (mCount / 0.75f) + 1));
+            for (Node node = mHead; node != null; node = node.next) {
+                result.put(node.key, node.value);
+            }
+            return result;
+        }
+
+        private void removeNode(Node node) {
+            unlinkHash(node);
+            unlinkLru(node);
+            mSize -= node.value.sizeBytes();
+            mCount--;
+            node.hashNext = null;
+            mOnRemoved.run();
+        }
+
+        private void unlinkHash(Node node) {
+            final int bucket = spread(node.key) & (mBuckets.length - 1);
+            Node current = mBuckets[bucket];
+            if (current == node) {
+                mBuckets[bucket] = node.hashNext;
+                return;
+            }
+            while (current != null && current.hashNext != node) {
+                current = current.hashNext;
+            }
+            if (current != null) {
+                current.hashNext = node.hashNext;
+            }
+        }
+
+        private void unlinkLru(Node node) {
+            if (node.prev != null) {
+                node.prev.next = node.next;
+            } else {
+                mHead = node.next;
+            }
+            if (node.next != null) {
+                node.next.prev = node.prev;
+            } else {
+                mTail = node.prev;
+            }
+            node.prev = null;
+            node.next = null;
+        }
+
+        private void linkHead(Node node) {
+            node.prev = null;
+            node.next = mHead;
+            if (mHead != null) {
+                mHead.prev = node;
+            } else {
+                mTail = node;
+            }
+            mHead = node;
+        }
+
+        private void moveToHead(Node node) {
+            if (node == mHead) {
+                return;
+            }
+            if (node.prev != null) {
+                node.prev.next = node.next;
+            } else {
+                mHead = node.next;
+            }
+            if (node.next != null) {
+                node.next.prev = node.prev;
+            } else {
+                mTail = node.prev;
+            }
+            linkHead(node);
+        }
+
+        private void rehash(int newCapacity) {
+            // All nodes are threaded through the LRU list, so reinsertion never needs to walk
+            // the old bucket table.
+            mBuckets = new Node[newCapacity];
+            mThreshold = newCapacity - (newCapacity >>> 2);
+            for (Node node = mHead; node != null; node = node.next) {
+                final int bucket = spread(node.key) & (newCapacity - 1);
+                node.hashNext = mBuckets[bucket];
+                mBuckets[bucket] = node;
+            }
+        }
+    }
+
+    private final IntKeyLruCache mEntries;
     private final int mMaxBytes;
     /** Set when an entry was evicted/inserted, so the generation-only fast path cannot miss it. */
     private boolean mNeedsRescan = true;
     private final Map<Long, Long> mPending = new HashMap<>();
     private final Map<Long, Long> mFailed = new HashMap<>();
-    private final Map<Integer, Long> mReconciledPlacements = new HashMap<>();
-    private final Map<Integer, Long> mReconciledPayloads = new HashMap<>();
+    private final BucketGenerations mReconciledPlacements = new BucketGenerations();
+    private final BucketGenerations mReconciledPayloads = new BucketGenerations();
     private final Map<Integer, Long> mRequestedPayloads = new HashMap<>();
     private final List<Runnable> mListeners = new ArrayList<>();
     private final WeakReference<TerminalSession> mSessionRef;
@@ -184,18 +380,7 @@ public final class TerminalImageCache {
         mSessionRef = new WeakReference<>(session);
         mSessionImageStateEpoch = session.getGhosttyImageStateEpoch();
         mMaxBytes = maxBytes;
-        mEntries = new LruCache<Integer, Entry>(maxBytes) {
-            @Override
-            protected int sizeOf(Integer key, Entry value) {
-                return value.sizeBytes();
-            }
-
-            @Override
-            protected void entryRemoved(boolean evicted, Integer key, Entry oldValue,
-                                        Entry newValue) {
-                mNeedsRescan = true;
-            }
-        };
+        mEntries = new IntKeyLruCache(maxBytes, () -> mNeedsRescan = true);
     }
 
     /** Register a main-thread callback invoked after a decode inserted a bitmap. */
@@ -294,8 +479,8 @@ public final class TerminalImageCache {
         final long payloadGeneration = snapshot.getImagePayloadGeneration();
         if (!mNeedsRescan
             && count == mLastImageCount
-            && matches(mReconciledPlacements, bucket, placementsGeneration)
-            && matches(mReconciledPayloads, bucket, payloadGeneration)) {
+            && mReconciledPlacements.matches(bucket, placementsGeneration)
+            && mReconciledPayloads.matches(bucket, payloadGeneration)) {
             return;
         }
         mNeedsRescan = false;
@@ -510,7 +695,7 @@ public final class TerminalImageCache {
             if (entry.exactBitmapFor(bucket) != null) {
                 return;
             }
-            // Re-put so LruCache re-measures the entry after the new bitmap is attached. The
+            // Re-put so the LRU re-measures the entry after the new bitmap is attached. The
             // preview (and other size variants) stay on the same entry.
             mEntries.remove(imageId);
         } else {
@@ -668,9 +853,49 @@ public final class TerminalImageCache {
         logMetrics("trim");
     }
 
-    private static boolean matches(Map<Integer, Long> values, int bucket, long generation) {
-        Long value = values.get(bucket);
-        return value != null && value == generation;
+    /**
+     * Primitive bucket -> generation table for the per-frame reconciliation fast path. The live
+     * view checks one bucket on every draw; replacing a boxed HashMap keeps that check allocation
+     * free. Only a handful of thumbnail buckets are ever used, so a small linear table avoids
+     * hashing and boxing overhead.
+     */
+    private static final class BucketGenerations {
+        private int[] mBuckets = new int[4];
+        private long[] mGenerations = new long[4];
+        private int mCount;
+
+        boolean matches(int bucket, long generation) {
+            for (int i = 0; i < mCount; i++) {
+                if (mBuckets[i] == bucket) {
+                    return mGenerations[i] == generation;
+                }
+            }
+            return false;
+        }
+
+        void put(int bucket, long generation) {
+            for (int i = 0; i < mCount; i++) {
+                if (mBuckets[i] == bucket) {
+                    mGenerations[i] = generation;
+                    return;
+                }
+            }
+            if (mCount == mBuckets.length) {
+                final int[] buckets = new int[mCount << 1];
+                final long[] generations = new long[mCount << 1];
+                System.arraycopy(mBuckets, 0, buckets, 0, mCount);
+                System.arraycopy(mGenerations, 0, generations, 0, mCount);
+                mBuckets = buckets;
+                mGenerations = generations;
+            }
+            mBuckets[mCount] = bucket;
+            mGenerations[mCount] = generation;
+            mCount++;
+        }
+
+        void clear() {
+            mCount = 0;
+        }
     }
 
     private static int bucketFor(int maxDimensionPx) {

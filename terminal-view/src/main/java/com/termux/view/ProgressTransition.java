@@ -81,14 +81,22 @@ public final class ProgressTransition {
      * flight instead of the default duration. Every other caller keeps the shared duration.</p>
      */
     public void setTarget(int state, int value, int color, boolean visible, long durationMs) {
+        final boolean nextVisible = visible
+            && state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
+        // A settled transition already displays its target: the common steady-state frame
+        // returns before reading the clock or running update() at all.
+        final int settledColor = nextVisible ? color & 0x00FFFFFF : mColor;
+        if (!mAnimating && mTargetVisible == nextVisible
+                && sameTarget(state, value, settledColor, nextVisible)) {
+            return;
+        }
+
         final long now = SystemClock.uptimeMillis();
         update(now);
 
-        final boolean nextVisible = visible
-            && state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
         final int nextColor = nextVisible ? color & 0x00FFFFFF : mColor;
         if (mTargetVisible == nextVisible
-            && sameTarget(state, value, nextColor, nextVisible)) {
+                && sameTarget(state, value, nextColor, nextVisible)) {
             return;
         }
 
@@ -203,6 +211,34 @@ public final class ProgressTransition {
         }
         snapToTarget();
         mInvalidate.run();
+    }
+
+    /**
+     * Advance the transition once so a draw can read several fields from the same instant.
+     * The individual getters each advance independently for callers that sample a single field
+     * (or tests); the strip draw samples visibility, both fractions and the colour together and
+     * must not pay four clock reads and four interpolations per frame (or mix two instants).
+     */
+    void updateNow() {
+        if (mAnimating) {
+            update(SystemClock.uptimeMillis());
+        }
+    }
+
+    float currentVisibility() {
+        return mAlpha;
+    }
+
+    float currentStartFraction() {
+        return mStart;
+    }
+
+    float currentEndFraction() {
+        return mEnd;
+    }
+
+    int currentColor() {
+        return mColor;
     }
 
     /** Current visibility multiplier, 0 when the band is fully gone. */

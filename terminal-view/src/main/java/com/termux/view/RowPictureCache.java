@@ -19,8 +19,11 @@ import java.util.Arrays;
  * {@link java.util.LinkedHashMap} node unlink/relink work and the cache never grows with the
  * transcript.</p>
  *
- * <p>Frame-wide inputs (grid width/height, reverse video, palette hash and selection bounds) that
- * change the rendered pixels are tracked here. {@code dirtyRect} and {@code pixelsValid} stay
+ * <p>Frame-wide inputs (grid width/height, reverse video and palette hash) that change the
+ * rendered pixels are tracked here. Selection bounds are not frame-wide: each record stores the
+ * row-local {@code selx1/selx2} span it was recorded with, and {@link #matches} compares that
+ * span per row. A selection drag therefore only re-records the rows whose own span changed
+ * instead of wiping every clean row picture. {@code dirtyRect} and {@code pixelsValid} stay
  * inputs to the renderer: they decide whether a row may be read, not what the cached picture
  * contains.</p>
  */
@@ -43,9 +46,23 @@ final class RowPictureCache {
         Entry() {}
     }
 
-    /** @return a fresh row picture record for {@link #record}. */
+    /** Return a reusable row picture record, or allocate one when the small pool is empty. */
     Entry createEntry() {
+        if (mFreeCount > 0) {
+            final Entry recycled = mFreeEntries[--mFreeCount];
+            mFreeEntries[mFreeCount] = null;
+            return recycled;
+        }
         return new Entry();
+    }
+
+    private void recycle(Entry entry) {
+        if (entry == null) {
+            return;
+        }
+        if (mFreeCount < mFreeEntries.length) {
+            mFreeEntries[mFreeCount++] = entry;
+        }
     }
 
     /** Paints one row into a picture; owned by the renderer, invoked by the cache. */
@@ -98,6 +115,14 @@ final class RowPictureCache {
     private final TerminalRow[] mKeys = new TerminalRow[SLOT_COUNT];
     private final Entry[] mValues = new Entry[SLOT_COUNT];
     private final byte[] mLengths = new byte[BUCKET_COUNT];
+    /**
+     * Small bounded pool of evicted records. A record keeps its recorded {@link Picture}; the
+     * next miss re-records it instead of allocating another Entry and native display list.
+     * The pool is capped so clearing / palette changes still release most memory.
+     */
+    private static final int FREE_ENTRY_LIMIT = 16;
+    private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
+    private int mFreeCount;
     private int mSize;
 
     private static int bucketOf(TerminalRow row) {
@@ -110,10 +135,6 @@ final class RowPictureCache {
     private int mRows;
     private boolean mReverseVideo;
     private long mPaletteHash;
-    private int mSelectionY1;
-    private int mSelectionY2;
-    private int mSelectionX1;
-    private int mSelectionX2;
     private final RecordBudget mRecordBudget = new RecordBudget();
 
     /** Manual diagnostics only: hit/miss/record/evict totals since the renderer was created. */
@@ -154,6 +175,7 @@ final class RowPictureCache {
             if (mKeys[slot] != row) {
                 continue;
             }
+            final Entry previous = mValues[slot];
             if (i != length - 1) {
                 final int moved = length - 1 - i;
                 System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
@@ -161,6 +183,9 @@ final class RowPictureCache {
                 mKeys[base + length - 1] = row;
             }
             mValues[base + length - 1] = entry;
+            if (previous != entry) {
+                recycle(previous);
+            }
             return;
         }
         if (length < BUCKET_SIZE) {
@@ -172,10 +197,12 @@ final class RowPictureCache {
         }
         // Full bucket: evict the least-recently-used entry and append the new one.
         final int last = BUCKET_SIZE - 1;
+        final Entry evicted = mValues[base + last];
         System.arraycopy(mKeys, base + 1, mKeys, base, last);
         System.arraycopy(mValues, base + 1, mValues, base, last);
         mKeys[base + last] = row;
         mValues[base + last] = entry;
+        recycle(evicted);
         mEvictions++;
     }
 
@@ -194,10 +221,12 @@ final class RowPictureCache {
                 System.arraycopy(mValues, slot + 1, mValues, slot, moved);
             }
             mKeys[base + length - 1] = null;
+            final Entry removed = mValues[base + length - 1];
             mValues[base + length - 1] = null;
             mLengths[bucket] = (byte) (length - 1);
             mSize--;
             mEvictions++;
+            recycle(removed);
             return;
         }
     }
@@ -237,37 +266,29 @@ final class RowPictureCache {
         Arrays.fill(mKeys, null);
         Arrays.fill(mValues, null);
         Arrays.fill(mLengths, (byte) 0);
+        Arrays.fill(mFreeEntries, null);
+        mFreeCount = 0;
         mSize = 0;
         mInitialized = false;
     }
 
     /**
      * Drop entries when a frame-wide input changes. Row content itself is invalidated by the
-     * buffer's dirty bits, not here.
+     * buffer's dirty bits, and selection is validated per row by {@link #matches}, not here.
      */
-    void prepare(int columns, int rows, boolean reverseVideo, long paletteHash,
-                 int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+    void prepare(int columns, int rows, boolean reverseVideo, long paletteHash) {
         if (!mInitialized) {
             mInitialized = true;
             mColumns = columns;
             mRows = rows;
             mReverseVideo = reverseVideo;
             mPaletteHash = paletteHash;
-            mSelectionY1 = selectionY1;
-            mSelectionY2 = selectionY2;
-            mSelectionX1 = selectionX1;
-            mSelectionX2 = selectionX2;
             return;
         }
-        final boolean sizeMatches = columns == mColumns
+        if (columns == mColumns
                 && rows == mRows
                 && reverseVideo == mReverseVideo
-                && paletteHash == mPaletteHash;
-        final boolean selectionMatches = selectionY1 == mSelectionY1
-                && selectionY2 == mSelectionY2
-                && selectionX1 == mSelectionX1
-                && selectionX2 == mSelectionX2;
-        if (sizeMatches && selectionMatches) {
+                && paletteHash == mPaletteHash) {
             return;
         }
         Arrays.fill(mKeys, null);
@@ -278,10 +299,6 @@ final class RowPictureCache {
         mRows = rows;
         mReverseVideo = reverseVideo;
         mPaletteHash = paletteHash;
-        mSelectionY1 = selectionY1;
-        mSelectionY2 = selectionY2;
-        mSelectionX1 = selectionX1;
-        mSelectionX2 = selectionX2;
     }
 
     void beginRecordBudget(int dirtyVisible) {
@@ -329,6 +346,15 @@ final class RowPictureCache {
         canvas.translate(0f, rowTop - lineSpacing);
         canvas.drawPicture(cached.picture);
         canvas.restore();
+    }
+
+    /**
+     * Draw a picture after the caller installed its vertical translation. A contiguous run of
+     * cached rows shares one canvas save/restore and advances the translation by the row pitch,
+     * removing two canvas state calls per cached row compared with {@link #draw}.
+     */
+    void drawTranslated(Canvas canvas, Entry cached) {
+        canvas.drawPicture(cached.picture);
     }
 
     /**

@@ -405,6 +405,29 @@ public final class TerminalRenderer {
         private final TerminalRow[] mKeys = new TerminalRow[SLOT_COUNT];
         private final VisualRunCacheEntry[] mValues = new VisualRunCacheEntry[SLOT_COUNT];
         private final byte[] mLengths = new byte[BUCKET_COUNT];
+        /**
+         * Small pool of evicted entries, reusing their already-grown run/text/minifont arrays
+         * instead of allocating a fresh VisualRunCacheEntry on the next miss.
+         */
+        private static final int FREE_ENTRY_LIMIT = 16;
+        private final VisualRunCacheEntry[] mFreeEntries =
+            new VisualRunCacheEntry[FREE_ENTRY_LIMIT];
+        private int mFreeCount;
+
+        VisualRunCacheEntry createEntry() {
+            if (mFreeCount > 0) {
+                final VisualRunCacheEntry recycled = mFreeEntries[--mFreeCount];
+                mFreeEntries[mFreeCount] = null;
+                return recycled;
+            }
+            return new VisualRunCacheEntry();
+        }
+
+        private void recycle(VisualRunCacheEntry entry) {
+            if (entry != null && mFreeCount < mFreeEntries.length) {
+                mFreeEntries[mFreeCount++] = entry;
+            }
+        }
 
         private static int bucketOf(TerminalRow line) {
             return System.identityHashCode(line) & BUCKET_MASK;
@@ -442,6 +465,7 @@ public final class TerminalRenderer {
                 if (mKeys[slot] != line) {
                     continue;
                 }
+                final VisualRunCacheEntry previous = mValues[slot];
                 if (i != length - 1) {
                     final int moved = length - 1 - i;
                     System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
@@ -449,6 +473,9 @@ public final class TerminalRenderer {
                     mKeys[base + length - 1] = line;
                 }
                 mValues[base + length - 1] = value;
+                if (previous != value) {
+                    recycle(previous);
+                }
                 return;
             }
             if (length < BUCKET_SIZE) {
@@ -459,16 +486,20 @@ public final class TerminalRenderer {
             }
             // Full bucket: evict the least-recently-used entry and append the new one.
             final int last = BUCKET_SIZE - 1;
+            final VisualRunCacheEntry evicted = mValues[base + last];
             System.arraycopy(mKeys, base + 1, mKeys, base, last);
             System.arraycopy(mValues, base + 1, mValues, base, last);
             mKeys[base + last] = line;
             mValues[base + last] = value;
+            recycle(evicted);
         }
 
         void clear() {
             Arrays.fill(mKeys, null);
             Arrays.fill(mValues, null);
             Arrays.fill(mLengths, (byte) 0);
+            Arrays.fill(mFreeEntries, null);
+            mFreeCount = 0;
         }
     }
 
@@ -479,6 +510,12 @@ public final class TerminalRenderer {
      * keeping the per-row background/text/minifont z-order unchanged.</p>
      */
     private Minifont.DrawState mVisualMinifontDrawState;
+    /**
+     * Reusable natural-grid minifont state. Keeping it on the renderer avoids a ThreadLocal
+     * lookup for every local-graphic run (including runs handled by the shade/full-block fast
+     * paths) while remaining isolated to this renderer and its thread of use.
+     */
+    private Minifont.DrawState mNaturalMinifontDrawState;
     private int mVisualMinifontColor;
     private boolean mVisualMinifontAtop;
     private boolean mVisualMinifontActive;
@@ -650,6 +687,20 @@ public final class TerminalRenderer {
     private int mMinifontDecoColor;
     private boolean mMinifontDecoColorSet;
     /**
+     * Dedicated paints for the two decoration styles whose paint state differs from the shared
+     * fill/butt/non-AA rect paint: dotted always draws anti-aliased circles, curly is a stroked
+     * round-cap path. Keeping fixed styles avoids toggling anti-alias/stroke/cap flags (two to
+     * six native setters) around every decorated run.
+     */
+    private final Paint mDottedUnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int mDottedUnderlineColor;
+    private boolean mDottedUnderlineColorSet;
+    private final Paint mCurlyUnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int mCurlyUnderlineColor;
+    private boolean mCurlyUnderlineColorSet;
+    private float mCurlyUnderlineThickness;
+    private boolean mCurlyUnderlineThicknessSet;
+    /**
      * Caller transform captured before the stretched-grid scale/translate, so integer masks can be
      * painted without going through that scale a second time.
      */
@@ -713,6 +764,17 @@ public final class TerminalRenderer {
     private float mVisualBoundaryGridLeft = Float.NaN;
     private float mVisualBoundaryCellWidth = Float.NaN;
     private int mVisualLineWidthPx = 1;
+    /**
+     * Natural-grid rounded x boundary of every column. {@link MinifontGeometry#cellLeft} rounds
+     * {@code column * mFontWidth}, which depends only on the font advance, so minifont runs in
+     * the natural pass can reuse the same integers across runs and frames instead of repeating
+     * the multiply and round for every span/cell edge (the natural counterpart of the visual
+     * boundary table).
+     */
+    private int[] mNaturalColumnBoundaries = NO_VISUAL_BOUNDARIES;
+    private int mNaturalBoundaryCount;
+    private int mNaturalBoundaryFontWidthBits;
+    private boolean mNaturalBoundaryValid;
     /**
      * Cached vertical boundary table of the stretched grid. Rows, origin and row pitch are
      * constant across consecutive frames in steady state, so the rounded top edge of every row
@@ -816,22 +878,26 @@ public final class TerminalRenderer {
      * 32-bit value, so opaque white ({@code 0xFFFFFFFF}) does not collide with a negative
      * sentinel.</p>
      *
-     * <p>Port of Ghostty's primitive {@code CacheTable(u64, ...)}: the table is a fixed-size
-     * open-addressed array, so a run draw does not box the key into a {@link Long} and the cache
-     * cannot grow without bound. Like {@link RunAdvanceCache}, it clears when the entry limit is
-     * reached instead of paying LRU bookkeeping on every lookup.</p>
+     * <p>Port of Ghostty's {@code CacheTable(u64, ...)}: the table is a fixed array of small
+     * LRU buckets (the same layout as the visual-run and row-picture caches), so a run draw does
+     * not box the key into a {@link Long} and the cache cannot grow without bound. Unlike the
+     * earlier open-addressed table, a full cache evicts only the least-recently-used paint in
+     * the target bucket; a truecolor frame with more than 256 distinct styles no longer wipes
+     * every live paint and re-clones them on the next run.</p>
      */
-    private static final int VECTOR_PAINT_CACHE_LIMIT = 64;
-    private static final int VECTOR_PAINT_CACHE_CAPACITY = 128;
-    private static final int VECTOR_PAINT_CACHE_MASK = VECTOR_PAINT_CACHE_CAPACITY - 1;
+    private static final int VECTOR_PAINT_BUCKET_COUNT = 32;
+    private static final int VECTOR_PAINT_BUCKET_SIZE = 8;
+    private static final int VECTOR_PAINT_BUCKET_MASK = VECTOR_PAINT_BUCKET_COUNT - 1;
+    private static final int VECTOR_PAINT_SLOT_COUNT =
+        VECTOR_PAINT_BUCKET_COUNT * VECTOR_PAINT_BUCKET_SIZE;
     /**
      * P2b: use {@link Canvas#drawText} for runs whose visible code points are printable ASCII.
      * The instrumented A/B test flips this to compare against the historical drawTextRun path.
      */
     private boolean mAsciiDrawText = true;
-    private final long[] mVectorPaintKeys = new long[VECTOR_PAINT_CACHE_CAPACITY];
-    private final Paint[] mVectorPaintValues = new Paint[VECTOR_PAINT_CACHE_CAPACITY];
-    private int mVectorPaintCacheSize;
+    private final long[] mVectorPaintKeys = new long[VECTOR_PAINT_SLOT_COUNT];
+    private final Paint[] mVectorPaintValues = new Paint[VECTOR_PAINT_SLOT_COUNT];
+    private final byte[] mVectorPaintLengths = new byte[VECTOR_PAINT_BUCKET_COUNT];
     /**
      * Last paint returned by {@link #visualTextPaint}: monochrome visual text repeats the same
      * style for every span, so this skips the vector-paint table probe in the common case.
@@ -841,6 +907,14 @@ public final class TerminalRenderer {
     private int mLastVisualTextEffect;
     private int mLastVisualTextForeColor;
     private boolean mLastVisualTextPaintSet;
+    /**
+     * Last paint returned by {@link #vectorTextPaint}. The natural path repeats one style for
+     * consecutive runs, so this skips the bucket probe for the same style just like the visual
+     * path's single-entry memo does.
+     */
+    private Paint mLastVectorTextPaint;
+    private long mLastVectorTextPaintKey;
+    private boolean mLastVectorTextPaintSet;
     /** Immutable shaping properties of the neutral measuring paint, set in the constructor. */
     private int mTextPaintScaleXBits;
     private int mTextPaintSizeBits;
@@ -884,46 +958,42 @@ public final class TerminalRenderer {
      * when they move between rows, scroll, or repeat on another line. The expensive Android calls
      * ({@link Paint#getRunAdvance} and shaped {@link Paint#measureText}) run once per distinct run
      * instead of once per draw; this is used by the calibrated/emoji fit and by italic or fake-bold
-     * visual runs. The table is fixed-size with open addressing, so a screen of unique truecolor
-     * runs cannot grow it without bound.</p>
+     * visual runs. The table is a fixed array of small LRU buckets (Ghostty's
+     * {@code CacheTable}), so a screen of unique truecolor runs cannot grow it without bound and
+     * a new run evicts only one least-recently-used entry instead of clearing every cached
+     * width.</p>
      */
     private static final class RunAdvanceCache {
-        private static final int CAPACITY = 512;
-        private static final int MAX_ENTRIES = 256;
-        private static final int MASK = CAPACITY - 1;
+        private static final int BUCKET_COUNT = 32;
+        private static final int BUCKET_SIZE = 8;
+        private static final int BUCKET_MASK = BUCKET_COUNT - 1;
+        private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
+        private static final int FREE_ENTRY_LIMIT = 16;
         private static final long FNV_OFFSET = 0xcbf29ce484222325L;
         private static final long FNV_PRIME = 0x100000001b3L;
 
         private static final class Entry {
-            final char[] text;
-            final float width;
-            final int skewBits;
-            final int scaleXBits;
-            final int textSizeBits;
-            final boolean fakeBold;
-            final boolean drawText;
-
-            Entry(char[] text, float width, int skewBits, int scaleXBits, int textSizeBits,
-                  boolean fakeBold, boolean drawText) {
-                this.text = text;
-                this.width = width;
-                this.skewBits = skewBits;
-                this.scaleXBits = scaleXBits;
-                this.textSizeBits = textSizeBits;
-                this.fakeBold = fakeBold;
-                this.drawText = drawText;
-            }
+            long hash;
+            char[] text;
+            int length;
+            float width;
+            int skewBits;
+            int scaleXBits;
+            int textSizeBits;
+            boolean fakeBold;
+            boolean drawText;
 
             boolean matches(char[] source, int start, int count, int skewBits, int scaleXBits,
                             int textSizeBits, boolean fakeBold, boolean drawText) {
-                if (this.skewBits != skewBits || this.scaleXBits != scaleXBits
+                if (this.length != count
+                        || this.skewBits != skewBits || this.scaleXBits != scaleXBits
                         || this.textSizeBits != textSizeBits
-                        || this.fakeBold != fakeBold || this.drawText != drawText
-                        || text.length != count) {
+                        || this.fakeBold != fakeBold || this.drawText != drawText) {
                     return false;
                 }
+                final char[] stored = this.text;
                 for (int i = 0; i < count; i++) {
-                    if (text[i] != source[start + i]) {
+                    if (stored[i] != source[start + i]) {
                         return false;
                     }
                 }
@@ -931,13 +1001,19 @@ public final class TerminalRenderer {
             }
         }
 
-        private final long[] hashes = new long[CAPACITY];
-        private final Entry[] entries = new Entry[CAPACITY];
-        private int size;
+        private final Entry[] mBuckets = new Entry[SLOT_COUNT];
+        private final byte[] mLengths = new byte[BUCKET_COUNT];
+        /**
+         * Bounded pool of evicted records. Scrolling or full-screen output introduces new runs
+         * every frame, and reusing the record and its char[] keeps the bounded cache from
+         * allocating a fresh copy for every miss.
+         */
+        private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
+        private int mFreeCount;
 
-        private static int slot(long hash) {
+        private static int bucket(long hash) {
             final long mixed = hash ^ (hash >>> 32);
-            return (int) mixed & MASK;
+            return (int) mixed & BUCKET_MASK;
         }
 
         private static long hash(char[] text, int start, int count, int skewBits, int scaleXBits,
@@ -959,40 +1035,73 @@ public final class TerminalRenderer {
                   int textSizeBits, boolean fakeBold, boolean drawText) {
             final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
                 fakeBold, drawText);
-            int index = slot(hash);
-            while (true) {
-                final long stored = hashes[index];
-                if (stored == 0) {
-                    return null;
+            final int bucket = bucket(hash);
+            final int base = bucket * BUCKET_SIZE;
+            final int length = mLengths[bucket];
+            for (int i = length - 1; i >= 0; i--) {
+                final int slot = base + i;
+                final Entry entry = mBuckets[slot];
+                if (entry.hash != hash || !entry.matches(text, start, count, skewBits,
+                        scaleXBits, textSizeBits, fakeBold, drawText)) {
+                    continue;
                 }
-                if (stored == hash) {
-                    final Entry entry = entries[index];
-                    if (entry.matches(text, start, count, skewBits, scaleXBits, textSizeBits,
-                            fakeBold, drawText)) {
-                        return entry;
-                    }
+                if (i != length - 1) {
+                    final int moved = length - 1 - i;
+                    System.arraycopy(mBuckets, slot + 1, mBuckets, slot, moved);
+                    mBuckets[base + length - 1] = entry;
                 }
-                index = (index + 1) & MASK;
+                return entry;
             }
+            return null;
         }
 
         void put(char[] text, int start, int count, float width, int skewBits, int scaleXBits,
                  int textSizeBits, boolean fakeBold, boolean drawText) {
-            if (size >= MAX_ENTRIES) {
-                Arrays.fill(hashes, 0L);
-                Arrays.fill(entries, null);
-                size = 0;
-            }
             final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
                 fakeBold, drawText);
-            int index = slot(hash);
-            while (hashes[index] != 0) {
-                index = (index + 1) & MASK;
+            final int bucket = bucket(hash);
+            final int base = bucket * BUCKET_SIZE;
+            final int length = mLengths[bucket];
+            final Entry entry = takeEntry(count);
+            entry.hash = hash;
+            entry.width = width;
+            entry.skewBits = skewBits;
+            entry.scaleXBits = scaleXBits;
+            entry.textSizeBits = textSizeBits;
+            entry.fakeBold = fakeBold;
+            entry.drawText = drawText;
+            entry.length = count;
+            System.arraycopy(text, start, entry.text, 0, count);
+            if (length < BUCKET_SIZE) {
+                mBuckets[base + length] = entry;
+                mLengths[bucket] = (byte) (length + 1);
+                return;
             }
-            hashes[index] = hash;
-            entries[index] = new Entry(Arrays.copyOfRange(text, start, start + count), width,
-                skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
-            size++;
+            final int last = BUCKET_SIZE - 1;
+            final Entry evicted = mBuckets[base];
+            System.arraycopy(mBuckets, base + 1, mBuckets, base, last);
+            mBuckets[base + last] = entry;
+            recycle(evicted);
+        }
+
+        private Entry takeEntry(int count) {
+            final Entry entry;
+            if (mFreeCount > 0) {
+                entry = mFreeEntries[--mFreeCount];
+                mFreeEntries[mFreeCount] = null;
+            } else {
+                entry = new Entry();
+            }
+            if (entry.text == null || entry.text.length < count) {
+                entry.text = new char[count];
+            }
+            return entry;
+        }
+
+        private void recycle(Entry entry) {
+            if (entry != null && mFreeCount < mFreeEntries.length) {
+                mFreeEntries[mFreeCount++] = entry;
+            }
         }
     }
 
@@ -1156,6 +1265,8 @@ public final class TerminalRenderer {
         mBaseFillPaint.setStyle(Paint.Style.FILL);
         mBaseFillSrcPaint.setStyle(Paint.Style.FILL);
         mBaseFillSrcPaint.setXfermode(SRC_XFERMODE);
+        mCurlyUnderlinePaint.setStyle(Paint.Style.STROKE);
+        mCurlyUnderlinePaint.setStrokeCap(Paint.Cap.ROUND);
 
         if (!explicitGrid) {
             final Metrics metrics = measureMetrics(mTextPaint);
@@ -1337,14 +1448,16 @@ public final class TerminalRenderer {
 
     /**
      * Width of a run measured with the exact paint and draw API the caller will use. Cached
-     * paints keep the letter spacing of the previous run, so the spacing is cleared first.
+     * paints keep the letter spacing of the previous run, so the spacing is cleared only on a
+     * cache miss, just before the native measurement; a hit returns the stored width without
+     * mutating Paint state, letting the caller's own spacing update avoid a reset-then-restore
+     * pair of native setter calls.
      */
     private float measureRunWidth(Paint paint, char[] text, int start, int count,
                                   boolean asciiOnly) {
         if (count <= 0) {
             return 0f;
         }
-        setPaintLetterSpacing(paint, 0f);
         final boolean drawText = usesDrawText(asciiOnly);
         final int skewBits;
         final int scaleXBits;
@@ -1374,6 +1487,7 @@ public final class TerminalRenderer {
         if (cached != null) {
             return cached.width;
         }
+        setPaintLetterSpacing(paint, 0f);
         final float width;
         if (drawText) {
             width = paint.measureText(text, start, count);
@@ -1581,8 +1695,7 @@ public final class TerminalRenderer {
             allowRowCache = !visualGrid && (!splitForOverlay || bandedUnderlay);
             if (allowRowCache) {
                 mRowCache.prepare(columns, source.getRows(), reverseVideo,
-                        paletteHash(palette, source.getCursorOverrideColor()),
-                        selectionY1, selectionY2, selectionX1, selectionX2);
+                        source.getPaletteHash(source.getCursorOverrideColor()));
             }
         }
 
@@ -1840,18 +1953,23 @@ public final class TerminalRenderer {
                 }
             }
         } else {
-            float heightOffset = mRenderLineSpacingAndAscent;
-            for (int row = topRow; row < endRow; row++) {
+            // Partial repaint: visit only rows that intersect the dirty render window.
+            // heightOffset starts from the absolute row position so the y-coordinate stays
+            // identical to the whole-viewport loop.
+            final int startRow = Math.max(topRow, renderStartRow);
+            final int stopRow = Math.min(endRow, renderEndRow);
+            float heightOffset = mRenderLineSpacingAndAscent
+                + (startRow - topRow) * mRenderLineSpacing;
+            // Cached row pictures replay at a fixed offset from rowTop. Consecutive cache hits
+            // share one save/restore and translate only by the pitch advance between pictures,
+            // avoiding two canvas state calls per cached row on a full or sparse frame.
+            boolean cachedBatchOpen = false;
+            float cachedBatchTop = 0f;
+            for (int row = startRow; row < stopRow; row++) {
                 heightOffset += mRenderLineSpacing;
                 final int viewportRow = row - topRow;
                 final boolean rowInUnderlayBand = bandedUnderlay
                     && viewportRow >= mUnderlayBand[0] && viewportRow < mUnderlayBand[1];
-                // Partial repaint: skip rows that do not intersect the dirty region. heightOffset
-                // is advanced above for every row, so the y-coordinate stays correct for rendered
-                // rows.
-                if (row < renderStartRow || row >= renderEndRow) {
-                    continue;
-                }
 
                 // E2: skip rows whose content did not change. The pixels they show are still the
                 // ones from the previous frame, so neither the base fill nor any glyph is needed.
@@ -1870,6 +1988,10 @@ public final class TerminalRenderer {
                 // whole view band, margins included, before the glyph grid is clipped. The banded
                 // underlay pre-pass already filled its own rows.
                 if (dirtyRect != null && !splitNatural && !rowInUnderlayBand) {
+                    if (cachedBatchOpen) {
+                        canvas.restore();
+                        cachedBatchOpen = false;
+                    }
                     canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
                 }
 
@@ -1892,10 +2014,25 @@ public final class TerminalRenderer {
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                             cursorShape, selx1, selx2)) {
                         mRowCache.onHit();
-                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+                        final float pictureTop = rowTop - mRenderLineSpacing;
+                        if (!cachedBatchOpen) {
+                            // record() shifts the row down by one line so the picture's clip
+                            // starts at y=0 and still leaves a full line of overhang above it.
+                            canvas.save();
+                            canvas.translate(0f, pictureTop);
+                            cachedBatchOpen = true;
+                        } else {
+                            canvas.translate(0f, pictureTop - cachedBatchTop);
+                        }
+                        cachedBatchTop = pictureTop;
+                        mRowCache.drawTranslated(canvas, cached);
                         continue;
                     }
                     mRowCache.onMiss();
+                }
+                if (cachedBatchOpen) {
+                    canvas.restore();
+                    cachedBatchOpen = false;
                 }
 
                 // E2: the dirty bit is dropped only after the row is known to be rendered. On a
@@ -1938,6 +2075,9 @@ public final class TerminalRenderer {
                         canvas.restore();
                     }
                 }
+            }
+            if (cachedBatchOpen) {
+                canvas.restore();
             }
         }
 
@@ -1988,15 +2128,15 @@ public final class TerminalRenderer {
                                           int selectionY2, int selectionX1, int selectionX2,
                                           boolean reverseVideo, int[] palette, int rawBgColor) {
         mDrawRowBackgrounds = true;
-        float heightOffset = mRenderLineSpacingAndAscent;
-        for (int row = topRow; row < endRow; row++) {
+        // Only the intersection of the dirty render window and the underlay band is
+        // painted. Starting there also keeps the partial-repaint cost proportional to
+        // the damaged rows instead of the viewport height.
+        final int startRow = Math.max(topRow, Math.max(renderStartRow, bandFirstRow));
+        final int stopRow = Math.min(endRow, Math.min(renderEndRow, bandLastRow));
+        float heightOffset = mRenderLineSpacingAndAscent
+            + (startRow - topRow) * mRenderLineSpacing;
+        for (int row = startRow; row < stopRow; row++) {
             heightOffset += mRenderLineSpacing;
-            if (row < renderStartRow || row >= renderEndRow) {
-                continue;
-            }
-            if (row < bandFirstRow || row >= bandLastRow) {
-                continue;
-            }
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = -1;
             int selx2 = -1;
@@ -2052,17 +2192,6 @@ public final class TerminalRenderer {
             }
         }
         return count;
-    }
-
-    /** Palette is mutated in place by OSC 4 / theme changes, so identity comparison is not enough. */
-    private static long paletteHash(int[] palette, int cursorOverrideColor) {
-        long hash = 1L;
-        for (int color : palette) {
-            hash = 31L * hash + color;
-        }
-        // The OSC 12 override is resolved separately from the palette, so a change to it must
-        // invalidate cached rows even when the palette bytes happen to be unchanged.
-        return 31L * hash + cursorOverrideColor;
     }
 
     /**
@@ -2722,15 +2851,12 @@ public final class TerminalRenderer {
         if (dirtyRect == null) {
             return;
         }
-        float heightOffset = mRenderLineSpacingAndAscent;
-        for (int row = topRow; row < endRow; row++) {
+        final int startRow = Math.max(topRow, Math.max(renderStartRow, bandFirstRow));
+        final int stopRow = Math.min(endRow, Math.min(renderEndRow, bandLastRow));
+        float heightOffset = mRenderLineSpacingAndAscent
+            + (startRow - topRow) * mRenderLineSpacing;
+        for (int row = startRow; row < stopRow; row++) {
             heightOffset += mRenderLineSpacing;
-            if (row < renderStartRow || row >= renderEndRow) {
-                continue;
-            }
-            if (row < bandFirstRow || row >= bandLastRow) {
-                continue;
-            }
             final float rowTop = heightOffset - mRenderLineSpacing;
             canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
         }
@@ -2749,9 +2875,12 @@ public final class TerminalRenderer {
         canvas.save();
         canvas.setMatrix(mVisualCanvasMatrix);
         try {
-            for (int row = topRow; row < endRow; row++) {
-                if (shouldSkipBackgroundRow(source, row, renderStartRow, renderEndRow,
-                        dirtyRect, pixelsValid, forceDraw)) {
+            // Only rows inside the dirty render window can be painted; starting there avoids
+            // walking the skipped viewport rows on a small partial repaint.
+            final int startRow = Math.max(topRow, renderStartRow);
+            final int stopRow = Math.min(endRow, renderEndRow);
+            for (int row = startRow; row < stopRow; row++) {
+                if (isCleanClippedRow(source, row, dirtyRect, pixelsValid, forceDraw)) {
                     continue;
                 }
                 final int visualRowIndex = row - topRow;
@@ -2788,13 +2917,14 @@ public final class TerminalRenderer {
                                          boolean forceDraw) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
         // once avoids a save/setMatrix/restore pair for every row's background and selection.
-        final long paletteHash = paletteHash(palette, source.getCursorOverrideColor());
+        final long paletteHash = source.getPaletteHash(source.getCursorOverrideColor());
         canvas.save();
         canvas.setMatrix(mVisualCanvasMatrix);
         try {
-            for (int row = topRow; row < endRow; row++) {
-                if (shouldSkipBackgroundRow(source, row, renderStartRow, renderEndRow,
-                        dirtyRect, pixelsValid, forceDraw)) {
+            final int startRow = Math.max(topRow, renderStartRow);
+            final int stopRow = Math.min(endRow, renderEndRow);
+            for (int row = startRow; row < stopRow; row++) {
+                if (isCleanClippedRow(source, row, dirtyRect, pixelsValid, forceDraw)) {
                     continue;
                 }
 
@@ -2828,18 +2958,6 @@ public final class TerminalRenderer {
         } finally {
             canvas.restore();
         }
-    }
-
-    private static boolean shouldSkipBackgroundRow(TerminalRenderSource source, int row,
-                                                   int renderStartRow, int renderEndRow,
-                                                   Rect dirtyRect, boolean pixelsValid,
-                                                   boolean forceDraw) {
-        return isRowOutsideRenderRange(row, renderStartRow, renderEndRow)
-            || isCleanClippedRow(source, row, dirtyRect, pixelsValid, forceDraw);
-    }
-
-    private static boolean isRowOutsideRenderRange(int row, int renderStartRow, int renderEndRow) {
-        return row < renderStartRow || row >= renderEndRow;
     }
 
     private static boolean isCleanClippedRow(TerminalRenderSource source, int row, Rect dirtyRect,
@@ -2876,7 +2994,7 @@ public final class TerminalRenderer {
             return cachedRuns;
         }
         if (cachedRuns == null) {
-            cachedRuns = new VisualRunCacheEntry();
+            cachedRuns = mVisualRunCache.createEntry();
         }
         cachedRuns.ensureCapacity(columns);
         // B2/B5: renderRow() writes through the builder array. Lend it the entry's
@@ -2927,6 +3045,48 @@ public final class TerminalRenderer {
         mVisualLineWidthPx = MinifontGeometry.fontWidthForLines(cellWidth);
         mVisualPassGridLeft = gridLeft;
         mVisualPassCellWidth = cellWidth;
+    }
+
+    /**
+     * Round every natural column edge up to {@code needed - 1} once per font advance. The table
+     * grows on demand and is rebuilt only when {@link #mFontWidth} changes, so consecutive rows
+     * and frames reuse the same integer boundaries.
+     */
+    private int[] prepareNaturalColumnBoundaries(int needed) {
+        final int widthBits = Float.floatToIntBits(mFontWidth);
+        if (!mNaturalBoundaryValid || mNaturalBoundaryFontWidthBits != widthBits) {
+            if (mNaturalColumnBoundaries.length < needed) {
+                int capacity = Math.max(64, mNaturalColumnBoundaries.length);
+                while (capacity < needed) {
+                    capacity <<= 1;
+                }
+                mNaturalColumnBoundaries = new int[capacity];
+            }
+            for (int i = 0; i < needed; i++) {
+                mNaturalColumnBoundaries[i] = MinifontGeometry.cellLeft(i, mFontWidth);
+            }
+            mNaturalBoundaryCount = needed;
+            mNaturalBoundaryFontWidthBits = widthBits;
+            mNaturalBoundaryValid = true;
+            return mNaturalColumnBoundaries;
+        }
+        if (mNaturalBoundaryCount < needed) {
+            if (mNaturalColumnBoundaries.length < needed) {
+                int capacity = Math.max(64, mNaturalColumnBoundaries.length);
+                while (capacity < needed) {
+                    capacity <<= 1;
+                }
+                final int[] grown = new int[capacity];
+                System.arraycopy(mNaturalColumnBoundaries, 0, grown, 0,
+                    mNaturalBoundaryCount);
+                mNaturalColumnBoundaries = grown;
+            }
+            for (int i = mNaturalBoundaryCount; i < needed; i++) {
+                mNaturalColumnBoundaries[i] = MinifontGeometry.cellLeft(i, mFontWidth);
+            }
+            mNaturalBoundaryCount = needed;
+        }
+        return mNaturalColumnBoundaries;
     }
 
     /**
@@ -3008,8 +3168,9 @@ public final class TerminalRenderer {
             final int right = endColumn >= 0 && endColumn < boundaryCount
                 ? boundaries[endColumn] : visualColumnX(endColumn);
             if (right > left) {
-                final int color = rects[offset + 2];
-                setBgPaintColor(paint, translucent ? withBackgroundAlpha(color) : color);
+                // buildBackgroundRects() stored the colour with mBackgroundAlpha already
+                // applied; the visual-run cache is cleared whenever transparency changes.
+                setBgPaintColor(paint, rects[offset + 2]);
                 canvas.drawRect(left, top, right, bottom, paint);
             }
         }
@@ -3098,7 +3259,11 @@ public final class TerminalRenderer {
                 runs[base + RUN_CURSOR_STYLE]);
             return;
         }
-        for (int i = 0; i < runCount; i++) {
+        // Cursor runs are contiguous: buildRuns() only marks cells of the one cursor and the
+        // merge pass keeps the range compact. Visit just that range instead of rescanning the
+        // whole row's runs, matching Ghostty's cursor cell list.
+        final int end = Math.min(runCount, cursorRunIndex + cursorRunCount);
+        for (int i = cursorRunIndex; i < end; i++) {
             final int base = i * RUN_STRIDE;
             if (runs[base + RUN_CURSOR_COLOR] == 0) {
                 continue;
@@ -3251,7 +3416,7 @@ public final class TerminalRenderer {
         final int runCount = mRunCount;
         final int[] runs = entry.data;
         buildVisualDrawLists(entry, runs, runCount, line.mText);
-        buildBackgroundRects(entry, runs, runCount);
+        buildBackgroundRects(entry, runs, runCount, mBackgroundAlpha);
     }
 
     /** Span layout for {@link VisualRunCacheEntry#textSpans}. */
@@ -3459,7 +3624,8 @@ public final class TerminalRenderer {
     }
 
     /** Coalesce the entry's painted background runs into one list of column rectangles. */
-    private static void buildBackgroundRects(VisualRunCacheEntry entry, int[] runs, int runCount) {
+    private static void buildBackgroundRects(VisualRunCacheEntry entry, int[] runs, int runCount,
+                                             int backgroundAlpha) {
         int[] rects = entry.backgroundRects;
         final int needed = Math.max(0, runCount) * 3;
         if (rects == null || rects.length < needed) {
@@ -3492,7 +3658,8 @@ public final class TerminalRenderer {
             final int out = rectCount * 3;
             rects[out] = startColumn;
             rects[out + 1] = endColumn;
-            rects[out + 2] = color;
+            rects[out + 2] = backgroundAlpha >= 255
+                ? color : (color & 0x00FFFFFF) | (backgroundAlpha << 24);
             rectCount++;
             i = endRun;
         }
@@ -3598,9 +3765,8 @@ public final class TerminalRenderer {
     }
 
     private void endVisualMinifontFrame() {
-        if (mVisualMinifontActive) {
-            mVisualMinifontDrawState.end();
-        }
+        // The thread-local DrawState keeps the configured tint between frames: begin() tracks
+        // the applied colour filter and xfermode, so a steady frame skips both native setters.
         mVisualMinifontDrawState = null;
     }
 
@@ -4127,7 +4293,10 @@ public final class TerminalRenderer {
         }
         int minColumn = Integer.MAX_VALUE;
         int maxColumn = Integer.MIN_VALUE;
-        for (int i = 0; i < mRunCount; i++) {
+        // Cursor runs form one contiguous range starting at mRunCursorIndex, so only the
+        // cursor cells need to be measured for the outline bounds.
+        final int cursorEnd = Math.min(mRunCount, mRunCursorIndex + Math.max(1, mRunCursorCount));
+        for (int i = mRunCursorIndex; i < cursorEnd; i++) {
             final int base = i * RUN_STRIDE;
             if (mRunData[base + RUN_CURSOR_COLOR] == 0
                     || mRunData[base + RUN_CURSOR_STYLE]
@@ -4180,7 +4349,11 @@ public final class TerminalRenderer {
         }
         int minColumn = Integer.MAX_VALUE;
         int maxColumn = Integer.MIN_VALUE;
-        for (int i = 0; i < entry.count; i++) {
+        // The entry stores the contiguous cursor run range; scanning the whole row's runs
+        // would repeat work proportional to the text runs for one cursor cell.
+        final int cursorEnd = Math.min(entry.count,
+            entry.cursorRunIndex + Math.max(1, entry.cursorRunCount));
+        for (int i = entry.cursorRunIndex; i < cursorEnd; i++) {
             final int base = i * RUN_STRIDE;
             if (runs[base + RUN_CURSOR_COLOR] == 0
                     || runs[base + RUN_CURSOR_STYLE]
@@ -4362,22 +4535,31 @@ public final class TerminalRenderer {
         if (srcAtop) {
             key |= 1L << 36;
         }
-        final int start = vectorPaintSlot(key);
-        int slot = start;
-        Paint paint = mVectorPaintValues[slot];
-        while (paint != null) {
+        if (mLastVectorTextPaintSet && mLastVectorTextPaintKey == key) {
+            return mLastVectorTextPaint;
+        }
+        final int bucket = vectorPaintBucket(key);
+        final int base = bucket * VECTOR_PAINT_BUCKET_SIZE;
+        final int length = mVectorPaintLengths[bucket];
+        for (int i = length - 1; i >= 0; i--) {
+            final int slot = base + i;
             if (mVectorPaintKeys[slot] == key) {
+                final Paint paint = mVectorPaintValues[slot];
+                if (i != length - 1) {
+                    final int moved = length - 1 - i;
+                    System.arraycopy(mVectorPaintKeys, slot + 1, mVectorPaintKeys, slot, moved);
+                    System.arraycopy(mVectorPaintValues, slot + 1, mVectorPaintValues, slot,
+                        moved);
+                    mVectorPaintKeys[base + length - 1] = key;
+                    mVectorPaintValues[base + length - 1] = paint;
+                }
+                mLastVectorTextPaint = paint;
+                mLastVectorTextPaintKey = key;
+                mLastVectorTextPaintSet = true;
                 return paint;
             }
-            slot = (slot + 1) & VECTOR_PAINT_CACHE_MASK;
-            paint = mVectorPaintValues[slot];
         }
-        if (mVectorPaintCacheSize >= VECTOR_PAINT_CACHE_LIMIT) {
-            Arrays.fill(mVectorPaintValues, null);
-            mVectorPaintCacheSize = 0;
-            slot = start;
-        }
-        paint = new CachedVectorPaint(mTextPaint, bold, italic);
+        final Paint paint = new CachedVectorPaint(mTextPaint, bold, italic);
         paint.setColor(foreColor);
         paint.setFakeBoldText(bold);
         paint.setUnderlineText(underline);
@@ -4386,16 +4568,27 @@ public final class TerminalRenderer {
         if (srcAtop) {
             paint.setXfermode(SRC_ATOP_XFERMODE);
         }
-        mVectorPaintKeys[slot] = key;
-        mVectorPaintValues[slot] = paint;
-        mVectorPaintCacheSize++;
+        if (length < VECTOR_PAINT_BUCKET_SIZE) {
+            mVectorPaintKeys[base + length] = key;
+            mVectorPaintValues[base + length] = paint;
+            mVectorPaintLengths[bucket] = (byte) (length + 1);
+        } else {
+            final int last = VECTOR_PAINT_BUCKET_SIZE - 1;
+            System.arraycopy(mVectorPaintKeys, base + 1, mVectorPaintKeys, base, last);
+            System.arraycopy(mVectorPaintValues, base + 1, mVectorPaintValues, base, last);
+            mVectorPaintKeys[base + last] = key;
+            mVectorPaintValues[base + last] = paint;
+        }
+        mLastVectorTextPaint = paint;
+        mLastVectorTextPaintKey = key;
+        mLastVectorTextPaintSet = true;
         return paint;
     }
 
-    private static int vectorPaintSlot(long key) {
+    private static int vectorPaintBucket(long key) {
         long hash = key * 0x9E3779B97F4A7C15L;
         hash ^= hash >>> 32;
-        return (int) hash & VECTOR_PAINT_CACHE_MASK;
+        return (int) hash & VECTOR_PAINT_BUCKET_MASK;
     }
 
     static long vectorPaintKey(int foreColor, boolean bold, boolean underline, boolean italic,
@@ -4677,6 +4870,9 @@ public final class TerminalRenderer {
         final float naturalWidth = measureRunWidth(paint, text, startChar, chars, false);
         final float span = spanColumns * mVisualTextCellWidth;
         final float x = visualTextColumnX(column) + (span - naturalWidth) * 0.5f;
+        // A measurement-cache hit leaves the paint's previous letter spacing in place, but a
+        // cluster is always drawn at the font's natural advance.
+        setPaintLetterSpacing(paint, 0f);
         drawShapedRun(canvas, text, startChar, chars, x, mVisualTextBaseline, paint, false);
     }
 
@@ -4801,6 +4997,15 @@ public final class TerminalRenderer {
      * boundaries and never touch {@link #mTextPaint}, so the shaped-run fit and font fallback
      * cannot move or clip them.
      */
+    private Minifont.DrawState naturalMinifontDrawState() {
+        Minifont.DrawState state = mNaturalMinifontDrawState;
+        if (state == null) {
+            state = Minifont.acquireDrawState();
+            mNaturalMinifontDrawState = state;
+        }
+        return state;
+    }
+
     private void drawMinifontRun(Canvas canvas, char[] text, float y, int startColumn,
                                  int runWidthColumns, int startChar, int charCount,
                                  int color, int underlineColor, boolean blockFill,
@@ -4810,41 +5015,123 @@ public final class TerminalRenderer {
         final int bottom = MinifontGeometry.cellBottom(y);
         final boolean translucent = mBackgroundAlpha > 0 && mBackgroundAlpha < 255;
         final int end = startChar + charCount;
-        final int left = MinifontGeometry.cellLeft(startColumn, mFontWidth);
-        final int right = MinifontGeometry.cellRight(startColumn, runWidthColumns, mFontWidth);
+        final int[] boundaries =
+            prepareNaturalColumnBoundaries(startColumn + runWidthColumns + 1);
+        final int left = boundaries[startColumn];
+        final int right = boundaries[startColumn + runWidthColumns];
         // Every local graphic is one cell wide; the run builder already rejected clusters with
         // continuations. BMP glyphs take one char, supplementary Symbols for Legacy Computing
         // glyphs a surrogate pair, so decode the first code point for the uniform fast paths.
         final int firstCodePoint = Character.codePointAt(text, startChar, end);
+        final Minifont.DrawState drawState = naturalMinifontDrawState();
 
         if (isUniformShadeRun(blockFill, firstCodePoint, runWidthColumns, minifontUniform)) {
-            Minifont.drawShadeRun(canvas, firstCodePoint, left, top, right, bottom,
+            drawState.drawShade(canvas, firstCodePoint, left, top, right, bottom,
                 color, translucent);
         } else if (isUniformFullBlockRun(blockFill, firstCodePoint, runWidthColumns, minifontUniform)) {
             // A run that does not start with a full block cannot be entirely full blocks.
-            Minifont.drawFullBlock(canvas, left, top, right, bottom, color, translucent);
+            drawState.drawFullBlock(canvas, left, top, right, bottom, color, translucent);
         } else {
             // A minifont run is built only from code points accepted by Minifont.handles() and
             // rejected when a cluster has a continuation, so every code point here occupies one
             // cell. Re-checking that per glyph would duplicate the run builder's work and could
             // turn a stray zero-width continuation into a full cell that shifts the rest of the
-            // run. Configure the tint once for the whole run: the static Minifont.draw() path does
-            // the same work per call.
+            // run. Configure the tint lazily and keep it across glyphs that need it: the static
+            // Minifont.draw() path begins and ends the tint for every call. Solid blocks and
+            // shades use their own paint and repeated glyphs can tile through the shader paint,
+            // so those paths skip the color-filter lookup and tint reset.
             final int fontWidthPx = mNaturalFontWidthPx;
-            final Minifont.DrawState drawState = Minifont.acquireDrawState();
-            drawState.begin(color, blockFill && translucent);
+            final boolean atop = blockFill && translucent;
+            boolean tintActive = false;
             int column = startColumn;
-            int cellLeft = left;
             int index = startChar;
             while (index < end) {
-                final int codePoint = Character.codePointAt(text, index, end);
-                index += Character.charCount(codePoint);
-                final int cellRight = MinifontGeometry.cellLeft(++column, mFontWidth);
-                drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight, bottom,
-                    fontWidthPx);
-                cellLeft = cellRight;
+                // Decode the first unit directly and compare following code units raw, the
+                // same fast path appendMinifontGlyphSpans() uses for the visual cache: a
+                // run of 80 repeated shade/box cells no longer pays codePointAt() twice per
+                // cell while it only wants the repeated-glyph count.
+                final char first = text[index];
+                final int codePoint;
+                final char low;
+                final int step;
+                if (Character.isHighSurrogate(first) && index + 1 < end
+                        && Character.isLowSurrogate(text[index + 1])) {
+                    low = text[index + 1];
+                    codePoint = Character.toCodePoint(first, low);
+                    step = 2;
+                } else {
+                    low = 0;
+                    codePoint = first;
+                    step = 1;
+                }
+                int nextIndex = index + step;
+                int count = 1;
+                if (step == 1) {
+                    while (nextIndex < end && text[nextIndex] == first) {
+                        nextIndex++;
+                        count++;
+                    }
+                } else {
+                    while (nextIndex + 1 < end && text[nextIndex] == first
+                            && text[nextIndex + 1] == low) {
+                        nextIndex += 2;
+                        count++;
+                    }
+                }
+                final int groupLeft = boundaries[column];
+                final int groupRight = boundaries[column + count];
+                boolean drawn = false;
+                if (blockFill
+                        && (codePoint == 0x2588 || MinifontGeometry.isShade(codePoint))) {
+                    // M3/visual parity: consecutive identical solid cells share one rect.
+                    if (codePoint == 0x2588) {
+                        drawState.drawFullBlock(canvas, groupLeft, top, groupRight, bottom,
+                            color, atop);
+                    } else {
+                        drawState.drawShade(canvas, codePoint, groupLeft, top, groupRight,
+                            bottom, color, atop);
+                    }
+                    drawn = true;
+                } else if (count >= MIN_TILED_MINIFONT_GLYPHS
+                        && !MinifontGeometry.isBraille(codePoint)) {
+                    // M3 natural parity: a repeated equally wide glyph tiles through one
+                    // BitmapShader rect instead of one drawBitmap per cell, as in the
+                    // stretched-grid minifont pass.
+                    final int cellWidth = boundaries[column + 1] - groupLeft;
+                    boolean uniform = cellWidth > 0;
+                    int boundary = groupLeft + cellWidth;
+                    for (int cell = 1; cell < count && uniform; cell++) {
+                        final int nextBoundary = boundaries[column + cell + 1];
+                        if (nextBoundary - boundary != cellWidth) {
+                            uniform = false;
+                        }
+                        boundary = nextBoundary;
+                    }
+                    if (uniform) {
+                        drawn = drawState.drawTiledGlyph(canvas, codePoint, groupLeft, top,
+                            groupRight, bottom, cellWidth, fontWidthPx, color, atop);
+                    }
+                }
+                if (!drawn) {
+                    if (!tintActive) {
+                        drawState.begin(color, atop);
+                        tintActive = true;
+                    }
+                    int cellLeft = groupLeft;
+                    for (int cell = 0; cell < count; cell++) {
+                        final int cellRight = cell == count - 1 ? groupRight
+                            : boundaries[column + cell + 1];
+                        drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight,
+                            bottom, fontWidthPx);
+                        cellLeft = cellRight;
+                    }
+                }
+                column += count;
+                index = nextIndex;
             }
-            drawState.end();
+            // Do not end the shared DrawState here: the next minifont run or frame keeps the
+            // tint configured, and begin() only issues native setters when colour/mode change.
+            // A standalone Minifont.draw() still calls end() and invalidates this cache.
         }
 
         if (underlineStyle != TextStyle.UNDERLINE_STYLE_NONE || strikeThrough || overline) {
@@ -4897,7 +5184,15 @@ public final class TerminalRenderer {
             return;
         }
         // Paint's default style is FILL; setting it here was a redundant native call per run.
-        final Paint textPaint = minifontDecorationPaint(color);
+        // Most underlines share the text colour, so reuse that paint and never select the text
+        // colour at all when only a differently-coloured underline is present (avoids two
+        // native setColor() toggles back and forth on the shared decoration paint).
+        final boolean sameColor = underlineColor == color;
+        final boolean hasTextLine = overline || strikeThrough;
+        Paint textPaint = null;
+        if (hasTextLine || (underlineStyle != TextStyle.UNDERLINE_STYLE_NONE && sameColor)) {
+            textPaint = minifontDecorationPaint(color);
+        }
         if (overline) {
             canvas.drawRect(left, overlineY, right, overlineY + thickness, textPaint);
         }
@@ -4907,32 +5202,41 @@ public final class TerminalRenderer {
         if (underlineStyle == TextStyle.UNDERLINE_STYLE_NONE) {
             return;
         }
-        final Paint paint = minifontDecorationPaint(underlineColor);
         switch (underlineStyle) {
             case TextStyle.UNDERLINE_STYLE_NONE:
                 break;
             case TextStyle.UNDERLINE_STYLE_SINGLE:
-                canvas.drawRect(left, underlineY, right, underlineY + thickness, paint);
+                canvas.drawRect(left, underlineY, right, underlineY + thickness,
+                    underlineRectPaint(underlineColor, sameColor, textPaint));
                 break;
             case TextStyle.UNDERLINE_STYLE_DOUBLE:
                 // Ghostty places one line on each side of the single-underline position.
-                canvas.drawRect(left, underlineY - thickness, right, underlineY, paint);
+                final Paint doublePaint = underlineRectPaint(underlineColor, sameColor, textPaint);
+                canvas.drawRect(left, underlineY - thickness, right, underlineY, doublePaint);
                 canvas.drawRect(left, underlineY + thickness, right, underlineY + 2f * thickness,
-                    paint);
+                    doublePaint);
                 break;
             case TextStyle.UNDERLINE_STYLE_DOTTED:
-                drawDottedUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                drawDottedUnderline(canvas, left, right, underlineY, thickness, cellWidth,
+                    dottedUnderlinePaint(underlineColor));
                 break;
             case TextStyle.UNDERLINE_STYLE_DASHED:
-                drawDashedUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                drawDashedUnderline(canvas, left, right, underlineY, thickness, cellWidth,
+                    underlineRectPaint(underlineColor, sameColor, textPaint));
                 break;
             case TextStyle.UNDERLINE_STYLE_CURLY:
-                drawCurlyUnderline(canvas, left, right, underlineY, thickness, cellWidth, paint);
+                drawCurlyUnderline(canvas, left, right, underlineY, thickness, cellWidth,
+                    curlyUnderlinePaint(underlineColor, thickness));
                 break;
             default:
-                canvas.drawRect(left, underlineY, right, underlineY + thickness, paint);
+                canvas.drawRect(left, underlineY, right, underlineY + thickness,
+                    underlineRectPaint(underlineColor, sameColor, textPaint));
                 break;
         }
+    }
+
+    private Paint underlineRectPaint(int underlineColor, boolean sameColor, @Nullable Paint textPaint) {
+        return sameColor ? textPaint : minifontDecorationPaint(underlineColor);
     }
 
     /** Select the cached decoration paint with {@code color}, updating the cached colour only on change. */
@@ -4945,6 +5249,29 @@ public final class TerminalRenderer {
         return mMinifontDecoPaint;
     }
 
+    private Paint dottedUnderlinePaint(int color) {
+        if (!mDottedUnderlineColorSet || mDottedUnderlineColor != color) {
+            mDottedUnderlinePaint.setColor(color);
+            mDottedUnderlineColor = color;
+            mDottedUnderlineColorSet = true;
+        }
+        return mDottedUnderlinePaint;
+    }
+
+    private Paint curlyUnderlinePaint(int color, float thickness) {
+        if (!mCurlyUnderlineColorSet || mCurlyUnderlineColor != color) {
+            mCurlyUnderlinePaint.setColor(color);
+            mCurlyUnderlineColor = color;
+            mCurlyUnderlineColorSet = true;
+        }
+        if (!mCurlyUnderlineThicknessSet || mCurlyUnderlineThickness != thickness) {
+            mCurlyUnderlinePaint.setStrokeWidth(thickness);
+            mCurlyUnderlineThickness = thickness;
+            mCurlyUnderlineThicknessSet = true;
+        }
+        return mCurlyUnderlinePaint;
+    }
+
     private static void drawDottedUnderline(Canvas canvas, float left, float right,
                                             float underlineY, float thickness, float cellWidth,
                                             Paint paint) {
@@ -4952,26 +5279,25 @@ public final class TerminalRenderer {
         final float spacing = Math.max(cellWidth / Math.max(1f, Math.round(cellWidth
             / (4f * radius))), 2f * radius);
         final float centerY = underlineY + thickness * 0.5f;
-        final boolean antiAlias = paint.isAntiAlias();
-        if (!antiAlias) {
-            paint.setAntiAlias(true);
-        }
+        // One fresh Path per run: a reused Path would be replayed after being rewritten by the
+        // next frame. Batches every dot into one draw command like the curly underline.
+        final Path path = new Path();
         for (float x = left + spacing * 0.5f; x < right; x += spacing) {
-            canvas.drawCircle(x, centerY, radius, paint);
+            path.addCircle(x, centerY, radius, Path.Direction.CW);
         }
-        if (!antiAlias) {
-            paint.setAntiAlias(false);
-        }
+        canvas.drawPath(path, paint);
     }
 
     private static void drawDashedUnderline(Canvas canvas, float left, float right,
                                             float underlineY, float thickness, float cellWidth,
                                             Paint paint) {
         final float dash = Math.max(1f, cellWidth / 3f);
+        final float bottom = underlineY + thickness;
+        final Path path = new Path();
         for (float x = left; x < right; x += dash * 2f) {
-            canvas.drawRect(x, underlineY, Math.min(right, x + dash),
-                underlineY + thickness, paint);
+            path.addRect(x, underlineY, Math.min(right, x + dash), bottom, Path.Direction.CW);
         }
+        canvas.drawPath(path, paint);
     }
 
     private static void drawCurlyUnderline(Canvas canvas, float left, float right,
@@ -4981,34 +5307,19 @@ public final class TerminalRenderer {
         final float top = underlineY;
         final float bottom = top + amplitude;
         final float width = Math.max(1f, cellWidth);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(thickness);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        final boolean antiAlias = paint.isAntiAlias();
-        if (!antiAlias) {
-            paint.setAntiAlias(true);
+        // A fresh Path per run: a reused Path would be replayed later from the display
+        // list after this method has already rewritten it. One Path covers every cell of
+        // the run, so a long curly underline still records one draw command.
+        final Path path = new Path();
+        for (float x = left; x < right; x += width) {
+            final float w = Math.min(width, right - x);
+            final float half = w * 0.5f;
+            final float r = 0.4f;
+            path.moveTo(x, bottom);
+            path.cubicTo(x + half * r, bottom, x + half - half * r, top, x + half, top);
+            path.cubicTo(x + half + half * r, top, x + w - half * r, bottom, x + w, bottom);
         }
-        try {
-            // A fresh Path per run: a reused Path would be replayed later from the display
-            // list after this method has already rewritten it. One Path covers every cell of
-            // the run, so a long curly underline still records one draw command.
-            final Path path = new Path();
-            for (float x = left; x < right; x += width) {
-                final float w = Math.min(width, right - x);
-                final float half = w * 0.5f;
-                final float r = 0.4f;
-                path.moveTo(x, bottom);
-                path.cubicTo(x + half * r, bottom, x + half - half * r, top, x + half, top);
-                path.cubicTo(x + half + half * r, top, x + w - half * r, bottom, x + w, bottom);
-            }
-            canvas.drawPath(path, paint);
-        } finally {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-            if (!antiAlias) {
-                paint.setAntiAlias(false);
-            }
-        }
+        canvas.drawPath(path, paint);
     }
 
     private static int visualDecorationFlags(int effect) {
@@ -5234,16 +5545,6 @@ public final class TerminalRenderer {
                 continue;
             }
 
-            if (!active || color != activeColor || atop != activeAtop) {
-                drawState.begin(color, atop);
-                activeColor = color;
-                activeAtop = atop;
-                active = true;
-                mVisualMinifontColor = color;
-                mVisualMinifontAtop = atop;
-                mVisualMinifontActive = true;
-            }
-
             // M3: a repeated glyph over equally-wide cells can be painted as one tiled
             // rectangle. The shader setup only pays off for a span longer than a few cells;
             // unequal rounded widths keep the exact per-cell path. Braille is text: it never
@@ -5270,6 +5571,17 @@ public final class TerminalRenderer {
                 }
             }
             if (!tiled) {
+                // Tiled spans paint through their own stroke-free shader paint, so the tint
+                // (and its colour-filter lookup) is configured only for glyphs that need it.
+                if (!active || color != activeColor || atop != activeAtop) {
+                    drawState.begin(color, atop);
+                    activeColor = color;
+                    activeAtop = atop;
+                    active = true;
+                    mVisualMinifontColor = color;
+                    mVisualMinifontAtop = atop;
+                    mVisualMinifontActive = true;
+                }
                 int cellLeft = left;
                 for (int cell = 0; cell < count; cell++) {
                     final int cellRight = cell == count - 1 ? right

@@ -54,6 +54,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private boolean[] mDirtyRows = new boolean[0];
     private TerminalRow mBlankRow;
     private boolean mAllDirty = true;
+    private long mCachedPaletteVersion = -1;
+    private long mCachedPaletteHash;
 
     private boolean mAutoScrollDisabled;
     private long mAppliedImageStateEpoch;
@@ -140,6 +142,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
             for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
                 mColors.mCurrentColors[i] = snapshot.getPaletteColor(i);
             }
+            mColors.markPaletteChanged();
         }
 
         final int reasonFlags = delta.getReasonFlags();
@@ -189,6 +192,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
             mColors.mCurrentColors[i] = display.getPaletteColor(i);
         }
+        mColors.markPaletteChanged();
         mAllDirty = true;
         for (int i = 0; i < mDirtyRows.length; i++) {
             mDirtyRows[i] = true;
@@ -267,6 +271,16 @@ public final class TerminalEmulator implements TerminalRenderSource {
     @Override
     public int[] getPalette() {
         return mColors.mCurrentColors;
+    }
+
+    @Override
+    public long getPaletteHash(int cursorOverrideColor) {
+        final long version = mColors.getVersion();
+        if (mCachedPaletteVersion != version) {
+            mCachedPaletteHash = TerminalRenderSource.hashPalette(mColors.mCurrentColors);
+            mCachedPaletteVersion = version;
+        }
+        return 31L * mCachedPaletteHash + cursorOverrideColor;
     }
 
     @Override

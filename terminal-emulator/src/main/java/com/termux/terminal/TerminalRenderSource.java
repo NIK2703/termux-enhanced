@@ -40,6 +40,22 @@ public interface TerminalRenderSource {
     /** Current indexed palette. Callers must not mutate the returned array. */
     int[] getPalette();
 
+    /**
+     * Cache key for the current palette plus the OSC 12 override. Defaults to hashing every
+     * palette entry; sources that own the palette can cache it behind a mutation version.
+     */
+    default long getPaletteHash(int cursorOverrideColor) {
+        return 31L * hashPalette(getPalette()) + cursorOverrideColor;
+    }
+
+    static long hashPalette(int[] palette) {
+        long hash = 1L;
+        for (int color : palette) {
+            hash = 31L * hash + color;
+        }
+        return hash;
+    }
+
     int getActiveTranscriptRows();
 
     /**

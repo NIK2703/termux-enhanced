@@ -9,6 +9,8 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.ScreenSnapshot;
 
+import java.lang.ref.WeakReference;
+
 /**
  * Draws one image layer band of Kitty image placements.
  *
@@ -35,12 +37,56 @@ final class KittyImageLayer {
     private final Rect mImageSrcRect = new Rect();
     private final Rect mImageDstRect = new Rect();
     /**
+     * Destination bounds computed once by {@link #prepareDestination} before the bitmap lookup
+     * and reused by {@link #drawPlacement}: normal placements already know their pixel or cell
+     * size, so the same projection and four roundings do not need to run twice per image.
+     */
+    private int mPreparedLeft;
+    private int mPreparedTop;
+    private int mPreparedRight;
+    private int mPreparedBottom;
+    private boolean mDestinationPrepared;
+    /**
      * Layer boundaries of the placement list, mirroring Ghostty's {@code kitty_bg_end} and
      * {@code kitty_text_end}. Placements are sorted by layer, so each draw pass is a contiguous
      * range and the presence checks are O(1).
      */
     private int mBelowBackgroundEnd;
     private int mBelowTextEnd;
+    /**
+     * Last placement-list identity whose leading layer ranges were computed. Mirrors Ghostty's
+     * update generation gate: a stable published snapshot skips the layer-boundary scan every
+     * frame. The weak reference avoids retaining an idle snapshot (unbind still drops the bound
+     * image state); a generation or count change recomputes.
+     */
+    @Nullable
+    private WeakReference<ScreenSnapshot> mLastLayerSnapshot;
+    private long mLastLayerGeneration;
+    private int mLastLayerCount = -1;
+    private int mCachedBelowBackgroundEnd;
+    private int mCachedBelowTextEnd;
+    /**
+     * Cached result of {@link #computeUnderlayBand} for the same published snapshot,
+     * placement list and grid geometry. A static frame (cursor blink, output in other rows)
+     * then skips the per-placement row scan; the snapshot is weakly held like the layer-ends
+     * cache and geometry is compared field-by-field so any scale/offset change recomputes.
+     */
+    @Nullable
+    private WeakReference<ScreenSnapshot> mUnderlayBandSnapshot;
+    private long mUnderlayBandGeneration;
+    private int mUnderlayBandCount;
+    private float mUnderlayBandGridLeft;
+    private float mUnderlayBandGridRight;
+    private float mUnderlayBandCellWidth;
+    private float mUnderlayBandCellHeight;
+    private float mUnderlayBandPixelScaleX;
+    private float mUnderlayBandPixelScaleY;
+    private int mUnderlayBandRenderTopRow;
+    private int mUnderlayBandRowCount;
+    private int mUnderlayBandFirst;
+    private int mUnderlayBandEnd;
+    private boolean mUnderlayBandHasBand;
+    private boolean mUnderlayBandValid;
 
     KittyImageLayer() {
     }
@@ -53,7 +99,23 @@ final class KittyImageLayer {
         mSnapshot = snapshot;
         mFrame = null;
         mBitmaps = bitmaps;
+        final int count = snapshot.getImageCount();
+        final long generation = snapshot.getPlacementsGeneration();
+        final ScreenSnapshot last = mLastLayerSnapshot != null ? mLastLayerSnapshot.get() : null;
+        if (last == snapshot && mLastLayerCount == count
+                && mLastLayerGeneration == generation) {
+            mBelowBackgroundEnd = mCachedBelowBackgroundEnd;
+            mBelowTextEnd = mCachedBelowTextEnd;
+            return;
+        }
         computeLayerEnds();
+        mCachedBelowBackgroundEnd = mBelowBackgroundEnd;
+        mCachedBelowTextEnd = mBelowTextEnd;
+        mLastLayerCount = count;
+        mLastLayerGeneration = generation;
+        if (last != snapshot) {
+            mLastLayerSnapshot = new WeakReference<>(snapshot);
+        }
     }
 
     /** Bind this reusable layer to a captured immutable frame for one background raster. */
@@ -124,6 +186,16 @@ final class KittyImageLayer {
         if (underlayCount == 0 || geometry.cellHeight <= 0f || rowCount <= 0) {
             return false;
         }
+        final ScreenSnapshot snapshot = mSnapshot;
+        if (snapshot != null && matchesUnderlayBandCache(snapshot, geometry, renderTopRow,
+                rowCount)) {
+            if (!mUnderlayBandHasBand) {
+                return false;
+            }
+            out[0] = mUnderlayBandFirst;
+            out[1] = mUnderlayBandEnd;
+            return true;
+        }
         final int snapshotOffset = snapshotTopRow() - renderTopRow;
         int first = Integer.MAX_VALUE;
         int end = Integer.MIN_VALUE;
@@ -131,6 +203,22 @@ final class KittyImageLayer {
             ScreenSnapshot.ImagePlacement placement = placementAt(index);
             if (!placement.isUnderlay()) {
                 continue;
+            }
+            // Cull placements that cannot affect any visible row or column, like Ghostty's
+            // image renderer before an underlay splits the row-picture path. Clamping each
+            // placement individually matters: an image far above and another far below the
+            // viewport must not widen their union into the whole viewport band.
+            final boolean hasWidth = placement.destWidthPx > 0 || placement.colSpan > 0;
+            if (hasWidth) {
+                final float widthPx = placement.destWidthPx > 0
+                    ? placement.destWidthPx * geometry.pixelScaleX
+                    : placement.colSpan * geometry.cellWidth;
+                final float leftPx = geometry.gridLeft + placement.viewportCol * geometry.cellWidth
+                    + placement.offsetX * geometry.pixelScaleX;
+                if (widthPx <= 0f || leftPx + widthPx <= geometry.gridLeft
+                        || leftPx >= geometry.gridRight) {
+                    continue;
+                }
             }
             final float topPx = placement.viewportRow * geometry.cellHeight
                 + placement.offsetY * geometry.pixelScaleY;
@@ -143,17 +231,58 @@ final class KittyImageLayer {
             final int rowStart = (int) Math.floor(topPx / geometry.cellHeight) + snapshotOffset;
             final int rowEnd = (int) Math.ceil((topPx + heightPx) / geometry.cellHeight)
                 + snapshotOffset;
+            if (rowEnd <= 0 || rowStart >= rowCount) {
+                continue;
+            }
             if (rowEnd > rowStart) {
-                first = Math.min(first, rowStart);
-                end = Math.max(end, rowEnd);
+                first = Math.min(first, Math.max(0, rowStart));
+                end = Math.max(end, Math.min(rowCount, rowEnd));
             }
         }
-        if (end <= first) {
+        final boolean hasBand = end > first;
+        if (hasBand) {
+            out[0] = first;
+            out[1] = end;
+        }
+        if (snapshot != null) {
+            mUnderlayBandSnapshot = new WeakReference<>(snapshot);
+            mUnderlayBandGeneration = snapshot.getPlacementsGeneration();
+            mUnderlayBandCount = snapshot.getImageCount();
+            mUnderlayBandGridLeft = geometry.gridLeft;
+            mUnderlayBandGridRight = geometry.gridRight;
+            mUnderlayBandCellWidth = geometry.cellWidth;
+            mUnderlayBandCellHeight = geometry.cellHeight;
+            mUnderlayBandPixelScaleX = geometry.pixelScaleX;
+            mUnderlayBandPixelScaleY = geometry.pixelScaleY;
+            mUnderlayBandRenderTopRow = renderTopRow;
+            mUnderlayBandRowCount = rowCount;
+            mUnderlayBandFirst = first;
+            mUnderlayBandEnd = end;
+            mUnderlayBandHasBand = hasBand;
+            mUnderlayBandValid = true;
+        } else {
+            mUnderlayBandValid = false;
+        }
+        return hasBand && out[0] < out[1];
+    }
+
+    private boolean matchesUnderlayBandCache(ScreenSnapshot snapshot, KittyImageGeometry geometry,
+                                             int renderTopRow, int rowCount) {
+        if (!mUnderlayBandValid || mUnderlayBandSnapshot == null
+                || mUnderlayBandSnapshot.get() != snapshot
+                || mUnderlayBandGeneration != snapshot.getPlacementsGeneration()
+                || mUnderlayBandCount != snapshot.getImageCount()
+                || mUnderlayBandGridLeft != geometry.gridLeft
+                || mUnderlayBandGridRight != geometry.gridRight
+                || mUnderlayBandCellWidth != geometry.cellWidth
+                || mUnderlayBandCellHeight != geometry.cellHeight
+                || mUnderlayBandPixelScaleX != geometry.pixelScaleX
+                || mUnderlayBandPixelScaleY != geometry.pixelScaleY
+                || mUnderlayBandRenderTopRow != renderTopRow
+                || mUnderlayBandRowCount != rowCount) {
             return false;
         }
-        out[0] = Math.max(0, first);
-        out[1] = Math.min(rowCount, end);
-        return out[0] < out[1];
+        return true;
     }
 
     /**
@@ -214,6 +343,10 @@ final class KittyImageLayer {
                 if (placement.layer != targetLayer) {
                     continue;
                 }
+                if (!prepareDestination(geometry, snapshotTopRow, placement, renderTopRow,
+                        cellWidth, cellHeight)) {
+                    continue;
+                }
                 Bitmap bitmap = bitmapAt(index, placement);
                 if (bitmap == null) {
                     continue;
@@ -224,6 +357,54 @@ final class KittyImageLayer {
         } finally {
             canvas.restoreToCount(save);
         }
+    }
+
+    /**
+     * Cheap viewport rejection before a bitmap lookup, storing the projected destination bounds
+     * for {@link #drawPlacement}. The placement's destination size is fully known from its Kitty
+     * geometry fields for normal placements (pixel size or cell span); only the rare placement
+     * that falls back to the decoded bitmap size leaves {@link #mDestinationPrepared} false so
+     * drawPlacement() finishes the check after the bitmap is fetched. Mirrors Ghostty's image
+     * draw culling before texture work.
+     */
+    private boolean prepareDestination(KittyImageGeometry geometry, int snapshotTopRow,
+                                       ScreenSnapshot.ImagePlacement placement,
+                                       int renderTopRow, float cellWidth, float cellHeight) {
+        mDestinationPrepared = false;
+        final boolean hasWidth = placement.destWidthPx > 0 || placement.colSpan > 0;
+        final boolean hasHeight = placement.destHeightPx > 0 || placement.rowSpan > 0;
+        if (!hasWidth || !hasHeight) {
+            return true;
+        }
+        final float width = placement.destWidthPx > 0
+            ? placement.destWidthPx * geometry.pixelScaleX
+            : placement.colSpan * cellWidth;
+        final float height = placement.destHeightPx > 0
+            ? placement.destHeightPx * geometry.pixelScaleY
+            : placement.rowSpan * cellHeight;
+        if (width <= 0f || height <= 0f) {
+            return false;
+        }
+        final float left = geometry.gridLeft + placement.viewportCol * cellWidth
+            + placement.offsetX * geometry.pixelScaleX;
+        final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
+        final float top = geometry.gridTop + screenRow * cellHeight
+            + placement.offsetY * geometry.pixelScaleY;
+        final int dstLeft = Math.round(left);
+        final int dstTop = Math.round(top);
+        final int dstRight = Math.round(left + width);
+        final int dstBottom = Math.round(top + height);
+        if (dstRight <= dstLeft || dstBottom <= dstTop
+                || dstRight <= geometry.gridLeft || dstLeft >= geometry.gridRight
+                || dstBottom <= geometry.gridTop || dstTop >= geometry.gridBottom) {
+            return false;
+        }
+        mPreparedLeft = dstLeft;
+        mPreparedTop = dstTop;
+        mPreparedRight = dstRight;
+        mPreparedBottom = dstBottom;
+        mDestinationPrepared = true;
+        return true;
     }
 
     private void drawPlacement(Canvas canvas, KittyImageGeometry geometry, int snapshotTopRow,
@@ -255,25 +436,46 @@ final class KittyImageLayer {
             return;
         }
 
-        final float width = placement.destWidthPx > 0
-            ? placement.destWidthPx * geometry.pixelScaleX
-            : (placement.colSpan > 0 ? placement.colSpan * cellWidth : bitmapWidth);
-        final float height = placement.destHeightPx > 0
-            ? placement.destHeightPx * geometry.pixelScaleY
-            : (placement.rowSpan > 0 ? placement.rowSpan * cellHeight : bitmapHeight);
-        if (width <= 0f || height <= 0f) {
-            return;
+        final int dstLeft;
+        final int dstTop;
+        final int dstRight;
+        final int dstBottom;
+        if (mDestinationPrepared) {
+            dstLeft = mPreparedLeft;
+            dstTop = mPreparedTop;
+            dstRight = mPreparedRight;
+            dstBottom = mPreparedBottom;
+        } else {
+            final float width = placement.destWidthPx > 0
+                ? placement.destWidthPx * geometry.pixelScaleX
+                : (placement.colSpan > 0 ? placement.colSpan * cellWidth : bitmapWidth);
+            final float height = placement.destHeightPx > 0
+                ? placement.destHeightPx * geometry.pixelScaleY
+                : (placement.rowSpan > 0 ? placement.rowSpan * cellHeight : bitmapHeight);
+            if (width <= 0f || height <= 0f) {
+                return;
+            }
+
+            final float left = geometry.gridLeft + placement.viewportCol * cellWidth
+                + placement.offsetX * geometry.pixelScaleX;
+            final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
+            final float top = geometry.gridTop + screenRow * cellHeight
+                + placement.offsetY * geometry.pixelScaleY;
+
+            dstLeft = Math.round(left);
+            dstTop = Math.round(top);
+            dstRight = Math.round(left + width);
+            dstBottom = Math.round(top + height);
+            // Skip placements entirely outside the cell grid instead of recording a clipped
+            // drawBitmap command for every image in the published history range.
+            if (dstRight <= dstLeft || dstBottom <= dstTop
+                    || dstRight <= geometry.gridLeft || dstLeft >= geometry.gridRight
+                    || dstBottom <= geometry.gridTop || dstTop >= geometry.gridBottom) {
+                return;
+            }
         }
-
-        final float left = geometry.gridLeft + placement.viewportCol * cellWidth
-            + placement.offsetX * geometry.pixelScaleX;
-        final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
-        final float top = geometry.gridTop + screenRow * cellHeight
-            + placement.offsetY * geometry.pixelScaleY;
-
         mImageSrcRect.set(sourceX, sourceY, sourceX + sourceWidth, sourceY + sourceHeight);
-        mImageDstRect.set(Math.round(left), Math.round(top),
-            Math.round(left + width), Math.round(top + height));
+        mImageDstRect.set(dstLeft, dstTop, dstRight, dstBottom);
         canvas.drawBitmap(bitmap, mImageSrcRect, mImageDstRect, mImagePaint);
     }
 

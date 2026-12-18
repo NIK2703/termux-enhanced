@@ -20,6 +20,7 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     private final boolean reverseVideo;
     private final int cursorOverrideColor;
     private final int[] palette;
+    private final long paletteHash;
     private final int firstExternalRow;
     private final TerminalRow[] lines;
     private final int cellWidthPixels;
@@ -42,6 +43,7 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         this.reverseVideo = reverseVideo;
         this.cursorOverrideColor = cursorOverrideColor;
         this.palette = palette;
+        this.paletteHash = TerminalRenderSource.hashPalette(palette);
         this.firstExternalRow = firstExternalRow;
         this.lines = lines;
         this.cellWidthPixels = cellWidthPixels;
@@ -126,6 +128,11 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     @Override
     public int[] getPalette() {
         return palette;
+    }
+
+    @Override
+    public long getPaletteHash(int cursorOverrideColor) {
+        return 31L * paletteHash + cursorOverrideColor;
     }
 
     @Override
