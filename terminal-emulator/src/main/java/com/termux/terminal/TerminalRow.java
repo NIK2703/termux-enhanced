@@ -904,15 +904,14 @@ public final class TerminalRow {
         mLineWrap = source.isLineWrap();
         mCachedColumn = -1;
 
-        boolean complex = false;
         if (source.hasCellLayout()) {
-            for (int column = 0; column < columns; column++) {
-                if (source.getCellTextLength(column) != 1 || source.getCellDisplayWidth(column) != 1) {
-                    complex = true;
-                    break;
-                }
-            }
+            // Native snapshots precompute all three derived flags while validating the row on
+            // the worker thread, so the main-thread copy only copies the packed arrays.
+            mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
+            mBlankAndUniform = source.isBlankAndUniformSummary();
+            mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
         } else {
+            boolean complex = false;
             for (int column = 0; column < columns; column++) {
                 final char c = text[column];
                 if (Character.isHighSurrogate(c) || WcWidth.width(c) != 1) {
@@ -920,35 +919,38 @@ public final class TerminalRow {
                     break;
                 }
             }
-        }
-        mHasNonOneWidthOrSurrogateChars = complex;
+            mHasNonOneWidthOrSurrogateChars = complex;
 
-        boolean blankAndUniform = !complex;
-        if (blankAndUniform && columns > 0) {
-            final long uniformStyle = mStyle[0];
-            final int uniformUnderlineColor = mUnderlineColor[0];
-            for (int column = 0; column < columns; column++) {
-                if (text[column] != ' ' || mStyle[column] != uniformStyle
-                        || mUnderlineColor[column] != uniformUnderlineColor) {
-                    blankAndUniform = false;
-                    break;
+            boolean blankAndUniform = !complex;
+            if (blankAndUniform && columns > 0) {
+                final long uniformStyle = mStyle[0];
+                final int uniformUnderlineColor = mUnderlineColor[0];
+                for (int column = 0; column < columns; column++) {
+                    if (text[column] != ' ' || mStyle[column] != uniformStyle
+                            || mUnderlineColor[column] != uniformUnderlineColor) {
+                        blankAndUniform = false;
+                        break;
+                    }
                 }
             }
-        }
-        mBlankAndUniform = blankAndUniform;
+            mBlankAndUniform = blankAndUniform;
 
-        int uniformFrom = columns;
-        if (columns > 0) {
-            final long lastStyle = mStyle[columns - 1];
-            final int lastUnderlineColor = mUnderlineColor[columns - 1];
-            int column = columns - 1;
-            while (column >= 0 && mStyle[column] == lastStyle
-                    && mUnderlineColor[column] == lastUnderlineColor) {
-                column--;
+            int uniformFrom = columns;
+            if (blankAndUniform && columns > 0) {
+                // The blank-uniform scan just proved every style and underline entry matches.
+                uniformFrom = 0;
+            } else if (columns > 0) {
+                final long lastStyle = mStyle[columns - 1];
+                final int lastUnderlineColor = mUnderlineColor[columns - 1];
+                int column = columns - 1;
+                while (column >= 0 && mStyle[column] == lastStyle
+                        && mUnderlineColor[column] == lastUnderlineColor) {
+                    column--;
+                }
+                uniformFrom = column + 1;
             }
-            uniformFrom = column + 1;
+            mStyleUniformFrom = Math.min(mColumns, uniformFrom);
         }
-        mStyleUniformFrom = Math.min(mColumns, uniformFrom);
 
         mContentVersion++;
         mSourceGeneration = source.getContentGeneration();
