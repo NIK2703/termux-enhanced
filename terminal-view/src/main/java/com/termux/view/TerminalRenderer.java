@@ -1132,6 +1132,13 @@ public final class TerminalRenderer {
     private final RunAdvanceCache mRunAdvanceCache = new RunAdvanceCache();
 
     /**
+     * Guarded cache of shaped visual-text runs drawn through {@link Canvas#drawGlyphs}. Null when
+     * the platform or renderer paint does not meet the safe subset; every such run keeps the
+     * legacy drawText/drawTextRun path.
+     */
+    private final VisualShapedGlyphCache mVisualShapedGlyphCache;
+
+    /**
      * Create a renderer from a pixel size.
      *
      * <p>This is the legacy API kept for Termux:Float and external consumers. Termux itself uses
@@ -1323,6 +1330,8 @@ public final class TerminalRenderer {
         mTextDecorationUnderlineGap = Math.max(mTextDecorationThickness,
             mRenderLineSpacing * 0.125f);
         mTextDecorationStrikeOffset = mRenderLineSpacing * 0.2f;
+        mVisualShapedGlyphCache = VisualShapedGlyphCache.createIfSupported(
+            textPaint != null, typeface, mTextPaint);
 
         premeasureAscii(explicitGrid, typeface);
     }
@@ -1435,6 +1444,9 @@ public final class TerminalRenderer {
     public void clearRowCache() {
         mRowCache.clear();
         mVisualRunCache.clear();
+        if (mVisualShapedGlyphCache != null) {
+            mVisualShapedGlyphCache.clear();
+        }
     }
 
     /** Manual diagnostics only; not part of the rendering path. */
@@ -4799,8 +4811,48 @@ public final class TerminalRenderer {
         final boolean drawText = usesDrawText(asciiOnly);
         final float x = visualTextColumnX(startColumn)
             + (drawText ? extra * 0.5f : 0f);
-        drawShapedRun(canvas, text, startCharIndex, charCount, x, mVisualTextBaseline,
-            paint, asciiOnly, drawText);
+        if (!tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x, paint,
+                spacing, asciiOnly)) {
+            drawShapedRun(canvas, text, startCharIndex, charCount, x, mVisualTextBaseline,
+                paint, asciiOnly, drawText);
+        }
+    }
+
+    /**
+     * Replay a cached shaped run or shape and store it once. Only the narrow, pixel-identical
+     * subset is admitted: API 31+, printable ASCII, no synthetic/shaping style, zero letter
+     * spacing and a single shaped font. Every rejected case returns false so the caller keeps
+     * the original drawText/drawTextRun path.
+     */
+    private boolean tryDrawWithShapedGlyphCache(Canvas canvas, char[] text, int start, int count,
+                                                float x, Paint paint, float spacing,
+                                                boolean asciiOnly) {
+        if (mVisualShapedGlyphCache == null) {
+            return false;
+        }
+        if (!asciiOnly) {
+            return false;
+        }
+        // Nonzero spacing depends on Android's RunFlag edge corrections (drawText WHOLE_LINE
+        // versus shapeTextRun NONE). Keep those runs on the proven path until a device parity
+        // matrix covers them.
+        if (spacing != 0f) {
+            return false;
+        }
+        if (!(paint instanceof CachedVectorPaint)) {
+            return false;
+        }
+        final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
+        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
+            return false;
+        }
+        final boolean drawText = usesDrawText(asciiOnly);
+        final int result = mVisualShapedGlyphCache.drawOrShape(canvas, text, start, count,
+            x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,
+            cachedPaint.textSizeBits, cachedPaint.fakeBold,
+            Float.floatToRawIntBits(spacing), drawText);
+        return result == VisualShapedGlyphCache.RESULT_HIT
+            || result == VisualShapedGlyphCache.RESULT_STORED;
     }
 
     /**
