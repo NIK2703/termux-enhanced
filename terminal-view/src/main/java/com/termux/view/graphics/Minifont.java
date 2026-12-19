@@ -156,20 +156,26 @@ public final class Minifont {
     public static final class DrawState {
         private final Paint tint = new Paint();
         private final Paint shade = new Paint();
-        /** M3: paint and shader used only by the tiled repeated-glyph path. */
+        /** M3: paint and shaders used only by the tiled repeated-glyph path. */
         private final Paint tiled = new Paint();
         private final Matrix tiledMatrix = new Matrix();
-        private BitmapShader tiledShader;
-        private Mask tiledMask;
         /**
-         * Last translation pushed into {@link #tiledMatrix}. Static frames redraw the same tiled
-         * spans at the same cell coordinates, so the matrix and shader local-matrix stay put
-         * instead of paying two JNI calls per span. Replaced shader resets the cache because a new
-         * BitmapShader starts with an identity local matrix.
+         * Small ring of recent (mask, BitmapShader) pairs. Rows can alternate between integer
+         * cell heights (for example h and h+1 around fractional visual row pitches), which
+         * changes the mask key on every row; keeping a few shaders avoids reallocating and
+         * re-installing one on each tiled span. Each shader also tracks its own translation so
+         * switching back to a recent mask needs no local-matrix call when the position matches.
          */
-        private int tiledMatrixLeft;
-        private int tiledMatrixTop;
-        private boolean tiledMatrixValid;
+        private static final int TILED_SHADER_CACHE_SIZE = 4;
+        private final Mask[] tiledMasks = new Mask[TILED_SHADER_CACHE_SIZE];
+        private final BitmapShader[] tiledShaders =
+            new BitmapShader[TILED_SHADER_CACHE_SIZE];
+        private final int[] tiledMatrixLeft = new int[TILED_SHADER_CACHE_SIZE];
+        private final int[] tiledMatrixTop = new int[TILED_SHADER_CACHE_SIZE];
+        private final boolean[] tiledMatrixValid =
+            new boolean[TILED_SHADER_CACHE_SIZE];
+        private int tiledShaderIndex = -1;
+        private int nextTiledShaderSlot;
         private int tiledColor;
         private boolean tiledColorSet;
         private boolean tiledAtop;
@@ -293,6 +299,59 @@ public final class Minifont {
         }
 
         /**
+         * Draw a repeated, non-Braille local glyph across contiguous cells using the frame's
+         * precomputed integer column boundaries. The tint must already be configured with
+         * {@link #begin(int, boolean)}. Rounded column boundaries along a linear grid yield at
+         * most two distinct cell widths; keeping masks for those two widths avoids a mask-ring
+         * lookup per cell on spans that cannot use the tiled shader because their widths
+         * alternate.
+         */
+        public void drawRepeatedCellGlyph(Canvas canvas, int codePoint, int[] boundaries,
+                                          int startColumn, int count, int top, int bottom,
+                                          int fontWidthPx) {
+            if (count <= 0 || bottom <= top) {
+                return;
+            }
+            final int height = bottom - top;
+            int cachedWidthA = -1;
+            Mask cachedMaskA = null;
+            int cachedWidthB = -1;
+            Mask cachedMaskB = null;
+            int left = boundaries[startColumn];
+            for (int cell = 0; cell < count; cell++) {
+                final int right = boundaries[startColumn + cell + 1];
+                final int width = right - left;
+                if (width > 0) {
+                    final Mask mask;
+                    if (width == cachedWidthA) {
+                        mask = cachedMaskA;
+                    } else if (width == cachedWidthB) {
+                        mask = cachedMaskB;
+                    } else {
+                        mask = maskFor(codePoint, width, height, fontWidthPx);
+                        if (cachedWidthA < 0) {
+                            cachedWidthA = width;
+                            cachedMaskA = mask;
+                        } else if (cachedWidthB < 0) {
+                            cachedWidthB = width;
+                            cachedMaskB = mask;
+                        } else {
+                            // Defensive fallback for a non-linear boundary table.
+                            cachedWidthB = cachedWidthA;
+                            cachedMaskB = cachedMaskA;
+                            cachedWidthA = width;
+                            cachedMaskA = mask;
+                        }
+                    }
+                    if (mask != null) {
+                        canvas.drawBitmap(mask.bitmap, left + mask.xOffset, top, tint);
+                    }
+                }
+                left = right;
+            }
+        }
+
+        /**
          * Draw one Braille pattern at its natural cell proportions, centred in the cell.
          *
          * <p>{@code fontWidthPx} must be the natural advance. The cell may be a stretched
@@ -343,12 +402,26 @@ public final class Minifont {
             if (!isTilable(mask, cellWidth)) {
                 return false;
             }
-            if (tiledMask != mask) {
-                tiledMask = mask;
-                tiledShader = new BitmapShader(mask.bitmap,
+            int shaderIndex = -1;
+            for (int i = 0; i < TILED_SHADER_CACHE_SIZE; i++) {
+                if (tiledMasks[i] == mask) {
+                    shaderIndex = i;
+                    break;
+                }
+            }
+            boolean shaderCreated = false;
+            if (shaderIndex < 0) {
+                shaderIndex = nextTiledShaderSlot;
+                nextTiledShaderSlot = (shaderIndex + 1) % TILED_SHADER_CACHE_SIZE;
+                tiledMasks[shaderIndex] = mask;
+                tiledShaders[shaderIndex] = new BitmapShader(mask.bitmap,
                     Shader.TileMode.REPEAT, Shader.TileMode.CLAMP);
-                tiled.setShader(tiledShader);
-                tiledMatrixValid = false;
+                tiledMatrixValid[shaderIndex] = false;
+                shaderCreated = true;
+            }
+            if (shaderCreated || shaderIndex != tiledShaderIndex) {
+                tiledShaderIndex = shaderIndex;
+                tiled.setShader(tiledShaders[shaderIndex]);
             }
             if (!tiledColorSet || tiledColor != color) {
                 tiled.setColorFilter(getColorFilter(color));
@@ -360,12 +433,13 @@ public final class Minifont {
                 tiledAtop = srcAtop;
                 tiledAtopSet = true;
             }
-            if (!tiledMatrixValid || tiledMatrixLeft != left || tiledMatrixTop != top) {
+            if (!tiledMatrixValid[shaderIndex] || tiledMatrixLeft[shaderIndex] != left
+                    || tiledMatrixTop[shaderIndex] != top) {
                 tiledMatrix.setTranslate(left, top);
-                tiledShader.setLocalMatrix(tiledMatrix);
-                tiledMatrixLeft = left;
-                tiledMatrixTop = top;
-                tiledMatrixValid = true;
+                tiledShaders[shaderIndex].setLocalMatrix(tiledMatrix);
+                tiledMatrixLeft[shaderIndex] = left;
+                tiledMatrixTop[shaderIndex] = top;
+                tiledMatrixValid[shaderIndex] = true;
             }
             canvas.drawRect(left, top, right, bottom, tiled);
             return true;

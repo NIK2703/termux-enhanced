@@ -736,6 +736,18 @@ public final class TerminalRenderer {
      * cursor/mismatch fills belong to the background half and must not repaint over images.
      */
     private boolean mDrawRowBackgrounds = true;
+    /**
+     * Frame-scoped vertical coalescing of visual background rectangles. Consecutive rows often
+     * repeat the same background span (selection, status bars, full-width fills); buffering the
+     * active bands merges them into one drawRect per run of rows instead of one per row. Every
+     * band is the same axis-aligned, non-anti-aliased fill at adjacent integer row boundaries, so
+     * the merged rectangle is pixel-identical to the per-row rectangles. Created lazily and
+     * reused across frames; the stride is {startColumn, endColumn, color, top, bottom}.
+     */
+    private static final int VISUAL_BG_BAND_STRIDE = 5;
+    private int[] mPendingVisualBgBands = new int[0];
+    private int[] mPendingVisualBgScratch = new int[0];
+    private int mPendingVisualBgCount;
     /** Scratch for {@link KittyImageLayer#computeUnderlayBand}: {firstRow, endRow}. */
     private final int[] mUnderlayBand = new int[2];
     /** Reused per-frame image geometry; only populated on frames that pass a Kitty layer. */
@@ -768,10 +780,6 @@ public final class TerminalRenderer {
      */
     private float mVisualPassGridLeft;
     private float mVisualPassCellWidth;
-    private int mVisualPassRowTop;
-    private int mVisualPassRowBottom;
-    /** Reused {@code [selx1, selx2]} pair for the row being painted; avoids a per-row allocation. */
-    private final int[] mSelectionSpan = new int[2];
     /**
      * Frame-wide rounded x boundary of every visual column, indexed {@code 0..columns}.
      * Backgrounds, minifont spans and decorations share the same frame metrics, so they can
@@ -1051,10 +1059,8 @@ public final class TerminalRenderer {
             return hash == 0 ? 1 : hash;
         }
 
-        Entry get(char[] text, int start, int count, int skewBits, int scaleXBits,
+        Entry get(long hash, char[] text, int start, int count, int skewBits, int scaleXBits,
                   int textSizeBits, boolean fakeBold, boolean drawText) {
-            final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
-                fakeBold, drawText);
             final int bucket = bucket(hash);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
@@ -1075,10 +1081,8 @@ public final class TerminalRenderer {
             return null;
         }
 
-        void put(char[] text, int start, int count, float width, int skewBits, int scaleXBits,
-                 int textSizeBits, boolean fakeBold, boolean drawText) {
-            final long hash = hash(text, start, count, skewBits, scaleXBits, textSizeBits,
-                fakeBold, drawText);
+        void put(long hash, char[] text, int start, int count, float width, int skewBits,
+                 int scaleXBits, int textSizeBits, boolean fakeBold, boolean drawText) {
             final int bucket = bucket(hash);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
@@ -1501,7 +1505,10 @@ public final class TerminalRenderer {
         }
         // Ghostty hashes a text run by its content and style, not by its row position, so
         // identical runs at different columns or on different rows share one shaping entry.
-        final RunAdvanceCache.Entry cached = mRunAdvanceCache.get(text, start, count,
+        // Hash once: the previous get()/put() pair hashed every character twice on a miss.
+        final long hash = RunAdvanceCache.hash(text, start, count, skewBits, scaleXBits,
+            textSizeBits, fakeBold, drawText);
+        final RunAdvanceCache.Entry cached = mRunAdvanceCache.get(hash, text, start, count,
             skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
         if (cached != null) {
             return cached.width;
@@ -1518,7 +1525,7 @@ public final class TerminalRenderer {
                 width = paint.measureText(text, start, count);
             }
         }
-        mRunAdvanceCache.put(text, start, count, width, skewBits, scaleXBits, textSizeBits,
+        mRunAdvanceCache.put(hash, text, start, count, width, skewBits, scaleXBits, textSizeBits,
             fakeBold, drawText);
         return width;
     }
@@ -1799,7 +1806,11 @@ public final class TerminalRenderer {
         // Clip to the wider natural edge so the last visual pixel column is never shaved off.
         final float clipRight = mVisualGrid ? Math.max(gridRight, viewRight) : gridRight;
         final Paint baseFillPaint = (mBackgroundAlpha >= 255) ? mBaseFillPaint : mBaseFillSrcPaint;
-        baseFillPaint.setColor(bgColor);
+        // A full visual frame already received drawColor() above and never reaches a per-row
+        // base-fill path, so the paint colour only needs to be installed for partial repaints.
+        if (dirtyRect != null) {
+            baseFillPaint.setColor(bgColor);
+        }
         // E3: a partial repaint in which *no* row of the clip is dirty cannot be a content change
         // — it is the scrollbar thumb having moved (or the framework clipping a full invalidate
         // below the view bounds). Skipping every row would leave whatever was painted on top of
@@ -2225,6 +2236,11 @@ public final class TerminalRenderer {
         mRunHasVectorText = false;
         mRunCursorIndex = -1;
         mRunCursorCount = 0;
+        // Cell metrics are frame-constant; keep them in locals across the per-cell scan so the
+        // hot loop does not reload the renderer fields on every cell.
+        final float fontWidth = mFontWidth;
+        final float fontWidth2 = mFontWidth2;
+        final float fontWidthTolerance = mFontWidthTolerance;
         // The stretched-grid background pre-pass calls renderRow() with drawText=false: it needs
         // the same complete run list the text pass will replay, while still painting no glyphs.
         // The natural direct path and the row-picture recorder pass drawText=true.
@@ -2287,7 +2303,7 @@ public final class TerminalRenderer {
                             if (mDrawRowBackgrounds) {
                                 canvas.drawRect(0f,
                                     heightOffset - mRenderLineSpacingAndAscent + mRenderAscent,
-                                    columns * mFontWidth, heightOffset,
+                                    columns * fontWidth, heightOffset,
                                     bgFillPaint(backColor));
                             }
                             return;
@@ -2407,7 +2423,7 @@ public final class TerminalRenderer {
                 charsForCodePoint = 1;
                 codePoint = ' ';
                 codePointWcWidth = 1;
-                measuredCodePointWidth = mFontWidth;
+                measuredCodePointWidth = fontWidth;
             } else {
                 charAtIndex = line[currentCharIndex];
                 if (rowHasComplexChars) {
@@ -2460,8 +2476,8 @@ public final class TerminalRenderer {
                 && isEmojiCluster(codePoint, codePointWcWidth);
             // G5: the width the cell is supposed to occupy — wcwidth is 0, 1 or 2, so
             // the multiply is avoided for the (by far most common) single-width case.
-            final float expectedCodePointWidth = (codePointWcWidth == 1) ? mFontWidth
-                : (codePointWcWidth == 2) ? mFontWidth2 : codePointWcWidth * mFontWidth;
+            final float expectedCodePointWidth = (codePointWcWidth == 1) ? fontWidth
+                : (codePointWcWidth == 2) ? fontWidth2 : codePointWcWidth * fontWidth;
             final boolean insideCursor = cursorX == column || codePointWcWidth == 2 && cursorX == column + 1;
             final boolean insideSelection = column >= selx1 && column <= selx2;
             final long style = lineObject.getStyle(column);
@@ -2485,7 +2501,7 @@ public final class TerminalRenderer {
             // it didn't), so this collapses to false with no multiply.
             final boolean fontWidthMismatch = minifont ? false : (tailCell ? false
                 : (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) ? asciiMismatch[charAtIndex]
-                : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > mFontWidthTolerance);
+                : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > fontWidthTolerance);
 
             // A3: how much this code point's measured width deviates from the cell width it is
             // supposed to occupy. A run is drawn with a single canvas scale derived from its
@@ -2675,7 +2691,7 @@ public final class TerminalRenderer {
                 tailStyle, palette);
             final boolean tailNoTrim = (tailEffect & PAINTED_DECORATION_MASK) != 0;
             addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
-                tailColumns * mFontWidth, tailStyle, tailEffect, tailUnderlineColor, false, cursorShape, reverseVideo, false,
+                tailColumns * fontWidth, tailStyle, tailEffect, tailUnderlineColor, false, cursorShape, reverseVideo, false,
                 false, false, false, true, false, 0, true);
         }
 
@@ -2745,16 +2761,13 @@ public final class TerminalRenderer {
             mRunCount = w + 1;
         }
 
-        // Pass A: background rectangles, drawn immediately with drawRect(). In stretched-grid mode
-        // every rectangle is rounded to the same shared visual cell edge; the natural grid keeps
-        // the historical fractional path unchanged. Note: no Path batching - drawPath() records
-        // the path into the display list and replays it after onDraw() returns, which is fragile
-        // (e.g. rewinding or reusing the path too early yields garbage primitives on some GPU
-        // drivers), so plain drawRect() calls are used.
-        if (mDrawRowBackgrounds) {
-        if (mVisualGrid) {
-            drawVisualBackgrounds(canvas);
-        } else {
+        // Pass A: natural-grid background rectangles, drawn immediately with drawRect() at the
+        // historical fractional cell edges. Stretched-grid backgrounds are painted once for the
+        // whole frame by renderVisualBackgrounds() before any glyph. Note: no Path batching -
+        // drawPath() records the path into the display list and replays it after onDraw()
+        // returns, which is fragile (e.g. rewinding or reusing the path too early yields garbage
+        // primitives on some GPU drivers), so plain drawRect() calls are used.
+        if (mDrawRowBackgrounds && !mVisualGrid) {
             for (int i = 0; i < mRunCount; i++) {
                 final int base = i * RUN_STRIDE;
                 if (mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0) {
@@ -2784,10 +2797,10 @@ public final class TerminalRenderer {
                     endRun++;
                 }
 
-                final float left = mRunData[base + RUN_START_COLUMN] * mFontWidth;
+                final float left = mRunData[base + RUN_START_COLUMN] * fontWidth;
                 final int lastBase = (endRun - 1) * RUN_STRIDE;
                 final float right = (mRunData[lastBase + RUN_START_COLUMN]
-                    + mRunData[lastBase + RUN_WIDTH_COLUMNS]) * mFontWidth;
+                    + mRunData[lastBase + RUN_WIDTH_COLUMNS]) * fontWidth;
                 // Painted backgrounds (selection, inverse and explicit cell backgrounds)
                 // always get the configured background alpha so the wallpaper shows through
                 // them at the same rate as through the default background. The fill must use
@@ -2800,21 +2813,22 @@ public final class TerminalRenderer {
 
                 i = endRun - 1;
             }
-        }
 
-        // The split background pass owns mismatch fills: they are cell backgrounds and must stay
-        // below negative-z images. The cursor is a separate effect layer in the reference, so it
-        // is painted by the text half, above the underlay and before the glyphs.
-        if (!mVisualGrid && !drawText) {
-            for (int i = 0; i < mRunCount; i++) {
-                final int base = i * RUN_STRIDE;
-                final float left = mRunData[base + RUN_START_COLUMN] * mFontWidth;
-                final float right = left + mRunData[base + RUN_WIDTH_COLUMNS] * mFontWidth;
-                drawMismatchBackground(canvas, mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
-                    mRunData[base + RUN_BACK_COLOR],
-                    mRunData[base + RUN_BACKGROUND_MODE], left, right, heightOffset);
+            // The split background pass owns mismatch fills: they are cell backgrounds and must
+            // stay below negative-z images. The cursor is a separate effect layer in the
+            // reference, so it is painted by the text half, above the underlay and before the
+            // glyphs.
+            if (!drawText) {
+                for (int i = 0; i < mRunCount; i++) {
+                    final int base = i * RUN_STRIDE;
+                    final float left = mRunData[base + RUN_START_COLUMN] * fontWidth;
+                    final float right = left + mRunData[base + RUN_WIDTH_COLUMNS] * fontWidth;
+                    drawMismatchBackground(canvas,
+                        mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
+                        mRunData[base + RUN_BACK_COLOR],
+                        mRunData[base + RUN_BACKGROUND_MODE], left, right, heightOffset);
+                }
             }
-        }
         }
 
         // Pass B: text (and cursor, and any scaled background) drawn on top of the backgrounds.
@@ -2893,14 +2907,16 @@ public final class TerminalRenderer {
             // walking the skipped viewport rows on a small partial repaint.
             final int startRow = Math.max(topRow, renderStartRow);
             final int stopRow = Math.min(endRow, renderEndRow);
+            // Dirty-gating inputs are frame-wide; test them once instead of per row.
+            final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
+            final int[] rowBoundaries = mVisualRowBoundaries;
             for (int row = startRow; row < stopRow; row++) {
-                if (isCleanClippedRow(source, row, dirtyRect, pixelsValid, forceDraw)) {
+                if (skipCleanRows && !source.isRowDirty(row)) {
                     continue;
                 }
                 final int visualRowIndex = row - topRow;
-                mVisualPassRowTop = mVisualRowBoundaries[visualRowIndex];
-                mVisualPassRowBottom = mVisualRowBoundaries[visualRowIndex + 1];
-                drawVisualRowBand(canvas, baseFillPaint);
+                drawVisualRowBand(canvas, baseFillPaint, rowBoundaries[visualRowIndex],
+                    rowBoundaries[visualRowIndex + 1]);
             }
         } finally {
             canvas.restore();
@@ -2935,23 +2951,40 @@ public final class TerminalRenderer {
         final int cursorOverrideColor = source.getCursorOverrideColor();
         canvas.save();
         canvas.setMatrix(mVisualCanvasMatrix);
+        mPendingVisualBgCount = 0;
         try {
             final int startRow = Math.max(topRow, renderStartRow);
             final int stopRow = Math.min(endRow, renderEndRow);
+            // Dirty-gating inputs are frame-wide; test them once instead of per row. On a full
+            // frame dirtyRect is null, so every row reaches the short-circuit immediately.
+            final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
+            final boolean clearDirty = dirtyRect != null;
+            // The frame arrays are sized before the pre-pass and cannot be reallocated inside
+            // this loop; keep them in locals so each row does not reload the renderer fields.
+            final int[] rowBoundaries = mVisualRowBoundaries;
+            final VisualRunCacheEntry[] rowEntries = mVisualRowEntries;
+            final TerminalRow[] rowLines = mVisualRowLines;
             for (int row = startRow; row < stopRow; row++) {
-                if (isCleanClippedRow(source, row, dirtyRect, pixelsValid, forceDraw)) {
+                if (skipCleanRows && !source.isRowDirty(row)) {
+                    // A skipped row is a vertical gap: pending bands above it cannot continue
+                    // into the next painted row, so flush before leaving the gap.
+                    flushPendingVisualBackgrounds(canvas);
                     continue;
                 }
 
                 final int visualRowIndex = row - topRow;
-                mVisualPassRowTop = mVisualRowBoundaries[visualRowIndex];
-                mVisualPassRowBottom = mVisualRowBoundaries[visualRowIndex + 1];
+                final int rowTop = rowBoundaries[visualRowIndex];
+                final int rowBottom = rowBoundaries[visualRowIndex + 1];
 
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
-                resolveSelectionSpan(row, selectionY1, selectionY2, selectionX1, selectionX2,
-                    columns);
-                final int selx1 = mSelectionSpan[0];
-                final int selx2 = mSelectionSpan[1];
+                int selx1 = -1;
+                int selx2 = -1;
+                if (row >= selectionY1 && row <= selectionY2) {
+                    if (row == selectionY1) {
+                        selx1 = selectionX1;
+                    }
+                    selx2 = (row == selectionY2) ? selectionX2 : columns;
+                }
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
                 final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source, lineObject,
@@ -2959,40 +2992,31 @@ public final class TerminalRenderer {
                     cursorOverrideColor, selx1, selx2, reverseVideo, palette, rawBgColor,
                     paletteHash);
                 painted.pinned = true;
-                mVisualRowEntries[visualRowIndex] = painted;
-                mVisualRowLines[visualRowIndex] = lineObject;
+                rowEntries[visualRowIndex] = painted;
+                rowLines[visualRowIndex] = lineObject;
                 if (painted.hasVectorText) {
                     mVisualLastTextRow = row;
+                }
+                // Paint the row's cached background rectangles through the vertical coalescer.
+                // It runs in this pre-pass before any glyph, so deferring a band that continues
+                // into the next row does not change layer order. Rows without rectangles only
+                // need the call when a band from the row above has to be flushed before a gap.
+                if (painted.backgroundRectCount > 0 || mPendingVisualBgCount > 0) {
+                    coalesceVisualBackgrounds(canvas, painted, rowTop, rowBottom);
                 }
                 // E2: this row has now been painted, from the cache or directly. On a partial
                 // frame its dirty bit can be dropped; rows outside the clip keep theirs. The
                 // visual text pass below reads mVisualRowEntries, not the dirty set, so clearing
                 // here cannot make it skip the text it still has to draw.
-                if (dirtyRect != null) {
+                if (clearDirty) {
                     source.clearRowDirty(row);
                 }
             }
+            flushPendingVisualBackgrounds(canvas);
         } finally {
+            mPendingVisualBgCount = 0;
             canvas.restore();
         }
-    }
-
-    private static boolean isCleanClippedRow(TerminalRenderSource source, int row, Rect dirtyRect,
-                                             boolean pixelsValid, boolean forceDraw) {
-        return dirtyRect != null && pixelsValid && !forceDraw && !source.isRowDirty(row);
-    }
-
-    private void resolveSelectionSpan(int row, int selectionY1, int selectionY2, int selectionX1,
-                                      int selectionX2, int columns) {
-        mSelectionSpan[0] = -1;
-        mSelectionSpan[1] = -1;
-        if (row < selectionY1 || row > selectionY2) {
-            return;
-        }
-        if (row == selectionY1) {
-            mSelectionSpan[0] = selectionX1;
-        }
-        mSelectionSpan[1] = (row == selectionY2) ? selectionX2 : columns;
     }
 
     private VisualRunCacheEntry paintRowBackgrounds(Canvas canvas, TerminalRenderSource source,
@@ -3006,9 +3030,8 @@ public final class TerminalRenderer {
         if (cachedRuns != null && cachedRuns.matches(lineObject, columns, cursorX,
                 cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash,
                 mTextSizePx, mFontWidth, mTypeface, mCellFitted)) {
-            // B1/B5: draw the backgrounds straight from the cache entry and expose the
-            // same entry to the text pass. No run data is copied.
-            drawVisualBackgrounds(canvas, cachedRuns);
+            // B1/B5: expose the cache entry to the background coalescer and the text pass
+            // without copying any run data.
             return cachedRuns;
         }
         if (cachedRuns == null || cachedRuns.pinned) {
@@ -3149,60 +3172,138 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Paint the current row's filled bands at whole visual cell boundaries. Cursors are painted
-     * separately by {@link #drawVisualFrameCursor(Canvas, int)} after {@code below_text} images.
-     *
-     * <p>VTE paints cell backgrounds from integer {@code column * cell_width} and
-     * {@code row * cell_height} rectangles. The Android grid has to fill a viewport whose width
-     * and height are not multiples of the natural cell pitch, so the equivalent here is one
-     * rounded boundary per shared edge, not a rounded rectangle per cell. The pre-pass installs
-     * the caller's pre-scale matrix once, so the integer rectangles reach the framebuffer without
-     * another fractional transform.</p>
+     * Queue one row's cached background rectangles, extending bands that continue from the
+     * previous row and flushing any band that does not. Rects within a row are sorted by
+     * start column and disjoint, so the pending bands stay sorted and merge horizontally and
+     * vertically in one linear pass.
      */
-    private void drawVisualBackgrounds(Canvas canvas) {
-        drawVisualBackgrounds(canvas, mRunData, mRunCount);
-    }
-
-    /** B1/B2: draw a cached row's backgrounds from its pre-coalesced rectangle list. */
-    private void drawVisualBackgrounds(Canvas canvas, VisualRunCacheEntry entry) {
-        final int top = mVisualPassRowTop;
-        final int bottom = mVisualPassRowBottom;
+    private void coalesceVisualBackgrounds(Canvas canvas, VisualRunCacheEntry entry,
+                                           int top, int bottom) {
         final int rectCount = entry.backgroundRectCount;
         if (rectCount <= 0 || bottom <= top) {
+            flushPendingVisualBackgrounds(canvas);
             return;
         }
+        final int pendingCount = mPendingVisualBgCount;
+        ensurePendingVisualBackgroundCapacity(pendingCount + rectCount);
+        final int[] in = mPendingVisualBgBands;
+        final int[] out = mPendingVisualBgScratch;
         final int[] rects = entry.backgroundRects;
-        // Pick the fill paint once for the row instead of repeating the alpha branch and helper
-        // call per rectangle. The edge table covers every column of a visual frame; the guarded
-        // lookup keeps the fallback for an out-of-range cached column.
-        final boolean translucent = mBackgroundAlpha < 255;
-        final Paint paint = translucent ? mBgSrcPaint : mBgPaint;
-        final int[] boundaries = mVisualColumnBoundaries;
-        final int boundaryCount = mVisualBoundaryCount;
-        for (int rect = 0; rect < rectCount; rect++) {
-            final int offset = rect * 3;
-            final int startColumn = rects[offset];
-            final int endColumn = rects[offset + 1];
-            final int left = startColumn >= 0 && startColumn < boundaryCount
-                ? boundaries[startColumn] : visualColumnX(startColumn);
-            final int right = endColumn >= 0 && endColumn < boundaryCount
-                ? boundaries[endColumn] : visualColumnX(endColumn);
-            if (right > left) {
-                // buildBackgroundRects() stored the colour with mBackgroundAlpha already
-                // applied; the visual-run cache is cleared whenever transparency changes.
-                setBgPaintColor(paint, rects[offset + 2]);
-                canvas.drawRect(left, top, right, bottom, paint);
+        int pi = 0;
+        int ci = 0;
+        int outCount = 0;
+        while (pi < pendingCount && ci < rectCount) {
+            final int pBase = pi * VISUAL_BG_BAND_STRIDE;
+            final int cBase = ci * 3;
+            final int pStart = in[pBase];
+            final int cStart = rects[cBase];
+            if (pStart == cStart) {
+                final int pEnd = in[pBase + 1];
+                final int pColor = in[pBase + 2];
+                if (pEnd == rects[cBase + 1] && pColor == rects[cBase + 2]
+                        && in[pBase + 4] == top) {
+                    final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
+                    out[outBase] = pStart;
+                    out[outBase + 1] = pEnd;
+                    out[outBase + 2] = pColor;
+                    out[outBase + 3] = in[pBase + 3];
+                    out[outBase + 4] = bottom;
+                    outCount++;
+                    pi++;
+                    ci++;
+                } else {
+                    drawVisualBackgroundBand(canvas, pStart, pEnd, pColor,
+                        in[pBase + 3], in[pBase + 4]);
+                    pi++;
+                }
+            } else if (pStart < cStart) {
+                drawVisualBackgroundBand(canvas, pStart, in[pBase + 1], in[pBase + 2],
+                    in[pBase + 3], in[pBase + 4]);
+                pi++;
+            } else {
+                final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
+                out[outBase] = cStart;
+                out[outBase + 1] = rects[cBase + 1];
+                out[outBase + 2] = rects[cBase + 2];
+                out[outBase + 3] = top;
+                out[outBase + 4] = bottom;
+                outCount++;
+                ci++;
             }
+        }
+        while (pi < pendingCount) {
+            final int pBase = pi * VISUAL_BG_BAND_STRIDE;
+            drawVisualBackgroundBand(canvas, in[pBase], in[pBase + 1], in[pBase + 2],
+                in[pBase + 3], in[pBase + 4]);
+            pi++;
+        }
+        while (ci < rectCount) {
+            final int cBase = ci * 3;
+            final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
+            out[outBase] = rects[cBase];
+            out[outBase + 1] = rects[cBase + 1];
+            out[outBase + 2] = rects[cBase + 2];
+            out[outBase + 3] = top;
+            out[outBase + 4] = bottom;
+            outCount++;
+            ci++;
+        }
+        mPendingVisualBgBands = out;
+        mPendingVisualBgScratch = in;
+        mPendingVisualBgCount = outCount;
+    }
+
+    private void ensurePendingVisualBackgroundCapacity(int bands) {
+        final int needed = bands * VISUAL_BG_BAND_STRIDE;
+        if (mPendingVisualBgBands.length < needed) {
+            int capacity = Math.max(64, mPendingVisualBgBands.length);
+            while (capacity < needed) {
+                capacity <<= 1;
+            }
+            mPendingVisualBgBands = new int[capacity];
+        }
+        if (mPendingVisualBgScratch.length < needed) {
+            int capacity = Math.max(64, mPendingVisualBgScratch.length);
+            while (capacity < needed) {
+                capacity <<= 1;
+            }
+            mPendingVisualBgScratch = new int[capacity];
         }
     }
 
-    private void drawVisualBackgrounds(Canvas canvas, int[] runs, int runCount) {
-        final int top = mVisualPassRowTop;
-        final int bottom = mVisualPassRowBottom;
-        if (runCount <= 0 || bottom <= top) {
+    private void flushPendingVisualBackgrounds(Canvas canvas) {
+        final int count = mPendingVisualBgCount;
+        if (count <= 0) {
             return;
         }
-        drawVisualRunBackgrounds(canvas, runs, runCount, top, bottom);
+        final int[] bands = mPendingVisualBgBands;
+        for (int i = 0, base = 0; i < count; i++, base += VISUAL_BG_BAND_STRIDE) {
+            drawVisualBackgroundBand(canvas, bands[base], bands[base + 1], bands[base + 2],
+                bands[base + 3], bands[base + 4]);
+        }
+        mPendingVisualBgCount = 0;
+    }
+
+    private void drawVisualBackgroundBand(Canvas canvas, int startColumn, int endColumn,
+                                          int color, int top, int bottom) {
+        if (bottom <= top) {
+            return;
+        }
+        final int[] boundaries = mVisualColumnBoundaries;
+        final int boundaryCount = mVisualBoundaryCount;
+        final int left = startColumn >= 0 && startColumn < boundaryCount
+            ? boundaries[startColumn] : visualColumnX(startColumn);
+        final int right = endColumn >= 0 && endColumn < boundaryCount
+            ? boundaries[endColumn] : visualColumnX(endColumn);
+        if (right <= left) {
+            return;
+        }
+        // buildVisualDrawLists() stored the colour with mBackgroundAlpha already applied; the
+        // visual-run cache is cleared whenever transparency changes.
+        final boolean translucent = mBackgroundAlpha < 255;
+        final Paint paint = translucent ? mBgSrcPaint : mBgPaint;
+        setBgPaintColor(paint, color);
+        canvas.drawRect(left, top, right, bottom, paint);
     }
 
     /**
@@ -3224,47 +3325,6 @@ public final class TerminalRenderer {
         drawVisualCursors(canvas, entry.data, entry.count,
             mVisualRowBoundaries[visualRowIndex], mVisualRowBoundaries[visualRowIndex + 1],
             entry.cursorRunIndex, entry.cursorRunCount);
-    }
-
-    private void drawVisualRunBackgrounds(Canvas canvas, int[] runs, int runCount,
-                                          int top, int bottom) {
-        final boolean translucent = mBackgroundAlpha < 255;
-        final Paint paint = translucent ? mBgSrcPaint : mBgPaint;
-        final int[] boundaries = mVisualColumnBoundaries;
-        final int boundaryCount = mVisualBoundaryCount;
-        int i = 0;
-        while (i < runCount) {
-            final int base = i * RUN_STRIDE;
-            final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
-            // Default-background cells are already covered by the base fill; only runs that
-            // Ghostty's alpha rule marks for painting get their own rect.
-            if (backgroundMode == RUN_BG_NONE) {
-                i++;
-                continue;
-            }
-            final int currentBackColor = runs[base + RUN_BACK_COLOR];
-            int endRun = i + 1;
-            while (endRun < runCount
-                    && runs[endRun * RUN_STRIDE + RUN_BACKGROUND_MODE] == backgroundMode
-                    && runs[endRun * RUN_STRIDE + RUN_BACK_COLOR] == currentBackColor) {
-                endRun++;
-            }
-
-            final int startColumn = runs[base + RUN_START_COLUMN];
-            final int lastBase = (endRun - 1) * RUN_STRIDE;
-            final int endColumn = runs[lastBase + RUN_START_COLUMN]
-                + runs[lastBase + RUN_WIDTH_COLUMNS];
-            final int left = startColumn >= 0 && startColumn < boundaryCount
-                ? boundaries[startColumn] : visualColumnX(startColumn);
-            final int right = endColumn >= 0 && endColumn < boundaryCount
-                ? boundaries[endColumn] : visualColumnX(endColumn);
-            if (right > left) {
-                setBgPaintColor(paint, translucent
-                    ? withBackgroundAlpha(currentBackColor) : currentBackColor);
-                canvas.drawRect(left, top, right, bottom, paint);
-            }
-            i = endRun;
-        }
     }
 
     private void drawVisualCursors(Canvas canvas, int[] runs, int runCount, int top, int bottom,
@@ -3357,10 +3417,8 @@ public final class TerminalRenderer {
         return Math.max(1f, (mTextSizePx / 16f) * scale);
     }
 
-    /** Fill the current visual row band across the view during a partial repaint. */
-    private void drawVisualRowBand(Canvas canvas, Paint paint) {
-        final int top = mVisualPassRowTop;
-        final int bottom = mVisualPassRowBottom;
+    /** Fill one visual row band across the view during a partial repaint. */
+    private static void drawVisualRowBand(Canvas canvas, Paint paint, int top, int bottom) {
         if (bottom <= top) {
             return;
         }
@@ -3447,8 +3505,7 @@ public final class TerminalRenderer {
         entry.cellFitted = mCellFitted;
         final int runCount = mRunCount;
         final int[] runs = entry.data;
-        buildVisualDrawLists(entry, runs, runCount, line.mText);
-        buildBackgroundRects(entry, runs, runCount, mBackgroundAlpha);
+        buildVisualDrawLists(entry, runs, runCount, line.mText, mBackgroundAlpha);
     }
 
     /** Span layout for {@link VisualRunCacheEntry#textSpans}. */
@@ -3472,14 +3529,27 @@ public final class TerminalRenderer {
      * cache miss. The merge rules are exactly those of {@link #canMergeVisualTextInto}; doing
      * them here keeps the per-frame text pass to field reads and one draw call per span.
      */
-    private static void buildVisualDrawLists(VisualRunCacheEntry entry, int[] runs,
-                                             int runCount, char[] text) {
+    private void buildVisualDrawLists(VisualRunCacheEntry entry, int[] runs,
+                                      int runCount, char[] text, int backgroundAlpha) {
         int[] spans = entry.textSpans;
         final int spanCapacity = Math.max(0, runCount) * VISUAL_SPAN_STRIDE;
         if (spans == null || spans.length < spanCapacity) {
             spans = new int[spanCapacity];
             entry.textSpans = spans;
         }
+        int[] backgroundRects = entry.backgroundRects;
+        final int rectCapacity = Math.max(0, runCount) * 3;
+        if (backgroundRects == null || backgroundRects.length < rectCapacity) {
+            backgroundRects = new int[rectCapacity];
+            entry.backgroundRects = backgroundRects;
+        }
+        int backgroundRectCount = 0;
+        boolean backgroundActive = false;
+        // The configured background alpha is frame-wide; apply it to cached rect colours once.
+        final boolean opaqueBackground = backgroundAlpha >= 255;
+        int activeBackgroundColor = 0;
+        int activeBackgroundStart = 0;
+        int activeBackgroundEnd = 0;
         int spanCount = 0;
         int minifontGlyphCount = 0;
         int activeSpan = -1;
@@ -3487,8 +3557,47 @@ public final class TerminalRenderer {
         int activeEndChar = 0;
         int activeEndColumn = 0;
         boolean activeCanExtend = false;
+        boolean anyMinifontDecoration = false;
         for (int i = 0; i < runCount; i++) {
             final int base = i * RUN_STRIDE;
+            // Coalesce painted backgrounds in the same run pass that builds the text and
+            // minifont lists. This used to be a second full scan (buildBackgroundRects), and
+            // the visual background miss used to merge the runs once more just to draw them.
+            final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
+            if (backgroundMode == RUN_BG_NONE) {
+                if (backgroundActive) {
+                    final int out = backgroundRectCount * 3;
+                    backgroundRects[out] = activeBackgroundStart;
+                    backgroundRects[out + 1] = activeBackgroundEnd;
+                    backgroundRects[out + 2] = opaqueBackground
+                        ? activeBackgroundColor
+                        : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
+                    backgroundRectCount++;
+                    backgroundActive = false;
+                }
+            } else {
+                final int backgroundColor = runs[base + RUN_BACK_COLOR];
+                // RUN_BG_NONE was handled above, so every drawn run has the same non-none mode;
+                // only the resolved colour decides whether it extends the active rectangle.
+                if (backgroundActive && backgroundColor == activeBackgroundColor) {
+                    activeBackgroundEnd = runs[base + RUN_START_COLUMN]
+                        + runs[base + RUN_WIDTH_COLUMNS];
+                } else {
+                    if (backgroundActive) {
+                        final int out = backgroundRectCount * 3;
+                        backgroundRects[out] = activeBackgroundStart;
+                        backgroundRects[out + 1] = activeBackgroundEnd;
+                        backgroundRects[out + 2] = opaqueBackground
+                            ? activeBackgroundColor
+                            : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
+                        backgroundRectCount++;
+                    }
+                    backgroundActive = true;
+                    activeBackgroundColor = backgroundColor;
+                    activeBackgroundStart = runs[base + RUN_START_COLUMN];
+                    activeBackgroundEnd = activeBackgroundStart + runs[base + RUN_WIDTH_COLUMNS];
+                }
+            }
             final int charCount = runs[base + RUN_CHAR_COUNT];
             final int effect = runs[base + RUN_EFFECT];
             if (charCount <= 0
@@ -3498,12 +3607,16 @@ public final class TerminalRenderer {
             if (runs[base + RUN_MINIFONT] != 0) {
                 final int foreColor = runs[base + RUN_FORE_COLOR];
                 final int underlineColor = runs[base + RUN_UNDERLINE_COLOR];
+                final int decorationFlags = visualDecorationFlags(effect);
+                if ((decorationFlags & VISUAL_GLYPH_DECORATION_MASK) != 0) {
+                    anyMinifontDecoration = true;
+                }
                 entry.minifontGlyphs = ensureGlyphArrayCapacity(entry.minifontGlyphs,
                     minifontGlyphCount, charCount);
                 minifontGlyphCount = appendMinifontGlyphSpans(entry.minifontGlyphs,
                     minifontGlyphCount, text, runs[base + RUN_START_COLUMN],
                     runs[base + RUN_START_CHAR], charCount, foreColor,
-                    visualDecorationFlags(effect),
+                    decorationFlags,
                     underlineColor == 0 ? foreColor : underlineColor);
                 // The previous loop stopped merging at a non-plain minifont run.
                 activeSpan = -1;
@@ -3569,9 +3682,23 @@ public final class TerminalRenderer {
                 && runs[base + RUN_EMOJI_CLUSTER] == 0
                 && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
         }
+        if (backgroundActive) {
+            final int out = backgroundRectCount * 3;
+            backgroundRects[out] = activeBackgroundStart;
+            backgroundRects[out + 1] = activeBackgroundEnd;
+            backgroundRects[out + 2] = opaqueBackground
+                ? activeBackgroundColor
+                : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
+            backgroundRectCount++;
+        }
+        entry.backgroundRectCount = backgroundRectCount;
         entry.textSpanCount = spanCount;
         entry.minifontGlyphCount = minifontGlyphCount;
-        buildMinifontDecorations(entry);
+        if (anyMinifontDecoration) {
+            buildMinifontDecorations(entry);
+        } else {
+            entry.minifontDecorationCount = 0;
+        }
     }
 
     private static final int VISUAL_DECORATION_START_COLUMN = 0;
@@ -3653,49 +3780,6 @@ public final class TerminalRenderer {
         decorations[offset + VISUAL_DECORATION_UNDERLINE_COLOR] = underlineColor;
         decorations[offset + VISUAL_DECORATION_FLAGS] = flags;
         return decorations;
-    }
-
-    /** Coalesce the entry's painted background runs into one list of column rectangles. */
-    private static void buildBackgroundRects(VisualRunCacheEntry entry, int[] runs, int runCount,
-                                             int backgroundAlpha) {
-        int[] rects = entry.backgroundRects;
-        final int needed = Math.max(0, runCount) * 3;
-        if (rects == null || rects.length < needed) {
-            rects = new int[needed];
-            entry.backgroundRects = rects;
-        }
-        int rectCount = 0;
-        int i = 0;
-        while (i < runCount) {
-            final int base = i * RUN_STRIDE;
-            final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
-            if (backgroundMode == RUN_BG_NONE) {
-                i++;
-                continue;
-            }
-            final int color = runs[base + RUN_BACK_COLOR];
-            final int startColumn = runs[base + RUN_START_COLUMN];
-            int endColumn = startColumn + runs[base + RUN_WIDTH_COLUMNS];
-            int endRun = i + 1;
-            while (endRun < runCount) {
-                final int endBase = endRun * RUN_STRIDE;
-                if (runs[endBase + RUN_BACKGROUND_MODE] != backgroundMode
-                        || runs[endBase + RUN_BACK_COLOR] != color) {
-                    break;
-                }
-                endColumn = runs[endBase + RUN_START_COLUMN]
-                    + runs[endBase + RUN_WIDTH_COLUMNS];
-                endRun++;
-            }
-            final int out = rectCount * 3;
-            rects[out] = startColumn;
-            rects[out + 1] = endColumn;
-            rects[out + 2] = backgroundAlpha >= 255
-                ? color : (color & 0x00FFFFFF) | (backgroundAlpha << 24);
-            rectCount++;
-            i = endRun;
-        }
-        entry.backgroundRectCount = rectCount;
     }
 
     /**
@@ -4254,7 +4338,7 @@ public final class TerminalRenderer {
      * paint: it has no xfermode by default, so a translucent cell colour laid down in SRC_OVER
      * over the translucent base fill composes to 2A-A^2 (0x80 over 0x80 = 0xC0) and picks up a
      * (1-A)/(2-A) share of the base colour. In stretched-grid mode these fills were already
-     * painted by drawVisualBackgrounds() at shared whole-pixel cell edges.
+     * painted by the background pre-pass at shared whole-pixel cell edges.
      */
     private void drawMismatchBackground(Canvas canvas, boolean fontWidthMismatch, int backColor,
                                         int backgroundMode, float left, float right, float y) {
@@ -5149,13 +5233,23 @@ public final class TerminalRenderer {
                         drawState.begin(color, atop);
                         tintActive = true;
                     }
-                    int cellLeft = groupLeft;
-                    for (int cell = 0; cell < count; cell++) {
-                        final int cellRight = cell == count - 1 ? groupRight
-                            : boundaries[column + cell + 1];
-                        drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight,
-                            bottom, fontWidthPx);
-                        cellLeft = cellRight;
+                    if (!MinifontGeometry.isBraille(codePoint)) {
+                        if (count == 1) {
+                            drawState.drawCellGlyph(canvas, codePoint, groupLeft, top,
+                                groupRight, bottom, fontWidthPx);
+                        } else {
+                            drawState.drawRepeatedCellGlyph(canvas, codePoint, boundaries,
+                                column, count, top, bottom, fontWidthPx);
+                        }
+                    } else {
+                        int cellLeft = groupLeft;
+                        for (int cell = 0; cell < count; cell++) {
+                            final int cellRight = cell == count - 1 ? groupRight
+                                : boundaries[column + cell + 1];
+                            drawState.drawGlyph(canvas, codePoint, cellLeft, top, cellRight,
+                                bottom, fontWidthPx);
+                            cellLeft = cellRight;
+                        }
                     }
                 }
                 column += count;
@@ -5509,6 +5603,32 @@ public final class TerminalRenderer {
         // bounds-checking helper call for every edge.
         final int[] boundaries = mVisualColumnBoundaries;
         final int boundaryCount = mVisualBoundaryCount;
+        // A single-cell glyph row (the common local-graphic shape on box-drawing screens) needs
+        // no loop, previous-edge state or tiled/solid/braille dispatch. Keep the same geometry
+        // and paint-state transitions as the generic non-tiled branch below.
+        if (glyphCount == 1 && entry.minifontDecorationCount == 0) {
+            final int flags = glyphs[3];
+            final int column = glyphs[0];
+            if (glyphs[4] == 1 && column >= 0 && column + 1 < boundaryCount
+                    && (flags & (VISUAL_GLYPH_SOLID | VISUAL_GLYPH_BRAILLE)) == 0) {
+                final int left = boundaries[column];
+                final int right = boundaries[column + 1];
+                if (right > left) {
+                    final int color = glyphs[2];
+                    final boolean atop =
+                        (flags & VISUAL_GLYPH_BLOCK_FILL) != 0 && translucent;
+                    if (!active || color != activeColor || atop != activeAtop) {
+                        drawState.begin(color, atop);
+                        mVisualMinifontColor = color;
+                        mVisualMinifontAtop = atop;
+                        mVisualMinifontActive = true;
+                    }
+                    drawState.drawCellGlyph(canvas, glyphs[1], left, top, right, bottom,
+                        fontWidthPx);
+                }
+                return;
+            }
+        }
         // Consecutive records are contiguous cells; reusing the previous rounded right edge as
         // the next left edge keeps the shared edge exact and saves a boundary-cache lookup.
         int previousColumn = -2;
@@ -5614,22 +5734,32 @@ public final class TerminalRenderer {
                     mVisualMinifontAtop = atop;
                     mVisualMinifontActive = true;
                 }
-                int cellLeft = left;
-                for (int cell = 0; cell < count; cell++) {
-                    final int cellRight = cell == count - 1 ? right
-                        : (column + cell + 1 < boundaryCount
-                            ? boundaries[column + cell + 1]
-                            : visualColumnX(column + cell + 1));
-                    if (braille) {
-                        // Braille is text, not a cell-filling decoration: keep its natural
-                        // dot box centred instead of stretching it to the visual cell.
-                        drawState.drawBrailleGlyph(canvas, codePoint, cellLeft, top,
-                            cellRight, bottom, mNaturalFontWidthPx);
+                if (!braille && column >= 0 && lastBoundary < boundaryCount) {
+                    if (count == 1) {
+                        drawState.drawCellGlyph(canvas, codePoint, left, top, right, bottom,
+                            fontWidthPx);
                     } else {
-                        drawState.drawCellGlyph(canvas, codePoint, cellLeft, top, cellRight,
-                            bottom, fontWidthPx);
+                        drawState.drawRepeatedCellGlyph(canvas, codePoint, boundaries,
+                            column, count, top, bottom, fontWidthPx);
                     }
-                    cellLeft = cellRight;
+                } else {
+                    int cellLeft = left;
+                    for (int cell = 0; cell < count; cell++) {
+                        final int cellRight = cell == count - 1 ? right
+                            : (column + cell + 1 < boundaryCount
+                                ? boundaries[column + cell + 1]
+                                : visualColumnX(column + cell + 1));
+                        if (braille) {
+                            // Braille is text, not a cell-filling decoration: keep its natural
+                            // dot box centred instead of stretching it to the visual cell.
+                            drawState.drawBrailleGlyph(canvas, codePoint, cellLeft, top,
+                                cellRight, bottom, mNaturalFontWidthPx);
+                        } else {
+                            drawState.drawCellGlyph(canvas, codePoint, cellLeft, top, cellRight,
+                                bottom, fontWidthPx);
+                        }
+                        cellLeft = cellRight;
+                    }
                 }
             }
             i++;
