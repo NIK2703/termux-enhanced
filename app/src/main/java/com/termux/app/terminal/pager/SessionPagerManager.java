@@ -56,6 +56,14 @@ public final class SessionPagerManager {
     /** Adapter backing {@link #mTerminalPager}. */
     private TerminalPagerAdapter mTerminalPagerAdapter;
 
+    /** Pager recycler view and listeners installed by {@link #setup()}, removed in {@link #destroy()}. */
+    @Nullable
+    private RecyclerView mAttachedPagerRecyclerView;
+    @Nullable
+    private RecyclerView.OnChildAttachStateChangeListener mChildAttachListener;
+    @Nullable
+    private ViewPager2.OnPageChangeCallback mPageChangeCallback;
+
     /**
      * Session that should become the selected pager page once the pager is first populated with
      * sessions (i.e. when the service connects after {@code onStart} already asked to restore the
@@ -924,7 +932,8 @@ public final class SessionPagerManager {
         // holder back, so it is the signal the active-view pointer must key on.
         final RecyclerView attachRv = getPagerRecyclerView();
         if (attachRv != null) {
-            attachRv.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+            mAttachedPagerRecyclerView = attachRv;
+            mChildAttachListener = new RecyclerView.OnChildAttachStateChangeListener() {
                 @Override
                 public void onChildViewAttachedToWindow(@NonNull View child) {
                     RecyclerView.ViewHolder vh = attachRv.getChildViewHolder(child);
@@ -944,7 +953,8 @@ public final class SessionPagerManager {
 
                 @Override
                 public void onChildViewDetachedFromWindow(@NonNull View child) { }
-            });
+            };
+            attachRv.addOnChildAttachStateChangeListener(mChildAttachListener);
         }
         // With fewer than two sessions there is nothing to swipe between, so disable user input
         // to suppress the stretch/bounce edge-effect animation on a horizontal drag.
@@ -958,6 +968,7 @@ public final class SessionPagerManager {
         // disappears instantly rather than sliding in — it must read as a normal tab page, not a popup.
         final RecyclerView pagerRv = getPagerRecyclerView();
         if (pagerRv != null) {
+            mAttachedPagerRecyclerView = pagerRv;
             pagerRv.setItemAnimator(null);
             // Finger tracking for the right-swipe directory picker (see mPickerTouchListener).
             pagerRv.addOnItemTouchListener(mPickerTouchListener);
@@ -980,7 +991,7 @@ public final class SessionPagerManager {
         setStretchGlyphGrid(mActivity.getPreferences() != null
             && mActivity.getPreferences().isTerminalStretchGlyphGridEnabled());
 
-        mTerminalPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+        mPageChangeCallback = new ViewPager2.OnPageChangeCallback() {
             @Override
             public void onPageScrollStateChanged(int state) {
                 // Track whether the user is physically dragging. A programmatic setCurrentItem()
@@ -1122,7 +1133,8 @@ public final class SessionPagerManager {
                 managePlaceholderForPosition(position);
                 onTerminalPageSelected(position);
             }
-        });
+        };
+        mTerminalPager.registerOnPageChangeCallback(mPageChangeCallback);
 
         // Cache the "swipe rightmost tab for new session" preference: read once here, kept
         // fresh via a listener so onPageSelected() never reads SharedPreferences per settle.
@@ -2412,10 +2424,27 @@ public final class SessionPagerManager {
             mOverscroll.destroy();
             mOverscroll = null;
         }
-        // Unhook the finger tracker so nothing outlives the activity.
-        RecyclerView pagerRv = getPagerRecyclerView();
-        if (pagerRv != null) {
-            pagerRv.removeOnItemTouchListener(mPickerTouchListener);
+        // Unhook the callbacks and finger tracker so nothing outlives the activity.
+        if (mPageChangeCallback != null) {
+            mTerminalPager.unregisterOnPageChangeCallback(mPageChangeCallback);
+            mPageChangeCallback = null;
+        }
+        if (mAttachedPagerRecyclerView != null) {
+            if (mChildAttachListener != null) {
+                mAttachedPagerRecyclerView.removeOnChildAttachStateChangeListener(mChildAttachListener);
+                mChildAttachListener = null;
+            }
+            mAttachedPagerRecyclerView.removeOnItemTouchListener(mPickerTouchListener);
+            mAttachedPagerRecyclerView = null;
+        } else {
+            RecyclerView pagerRv = getPagerRecyclerView();
+            if (pagerRv != null) {
+                if (mChildAttachListener != null) {
+                    pagerRv.removeOnChildAttachStateChangeListener(mChildAttachListener);
+                    mChildAttachListener = null;
+                }
+                pagerRv.removeOnItemTouchListener(mPickerTouchListener);
+            }
         }
     }
 }

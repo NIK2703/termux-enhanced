@@ -1850,6 +1850,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mIsOnResumeAfterOnCreate = false;
         mIsPaused = false;
 
+        // The OSC 133 tab prefix filters may have changed in Settings while this window was away.
+        refreshOsc133StatusFilters();
+
         // onResume runs before the window has focus, so report the real flag rather than true.
         publishTerminalWindowState(hasWindowFocus());
 
@@ -2047,6 +2050,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         super.onDestroy();
 
+        // Cancel every deferred UI task owned by this instance before anything else, including
+        // the invalid-state path below: a posted Activity/handler callback would keep a destroyed
+        // window (and its view hierarchy) reachable from the main looper.
+        mMainHandler.removeCallbacksAndMessages(null);
+        mSnapshotHandler.removeCallbacksAndMessages(null);
+        cancelDestroyedActivityCallbacks();
+        unregisterClipboardListener();
+
         // A destroyed instance cannot resume its overlay. Release card bitmaps and transition
         // views that were kept alive across a background stop; the next instance starts closed.
         if (mSessionOverviewController != null) {
@@ -2065,23 +2076,74 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         destroyActivityOverlays();
 
-        if (mIsInvalidState) {
-            return;
-        }
-
+        // Run the remaining teardown on every destroy path, including mIsInvalidState (created
+        // before the service bound, or with no bootstrap/preferences): listeners, handlers, the
+        // window client and the service binding all hold references to this activity.
         termuxPrefs()
                 .unregisterOnSharedPreferenceChangeListener(mHistoryPrefListener);
 
         unregisterTermuxActivityBroadcastReceiver();
 
+        // Dismiss popup windows before detaching from the window; each holds a Context/Activity.
+        if (mDirectoryHistoryPopupCtrl != null) {
+            mDirectoryHistoryPopupCtrl.dismiss();
+        }
+        if (mPopupCtrl != null) {
+            mPopupCtrl.dismissMessageHistoryPopup();
+        }
+        if (mAutoCompleteCtrl != null) {
+            mAutoCompleteCtrl.dismiss();
+        }
+
         // Drop any pending debounced history persist — onStop() already flushed it.
-        mMessageHistoryCtrl.cancelPersist();
+        if (mMessageHistoryCtrl != null) {
+            mMessageHistoryCtrl.cancelPersist();
+        }
+
+        if (mTermuxTerminalSessionActivityClient != null) {
+            mTermuxTerminalSessionActivityClient.onDestroy();
+        }
+        if (mTermuxTerminalViewClient != null) {
+            mTermuxTerminalViewClient.onDestroy();
+        }
 
         // Unbind the TermuxService, releasing the session client so the service no longer holds
-        // a reference to this activity.
-        mServiceConnectionManager.unbindService();
+        // a reference to this activity. Must run while getTermuxTerminalSessionClient() still
+        // resolves to this window's client so the service can remove it from its mux/list.
+        if (mServiceConnectionManager != null) {
+            mServiceConnectionManager.unbindService();
+        }
+        mTermuxTerminalSessionActivityClient = null;
+        mTermuxTerminalViewClient = null;
+        mTermuxTerminalExtraKeys = null;
 
         destroyActivityHelpers();
+    }
+
+    /**
+     * Cancel callbacks posted to views/handlers that are identified by fields, and reset the
+     * transient keyboard/churn latches they would have cleared.
+     */
+    private void cancelDestroyedActivityCallbacks() {
+        android.view.View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decor != null) {
+            decor.removeCallbacks(mEndSessionUiChurnRunnable);
+        }
+        mSessionUiChurn = false;
+        mKbStateCreateInProgress = false;
+        mKbStateInheritedSessionHandle = null;
+        mPendingKeyboardRestore = false;
+        mRestoringKeyboard = false;
+        mResumeFocusRestore = false;
+
+        View terminal = mTerminalView;
+        if (terminal != null) {
+            terminal.removeCallbacks(mEndKeyboardRestoreRunnable);
+        }
+        EditText input = getTerminalToolbarTextInput();
+        if (input != null) {
+            input.removeCallbacks(mEndKeyboardRestoreRunnable);
+        }
     }
 
     /**
@@ -5874,16 +5936,28 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int statusBarHeight = visibleStatusBarHeightPx();
         mWindowProgressStatusBarHeight = statusBarHeight;
         final boolean showInStatusBar = statusBarHeight > 0;
+        // Tab-only mode hides every separate progress bar and leaves progress to the tab strip.
         // While the overview owns the backdrop, suppress the terminal strip too. Flipping the
         // flag drives the same fade as a status-bar hand-off instead of leaving a live strip
         // under the grid.
-        final boolean showInTerminalStrip = !showInStatusBar && !isSessionOverviewShowing();
+        final boolean tabOnly = TermuxPreferenceConstants.TERMUX_APP
+            .VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(osc94ProgressDisplayMode());
+        final boolean showInTerminalStrip = !showInStatusBar && !tabOnly
+            && !isSessionOverviewShowing();
 
         if (mSessionPagerManager != null) {
             mSessionPagerManager.setDrawProgressStrip(showInTerminalStrip);
         }
 
         updateWindowProgressBand(statusBarHeight);
+    }
+
+    /** The configured surface for the OSC 9;4 progress bar outside the tab strip. */
+    private String osc94ProgressDisplayMode() {
+        final TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs != null ? prefs.getOsc94ProgressDisplayMode()
+            : TermuxPreferenceConstants.TERMUX_APP
+                .DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
     }
 
     /**
@@ -6039,7 +6113,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * progress into exactly this band.
      */
     private int visibleStatusBarHeightPx() {
-        // The bubble is a separate window without the status bar; its terminal keeps the strip.
+        // Only status-bar mode paints progress into the status bar; the other modes leave the
+        // window background clear. A bubble window has no status bar either.
+        if (!TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(
+                    osc94ProgressDisplayMode())) {
+            return 0;
+        }
         if (mFullScreenApplied || isBubbleWindow()) {
             return 0;
         }
@@ -6949,6 +7029,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     public TermuxService getTermuxService() {
         return mServiceConnectionManager != null ? mServiceConnectionManager.getTermuxService() : null;
+    }
+
+    /**
+     * Re-evaluate the OSC 133 tab prefix rules against every session. A changed flag repaints
+     * the tab and the overview through the session client callback.
+     */
+    public void refreshOsc133StatusFilters() {
+        TermuxService service = getTermuxService();
+        if (service != null) {
+            service.refreshOsc133StatusFilters();
+        }
     }
 
     /** Restore open sessions from snapshot, if enabled. */

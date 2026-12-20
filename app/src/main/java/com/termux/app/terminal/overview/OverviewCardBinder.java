@@ -50,9 +50,6 @@ public final class OverviewCardBinder {
         int cardStrokeWidth();
 
         float activeTerminalHighlight();
-
-        /** Window background for a session, including the effective transparency alpha. */
-        int progressBaseColor(@Nullable TerminalSession session);
     }
 
     private static final int TAB_BACKGROUND_ALPHA = 0xCC;
@@ -192,15 +189,13 @@ public final class OverviewCardBinder {
             ? null : session.getEmulator().mColors;
         final int color = TerminalColors.getProgressColor(state, colors);
         if (card.render.tabBackground != null) {
-            card.render.tabBackground.setProgress(state, value, color,
-                mHost.progressBaseColor(session));
+            card.render.tabBackground.setProgress(state, value, color);
             // The card pill uses the same leading status slot and the same OSC 7501-over-OSC 133
             // priority as the session tab strip.
             final TabStatusResolver.Status status = TabStatusResolver.resolve(session);
-            final boolean large = status.running || status.ring;
             card.render.tabBackground.setTabStatus(status.color,
-                mTabMetrics.tabStatusInset(large),
-                mTabMetrics.tabStatusRadius(large), status.running, status.ring);
+                mTabMetrics.tabStatusInset(status.running),
+                mTabMetrics.tabStatusRadius(status.running), status.running);
         }
     }
 

@@ -97,6 +97,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">اختيار خط</string>
+    <string name="font_picker_add">إضافة خط…</string>
+    <string name="font_picker_delete_title">حذف الخط المستورد؟</string>
+    <string name="color_scheme_add">إضافة نظام ألوان</string>
+    <string name="color_scheme_editor_edit_title">تعديل نظام الألوان</string>
+    <string name="color_scheme_editor_name_hint">اسم نظام الألوان</string>
+    <string name="color_scheme_editor_name_required">أدخل اسم نظام الألوان</string>
+    <string name="color_scheme_editor_foreground">لون النص</string>
+    <string name="color_scheme_editor_background">لون الخلفية</string>
+    <string name="color_scheme_editor_palette">لوحة الألوان</string>
+    <string name="color_scheme_editor_invalid">نظام ألوان غير صالح</string>
+    <string name="color_scheme_editor_save_failed">فشل حفظ نظام الألوان</string>
+    <string name="color_scheme_import">استيراد</string>
+    <string name="color_scheme_export">تصدير</string>
+    <string name="color_scheme_imported">تم استيراد نظام الألوان</string>
+    <string name="color_scheme_exported">تم تصدير نظام الألوان</string>
+    <string name="color_scheme_import_failed">فشل استيراد نظام الألوان</string>
+    <string name="color_scheme_export_failed">فشل تصدير نظام الألوان</string>
+    <string name="color_scheme_copied">تم نسخ نظام الألوان</string>
+    <string name="color_scheme_deleted">تم حذف نظام الألوان</string>
+    <string name="color_scheme_delete_failed">فشل حذف نظام الألوان</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_paste">لصق</string>
+    <string name="action_delete">حذف</string>
+    <string name="color_picker_title">اختر اللون</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">أدخل اللون بصيغة #RRGGBB</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">إدخال النص</string>

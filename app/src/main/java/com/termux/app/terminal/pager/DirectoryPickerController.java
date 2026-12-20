@@ -54,6 +54,12 @@ public final class DirectoryPickerController {
     private static final int ROW_HEIGHT_DP = 48;
     private static final int ROW_PADDING_H_DP = 14;
     private static final int CORNER_RADIUS_DP = 6;
+    /**
+     * Width of the gradient that fades the rows and separators to transparency at the page's
+     * clipped left edge (the boundary with the left terminal) while the placeholder slides in.
+     * Wide enough that the cut reads as a fade, narrow enough that the newest path stays legible.
+     */
+    private static final int EDGE_FADE_DP = 24;
     private static final int TEXT_SIZE_SP = 15;
     /** Fallback hint height (48dp icon + 8dp gap + one text line) used before the first measure. */
     private static final int HINT_FALLBACK_DP = 76;
@@ -139,6 +145,7 @@ public final class DirectoryPickerController {
                     view.getResources().getDisplayMetrics()));
             view.setMetrics(TermuxActivityUtils.dpToPx(view.getContext(), ROW_PADDING_H_DP),
                     TermuxActivityUtils.dpToPx(view.getContext(), CORNER_RADIUS_DP));
+            view.setEdgeFadeWidth(TermuxActivityUtils.dpToPx(view.getContext(), EDGE_FADE_DP));
             applyColors(view);
             // A freshly bound surface never carries content: the view may be a recycled one that
             // still holds the previous gesture's rows — notably when a commit fade-out was cut short
@@ -479,9 +486,11 @@ public final class DirectoryPickerController {
     /**
      * Push the current reveal onto the view: how much of it is on screen. Applied as a translation
      * of the whole row block rather than a row length — see
-     * {@link DirectoryPickerView#setRevealedWidth(float)} — so a scroll frame re-applies one
-     * render-node property instead of re-recording the rows. Only the reveal: the fade is applied
-     * by {@code TerminalPagerAdapter#setPlaceholderScrollOffset} to the whole placeholder overlay,
+     * {@link DirectoryPickerView#setRevealedWidth(float)} — and the edge fade that softens the
+     * clip against the left terminal is anchored to that same reveal, so a reveal frame re-records
+     * the rows (only while the page is partially revealed; a settled page installs no shader).
+     * Only the reveal: the fade is applied by
+     * {@code TerminalPagerAdapter#setPlaceholderScrollOffset} to the whole placeholder overlay,
      * so every layer arrives on the same ramp and a second alpha here would multiply into it.
      */
     private void applyReveal(@NonNull DirectoryPickerView view) {

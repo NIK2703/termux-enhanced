@@ -34,9 +34,6 @@ public final class TabBackgroundRenderer {
 
         int schemeBgActive();
 
-        /** Window background for a session, including the effective transparency alpha. */
-        int progressBaseColor(@Nullable TerminalSession session);
-
         boolean isOverlayAppearance();
 
         int overlayFill();
@@ -51,7 +48,7 @@ public final class TabBackgroundRenderer {
 
         int overlayShadowColor();
 
-        /** Left inset of the large status ink (spinner or blocked ring) inside a tab. */
+        /** Left inset of the large status ink (working spinner) inside a tab. */
         int statusInsetPx();
 
         /** Radius of the large status ink. */
@@ -123,7 +120,7 @@ public final class TabBackgroundRenderer {
         renderState.progressColor = color;
         final TabProgressDrawable drawable = renderState.bgDrawable;
         if (renderState.bgValid && drawable != null) {
-            drawable.setProgress(state, value, color, mHost.progressBaseColor(session));
+            drawable.setProgress(state, value, color);
             if (tabView != null && tabView.getBackground() != drawable) {
                 tabView.setBackground(drawable);
             }
@@ -281,17 +278,14 @@ public final class TabBackgroundRenderer {
             drawable.setStroke(spec.strokeWidth, spec.strokeColor);
         }
         if (state != null) {
-            drawable.setProgress(state.progressState, state.progressValue, state.progressColor,
-                mHost.progressBaseColor(state.session));
+            drawable.setProgress(state.progressState, state.progressValue, state.progressColor);
             final boolean running = state.tabStatusRunning;
-            final boolean ring = state.tabStatusRing;
-            final boolean large = running || ring;
             drawable.setTabStatus(state.tabStatusColor,
-                large ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
-                large ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
-                running, ring);
+                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
+                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
+                running);
         } else {
-            drawable.setTabStatus(Color.TRANSPARENT, 0f, 0f, false, false);
+            drawable.setTabStatus(Color.TRANSPARENT, 0f, 0f, false);
         }
         if (view.getBackground() != drawable) {
             view.setBackground(drawable);

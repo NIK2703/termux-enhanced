@@ -8,12 +8,18 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.ListPreference;
+import androidx.preference.Preference;
 import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceDataStore;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceScreen;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.termux.R;
+import com.termux.app.TermuxActivity;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 
 /**
  * Base class for all Termux settings fragments. Removes the default AndroidX
@@ -71,5 +77,64 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
             setLogLevelListPreferenceData(logLevelListPreference, context, logLevel);
             loggingCategory.addPreference(logLevelListPreference);
         }
+    }
+
+    /**
+     * Wires the OSC 9;4 progress placement row, shared by every settings screen that exposes it.
+     * The row opens a single-choice dialog and saves the selected mode immediately.
+     */
+    protected void configureOsc94ProgressDisplayPreference(
+        @Nullable TermuxAppSharedPreferences prefs) {
+        final Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        final Preference pref = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE);
+        if (pref == null) {
+            return;
+        }
+        pref.setPersistent(false);
+
+        final String[] modeValues = {
+            TermuxPreferenceConstants.TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
+            TermuxPreferenceConstants.TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP,
+            TermuxPreferenceConstants.TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY
+        };
+        final String[] modeLabels = {
+            context.getString(R.string.terminal_osc94_progress_display_status_bar),
+            context.getString(R.string.terminal_osc94_progress_display_terminal_top),
+            context.getString(R.string.terminal_osc94_progress_display_tab_only)
+        };
+
+        final String currentMode = prefs != null
+            ? prefs.getOsc94ProgressDisplayMode()
+            : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
+        int foundIndex = 0;
+        for (int i = 0; i < modeValues.length; i++) {
+            if (modeValues[i].equals(currentMode)) {
+                foundIndex = i;
+                break;
+            }
+        }
+        final int currentIndex = foundIndex;
+        pref.setSummary(modeLabels[currentIndex]);
+
+        pref.setOnPreferenceClickListener(preference -> {
+            new MaterialAlertDialogBuilder(context,
+                R.style.ThemeOverlay_TermuxActivity_Dialog)
+                .setTitle(R.string.terminal_osc94_progress_display_title)
+                .setSingleChoiceItems(modeLabels, currentIndex, (dialog, which) -> {
+                    if (prefs != null) {
+                        prefs.setOsc94ProgressDisplayMode(modeValues[which]);
+                    }
+                    pref.setSummary(modeLabels[which]);
+                    TermuxActivity.updateTermuxActivityStyling(context, true);
+                    dialog.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+            return true;
+        });
     }
 }

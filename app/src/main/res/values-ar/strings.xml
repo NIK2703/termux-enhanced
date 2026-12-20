@@ -150,6 +150,7 @@
     <string name="msg_max_terminals_reached">أغلق الطرفيات الحالية قبل إنشاء طرفيات جديدة.</string>
     <string name="msg_select_url_copied_to_clipboard">تم نسخ الرابط إلى الحافظة</string>
     <string name="msg_terminal_font_applied">تم تطبيق الخط</string>
+    <string name="msg_font_import_failed">تعذر استيراد الخط</string>
     <string name="msg_terminal_reset">تمت إعادة تعيين الطرفية</string>
     <string name="notification_action_exit">خروج</string>
     <string name="notification_action_wake_lock">الحصول على قفل الاستيقاظ</string>
@@ -182,7 +183,6 @@
     <string name="screen_orientation_title">اتجاه الشاشة</string>
 
     <string name="session_default_title">الطرفية</string>
-    <string name="session_overview_description">جميع الجلسات الطرفية</string>
     <string name="session_overview_session_description">%1$s، جلسة طرفية</string>
     <string name="session_overview_session_selected_description">%1$s، جلسة طرفية، محددة</string>
     <string name="session_overview_close_session_description">إغلاق جلسة %1$s</string>
@@ -193,6 +193,18 @@
     <string name="new_tab_in_active_session_directory_title">فتح علامة تبويب جديدة في دليل الجلسة الحالية</string>
     <string name="shared_user_label">مستخدم Termux</string>
     <string name="tab_close_description">إغلاق علامة التبويب</string>
+    <string name="tab_command_running">الأمر قيد التشغيل</string>
+    <string name="tab_command_success">اكتمل الأمر بنجاح</string>
+    <string name="tab_command_error">فشل الأمر</string>
+    <string name="tab_command_cancelled">تم إلغاء الأمر</string>
+    <string name="tab_program_idle">البرنامج في وضع الخمول</string>
+    <string name="tab_program_working">البرنامج يعمل</string>
+    <string name="tab_program_done">انتهى البرنامج</string>
+    <string name="tab_program_error">فشل البرنامج</string>
+    <string name="tab_program_blocked">البرنامج يحتاج إلى تدخلك</string>
+    <string name="tab_program_blocked_permission">البرنامج يحتاج إلى موافقة</string>
+    <string name="tab_program_blocked_question">البرنامج يحتاج إلى إجابة</string>
+    <string name="tab_program_blocked_auth">البرنامج يحتاج إلى تسجيل الدخول</string>
     <string name="termux_tab_height_mode_title">ارتفاع علامة التبويب</string>
     <string name="termux_tab_height_mode_single">سطر واحد</string>
     <string name="termux_tab_height_mode_double">سطران</string>
@@ -396,7 +408,7 @@
     <string name="terminal_cursor_blink_enabled_title">وميض المؤشر</string>
     <string name="bell_character_title">سلوك الجرس</string>
     <string name="terminal_stretch_glyph_grid_title">تمديد شبكة محارف الطرفية</string>
-    <string name="terminal_stretch_glyph_grid_summary">يزيل الحشو داخل منطقة رسم الطرفية.</string>
+    <string name="terminal_stretch_glyph_grid_summary">يملأ منطقة رسم الطرفية بشبكة الخلايا مع الحفاظ على النسب الطبيعية للنص.</string>
 
     <string name="terminal_margin_left_title">الهامش الأيسر</string>
     <string name="terminal_margin_top_title">الهامش العلوي</string>
@@ -422,7 +434,12 @@
     <string name="terminal_onclick_url_open_title">فتح الروابط عند النقر</string>
     <string name="title_open_url">فتح الرابط</string>
     <string name="action_open">فتح</string>
+    <string name="msg_url_scheme_not_allowed">لا يُسمح بفتح هذا النوع من الروابط.</string>
     <string name="fullscreen_title">ملء الشاشة</string>
+    <string name="terminal_osc94_progress_display_title">عرض تقدم OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">في شريط الحالة</string>
+    <string name="terminal_osc94_progress_display_terminal_top">في أعلى الطرفية</string>
+    <string name="terminal_osc94_progress_display_tab_only">في علامة التبويب فقط</string>
     <string name="fullscreen_mode_entry_off">معطّل</string>
     <string name="fullscreen_mode_entry_landscape">الوضع الأفقي فقط</string>
     <string name="fullscreen_mode_entry_on">مفعّل</string>
@@ -436,6 +453,8 @@
     <string name="shortcut_next_session_title">الجلسة التالية</string>
     <string name="shortcut_previous_session_title">الجلسة السابقة</string>
     <string name="shortcut_rename_session_title">إعادة تسمية الجلسة</string>
+    <string name="shortcut_previous_prompt_title">موجه الأوامر السابق</string>
+    <string name="shortcut_next_prompt_title">موجه الأوامر التالي</string>
     <string name="allow_external_apps_title">السماح بالأوامر الخارجية</string>
     <string name="allow_external_apps_summary">السماح للتطبيقات الأخرى بتشغيل أوامر Termux عبر RUN_COMMAND.</string>
     <string name="disable_file_share_receiver_title">تعطيل مستقبل مشاركة الملفات</string>
@@ -675,6 +694,10 @@
     <string name="terminal_notification_channel_description">رسائل من البرامج قيد التشغيل في جلسة طرفية</string>
     <string name="termux_notification_deduplication_title">إزالة تكرار الإشعارات</string>
     <string name="termux_notification_deduplication_summary">تجاهل الإشعارات الواردة خلال %1$d مللي ثانية من آخر إشعار تم إرساله</string>
+    <string name="termux_notification_delivery_mode_title">طريقة تسليم إشعارات OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">طريقة تسليم إشعارات OSC 133</string>
+    <string name="termux_notification_delivery_mode_notification">إشعار النظام</string>
+    <string name="termux_notification_delivery_mode_toast">رسالة منبثقة</string>
 
     <!-- Prefix filters for terminal notifications. -->
     <string name="termux_notification_prefix_filters_title">استبعاد الإشعارات حسب البادئة...</string>
@@ -690,6 +713,22 @@
     <string name="termux_notification_filter_add">إضافة</string>
     <string name="termux_notification_filter_save">حفظ</string>
     <string name="termux_notification_filter_delete">حذف عامل التصفية</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">استبعاد معالجة OSC 133 للتبويبات ذات البادئات...</string>
+    <string name="termux_osc133_filters_dialog_title">بادئات تبويبات OSC 133 المستبعدة</string>
+    <string name="termux_osc133_filters_close">إغلاق</string>
+    <string name="termux_osc133_filters_empty">لا توجد عوامل تصفية</string>
+    <string name="termux_osc133_filter_dialog_title">عامل تصفية</string>
+    <string name="termux_osc133_filter_mode_notifications">الإشعارات</string>
+    <string name="termux_osc133_filter_mode_statuses">الحالات</string>
+    <string name="termux_osc133_filter_modes_both">الإشعارات، الحالات</string>
+    <string name="termux_osc133_filter_prefix">البادئة</string>
+    <string name="termux_osc133_filter_prefix_required">أدخل بادئة</string>
+    <string name="termux_osc133_filter_mode_required">اختر واحدة على الأقل</string>
+    <string name="termux_osc133_filter_duplicate">عامل التصفية هذا موجود بالفعل</string>
+    <string name="termux_osc133_filter_add">إضافة</string>
+    <string name="termux_osc133_filter_save">حفظ</string>
     <string name="command_notification_success">نجاح</string>
     <string name="command_notification_error">خطأ</string>
 </resources>

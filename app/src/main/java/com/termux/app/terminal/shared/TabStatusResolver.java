@@ -31,8 +31,6 @@ public final class TabStatusResolver {
         public final int color;
         /** True for the animated loading arc (working/running). */
         public final boolean running;
-        /** A blocked program uses a ring instead of a filled finished dot. */
-        public final boolean ring;
         public final boolean visible;
         /**
          * True when selecting the tab acknowledges this resolved status. This is derived from
@@ -43,12 +41,11 @@ public final class TabStatusResolver {
         /** Accessibility description resource, or 0 when the status has no label. */
         @StringRes public final int descriptionResId;
 
-        private Status(@NonNull TabStatusKind kind, int color, boolean running, boolean ring,
+        private Status(@NonNull TabStatusKind kind, int color, boolean running,
                        boolean visible, boolean dismissible, @StringRes int descriptionResId) {
             this.kind = kind;
             this.color = color;
             this.running = running;
-            this.ring = ring;
             this.visible = visible;
             this.dismissible = dismissible;
             this.descriptionResId = descriptionResId;
@@ -56,7 +53,7 @@ public final class TabStatusResolver {
     }
 
     private static final Status NONE = new Status(
-        TabStatusKind.NONE, Color.TRANSPARENT, false, false, false, false, 0);
+        TabStatusKind.NONE, Color.TRANSPARENT, false, false, false, 0);
 
     private TabStatusResolver() {
     }
@@ -118,7 +115,7 @@ public final class TabStatusResolver {
             return NONE;
         }
         return new Status(kind, TerminalColors.getTabStatusColor(kind, colors),
-            kind == TabStatusKind.WORKING, kind == TabStatusKind.BLOCKED, true,
+            kind == TabStatusKind.WORKING, true,
             kind != TabStatusKind.WORKING, descriptionResId);
     }
 

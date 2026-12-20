@@ -28,11 +28,12 @@ import com.termux.view.ProgressTransition;
 /**
  * Rounded tab background that can carry an OSC 9;4 progress fill in the same layer.
  *
- * <p>The unfilled area is the tab's normal translucent fill. The filled slice is the status-bar
- * band transplanted into the tab: the progress ink is averaged 50/50 with the window background
- * and painted at that background's alpha, so the colour and transparency match the real status
- * bar. The two slices are composed inside one isolated layer; the fill replaces the tab tint
- * underneath instead of stacking on top of it, and the stroke is painted afterwards.</p>
+ * <p>The unfilled area is the tab's normal translucent fill. The filled slice uses the same rule
+ * as the status-bar band: the progress ink is averaged 50/50 with the base colour and painted at
+ * that base's alpha. Here the base is the tab's own fill, so the progress reads as half
+ * transparent and tinted by the tab background instead of replacing it with an opaque block. The
+ * two slices are composed inside one isolated layer; the fill replaces the tab tint underneath
+ * instead of stacking on top of it, and the stroke is painted afterwards.</p>
  */
 public final class TabProgressDrawable extends Drawable {
 
@@ -80,8 +81,6 @@ public final class TabProgressDrawable extends Drawable {
     private int mProgressState = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
     private int mProgressValue = -1;
     private int mProgressColor;
-    /** Status-bar surface colour: the fill's RGB is averaged with it and its alpha is used. */
-    private int mProgressBaseColor = Color.TRANSPARENT;
     private final ProgressTransition mTransition = new ProgressTransition(this::invalidateSelf);
     /** 0 = idle tab, 1 = selected tab. Used only to keep selection visible over the fill. */
     private float mSelectionRatio;
@@ -90,8 +89,6 @@ public final class TabProgressDrawable extends Drawable {
     private float mTabStatusInset;
     private float mTabStatusRadius;
     private boolean mTabStatusRunning;
-    /** A blocked program uses a ring instead of a filled finished dot. */
-    private boolean mTabStatusRing;
     private final PathInterpolator mTabStatusInterpolator =
         new PathInterpolator(0.4f, 0f, 0.2f, 1f);
     @Nullable
@@ -140,20 +137,16 @@ public final class TabProgressDrawable extends Drawable {
      * Set the OSC 9;4 state for this tab. A {@code NONE} state fades the fill out and leaves only
      * the base fill.
      *
-     * @param color            palette progress ink; its RGB is averaged with the status-bar base
-     * @param progressBaseColor window/terminal background including the transparency alpha. The
-     *                          fill uses this alpha so it matches the status-bar band exactly,
-     *                          while the unfilled part keeps the tab's own translucent fill.
+     * @param color palette progress ink; its RGB is averaged with the tab fill and painted at the
+     *              tab fill's alpha, matching the status-bar band's colour rule.
      */
-    public void setProgress(int state, int value, int color, int progressBaseColor) {
-        if (mProgressState == state && mProgressValue == value && mProgressColor == color
-            && mProgressBaseColor == progressBaseColor) {
+    public void setProgress(int state, int value, int color) {
+        if (mProgressState == state && mProgressValue == value && mProgressColor == color) {
             return;
         }
         mProgressState = state;
         mProgressValue = value;
         mProgressColor = color;
-        mProgressBaseColor = progressBaseColor;
         mTransition.setTarget(state, value, color,
             state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE);
         invalidateSelf();
@@ -226,25 +219,22 @@ public final class TabProgressDrawable extends Drawable {
 
     /**
      * Draw the leading status ink at the tab's edge. A working state is a rotating loading arc;
-     * a blocked state is a ring; every other finished state is a smaller filled dot. All styles
-     * fade out with the selection tint, exactly like the close button on the other side, so a
-     * selected tab hides its status until it is deselected.
+     * every finished state is a filled dot. All styles fade out with the selection tint, exactly
+     * like the close button on the other side, so a selected tab hides its status until it is
+     * deselected.
      *
      * @param color   palette ink for the current status
      * @param inset   distance from the tab's leading edge to the ink's leading edge
      * @param radius  ink radius in pixels
      * @param running true for the animated loading arc
-     * @param ring    true for the blocked ring; ignored while {@code running}
      */
-    public void setTabStatus(int color, float inset, float radius, boolean running,
-                                 boolean ring) {
+    public void setTabStatus(int color, float inset, float radius, boolean running) {
         final float clampedRadius = Math.max(0f, radius);
         final float clampedInset = Math.max(0f, inset);
         if (mTabStatusColor == color
             && Float.compare(mTabStatusInset, clampedInset) == 0
             && Float.compare(mTabStatusRadius, clampedRadius) == 0
-            && mTabStatusRunning == running
-            && mTabStatusRing == ring) {
+            && mTabStatusRunning == running) {
             return;
         }
         cancelTabStatusFade();
@@ -252,7 +242,6 @@ public final class TabProgressDrawable extends Drawable {
         mTabStatusInset = clampedInset;
         mTabStatusRadius = clampedRadius;
         mTabStatusRunning = running;
-        mTabStatusRing = ring;
         updateTabStatusAnimation();
         invalidateSelf();
     }
@@ -311,13 +300,9 @@ public final class TabProgressDrawable extends Drawable {
         }
     }
 
-    public void setTabStatus(int color, float inset, float radius, boolean running) {
-        setTabStatus(color, inset, radius, running, false);
-    }
-
     /** Entry point for a finished status dot. */
     public void setTabStatus(int color, float inset, float radius) {
-        setTabStatus(color, inset, radius, false, false);
+        setTabStatus(color, inset, radius, false);
     }
 
     /**
@@ -329,16 +314,15 @@ public final class TabProgressDrawable extends Drawable {
         if (source instanceof TabProgressDrawable) {
             final TabProgressDrawable progress = (TabProgressDrawable) source;
             setProgress(progress.mProgressState, progress.mProgressValue,
-                progress.mProgressColor, progress.mProgressBaseColor);
+                progress.mProgressColor);
             setSelectionRatio(progress.mSelectionRatio);
             setTabStatus(progress.mTabStatusColor, progress.mTabStatusInset,
-                progress.mTabStatusRadius, progress.mTabStatusRunning,
-                progress.mTabStatusRing);
+                progress.mTabStatusRadius, progress.mTabStatusRunning);
             mTransition.copyFrom(progress.mTransition);
         } else {
-            setProgress(TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0, Color.TRANSPARENT);
+            setProgress(TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0);
             setSelectionRatio(0f);
-            setTabStatus(Color.TRANSPARENT, 0f, 0f, false, false);
+            setTabStatus(Color.TRANSPARENT, 0f, 0f, false);
         }
     }
 
@@ -355,13 +339,11 @@ public final class TabProgressDrawable extends Drawable {
         mProgressState = progress.mProgressState;
         mProgressValue = progress.mProgressValue;
         mProgressColor = progress.mProgressColor;
-        mProgressBaseColor = progress.mProgressBaseColor;
         mSelectionRatio = progress.mSelectionRatio;
         mTabStatusColor = progress.mTabStatusColor;
         mTabStatusInset = progress.mTabStatusInset;
         mTabStatusRadius = progress.mTabStatusRadius;
         mTabStatusRunning = progress.mTabStatusRunning;
-        mTabStatusRing = progress.mTabStatusRing;
         updateTabStatusAnimation();
         mTransition.copyFrom(progress.mTransition);
         invalidateSelf();
@@ -376,13 +358,6 @@ public final class TabProgressDrawable extends Drawable {
 
         final float radius = effectiveRadius(bounds);
         final int baseAlpha = (Color.alpha(mBaseColor) * mAlpha + 127) / 255;
-        final int progressAlpha = (Color.alpha(mProgressBaseColor) * mAlpha + 127) / 255;
-        if (progressAlpha == 0) {
-            drawBase(canvas, bounds, radius, baseAlpha);
-            drawTabStatus(canvas, bounds);
-            drawStroke(canvas, bounds, radius);
-            return;
-        }
 
         final float visibility = mTransition.visibility();
         final float width = bounds.width();
@@ -395,8 +370,8 @@ public final class TabProgressDrawable extends Drawable {
             return;
         }
 
-        // Keep the tab background and the status-bar fill in one isolated layer. Drawing the
-        // filled slice with SRC replaces the tab tint underneath, so a translucent status-bar
+        // Keep the tab background and the progress fill in one isolated layer. Drawing the
+        // filled slice with SRC replaces the tab tint underneath, so a translucent progress
         // fill does not stack alpha on top of it; the layer keeps SRC away from the parent view.
         final int layer = canvas.saveLayer(
             bounds.left, bounds.top, bounds.right, bounds.bottom, null);
@@ -411,17 +386,16 @@ public final class TabProgressDrawable extends Drawable {
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColorFilter(mColorFilter);
         mPaint.setXfermode(SRC_XFERMODE);
-        // At the start of a fade the slice is the tab's own fill; at the end it is the status
-        // band. Interpolating both the colour and the alpha keeps the wallpaper contribution
-        // stable instead of turning the slice translucent on the way out.
-        final int fillAlpha = Math.round(baseAlpha + (progressAlpha - baseAlpha) * visibility);
-        final int target = progressFillColor(mTransition.color(), mProgressBaseColor);
+        // At the start of a fade the slice is the tab's own fill; at the end it is the progress
+        // ink averaged with that same fill. Only the RGB moves — the alpha stays at the tab
+        // fill's value, exactly like the status-bar band keeps its surface alpha.
+        final int target = progressFillColor(mTransition.color(), mBaseColor);
         final int fillColor = blendColor(mBaseColor, target, visibility);
-        mPaint.setColor((fillColor & 0x00FFFFFF) | (fillAlpha << 24));
+        mPaint.setColor((fillColor & 0x00FFFFFF) | (baseAlpha << 24));
         canvas.drawRect(left, bounds.top, right, bounds.bottom, mPaint);
 
         // Re-apply part of the selected tint over the replaced slice. The tab's selected state is
-        // otherwise indistinguishable from an idle tab exactly where the status fill wins.
+        // otherwise indistinguishable from an idle tab exactly where the progress fill wins.
         final int selectionAlpha = Math.round(baseAlpha * mSelectionRatio
             * SELECTION_OVER_PROGRESS_SCALE * visibility);
         if (selectionAlpha > 0) {
@@ -472,22 +446,10 @@ public final class TabProgressDrawable extends Drawable {
         mPaint.setColor((mTabStatusColor & 0x00FFFFFF) | (alpha << 24));
         if (mTabStatusRunning) {
             drawTabStatusSpinner(canvas, centerX, centerY);
-        } else if (mTabStatusRing) {
-            drawTabStatusRing(canvas, centerX, centerY);
         } else {
             mPaint.setStyle(Paint.Style.FILL);
             canvas.drawCircle(centerX, centerY, mTabStatusRadius, mPaint);
         }
-    }
-
-    /** A blocked program: a hollow ring in the error ink, distinct from a filled error dot. */
-    private void drawTabStatusRing(Canvas canvas, float centerX, float centerY) {
-        final float stroke = Math.max(1f, mTabStatusRadius * TAB_STATUS_STROKE_SCALE);
-        final float ringRadius = Math.max(0f, mTabStatusRadius - stroke / 2f);
-        mPaint.setStyle(Paint.Style.STROKE);
-        mPaint.setStrokeWidth(stroke);
-        mPaint.setStrokeCap(Paint.Cap.BUTT);
-        canvas.drawCircle(centerX, centerY, ringRadius, mPaint);
     }
 
     /**
@@ -541,7 +503,7 @@ public final class TabProgressDrawable extends Drawable {
             Math.max(0f, radius - inset), Math.max(0f, radius - inset), mPaint);
     }
 
-    /** Mute the progress ink by averaging it with the status-bar base, matching the status bar. */
+    /** Mute the progress ink by averaging it with the tab fill, matching the status-bar rule. */
     private static int progressFillColor(int color, int baseColor) {
         final int r = (Color.red(color) + Color.red(baseColor)) / 2;
         final int g = (Color.green(color) + Color.green(baseColor)) / 2;

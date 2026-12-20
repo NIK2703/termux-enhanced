@@ -78,6 +78,7 @@
     <string name="action_reset_terminal">Сброс</string>
     <string name="msg_terminal_reset">Терминал сброшен</string>
     <string name="msg_terminal_font_applied">Шрифт применён</string>
+    <string name="msg_font_import_failed">Не удалось импортировать шрифт</string>
 
     <string name="action_kill_process">Завершить процесс (%d)</string>
     <string name="title_confirm_kill_process">Действительно завершить этот сеанс?</string>
@@ -286,8 +287,19 @@
     <string name="error_settings_restore_open_input">Не удалось открыть файл для чтения</string>
 
     <string name="tab_close_description">Закрыть вкладку</string>
+    <string name="tab_command_running">Команда выполняется</string>
+    <string name="tab_command_success">Команда успешно выполнена</string>
+    <string name="tab_command_error">Ошибка команды</string>
+    <string name="tab_command_cancelled">Команда отменена</string>
+    <string name="tab_program_idle">Программа простаивает</string>
+    <string name="tab_program_working">Программа работает</string>
+    <string name="tab_program_done">Программа завершена</string>
+    <string name="tab_program_error">Ошибка программы</string>
+    <string name="tab_program_blocked">Программа ждёт вашего действия</string>
+    <string name="tab_program_blocked_permission">Программа запрашивает разрешение</string>
+    <string name="tab_program_blocked_question">Программа ждёт ответа</string>
+    <string name="tab_program_blocked_auth">Программа требует входа</string>
     <string name="session_default_title">Терминал</string>
-    <string name="session_overview_description">Все сеансы терминала</string>
     <string name="session_overview_session_description">%1$s, сеанс терминала</string>
     <string name="session_overview_session_selected_description">%1$s, сеанс терминала, выбран</string>
     <string name="session_overview_close_session_description">Закрыть сеанс %1$s</string>
@@ -298,11 +310,11 @@
     <string name="termux_tab_height_mode_title">Высота вкладки</string>
     <string name="termux_tab_height_mode_single">Одна строка</string>
     <string name="termux_tab_height_mode_double">Две строки</string>
-    <string name="termux_tab_height_mode_double_landscape_single">Две строки, в ландшафтной ориентации одна строка</string>
+    <string name="termux_tab_height_mode_double_landscape_single">Две строки, в ландшафтной ориентации — одна строка</string>
     <string name="termux_tab_panel_position_title">Положение панели вкладок</string>
     <string name="termux_tab_panel_position_top">Сверху</string>
     <string name="termux_tab_panel_position_bottom">Снизу</string>
-    <string name="termux_tab_panel_position_bottom_landscape_top">Снизу, в ландшафтной ориентации сверху</string>
+    <string name="termux_tab_panel_position_bottom_landscape_top">Снизу, в ландшафтной ориентации — сверху</string>
     <string name="tab_panel_over_terminal_title">Панель вкладок поверх терминала</string>
 
     
@@ -408,7 +420,7 @@
     
     <string name="tabs_category_title">Вкладки</string>
     <string name="session_overview_preview_throttle_title">Максимальная частота обновления терминалов в режиме обзора</string>
-    <string name="session_overview_preview_throttle_unit">к/с</string>
+    <string name="session_overview_preview_throttle_unit">кадр/с</string>
     <string name="session_overview_preview_throttle_off_value">ОТКЛ</string>
     <string name="session_overview_active_terminal_highlight_title">Выделение активного терминала в режиме обзора</string>
 
@@ -449,8 +461,8 @@
 
     <string name="terminal_cursor_blink_enabled_title">Мигание курсора</string>
 
-    <string name="terminal_stretch_glyph_grid_title">Растянуть сетку глифов терминала</string>
-    <string name="terminal_stretch_glyph_grid_summary">Заполняет область терминала сеткой ячеек, сохраняя естественные пропорции текста.</string>
+    <string name="terminal_stretch_glyph_grid_title">Растягивать сетку глифов терминала</string>
+    <string name="terminal_stretch_glyph_grid_summary">Заполняет область отрисовки терминала сеткой ячеек, сохраняя естественные пропорции текста.</string>
 
     <string name="terminal_margin_left_title">Левый отступ</string>
     <string name="terminal_margin_top_title">Верхний отступ</string>
@@ -493,9 +505,13 @@
     <string name="msg_url_scheme_not_allowed">Этот тип ссылки не разрешён.</string>
 
     <string name="fullscreen_title">Полноэкранный режим</string>
-    <string name="fullscreen_mode_entry_off">Отключить</string>
-    <string name="fullscreen_mode_entry_landscape">Включить в ландшафтной ориентации</string>
-    <string name="fullscreen_mode_entry_on">Включить</string>
+    <string name="terminal_osc94_progress_display_title">Отображение прогресса OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">В строке состояния</string>
+    <string name="terminal_osc94_progress_display_terminal_top">В верхней части терминала</string>
+    <string name="terminal_osc94_progress_display_tab_only">Только во вкладке</string>
+    <string name="fullscreen_mode_entry_off">Отключено</string>
+    <string name="fullscreen_mode_entry_landscape">Только в ландшафтной ориентации</string>
+    <string name="fullscreen_mode_entry_on">Включено</string>
     <string name="extend_into_cutout_title">Расширить в область выреза</string>
     <string name="bubble_on_background_title">Пузырёк при уходе в фон</string>
     <string name="bubble_on_background_summary">При уходе в фон показывать пузырёк для быстрого доступа к терминалу поверх других приложений</string>
@@ -509,8 +525,8 @@
     <string name="shortcut_next_session_title">Следующая сессия</string>
     <string name="shortcut_previous_session_title">Предыдущая сессия</string>
     <string name="shortcut_rename_session_title">Переименовать сессию</string>
-    <string name="shortcut_previous_prompt_title">Предыдущий промпт</string>
-    <string name="shortcut_next_prompt_title">Следующий промпт</string>
+    <string name="shortcut_previous_prompt_title">Предыдущее приглашение</string>
+    <string name="shortcut_next_prompt_title">Следующее приглашение</string>
 
     <string name="default_working_directory_title">Рабочая директория по умолчанию</string>
     <string name="default_working_directory_summary">Директория для новых сессий (оставьте пустой для домашней).</string>
@@ -583,7 +599,7 @@
     
     <string name="extra_keys_visibility_always">Всегда</string>
     <string name="extra_keys_visibility_keyboard">Только при открытой клавиатуре</string>
-    <string name="extra_keys_visibility_keyboard_landscape">Всегда, в ландшафтной ориентации только при открытой клавиатуре</string>
+    <string name="extra_keys_visibility_keyboard_landscape">Всегда, в ландшафтной ориентации — только при открытой клавиатуре</string>
     <string name="extra_keys_visibility_never">Никогда</string>
 
     
@@ -813,7 +829,7 @@
     <string name="terminal_font_size_title" formatted="false">Размер шрифта</string>
     <string name="terminal_font_size_landscape_title" formatted="false">Размер шрифта в ландшафтной ориентации</string>
     <string name="terminal_font_size_overview_title" formatted="false">Размер шрифта терминалов в режиме обзора</string>
-    <string name="terminal_font_size_overview_summary">Приводит к рекомпозиции терминалов при переходах в/из режима обзора</string>
+    <string name="terminal_font_size_overview_summary">Перестраивает терминалы при входе в режим обзора и выходе из него</string>
     <string name="terminal_font_size_off_value">ОТКЛ</string>
 
     <!-- ===================== Floating bubble window =====================
@@ -855,6 +871,22 @@
     <string name="termux_notification_filter_add">Добавить</string>
     <string name="termux_notification_filter_save">Сохранить</string>
     <string name="termux_notification_filter_delete">Удалить фильтр</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">Исключать обработку OSC 133 для вкладок с префиксами...</string>
+    <string name="termux_osc133_filters_dialog_title">Префиксы вкладок, исключённых из OSC 133</string>
+    <string name="termux_osc133_filters_close">Закрыть</string>
+    <string name="termux_osc133_filters_empty">Нет фильтров</string>
+    <string name="termux_osc133_filter_dialog_title">Фильтр</string>
+    <string name="termux_osc133_filter_mode_notifications">Уведомления</string>
+    <string name="termux_osc133_filter_mode_statuses">Статусы</string>
+    <string name="termux_osc133_filter_modes_both">Уведомления, статусы</string>
+    <string name="termux_osc133_filter_prefix">Префикс</string>
+    <string name="termux_osc133_filter_prefix_required">Введите префикс</string>
+    <string name="termux_osc133_filter_mode_required">Выберите хотя бы один вариант</string>
+    <string name="termux_osc133_filter_duplicate">Такой фильтр уже есть</string>
+    <string name="termux_osc133_filter_add">Добавить</string>
+    <string name="termux_osc133_filter_save">Сохранить</string>
     <string name="notification_action_reply">Ответить</string>
     <string name="notification_terminal_reply_hint">Введите команду и отправьте</string>
     <string name="terminal_notification_channel_description">Сообщения от программ, запущенных в сеансе терминала</string>

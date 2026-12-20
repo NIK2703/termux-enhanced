@@ -1966,7 +1966,7 @@ public final class TerminalRenderer {
                     mVisualTextBaseline = visualBaseline(
                         mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight,
                         mVisualTextRowHeight, mRenderLineSpacing, mRenderAscent);
-                    drawStoredVisualTextRuns(canvas, mVisualRowLines[visualRowIndex].mText, entry);
+                    drawStoredVisualTextRuns(canvas, mVisualRowLines[visualRowIndex], entry);
                 }
                 if (entry.minifontGlyphCount > 0 && row < lastVisualTextRow) {
                     drawVisualMinifontRow(canvas, entry,
@@ -2252,6 +2252,12 @@ public final class TerminalRenderer {
         final int charsUsedInLine = lineObject.getSpaceUsed();
         // G2: the row-wide flag the tail pre-scan and the combining-char eater both consult.
         final boolean rowHasComplexChars = lineObject.hasNonOneWidthOrSurrogateChars();
+        // Native snapshot rows with non-trivial cells carry the backend's own grapheme
+        // grouping and cell display width. Those boundaries are authoritative: wcwidth/
+        // EmojiWidth cannot reconstruct Ghostty's clusters (Devanagari vowel signs occupying
+        // a two-column cell, GB9c conjuncts kept in one cell) and splitting them shifts every
+        // following glyph.
+        final boolean nativeCellLayout = lineObject.hasNativeCellLayout();
 
         // T8 ("tail-run"): for plain rows, find the first column of the blank tail before the
         // main column loop, so the loop can run in a cheaper "tail mode" from that column on.
@@ -2405,7 +2411,7 @@ public final class TerminalRenderer {
             // would be called at the limit and make zero progress, spinning on
             // the last cell forever.
             final boolean textExhausted = currentCharIndex >= charsUsedInLine;
-            final boolean tailCell = inTail || textExhausted;
+            final boolean tailCell = !nativeCellLayout && (inTail || textExhausted);
             final char charAtIndex;
             int charsForCodePoint;
             final int codePoint;
@@ -2424,6 +2430,55 @@ public final class TerminalRenderer {
                 codePoint = ' ';
                 codePointWcWidth = 1;
                 measuredCodePointWidth = fontWidth;
+            } else if (nativeCellLayout) {
+                final int cellWidth = lineObject.getCellDisplayWidth(column);
+                final int cellStart = lineObject.getCellTextStart(column);
+                final int cellLength = lineObject.getCellTextLength(column);
+                char nativeChar;
+                int nativeCodePoint;
+                int nativeChars;
+                int nativeWidth;
+                float nativeMeasured;
+                boolean nativeContinuation = false;
+                currentCharIndex = cellStart;
+                if (cellWidth == 0 || cellLength <= 0
+                        || cellStart < 0 || cellStart + cellLength > charsUsedInLine) {
+                    // Empty/spacer cell reached on its own (a wrapped wide char leaves a
+                    // spacer_head in the last column). It paints as one blank column and
+                    // consumes no packed text.
+                    nativeChar = ' ';
+                    nativeCodePoint = ' ';
+                    nativeChars = 0;
+                    nativeWidth = cellWidth == 2 ? 2 : 1;
+                    nativeMeasured = nativeWidth == 1 ? fontWidth : fontWidth2;
+                } else {
+                    nativeChar = line[cellStart];
+                    final int cellEnd = cellStart + cellLength;
+                    final boolean isHighSurrogate = Character.isHighSurrogate(nativeChar)
+                        && cellStart + 1 < cellEnd
+                        && Character.isLowSurrogate(line[cellStart + 1]);
+                    nativeCodePoint = isHighSurrogate
+                        ? Character.toCodePoint(nativeChar, line[cellStart + 1])
+                        : nativeChar;
+                    nativeChars = cellLength;
+                    nativeWidth = cellWidth;
+                    nativeContinuation = cellLength > Character.charCount(nativeCodePoint);
+                    if (nativeContinuation) {
+                        nativeMeasured = measureNeutral(line, cellStart, cellLength);
+                    } else if (nativeChar < TerminalConstants.Unicode.ASCII_LIMIT) {
+                        nativeMeasured = asciiMeasure[nativeChar];
+                    } else {
+                        localGraphic = Minifont.handles(nativeCodePoint);
+                        nativeMeasured = localGraphic ? 0f
+                            : measureCodePoint(nativeCodePoint, line, cellStart, cellLength);
+                    }
+                }
+                charAtIndex = nativeChar;
+                charsForCodePoint = nativeChars;
+                codePoint = nativeCodePoint;
+                codePointWcWidth = nativeWidth;
+                measuredCodePointWidth = nativeMeasured;
+                clusterHasContinuation = nativeContinuation;
             } else {
                 charAtIndex = line[currentCharIndex];
                 if (rowHasComplexChars) {
@@ -2629,7 +2684,7 @@ public final class TerminalRenderer {
             // is not 1, or a surrogate pair": a zero-width (combining) char sets it, so a row
             // without it provably has no combining mark here and the loop can be skipped
             // wholesale. Measured on the render scan stand: 16.6 -> 14.3 µs/frame on its own.
-            if (rowHasComplexChars) {
+            if (rowHasComplexChars && !nativeCellLayout) {
                 while (currentCharIndex < charsUsedInLine) {
                     // A cluster's width is zero exactly when its base code point has
                     // zero width, so the whole-cluster scan is unnecessary here.
@@ -3809,13 +3864,14 @@ public final class TerminalRenderer {
      * (block fill) stay separate. The same predicate is unit-tested directly.</p>
      */
     /** Draw the row's precomputed merged vector-text spans, preserving run order. */
-    private void drawStoredVisualTextRuns(Canvas canvas, char[] text,
+    private void drawStoredVisualTextRuns(Canvas canvas, TerminalRow lineObject,
                                           VisualRunCacheEntry entry) {
+        final char[] text = lineObject.mText;
         final int count = entry.textSpanCount;
         final int[] spans = entry.textSpans;
         for (int i = 0, offset = 0; i < count; i++, offset += VISUAL_SPAN_STRIDE) {
             final int flags = spans[offset + VISUAL_SPAN_FLAGS];
-            drawVisualTextRun(canvas, text,
+            drawVisualTextRun(canvas, text, lineObject,
                 spans[offset + VISUAL_SPAN_START_COLUMN],
                 spans[offset + VISUAL_SPAN_WIDTH_COLUMNS],
                 spans[offset + VISUAL_SPAN_START_CHAR],
@@ -4735,19 +4791,19 @@ public final class TerminalRenderer {
      * rectangles over the full run span, so added letter spacing cannot leave gaps between
      * cells.</p>
      */
-    private void drawVisualTextRun(Canvas canvas, char[] text, int startColumn,
-                                   int runWidthColumns, int startCharIndex, int runWidthChars,
-                                   int effect, int foreColor, int underlineColor,
-                                   boolean fontWidthMismatch, boolean emojiCluster,
-                                   boolean asciiOnly, boolean allSingleColumn,
-                                   boolean hasDecoration) {
+    private void drawVisualTextRun(Canvas canvas, char[] text, TerminalRow lineObject,
+                                   int startColumn, int runWidthColumns, int startCharIndex,
+                                   int runWidthChars, int effect, int foreColor,
+                                   int underlineColor, boolean fontWidthMismatch,
+                                   boolean emojiCluster, boolean asciiOnly,
+                                   boolean allSingleColumn, boolean hasDecoration) {
         if (runWidthChars > 0) {
             if (allSingleColumn) {
                 drawVisualTextUniform(canvas, text, startColumn, startCharIndex, runWidthChars,
                     1, mFontWidth, effect, foreColor, asciiOnly);
             } else {
-                drawVisualTextSlow(canvas, text, startColumn, startCharIndex, runWidthChars,
-                    effect, foreColor, fontWidthMismatch, emojiCluster);
+                drawVisualTextSlow(canvas, text, lineObject, startColumn, startCharIndex,
+                    runWidthChars, effect, foreColor, fontWidthMismatch, emojiCluster);
             }
         }
         if (hasDecoration) {
@@ -4823,26 +4879,50 @@ public final class TerminalRenderer {
      * character. Combining marks are never split from their base: a non-atomic cluster is centred
      * and drawn once, with no letter spacing inside it.</p>
      */
-    private void drawVisualTextSlow(Canvas canvas, char[] text, int startColumn,
-                                    int startCharIndex, int charCount, int effect,
-                                    int foreColor, boolean fontWidthMismatch,
+    private void drawVisualTextSlow(Canvas canvas, char[] text, TerminalRow lineObject,
+                                    int startColumn, int startCharIndex, int charCount,
+                                    int effect, int foreColor, boolean fontWidthMismatch,
                                     boolean emojiCluster) {
         final int end = startCharIndex + charCount;
         final VisualRun run = mVisualRunScratch;
         run.reset(startColumn, startCharIndex);
 
         while (run.index < end) {
-            advanceVisualRun(canvas, text, end, run, effect, foreColor, fontWidthMismatch,
-                emojiCluster);
+            advanceVisualRun(canvas, lineObject, text, end, run, effect, foreColor,
+                fontWidthMismatch, emojiCluster);
         }
         flushVisualSegment(canvas, text, run, effect, foreColor);
     }
 
     /** Consume one cluster, extending the pending uniform run or drawing the special cluster. */
-    private void advanceVisualRun(Canvas canvas, char[] text, int end, VisualRun run, int effect,
-                                  int foreColor, boolean fontWidthMismatch, boolean emojiCluster) {
-        final int clusterEnd = clusterEndAt(text, run.index, end);
-        final int clusterWidth = EmojiWidth.clusterWidthAtEnd(text, run.index, clusterEnd);
+    private void advanceVisualRun(Canvas canvas, TerminalRow lineObject, char[] text, int end,
+                                  VisualRun run, int effect, int foreColor,
+                                  boolean fontWidthMismatch, boolean emojiCluster) {
+        final boolean nativeLayout = lineObject != null && lineObject.hasNativeCellLayout();
+        int clusterEnd;
+        int clusterWidth;
+        if (nativeLayout && run.column >= 0 && run.column < lineObject.getColumns()) {
+            final int cellWidth = lineObject.getCellDisplayWidth(run.column);
+            final int cellLength = lineObject.getCellTextLength(run.column);
+            if (cellWidth > 0 && cellLength > 0) {
+                clusterWidth = cellWidth;
+                clusterEnd = run.index + cellLength;
+                if (clusterEnd > end) {
+                    clusterEnd = end;
+                }
+            } else {
+                // An empty/spacer cell has no glyph; advance one column so the walk
+                // never stalls on it.
+                clusterWidth = 1;
+                clusterEnd = run.index + 1;
+                if (clusterEnd > end) {
+                    clusterEnd = end;
+                }
+            }
+        } else {
+            clusterEnd = clusterEndAt(text, run.index, end);
+            clusterWidth = EmojiWidth.clusterWidthAtEnd(text, run.index, clusterEnd);
+        }
         final boolean atomic = clusterEnd - run.index == 1;
         final boolean special = fontWidthMismatch || emojiCluster || clusterWidth != 1 || !atomic;
 
@@ -4853,7 +4933,8 @@ public final class TerminalRenderer {
 
         flushVisualSegment(canvas, text, run, effect, foreColor);
 
-        if (drawAtomicGroupIfPossible(canvas, text, end, run, clusterWidth, effect, foreColor)) {
+        if (atomic && drawAtomicGroupIfPossible(canvas, lineObject, text, end, run,
+                clusterWidth, effect, foreColor)) {
             return;
         }
         drawVisualClusterAt(canvas, text, clusterEnd, run, clusterWidth, effect, foreColor);
@@ -4892,7 +4973,8 @@ public final class TerminalRenderer {
      * into one draw, so runs of wide CJK, fallback glyphs and BMP emoji do not pay one canvas
      * draw per character.
      */
-    private boolean drawAtomicGroupIfPossible(Canvas canvas, char[] text, int end, VisualRun run,
+    private boolean drawAtomicGroupIfPossible(Canvas canvas, TerminalRow lineObject,
+                                              char[] text, int end, VisualRun run,
                                               int clusterWidth, int effect, int foreColor) {
         if (clusterWidth <= 0) {
             return false;
@@ -4901,7 +4983,8 @@ public final class TerminalRenderer {
         if (advance <= 0f) {
             return false;
         }
-        final int groupEnd = scanAtomicGroupEnd(text, run.index, end, clusterWidth, advance);
+        final int groupEnd = scanAtomicGroupEnd(lineObject, text, run.index, end,
+            run.column, clusterWidth, advance);
         drawVisualTextUniform(canvas, text, run.column, run.index, groupEnd - run.index,
             clusterWidth, advance, effect, foreColor,
             segmentAsciiOf(text, run.index, groupEnd));
@@ -4911,9 +4994,29 @@ public final class TerminalRenderer {
     }
 
     /** End index of the following single-character clusters matching this width and advance. */
-    private int scanAtomicGroupEnd(char[] text, int start, int end, int clusterWidth,
-                                   float advance) {
+    private int scanAtomicGroupEnd(TerminalRow lineObject, char[] text, int start, int end,
+                                   int startColumn, int clusterWidth, float advance) {
         int groupEnd = start + 1;
+        if (lineObject != null && lineObject.hasNativeCellLayout()) {
+            int nextColumn = startColumn + clusterWidth;
+            final int columns = lineObject.getColumns();
+            while (groupEnd < end && nextColumn < columns) {
+                final int nextWidth = lineObject.getCellDisplayWidth(nextColumn);
+                final int nextLength = lineObject.getCellTextLength(nextColumn);
+                if (nextWidth != clusterWidth || nextLength != 1
+                        || lineObject.getCellTextStart(nextColumn) != groupEnd) {
+                    break;
+                }
+                final float nextAdvance = measureCodePoint(text[groupEnd], text, groupEnd, 1);
+                if (nextAdvance <= 0f
+                        || Math.abs(nextAdvance - advance) > mFontWidthTolerance) {
+                    break;
+                }
+                groupEnd++;
+                nextColumn += nextWidth;
+            }
+            return groupEnd;
+        }
         while (groupEnd < end) {
             final int nextEnd = clusterEndAt(text, groupEnd, end);
             if (nextEnd - groupEnd != 1) {

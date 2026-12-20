@@ -74,6 +74,12 @@ public class TermuxActivityBroadcastManager {
         context.sendBroadcast(intent);
     }
 
+    public static void notifyOsc133FiltersChanged(@NonNull Context context) {
+        Intent intent = new Intent(TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED);
+        intent.setPackage(context.getPackageName());
+        context.sendBroadcast(intent);
+    }
+
     public IntentFilter createIntentFilter() {
         IntentFilter intentFilter = new IntentFilter();
         // A window that stayed visible behind the keyguard does not stop, so its resume alone
@@ -92,6 +98,7 @@ public class TermuxActivityBroadcastManager {
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TAB_PANEL_OVER_TERMINAL_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.TAB_HEIGHT_MODE_CHANGED);
         intentFilter.addAction(TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED);
+        intentFilter.addAction(TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED);
         return intentFilter;
     }
 
@@ -196,6 +203,11 @@ public class TermuxActivityBroadcastManager {
             if (TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED.equals(action)) {
                 termuxActivity.applyTerminalFontSize();
                 termuxActivity.applySessionOverviewFontSize();
+                return true;
+            }
+
+            if (TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED.equals(action)) {
+                termuxActivity.refreshOsc133StatusFilters();
                 return true;
             }
 

@@ -57,6 +57,7 @@
     <string name="action_reset_terminal">Restablecer</string>
     <string name="msg_terminal_reset">Terminal restablecido</string>
     <string name="msg_terminal_font_applied">Fuente aplicada</string>
+    <string name="msg_font_import_failed">No se pudo importar la fuente</string>
     <string name="action_kill_process">Finalizar proceso (%d)</string>
     <string name="title_confirm_kill_process">¿Finalizar realmente esta sesión?</string>
     <string name="action_style_terminal">Estilo</string>
@@ -170,6 +171,18 @@
     <string name="backup_include_tmp_checkbox">Incluir el directorio tmp (usr/tmp/)</string>
     <string name="error_settings_restore_open_input">Error al abrir el archivo de entrada</string>
     <string name="tab_close_description">Cerrar pestaña</string>
+    <string name="tab_command_running">Comando en ejecución</string>
+    <string name="tab_command_success">Comando completado correctamente</string>
+    <string name="tab_command_error">El comando ha fallado</string>
+    <string name="tab_command_cancelled">Comando cancelado</string>
+    <string name="tab_program_idle">Programa inactivo</string>
+    <string name="tab_program_working">Programa en ejecución</string>
+    <string name="tab_program_done">Programa finalizado</string>
+    <string name="tab_program_error">El programa ha fallado</string>
+    <string name="tab_program_blocked">El programa necesita su intervención</string>
+    <string name="tab_program_blocked_permission">El programa necesita aprobación</string>
+    <string name="tab_program_blocked_question">El programa necesita una respuesta</string>
+    <string name="tab_program_blocked_auth">El programa necesita que inicie sesión</string>
     <string name="new_tab_placeholder_hint">Nueva sesión</string>
     <string name="swipe_rightmost_new_tab_title">Deslizar la última pestaña para crear una nueva sesión</string>
     <string name="gesture_directory_history_title">Mostrar el historial de directorios al deslizar</string>
@@ -373,6 +386,10 @@
     <string name="extra_keys_editor_remove_signal">Eliminar %s</string>
     <string name="extra_keys_dynamic_font_size_title">Tamaño de fuente dinámico</string>
     <string name="fullscreen_title">Pantalla completa</string>
+    <string name="terminal_osc94_progress_display_title">Visualización del progreso de OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">En la barra de estado</string>
+    <string name="terminal_osc94_progress_display_terminal_top">En la parte superior del terminal</string>
+    <string name="terminal_osc94_progress_display_tab_only">Solo en la pestaña</string>
     <string name="fullscreen_mode_entry_off">Desactivado</string>
     <string name="fullscreen_mode_entry_landscape">Solo en horizontal</string>
     <string name="fullscreen_mode_entry_on">Activado</string>
@@ -395,6 +412,8 @@
     <string name="shortcut_next_session_title">Siguiente sesión</string>
     <string name="shortcut_previous_session_title">Sesión anterior</string>
     <string name="shortcut_rename_session_title">Renombrar sesión</string>
+    <string name="shortcut_previous_prompt_title">Prompt anterior</string>
+    <string name="shortcut_next_prompt_title">Prompt siguiente</string>
     <string name="shortcuts_category_title">Atajos de teclado</string>
     <string name="soft_keyboard_toggle_behaviour_title">Comportamiento del interruptor del teclado</string>
     <string name="soft_keyboard_toggle_enable_disable">Activar / desactivar</string>
@@ -408,7 +427,7 @@
     <string name="terminal_cursor_style_title">Estilo del cursor</string>
     <string name="terminal_cursor_style_underline">Subrayado</string>
     <string name="terminal_stretch_glyph_grid_title">Estirar la cuadrícula de glifos del terminal</string>
-    <string name="terminal_stretch_glyph_grid_summary">Elimina el espaciado interno del área de dibujo del terminal.</string>
+    <string name="terminal_stretch_glyph_grid_summary">Rellena el área de dibujo del terminal con la cuadrícula de celdas, manteniendo las proporciones naturales del texto.</string>
 
     <string name="terminal_margin_left_title">Margen izquierdo</string>
     <string name="terminal_margin_top_title">Margen superior</string>
@@ -423,6 +442,7 @@
     <string name="terminal_onclick_url_open_title">Abrir enlaces al tocar</string>
     <string name="title_open_url">Abrir enlace</string>
     <string name="action_open">Abrir</string>
+    <string name="msg_url_scheme_not_allowed">Este tipo de enlace no está permitido.</string>
     <string name="terminal_toolbar_scale_title">Escala del panel</string>
     <string name="terminal_transcript_rows_summary">Número de líneas que se conservan en el búfer de desplazamiento.</string>
     <string name="terminal_transcript_rows_title">Número de líneas en el búfer de desplazamiento</string>
@@ -524,7 +544,6 @@
 
     <!-- Session default title -->
     <string name="session_default_title">Terminal</string>
-    <string name="session_overview_description">Todas las sesiones de terminal</string>
     <string name="session_overview_session_description">%1$s, sesión de terminal</string>
     <string name="session_overview_session_selected_description">%1$s, sesión de terminal, seleccionada</string>
     <string name="session_overview_close_session_description">Cerrar la sesión %1$s</string>
@@ -653,6 +672,10 @@
     <string name="terminal_notification_channel_description">Mensajes de programas en ejecución en una sesión de terminal</string>
     <string name="termux_notification_deduplication_title">Deduplicación de notificaciones</string>
     <string name="termux_notification_deduplication_summary">Descartar las notificaciones que llegan en los %1$d milisegundos posteriores al último envío</string>
+    <string name="termux_notification_delivery_mode_title">Entrega de notificaciones OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">Entrega de notificaciones OSC 133</string>
+    <string name="termux_notification_delivery_mode_notification">Notificación del sistema</string>
+    <string name="termux_notification_delivery_mode_toast">Mensaje emergente</string>
 
     <!-- Prefix filters for terminal notifications. -->
     <string name="termux_notification_prefix_filters_title">Excluir notificaciones por prefijo...</string>
@@ -668,6 +691,22 @@
     <string name="termux_notification_filter_add">Añadir</string>
     <string name="termux_notification_filter_save">Guardar</string>
     <string name="termux_notification_filter_delete">Eliminar filtro</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">Excluir el manejo de OSC 133 para pestañas con prefijos...</string>
+    <string name="termux_osc133_filters_dialog_title">Prefijos de pestañas excluidas de OSC 133</string>
+    <string name="termux_osc133_filters_close">Cerrar</string>
+    <string name="termux_osc133_filters_empty">Sin filtros</string>
+    <string name="termux_osc133_filter_dialog_title">Filtro</string>
+    <string name="termux_osc133_filter_mode_notifications">Notificaciones</string>
+    <string name="termux_osc133_filter_mode_statuses">Estados</string>
+    <string name="termux_osc133_filter_modes_both">Notificaciones, estados</string>
+    <string name="termux_osc133_filter_prefix">Prefijo</string>
+    <string name="termux_osc133_filter_prefix_required">Introduzca un prefijo</string>
+    <string name="termux_osc133_filter_mode_required">Seleccione al menos una opción</string>
+    <string name="termux_osc133_filter_duplicate">Este filtro ya existe</string>
+    <string name="termux_osc133_filter_add">Añadir</string>
+    <string name="termux_osc133_filter_save">Guardar</string>
     <string name="command_notification_success">Éxito</string>
     <string name="command_notification_error">Error</string>
 </resources>

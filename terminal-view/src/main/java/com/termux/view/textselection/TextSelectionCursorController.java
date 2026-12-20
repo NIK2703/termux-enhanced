@@ -398,7 +398,7 @@ public class TextSelectionCursorController implements CursorController {
         if (lastPrinting == -1) {
             return cx;
         }
-        final int snapped = snappedColumn(line, x1Index, lastPrinting + 1, cx);
+        final int snapped = snappedColumn(lineObject, line, x1Index, lastPrinting + 1, cx);
         return snapped == -1 ? cx : snapped;
     }
 
@@ -423,7 +423,32 @@ public class TextSelectionCursorController implements CursorController {
     }
 
     /** @return the column the x coordinate snaps to, or {@code -1} when nothing changed. */
-    private static int snappedColumn(char[] line, int from, int end, int cx) {
+    private static int snappedColumn(TerminalRow lineObject, char[] line, int from, int end,
+                                     int cx) {
+        if (lineObject.hasNativeCellLayout()) {
+            int col = 0;
+            final int columns = lineObject.getColumns();
+            for (int column = 0; column < columns; column++) {
+                final int width = lineObject.getCellDisplayWidth(column);
+                final int start = lineObject.getCellTextStart(column);
+                final int length = lineObject.getCellTextLength(column);
+                if (start >= end) {
+                    break;
+                }
+                if (width == 0 || length == 0) {
+                    continue;
+                }
+                if (line[start] == 0) {
+                    return -1;
+                }
+                final int cend = col + width;
+                if (cx > col && cx < cend) {
+                    return cend;
+                }
+                col = cend;
+            }
+            return -1;
+        }
         int col = 0;
         for (int i = from; i < end; ) {
             char ch1 = line[i];

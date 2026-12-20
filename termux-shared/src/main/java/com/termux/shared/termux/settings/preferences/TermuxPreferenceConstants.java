@@ -313,6 +313,13 @@ public final class TermuxPreferenceConstants {
         public static final String DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS = "[]";
 
         /**
+         * JSON list of tab-name prefix rules that suppress OSC 133 notifications and/or the
+         * OSC 133 tab status for matching tabs.
+         */
+        public static final String KEY_OSC133_PREFIX_FILTERS = "osc133_prefix_filters";
+        public static final String DEFAULT_VALUE_OSC133_PREFIX_FILTERS = "[]";
+
+        /**
          * Defines how a terminal notification (kitty OSC 99) is delivered: as an Android system
          * notification, or as a system toast drawn over whatever is on screen. No extra
          * permission is involved either way.
@@ -564,6 +571,21 @@ public final class TermuxPreferenceConstants {
          */
         public static final String KEY_TERMINAL_STRETCH_GLYPH_GRID = "terminal-stretch-glyph-grid";
         public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = true;
+
+        /**
+         * Where the OSC 9;4 progress bar is displayed outside the tab strip:
+         * {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR} (status bar when visible, terminal
+         * top in fullscreen), {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP} (always at
+         * the top edge of the terminal), or {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY}
+         * (no separate progress bar; only the tab background shows progress). Defaults to the
+         * status bar mode.
+         */
+        public static final String KEY_OSC94_PROGRESS_DISPLAY_MODE = "osc94-progress-display-mode";
+        public static final String VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR = "status-bar";
+        public static final String VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP = "terminal-top";
+        public static final String VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY = "tab-only";
+        public static final String DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE =
+            VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR;
 
         /**
          * Blur radius in pixels for the wallpaper behind-the-terminal system blur

@@ -239,6 +239,32 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     /**
+     * Should be called when mActivity.onDestroy() is called. Cancels deferred view callbacks and
+     * clears cold-start flags so no posted runnable retains the destroyed activity.
+     */
+    public void onDestroy() {
+        cancelStartupSoftKeyboardReassert();
+        TerminalView active = mActivity.getTerminalView();
+        if (active != null) {
+            active.removeCallbacks(mUpdateFloatingButtonMargin);
+            active.removeCallbacks(mStartupHideReassertRunnable);
+        }
+        TerminalView activeView = mActivity.getActiveTerminalView();
+        if (activeView != null && activeView != active) {
+            activeView.removeCallbacks(mUpdateFloatingButtonMargin);
+            activeView.removeCallbacks(mStartupHideReassertRunnable);
+        }
+        setTerminalCursorBlinkerState(false);
+        mStartupSoftKeyboardPending = false;
+        mStartupSoftKeyboardShowPending = false;
+        mBubbleStartupImeSuppressed = false;
+        mShowSoftKeyboardOnTogglePending = false;
+        mStartupHideReassertsLeft = 0;
+        mTerminalCursorBlinkerStateAlreadySet = false;
+        mSessionShortcuts = null;
+    }
+
+    /**
      * Should be called when mActivity.reloadProperties() is called
      */
     public void onReloadProperties() {

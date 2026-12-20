@@ -70,6 +70,25 @@ public final class TerminalEmulator implements TerminalRenderSource {
         allocateRowState(columns, rows);
     }
 
+    /**
+     * Release session-sized caches and detach the palette listener. The emulator object may
+     * still be referenced by a not-yet-recycled view; after disposal its published snapshot is
+     * null, which renders as a blank/placeholder frame instead of touching freed buffers.
+     */
+    void dispose() {
+        mColors.setChangeListener(null);
+        mFrameCache.dispose();
+        mSnapshot = null;
+        mRowsCache = new TerminalRow[0];
+        mRowGenerations = new long[0];
+        mDirtyRows = new boolean[0];
+        mBlankRow = new TerminalRow(1, 0);
+        mAllDirty = false;
+        mCachedPaletteVersion = -1;
+        mAppliedImageStateEpoch = 0;
+        mViewportTopRow = Integer.MIN_VALUE;
+    }
+
     public TerminalBuffer getScreen() {
         return mScreen;
     }

@@ -124,6 +124,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">选择字体</string>
+    <string name="font_picker_add">添加字体…</string>
+    <string name="font_picker_delete_title">删除已导入的字体？</string>
+    <string name="color_scheme_add">添加配色方案</string>
+    <string name="color_scheme_editor_edit_title">编辑配色方案</string>
+    <string name="color_scheme_editor_name_hint">方案名称</string>
+    <string name="color_scheme_editor_name_required">请输入方案名称</string>
+    <string name="color_scheme_editor_foreground">文字颜色</string>
+    <string name="color_scheme_editor_background">背景色</string>
+    <string name="color_scheme_editor_palette">调色板</string>
+    <string name="color_scheme_editor_invalid">无效的配色方案</string>
+    <string name="color_scheme_editor_save_failed">保存配色方案失败</string>
+    <string name="color_scheme_import">导入</string>
+    <string name="color_scheme_export">导出</string>
+    <string name="color_scheme_imported">配色方案已导入</string>
+    <string name="color_scheme_exported">配色方案已导出</string>
+    <string name="color_scheme_import_failed">导入配色方案失败</string>
+    <string name="color_scheme_export_failed">导出配色方案失败</string>
+    <string name="color_scheme_copied">配色方案已复制</string>
+    <string name="color_scheme_deleted">配色方案已删除</string>
+    <string name="color_scheme_delete_failed">删除配色方案失败</string>
+    <string name="action_save">保存</string>
+    <string name="action_paste">粘贴</string>
+    <string name="action_delete">删除</string>
+    <string name="color_picker_title">选择颜色</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">请输入 #RRGGBB 格式的颜色</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">文本输入</string>

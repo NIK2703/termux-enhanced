@@ -436,11 +436,6 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public int progressBaseColor(@Nullable TerminalSession session) {
-                return mActivity.getSessionWindowBackgroundColor(session);
-            }
-
-            @Override
             public boolean isOverlayAppearance() {
                 return mPalette.overlay();
             }

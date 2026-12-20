@@ -37,6 +37,17 @@ public final class TerminalRow {
      * word has no room for a third 24-bit colour, so it travels in this parallel array.
      */
     final int[] mUnderlineColor;
+    /**
+     * Native Ghostty per-cell layout, retained for snapshot rows whose cells are not all
+     * one character wide and one display column wide. Packed text alone cannot recover the
+     * terminal's grapheme grouping or cell widths (for example a Devanagari vowel sign can
+     * share a two-column cell, and a conjunct stays in one cell), so the renderer and
+     * selection code consult these arrays when present.
+     */
+    private int[] mCellTextStart;
+    private short[] mCellTextLength;
+    private byte[] mCellDisplayWidth;
+    private boolean mHasNativeCellLayout;
     /** If this row might contain chars with width != 1, used for deactivating fast path */
     boolean mHasNonOneWidthOrSurrogateChars;
     /**
@@ -103,6 +114,7 @@ public final class TerminalRow {
     void noteContentChanged() {
         mContentVersion++;
         mSourceGeneration = 0;
+        mHasNativeCellLayout = false;
     }
 
     /** Version of this row's rendered content. */
@@ -176,6 +188,15 @@ public final class TerminalRow {
         return grown;
     }
 
+    private void ensureCellLayoutCapacity(int columns) {
+        if (mCellTextStart != null && mCellTextStart.length >= columns) {
+            return;
+        }
+        mCellTextStart = new int[columns];
+        mCellTextLength = new short[columns];
+        mCellDisplayWidth = new byte[columns];
+    }
+
     /**
      * Copy a row for a {@link TerminalRenderSnapshot}.
      *
@@ -190,6 +211,12 @@ public final class TerminalRow {
         mLineWrap = source.mLineWrap;
         mStyle = Arrays.copyOf(source.mStyle, source.mStyle.length);
         mUnderlineColor = Arrays.copyOf(source.mUnderlineColor, source.mUnderlineColor.length);
+        mHasNativeCellLayout = source.mHasNativeCellLayout;
+        if (mHasNativeCellLayout) {
+            mCellTextStart = Arrays.copyOf(source.mCellTextStart, source.mCellTextStart.length);
+            mCellTextLength = Arrays.copyOf(source.mCellTextLength, source.mCellTextLength.length);
+            mCellDisplayWidth = Arrays.copyOf(source.mCellDisplayWidth, source.mCellDisplayWidth.length);
+        }
         mHasNonOneWidthOrSurrogateChars = source.mHasNonOneWidthOrSurrogateChars;
         mBlankAndUniform = source.mBlankAndUniform;
         mStyleUniformFrom = source.mStyleUniformFrom;
@@ -312,6 +339,24 @@ public final class TerminalRow {
         if (column == mColumns) {
             return getSpaceUsed();
         }
+        if (mHasNativeCellLayout) {
+            if (column < 0) {
+                return 0;
+            }
+            if (column >= mColumns) {
+                return mSpaceUsed;
+            }
+            final int width = mCellDisplayWidth[column] & 0xFF;
+            if (width == 0) {
+                // A spacer tail belongs to the wide cell on its left; report the
+                // cluster's first character, matching the legacy scan semantics.
+                if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+                    return mCellTextStart[column - 1];
+                }
+                return mCellTextStart[column];
+            }
+            return mCellTextStart[column];
+        }
 
         // A1: resume the scan from the memoized position when the requested column is at or after it,
         // which is the common case for left-to-right output. Otherwise scan from the start.
@@ -360,6 +405,16 @@ public final class TerminalRow {
         if (column < 0 || column >= mColumns) {
             return 0;
         }
+        if (mHasNativeCellLayout) {
+            final int width = mCellDisplayWidth[column] & 0xFF;
+            if (width != 0) {
+                return width;
+            }
+            if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+                return 2;
+            }
+            return 0;
+        }
         final int charIndex = findStartOfColumn(column);
         if (charIndex >= mSpaceUsed) {
             return 0;
@@ -389,6 +444,20 @@ public final class TerminalRow {
     boolean isSingleRegionalIndicator(int column) {
         if (column < 0 || column >= mColumns) {
             return false;
+        }
+        if (mHasNativeCellLayout) {
+            final int startColumn = findClusterStartColumn(column);
+            final int charIndex = mCellTextStart[startColumn];
+            final int length = mCellTextLength[startColumn] & 0xFFFF;
+            if (length <= 0 || charIndex >= mSpaceUsed) {
+                return false;
+            }
+            final int codePoint = Character.isHighSurrogate(mText[charIndex])
+                && length >= 2
+                ? Character.toCodePoint(mText[charIndex], mText[charIndex + 1])
+                : mText[charIndex];
+            return EmojiWidthData.isRegionalIndicator(codePoint)
+                && length == Character.charCount(codePoint);
         }
         final int charIndex = findStartOfColumn(column);
         if (charIndex >= mSpaceUsed) {
@@ -421,6 +490,9 @@ public final class TerminalRow {
     private boolean wideDisplayCharacterStartingAt(int column) {
         if (column < 0 || column >= mColumns) {
             return false;
+        }
+        if (mHasNativeCellLayout) {
+            return (mCellDisplayWidth[column] & 0xFF) == 2;
         }
         int currentColumn;
         int currentCharIndex;
@@ -903,6 +975,7 @@ public final class TerminalRow {
         mSpaceUsed = (short) charsUsed;
         mLineWrap = source.isLineWrap();
         mCachedColumn = -1;
+        mCachedCharIndex = -1;
 
         if (source.hasCellLayout()) {
             // Native snapshots precompute all three derived flags while validating the row on
@@ -910,7 +983,19 @@ public final class TerminalRow {
             mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
             mBlankAndUniform = source.isBlankAndUniformSummary();
             mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
+            if (source.hasComplexCellLayout()) {
+                ensureCellLayoutCapacity(columns);
+                if (columns > 0) {
+                    System.arraycopy(source.getCellTextStartArray(), 0, mCellTextStart, 0, columns);
+                    System.arraycopy(source.getCellTextLengthArray(), 0, mCellTextLength, 0, columns);
+                    System.arraycopy(source.getCellDisplayWidthArray(), 0, mCellDisplayWidth, 0, columns);
+                }
+                mHasNativeCellLayout = true;
+            } else {
+                mHasNativeCellLayout = false;
+            }
         } else {
+            mHasNativeCellLayout = false;
             boolean complex = false;
             for (int column = 0; column < columns; column++) {
                 final char c = text[column];
@@ -956,8 +1041,32 @@ public final class TerminalRow {
         mSourceGeneration = source.getContentGeneration();
     }
 
-    int getColumns() {
+    public int getColumns() {
         return mColumns;
+    }
+
+    /**
+     * Whether this row carries the backend's per-cell text ranges and display widths.
+     * True only for snapshot rows whose layout is not the trivial one-character,
+     * one-column-per-cell layout; callers otherwise keep the packed-text cluster path.
+     */
+    public boolean hasNativeCellLayout() {
+        return mHasNativeCellLayout;
+    }
+
+    /** Packed UTF-16 start offset of the native cell at {@code column}. */
+    public int getCellTextStart(int column) {
+        return mCellTextStart[column];
+    }
+
+    /** UTF-16 length of the native cell at {@code column} (0 for a wide cell's spacer). */
+    public int getCellTextLength(int column) {
+        return mCellTextLength[column] & 0xFFFF;
+    }
+
+    /** Display columns owned by the native cell at {@code column}: 0, 1 or 2. */
+    public int getCellDisplayWidth(int column) {
+        return mCellDisplayWidth[column] & 0xFF;
     }
 
     public final long getStyle(int column) {

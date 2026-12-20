@@ -74,6 +74,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">글꼴 선택</string>
+    <string name="font_picker_add">글꼴 추가…</string>
+    <string name="font_picker_delete_title">가져온 글꼴을 삭제하시겠습니까?</string>
+    <string name="color_scheme_add">색 구성표 추가</string>
+    <string name="color_scheme_editor_edit_title">색 구성표 편집</string>
+    <string name="color_scheme_editor_name_hint">색 구성표 이름</string>
+    <string name="color_scheme_editor_name_required">색 구성표 이름을 입력하세요</string>
+    <string name="color_scheme_editor_foreground">텍스트 색상</string>
+    <string name="color_scheme_editor_background">배경 색상</string>
+    <string name="color_scheme_editor_palette">팔레트</string>
+    <string name="color_scheme_editor_invalid">잘못된 색 구성표</string>
+    <string name="color_scheme_editor_save_failed">색 구성표를 저장하지 못했습니다</string>
+    <string name="color_scheme_import">가져오기</string>
+    <string name="color_scheme_export">내보내기</string>
+    <string name="color_scheme_imported">색 구성표를 가져왔습니다</string>
+    <string name="color_scheme_exported">색 구성표를 내보냈습니다</string>
+    <string name="color_scheme_import_failed">색 구성표를 가져오지 못했습니다</string>
+    <string name="color_scheme_export_failed">색 구성표를 내보내지 못했습니다</string>
+    <string name="color_scheme_copied">색 구성표를 복사했습니다</string>
+    <string name="color_scheme_deleted">색 구성표를 삭제했습니다</string>
+    <string name="color_scheme_delete_failed">색 구성표를 삭제하지 못했습니다</string>
+    <string name="action_save">저장</string>
+    <string name="action_paste">붙여넣기</string>
+    <string name="action_delete">삭제</string>
+    <string name="color_picker_title">색상 선택</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">색상을 #RRGGBB 형식으로 입력하세요</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">텍스트 입력</string>

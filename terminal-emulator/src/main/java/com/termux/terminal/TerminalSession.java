@@ -182,6 +182,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     volatile boolean mGhosttyLastCommandHadStart;
     /** OSC 133 command lifecycle state, one of the GHOSTTY_COMMAND_STATUS_* values. */
     volatile int mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
+    /**
+     * App-level display filter: hides the OSC 133 tab status while a prefix rule matches the
+     * tab. The stored status is left untouched.
+     */
+    volatile boolean mOsc133CommandStatusSuppressed;
     volatile long mGhosttyCommandStartGeneration;
     volatile long mGhosttyCommandStartTimeMillis;
     volatile long mGhosttyLastCommandDurationMillis;
@@ -567,7 +572,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             return false;
         }
         mProgramStatusSeenThrough = newest;
-        mClient.onTerminalProgramStatusChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalProgramStatusChanged(this);
+        }
         return true;
     }
 
@@ -705,9 +713,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);
         mShellPid = processId[0];
         GhosttyLog.info("Subprocess created session=" + mHandle + " pid=" + mShellPid + " fd=" + mTerminalFileDescriptor + " backend=ghostty");
-        mClient.setTerminalShellPid(this, mShellPid);
-
-        final FileDescriptor terminalFileDescriptorWrapped = wrapFileDescriptor(mTerminalFileDescriptor, mClient);
+        final TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.setTerminalShellPid(this, mShellPid);
+        }
+        final FileDescriptor terminalFileDescriptorWrapped = wrapFileDescriptor(mTerminalFileDescriptor, client);
 
         new Thread("TermSessionInputReader[pid=" + mShellPid + "]") {
             @Override
@@ -983,16 +993,32 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     /**
+     * Hide or show the OSC 133 command status ink without clearing the stored status. Used by
+     * the tab prefix filters; a change repaints through the command status display callback.
+     */
+    public void setOsc133CommandStatusSuppressed(boolean suppressed) {
+        if (mOsc133CommandStatusSuppressed == suppressed) {
+            return;
+        }
+        mOsc133CommandStatusSuppressed = suppressed;
+        dispatchCommandStatusDisplayChanged();
+    }
+
+    /**
      * Command status for the tab and overview chrome.
      *
      * <p>A running command is hidden while a terminal application owns the screen: alternate
      * buffer ({@code opencode}, {@code vim}, {@code less}), mouse capture, or a hidden cursor
      * ({@code top}). Fish sends {@code OSC 133;C} before it starts an external program and only
      * sends {@code D} when that program exits, so those apps would otherwise spin the tab
-     * indicator for their entire lifetime. The stored status stays {@code RUNNING} for OSC 133
-     * consumers; this is only a display filter.</p>
+     * indicator for their entire lifetime. A tab prefix rule that excludes OSC 133 statuses also
+     * hides the whole command status, running and finished alike. The stored status stays for
+     * OSC 133 consumers; this is only a display filter.</p>
      */
     public int getGhosttyCommandStatusForDisplay() {
+        if (mOsc133CommandStatusSuppressed) {
+            return GHOSTTY_COMMAND_STATUS_UNKNOWN;
+        }
         final int status = mGhosttyCommandStatus;
         if (status == GHOSTTY_COMMAND_STATUS_RUNNING
                 && (mGhosttyAlternateBufferActive
@@ -1017,7 +1043,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             return false;
         }
         mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_UNKNOWN;
-        mClient.onTerminalCommandStatusReset(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCommandStatusReset(this);
+        }
         return true;
     }
 
@@ -1219,7 +1248,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             return;
         }
 
-        mClient.onTerminalProgressChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalProgressChanged(this);
+        }
     }
 
     void updateProgramStatusRecords(List<ProgramStatusRecord> records) {
@@ -1228,11 +1260,17 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     void dispatchProgramStatusChanged() {
         GhosttyLog.debug("OSC7501 java dispatch session=" + mHandle + " records=" + mProgramStatusRecords.size());
-        mClient.onTerminalProgramStatusChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalProgramStatusChanged(this);
+        }
     }
 
     void dispatchCwdChanged() {
-        mClient.onTerminalCwdChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCwdChanged(this);
+        }
     }
 
     void dispatchCommandStarted(long dispatchEpoch, long generation, long startedAtMillis) {
@@ -1243,7 +1281,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttyCommandStatus = GHOSTTY_COMMAND_STATUS_RUNNING;
         mGhosttyCommandStartTimeMillis = startedAtMillis;
         mGhosttyLastCommandDurationMillis = 0L;
-        mClient.onTerminalCommandStarted(this, generation, startedAtMillis);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCommandStarted(this, generation, startedAtMillis);
+        }
     }
 
     void dispatchCommandFinished(long dispatchEpoch, int exitCode, long generation,
@@ -1259,7 +1300,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         } else {
             mGhosttyLastCommandDurationMillis = 0L;
         }
-        mClient.onTerminalCommandFinished(this, exitCode, generation, commandLine, error);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCommandFinished(this, exitCode, generation, commandLine, error);
+        }
     }
 
     void dispatchCommandReset(long dispatchEpoch, long startGeneration) {
@@ -1271,12 +1315,18 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttyCommandStartTimeMillis = 0L;
         mGhosttyLastCommandDurationMillis = 0L;
         mGhosttyLastCommandHadStart = false;
-        mClient.onTerminalCommandStatusReset(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCommandStatusReset(this);
+        }
     }
 
     /** Recompute chrome-only status visibility after a non-OSC 133 terminal mode change. */
     void dispatchCommandStatusDisplayChanged() {
-        mClient.onTerminalCommandStatusDisplayChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCommandStatusDisplayChanged(this);
+        }
     }
 
     private static int classifyCommandStatus(int exitCode, boolean hadStart,
@@ -1305,17 +1355,21 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttyProtocolNotificationTitle = titleText == null ? null : titleText.toString();
         mGhosttyProtocolNotificationBody = bodyText == null ? null : bodyText.toString();
         mGhosttyProtocolNotificationGeneration++;
-        if (mClient != null) {
-            mClient.onTerminalProtocolNotification(this,
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalProtocolNotification(this,
                 mGhosttyProtocolNotificationTitle, mGhosttyProtocolNotificationBody);
             if (titleText != null || bodyText != null) {
-                mClient.onNotification(this, notification);
+                client.onNotification(this, notification);
             }
         }
     }
 
     /** Notify the {@link #mClient} that a new frame is ready to draw. */
     protected void notifyFrameAvailable() {
+        if (mClosed) {
+            return;
+        }
         FrameDelta delta = getGhosttyPublishedFrameDelta();
         TerminalEmulator emulator = mEmulator;
         if (emulator != null) {
@@ -1328,8 +1382,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mGhosttyViewportLinks.copyContentFrom(delta.getViewportLinkSnapshot());
             mGhosttyPromptMarks = delta.getPromptMarksSnapshot();
         }
-        if (mClient != null) {
-            mClient.onFrameAvailable(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onFrameAvailable(this);
         }
         for (FrameCallback callback : mFrameCallbacks) {
             callback.onFrameAvailable();
@@ -1437,28 +1492,66 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
         closeProcessResources();
 
-        if (backendResources != null) {
-            try {
-                backendResources.shutdownWorker();
-            } finally {
-                backendResources.closeNativeContent();
-            }
-            return;
-        }
-
         try {
-            if (worker != null) {
-                worker.shutdown();
-            }
-        } finally {
-            if (content != null) {
+            if (backendResources != null) {
                 try {
-                    content.close();
-                } catch (Exception ignored) {
-                    // Ignored.
+                    backendResources.shutdownWorker();
+                } finally {
+                    backendResources.closeNativeContent();
+                }
+                return;
+            }
+
+            try {
+                if (worker != null) {
+                    worker.shutdown();
+                }
+            } finally {
+                if (content != null) {
+                    try {
+                        content.close();
+                    } catch (Exception ignored) {
+                        // Ignored.
+                    }
                 }
             }
+        } finally {
+            releaseClosedSessionResources();
         }
+    }
+
+    /**
+     * Drops all UI-side state owned by a closed session. Runs after the worker has stopped (or
+     * immediately for a session whose worker never started) so queued frame notifications can no
+     * longer race the released snapshots.
+     */
+    private void releaseClosedSessionResources() {
+        TerminalEmulator emulator;
+        ScreenSnapshot synchronousResizeSnapshot;
+        ViewportLinkSnapshot synchronousResizeViewportLinks;
+        synchronized (this) {
+            emulator = mEmulator;
+            mEmulator = null;
+            synchronousResizeSnapshot = mSynchronousResizeSnapshot;
+            mSynchronousResizeSnapshot = null;
+            synchronousResizeViewportLinks = mSynchronousResizeViewportLinks;
+            mSynchronousResizeViewportLinks = null;
+            mClient = null;
+        }
+
+        if (synchronousResizeSnapshot != null) {
+            synchronousResizeSnapshot.release();
+        }
+        if (synchronousResizeViewportLinks != null) {
+            synchronousResizeViewportLinks.release();
+        }
+        if (emulator != null) {
+            emulator.dispose();
+        }
+        mGhosttyViewportLinks.release();
+        mGhosttyPromptMarks = PromptMarksSnapshot.empty();
+        mFrameCallbacks.clear();
+        mMainThreadHandler.removeCallbacksAndMessages(null);
     }
 
     /**
@@ -1577,7 +1670,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     @Override
     public void titleChanged(String oldTitle, String newTitle) {
         mTitle = newTitle;
-        mClient.onTitleChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTitleChanged(this);
+        }
     }
 
     public int getActiveTranscriptRows() {
@@ -1657,27 +1753,42 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     @Override
     public void onCopyTextToClipboard(String text) {
-        mClient.onCopyTextToClipboard(this, text);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onCopyTextToClipboard(this, text);
+        }
     }
 
     @Override
     public void onPasteTextFromClipboard() {
-        mClient.onPasteTextFromClipboard(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onPasteTextFromClipboard(this);
+        }
     }
 
     @Override
     public void onBell() {
-        mClient.onBell(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onBell(this);
+        }
     }
 
     @Override
     public void onNotification(TerminalNotification notification) {
-        mClient.onNotification(this, notification);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onNotification(this, notification);
+        }
     }
 
     @Override
     public void onColorsChanged() {
-        mClient.onColorsChanged(this);
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onColorsChanged(this);
+        }
     }
 
     public int getPid() {

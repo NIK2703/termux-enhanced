@@ -403,7 +403,6 @@
     <string name="tab_program_blocked_question">Program needs an answer</string>
     <string name="tab_program_blocked_auth">Program needs sign-in</string>
     <string name="session_default_title">Terminal</string>
-    <string name="session_overview_description">All terminal sessions</string>
     <string name="session_overview_preview_throttle_title">Maximum terminal refresh rate in overview mode</string>
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">OFF</string>
@@ -585,6 +584,10 @@
     <string name="msg_url_scheme_not_allowed">This link type is not allowed.</string>
 
     <string name="fullscreen_title">Fullscreen</string>
+    <string name="terminal_osc94_progress_display_title">OSC 9;4 progress display</string>
+    <string name="terminal_osc94_progress_display_status_bar">In status bar</string>
+    <string name="terminal_osc94_progress_display_terminal_top">At top of terminal</string>
+    <string name="terminal_osc94_progress_display_tab_only">Tab only</string>
     <string name="fullscreen_mode_entry_off">Off</string>
     <string name="fullscreen_mode_entry_landscape">Landscape only</string>
     <string name="fullscreen_mode_entry_on">On</string>
@@ -880,7 +883,7 @@
     <string name="termux_notification_delivery_mode_toast">Popup toast</string>
 
     <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
-    <string name="termux_notification_prefix_filters_title">Exclude notifications by prefix...</string>
+    <string name="termux_notification_prefix_filters_title">Exclude OSC 99 notifications by prefix...</string>
     <string name="termux_notification_filters_dialog_title">Prefixes of excluded notifications</string>
     <string name="termux_notification_filters_close">Close</string>
     <string name="termux_notification_filters_empty">No filters</string>
@@ -893,6 +896,22 @@
     <string name="termux_notification_filter_add">Add</string>
     <string name="termux_notification_filter_save">Save</string>
     <string name="termux_notification_filter_delete">Delete filter</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">Exclude OSC 133 handling for tabs with prefixes...</string>
+    <string name="termux_osc133_filters_dialog_title">Prefixes of excluded OSC 133 tabs</string>
+    <string name="termux_osc133_filters_close">Close</string>
+    <string name="termux_osc133_filters_empty">No filters</string>
+    <string name="termux_osc133_filter_dialog_title">Filter</string>
+    <string name="termux_osc133_filter_mode_notifications">Notifications</string>
+    <string name="termux_osc133_filter_mode_statuses">Statuses</string>
+    <string name="termux_osc133_filter_modes_both">Notifications, statuses</string>
+    <string name="termux_osc133_filter_prefix">Prefix</string>
+    <string name="termux_osc133_filter_prefix_required">Enter a prefix</string>
+    <string name="termux_osc133_filter_mode_required">Select at least one</string>
+    <string name="termux_osc133_filter_duplicate">This filter already exists</string>
+    <string name="termux_osc133_filter_add">Add</string>
+    <string name="termux_osc133_filter_save">Save</string>
     <string name="command_notification_success">Success</string>
     <string name="command_notification_error">Error</string>
 </resources>

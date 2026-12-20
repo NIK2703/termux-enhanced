@@ -90,7 +90,9 @@ final class GhosttySessionWorker extends Thread {
     private final Handler mMainThreadHandler;
     private final Osc99Scanner mOsc99Scanner;
 
-    private Handler mWorkerHandler;
+    private volatile Handler mWorkerHandler;
+    private volatile boolean mShutdownRequested;
+    private final AtomicBoolean mResourcesReleased = new AtomicBoolean(false);
     private final byte[] mReadBuffer = new byte[32 * 1024];
     private final byte[] mDrainBuffer = new byte[4096];
 
@@ -105,7 +107,7 @@ final class GhosttySessionWorker extends Thread {
     private ScreenSnapshot mCurrentStaging = mSnapshotA;
     private ViewportLinkSnapshot mCurrentViewportLinkStaging = mViewportLinksA;
 
-    private final int[] mPromptRowsScratch = new int[PromptMarksSnapshot.MAX_ROWS];
+    private int[] mPromptRowsScratch = new int[PromptMarksSnapshot.MAX_ROWS];
     private final int[] mEmptyPromptRows = new int[0];
     private int[] mPromptRows = new int[0];
     private int mPromptRowOffset;
@@ -261,18 +263,30 @@ final class GhosttySessionWorker extends Thread {
     public void run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 2);
         Looper.prepare();
-        synchronized (this) {
-            mWorkerHandler = new WorkerHandler(Looper.myLooper());
-            mCompressionActivity = mContent.getCompressionActivity();
-            initializeWorkerStartup(
-                mSshShellHandle != 0L,
-                () -> mWorkerHandler.sendEmptyMessage(MSG_REQUEST_FULL_SNAPSHOT_REFRESH),
-                this::registerSshOutputCallback
-            );
-            notifyAll();
+        try {
+            synchronized (this) {
+                mWorkerHandler = new WorkerHandler(Looper.myLooper());
+                try {
+                    if (mShutdownRequested) {
+                        mWorkerHandler.sendMessageAtFrontOfQueue(
+                            mWorkerHandler.obtainMessage(MSG_SHUTDOWN));
+                    } else {
+                        mCompressionActivity = mContent.getCompressionActivity();
+                        initializeWorkerStartup(
+                            mSshShellHandle != 0L,
+                            () -> mWorkerHandler.sendEmptyMessage(MSG_REQUEST_FULL_SNAPSHOT_REFRESH),
+                            this::registerSshOutputCallback
+                        );
+                    }
+                } finally {
+                    notifyAll();
+                }
+            }
+            Looper.loop();
+        } finally {
+            releaseWorkerResources();
+            GhosttyLog.info("Ghostty worker thread exiting: " + getName());
         }
-        Looper.loop();
-        GhosttyLog.info("Ghostty worker thread exiting: " + getName());
     }
 
     static void initializeWorkerStartup(
@@ -290,22 +304,30 @@ final class GhosttySessionWorker extends Thread {
         requestInitialSnapshot.run();
     }
 
+    @Nullable
     private synchronized Handler getWorkerHandler() {
         while (mWorkerHandler == null) {
+            if (mShutdownRequested || mResourcesReleased.get()
+                    || getState() == State.TERMINATED) {
+                return null;
+            }
             try {
                 wait();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-        return mWorkerHandler;
+        return mShutdownRequested ? null : mWorkerHandler;
     }
 
     void onOutputAvailable() {
         if (!mAppendMessageQueued.compareAndSet(false, true)) {
             return;
         }
-        getWorkerHandler().sendEmptyMessage(MSG_APPEND);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.sendEmptyMessage(MSG_APPEND);
+        }
     }
 
     void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
@@ -317,6 +339,9 @@ final class GhosttySessionWorker extends Thread {
         }
 
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         if (handler.hasMessages(MSG_RESIZE)) {
             handler.removeMessages(MSG_RESIZE);
         }
@@ -324,16 +349,23 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void reset() {
-        getWorkerHandler().sendEmptyMessage(MSG_RESET);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.sendEmptyMessage(MSG_RESET);
+        }
     }
 
     void sendInput(TerminalInputItem[] items) {
-        getWorkerHandler().obtainMessage(MSG_INPUT, items).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_INPUT, items).sendToTarget();
+        }
     }
 
     CompletableFuture<byte[]> encodeInputSequence(TerminalInputItem[] items) {
         CompletableFuture<byte[]> future = new CompletableFuture<>();
-        boolean queued = getWorkerHandler().post(() -> {
+        Handler handler = getWorkerHandler();
+        boolean queued = handler != null && handler.post(() -> {
             boolean appendedOutput = appendQueuedOutputBeforeInput();
             try {
                 byte[] bytes = encodeInput(items, mContent.isCursorKeysApplicationMode(),
@@ -353,16 +385,23 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void sendMouseEvent(GhosttyMouseEvent event) {
-        getWorkerHandler().obtainMessage(MSG_MOUSE_EVENT, event).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_MOUSE_EVENT, event).sendToTarget();
+        }
     }
 
     void sendPromptClick(int column, int externalRow) {
-        getWorkerHandler().obtainMessage(MSG_PROMPT_CLICK, column, externalRow).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_PROMPT_CLICK, column, externalRow).sendToTarget();
+        }
     }
 
     CompletableFuture<Integer> scrollToPrompt(int delta) {
         CompletableFuture<Integer> future = new CompletableFuture<>();
-        boolean queued = getWorkerHandler().post(() -> {
+        Handler handler = getWorkerHandler();
+        boolean queued = handler != null && handler.post(() -> {
             try {
                 future.complete(handleScrollToPrompt(delta));
             } catch (RuntimeException error) {
@@ -383,7 +422,8 @@ final class GhosttySessionWorker extends Thread {
      */
     CompletableFuture<Integer> sendScrollEventAwaitingRoute(GhosttyScrollEvent event) {
         CompletableFuture<Integer> future = new CompletableFuture<>();
-        boolean queued = getWorkerHandler().post(() -> {
+        Handler handler = getWorkerHandler();
+        boolean queued = handler != null && handler.post(() -> {
             try {
                 future.complete(handleScrollEvent(event));
             } catch (RuntimeException error) {
@@ -397,25 +437,48 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void sendTerminalFocus(boolean focused) {
-        getWorkerHandler().obtainMessage(MSG_FOCUS_EVENT, focused ? 1 : 0, 0).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_FOCUS_EVENT, focused ? 1 : 0, 0).sendToTarget();
+        }
     }
 
     void setCursorBlinkingEnabled(boolean enabled) {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_SET_CURSOR_BLINKING_ENABLED);
         handler.obtainMessage(MSG_SET_CURSOR_BLINKING_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
     }
 
     void setCursorBlinkState(boolean visible) {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_SET_CURSOR_BLINK_STATE);
         handler.obtainMessage(MSG_SET_CURSOR_BLINK_STATE, visible ? 1 : 0, 0).sendToTarget();
     }
 
     void shutdown() {
         mSshShellHandle = 0L;
-        Handler workerHandler = getWorkerHandler();
-        workerHandler.sendMessageAtFrontOfQueue(workerHandler.obtainMessage(MSG_SHUTDOWN));
+        Handler workerHandler;
+        boolean neverStarted;
+        synchronized (this) {
+            mShutdownRequested = true;
+            workerHandler = mWorkerHandler;
+            neverStarted = getState() == State.NEW;
+            if (workerHandler != null) {
+                workerHandler.sendMessageAtFrontOfQueue(
+                    workerHandler.obtainMessage(MSG_SHUTDOWN));
+            }
+            notifyAll();
+        }
+        if (neverStarted) {
+            releaseWorkerResources();
+            return;
+        }
         if (Thread.currentThread() == this) {
             return;
         }
@@ -425,17 +488,66 @@ final class GhosttySessionWorker extends Thread {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        // The worker run() releases on exit; this also covers a thread that failed before
+        // reaching its finally block or had already terminated.
+        releaseWorkerResources();
+    }
+
+    /**
+     * Releases every worker-owned snapshot, buffer and queued message exactly once. Called
+     * after the worker loop exits (or when shutdown is requested before the thread started),
+     * so a closed terminal session does not retain its staging buffers, payloads or messages.
+     */
+    private void releaseWorkerResources() {
+        if (mResourcesReleased.compareAndSet(false, true)) {
+            mPublishedSnapshot.set(null);
+            mPublishedFrameDelta.set(null);
+            mSnapshotA.release();
+            mSnapshotB.release();
+            mViewportLinksA.release();
+            mViewportLinksB.release();
+            if (mVerifyShadow != null) {
+                mVerifyShadow.dispose();
+                mVerifyShadow = null;
+            }
+            if (mVerifyFull != null) {
+                mVerifyFull.release();
+                mVerifyFull = null;
+            }
+            mPromptRowsScratch = new int[0];
+            mPromptRows = new int[0];
+            mPromptMarksSnapshotRows = new int[0];
+            mPromptMarksSnapshot = PromptMarksSnapshot.empty();
+            mVerifyLastMillis = 0L;
+            mVerifyMismatchLogMillis = 0L;
+            mVerifyStatsMillis = 0L;
+        }
+        Handler handler;
+        synchronized (this) {
+            handler = mWorkerHandler;
+            mWorkerHandler = null;
+            notifyAll();
+        }
+        if (handler != null) {
+            handler.removeCallbacksAndMessages(null);
+        }
     }
 
     void appendDirect(byte[] data) {
-        getWorkerHandler().obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
+        }
     }
 
     public void onNativeSshOutput(byte[] data) {
         if (data == null || data.length == 0 || mSshShellHandle == 0L) {
             return;
         }
-        getWorkerHandler().obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
+        }
     }
 
     public void onNativeSshClosed() {
@@ -447,6 +559,9 @@ final class GhosttySessionWorker extends Thread {
 
     void requestFullSnapshotRefresh() {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         if (handler.hasMessages(MSG_REQUEST_FULL_SNAPSHOT_REFRESH)) {
             return;
         }
@@ -455,18 +570,27 @@ final class GhosttySessionWorker extends Thread {
 
     /** Re-send one image generation that the Java payload store can no longer provide. */
     void invalidateImagePayload(int imageId, long generation) {
-        getWorkerHandler().obtainMessage(MSG_INVALIDATE_IMAGE_PAYLOAD, imageId, 0, generation)
-            .sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_INVALIDATE_IMAGE_PAYLOAD, imageId, 0, generation)
+                .sendToTarget();
+        }
     }
 
     /** Drop every sent-image record and publish a frame that carries all visible payloads. */
     void resetImagePayloads() {
-        getWorkerHandler().sendEmptyMessage(MSG_RESET_IMAGE_PAYLOADS);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.sendEmptyMessage(MSG_RESET_IMAGE_PAYLOADS);
+        }
     }
 
     /** Enable or pause the Kitty animation timer; paused terminals do no animation work. */
     void setImageAnimationEnabled(boolean enabled) {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_SET_IMAGE_ANIMATION_ENABLED);
         handler.obtainMessage(MSG_SET_IMAGE_ANIMATION_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
     }
@@ -493,7 +617,12 @@ final class GhosttySessionWorker extends Thread {
 
     CompletableFuture<byte[]> captureStateSnapshot() {
         CompletableFuture<byte[]> future = new CompletableFuture<>();
-        getWorkerHandler().obtainMessage(MSG_CAPTURE_STATE_SNAPSHOT, future).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+            return future;
+        }
+        handler.obtainMessage(MSG_CAPTURE_STATE_SNAPSHOT, future).sendToTarget();
         return future;
     }
 
@@ -503,7 +632,12 @@ final class GhosttySessionWorker extends Thread {
             future.completeExceptionally(new IllegalArgumentException("snapshot must not be empty"));
             return future;
         }
-        getWorkerHandler().obtainMessage(
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+            return future;
+        }
+        handler.obtainMessage(
             MSG_RESTORE_STATE_SNAPSHOT,
             new StateSnapshotRestore(snapshot.clone(), future)
         ).sendToTarget();
@@ -516,6 +650,9 @@ final class GhosttySessionWorker extends Thread {
         }
 
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         if (handler.hasMessages(MSG_APPLY_COLOR_SCHEME)) {
             handler.removeMessages(MSG_APPLY_COLOR_SCHEME);
         }
@@ -550,7 +687,10 @@ final class GhosttySessionWorker extends Thread {
                 // A build skipped while this replay was pending must be rescheduled, or an idle
                 // session stays on the stale frame until its next output.
                 if (mFramePublicationGate.completeUIUpdate()) {
-                    getWorkerHandler().post(() -> scheduleSnapshotBuild());
+                    Handler handler = getWorkerHandler();
+                    if (handler != null) {
+                        handler.post(() -> scheduleSnapshotBuild());
+                    }
                 }
             }
         });
@@ -1072,12 +1212,18 @@ final class GhosttySessionWorker extends Thread {
 
     private void scheduleProgressTimeout(long generation) {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_PROGRESS_TIMEOUT);
         handler.sendMessageDelayed(handler.obtainMessage(MSG_PROGRESS_TIMEOUT, Long.valueOf(generation)), PROGRESS_TIMEOUT_MILLIS);
     }
 
     private void cancelProgressTimeout() {
-        getWorkerHandler().removeMessages(MSG_PROGRESS_TIMEOUT);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.removeMessages(MSG_PROGRESS_TIMEOUT);
+        }
     }
 
     private void handleProgressTimeout(long expectedGeneration) {
@@ -1150,6 +1296,9 @@ final class GhosttySessionWorker extends Thread {
             return;
         }
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_ANIMATION_TICK);
         mAnimationTickScheduled = true;
         handler.sendEmptyMessageDelayed(MSG_ANIMATION_TICK, Math.max(0L, delayMillis));
@@ -1157,7 +1306,10 @@ final class GhosttySessionWorker extends Thread {
 
     private void cancelAnimationTick() {
         mAnimationTickScheduled = false;
-        getWorkerHandler().removeMessages(MSG_ANIMATION_TICK);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.removeMessages(MSG_ANIMATION_TICK);
+        }
     }
 
     private void noteCompressionActivity() {
@@ -1170,6 +1322,9 @@ final class GhosttySessionWorker extends Thread {
         }
         mCompressionActivity = activity;
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_COMPRESS_SCROLLBACK);
         handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
     }
@@ -1182,7 +1337,10 @@ final class GhosttySessionWorker extends Thread {
         if (activity != mCompressionActivity) {
             mCompressionActivity = activity;
             mCompressionInProgress = false;
-            getWorkerHandler().sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
+            Handler handler = getWorkerHandler();
+            if (handler != null) {
+                handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
+            }
             return;
         }
 
@@ -1192,7 +1350,10 @@ final class GhosttySessionWorker extends Thread {
         }
         int result = mContent.compressScrollback();
         if (result == GhosttyNative.COMPRESSION_RESULT_PENDING) {
-            getWorkerHandler().sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_STEP_MILLIS);
+            Handler handler = getWorkerHandler();
+            if (handler != null) {
+                handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_STEP_MILLIS);
+            }
             return;
         }
         mCompressionInProgress = false;
@@ -1258,6 +1419,9 @@ final class GhosttySessionWorker extends Thread {
         long delay = Math.max(0, (mLastSnapshotTime + SNAPSHOT_INTERVAL_MILLIS) - now);
 
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         if (handler.hasMessages(MSG_BUILD_SNAPSHOT)) {
             mCoalescedBuildRequestCount++;
             handler.removeMessages(MSG_BUILD_SNAPSHOT);
@@ -1507,7 +1671,10 @@ final class GhosttySessionWorker extends Thread {
                     mSession.notifyFrameAvailable();
                 } finally {
                     if (mFramePublicationGate.completeUIUpdate()) {
-                        getWorkerHandler().post(() -> scheduleSnapshotBuild());
+                        Handler handler = getWorkerHandler();
+                        if (handler != null) {
+                            handler.post(() -> scheduleSnapshotBuild());
+                        }
                     }
                 }
             });
@@ -1667,7 +1834,10 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void setTopRow(int topRow) {
-        getWorkerHandler().obtainMessage(MSG_VIEWPORT_SCROLL, topRow, 0).sendToTarget();
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_VIEWPORT_SCROLL, topRow, 0).sendToTarget();
+        }
     }
 
     private void addPendingFrameReason(int reasonFlag) {
@@ -1741,12 +1911,18 @@ final class GhosttySessionWorker extends Thread {
 
     private void scheduleSynchronizedOutputTimeout() {
         Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
         handler.removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
         handler.sendEmptyMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MILLIS);
     }
 
     private void cancelSynchronizedOutputTimeout() {
-        getWorkerHandler().removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+        }
     }
 
     /** Ghostty's syncResetCallback: release a hold the program never released. */
@@ -1867,6 +2043,7 @@ final class GhosttySessionWorker extends Thread {
                     removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
                     removeMessages(MSG_COMPRESS_SCROLLBACK);
                     removeMessages(MSG_ANIMATION_TICK);
+                    removeCallbacksAndMessages(null);
                     getLooper().quit();
                     return;
                 default:

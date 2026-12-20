@@ -1,0 +1,171 @@
+package com.termux.app.terminal.shared;
+
+import android.content.Context;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.termux.terminal.TerminalSession;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * A blocklist rule that suppresses OSC 133 handling for tabs whose displayed name starts with
+ * the prefix. Notifications and statuses are separate flags, so a rule can silence completion
+ * alerts, the tab status ink, or both.
+ */
+public final class Osc133TabFilter {
+
+    private static final String JSON_PREFIX = "prefix";
+    private static final String JSON_NOTIFICATIONS = "notifications";
+    private static final String JSON_STATUSES = "statuses";
+
+    /** Which part of OSC 133 handling the rule suppresses. */
+    public enum Effect {
+        NOTIFICATIONS,
+        STATUSES
+    }
+
+    private final String mPrefix;
+    private final boolean mExcludeNotifications;
+    private final boolean mExcludeStatuses;
+
+    public Osc133TabFilter(@NonNull String prefix, boolean excludeNotifications,
+                           boolean excludeStatuses) {
+        mPrefix = prefix.trim();
+        mExcludeNotifications = excludeNotifications;
+        mExcludeStatuses = excludeStatuses;
+    }
+
+    @NonNull
+    public String getPrefix() {
+        return mPrefix;
+    }
+
+    public boolean excludesNotifications() {
+        return mExcludeNotifications;
+    }
+
+    public boolean excludesStatuses() {
+        return mExcludeStatuses;
+    }
+
+    /** True when the rule carries at least one effect. */
+    public boolean isActive() {
+        return !mPrefix.isEmpty() && (mExcludeNotifications || mExcludeStatuses);
+    }
+
+    /** Whether the tab name starts with the prefix and the rule covers the given effect. */
+    public boolean matches(@Nullable String tabLabel, @NonNull Effect effect) {
+        if (mPrefix.isEmpty() || tabLabel == null || !tabLabel.startsWith(mPrefix)) {
+            return false;
+        }
+        return effect == Effect.NOTIFICATIONS ? mExcludeNotifications : mExcludeStatuses;
+    }
+
+    /**
+     * Whether any stored rule suppresses the given effect for the session, matching against the
+     * same displayed tab name the tab strip shows.
+     */
+    public static boolean isExcluded(@NonNull Context context, @Nullable TerminalSession session,
+                                     @Nullable String serialized, @NonNull Effect effect) {
+        return isExcluded(context, session, parse(serialized), effect);
+    }
+
+    /**
+     * Same check against an already parsed rule list, for callers that evaluate many sessions
+     * or react to frequent title updates and must not parse the preference each time.
+     */
+    public static boolean isExcluded(@NonNull Context context, @Nullable TerminalSession session,
+                                     @NonNull List<Osc133TabFilter> filters,
+                                     @NonNull Effect effect) {
+        if (session == null || filters.isEmpty()) {
+            return false;
+        }
+        String tabLabel = SessionTitleUtils.resolveDisplayName(context,
+            session.mSessionName, session.getTitle());
+        for (Osc133TabFilter filter : filters) {
+            if (filter.matches(tabLabel, effect)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Read the stored JSON array. Unreadable data means no filters, so a corrupt preference
+     * cannot block OSC 133 handling.
+     */
+    @NonNull
+    public static List<Osc133TabFilter> parse(@Nullable String serialized) {
+        if (serialized == null || serialized.isEmpty() || "[]".equals(serialized)) {
+            return Collections.emptyList();
+        }
+
+        List<Osc133TabFilter> filters = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(serialized);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) {
+                    continue;
+                }
+
+                String prefix = object.optString(JSON_PREFIX);
+                boolean notifications = object.optBoolean(JSON_NOTIFICATIONS, false);
+                boolean statuses = object.optBoolean(JSON_STATUSES, false);
+                Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses);
+                if (!filter.isActive()) {
+                    continue;
+                }
+                filters.add(filter);
+            }
+        } catch (JSONException e) {
+            // See the method contract.
+        }
+        return filters;
+    }
+
+    @NonNull
+    public static String serialize(@NonNull List<Osc133TabFilter> filters) {
+        JSONArray array = new JSONArray();
+        for (Osc133TabFilter filter : filters) {
+            try {
+                array.put(new JSONObject()
+                    .put(JSON_PREFIX, filter.mPrefix)
+                    .put(JSON_NOTIFICATIONS, filter.mExcludeNotifications)
+                    .put(JSON_STATUSES, filter.mExcludeStatuses));
+            } catch (JSONException e) {
+                // put() only rejects non-finite numbers, which this object never holds.
+            }
+        }
+        return array.toString();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof Osc133TabFilter)) {
+            return false;
+        }
+        Osc133TabFilter filter = (Osc133TabFilter) other;
+        return mExcludeNotifications == filter.mExcludeNotifications
+            && mExcludeStatuses == filter.mExcludeStatuses
+            && mPrefix.equals(filter.mPrefix);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = mPrefix.hashCode();
+        result = 31 * result + (mExcludeNotifications ? 1 : 0);
+        return 31 * result + (mExcludeStatuses ? 1 : 0);
+    }
+}

@@ -119,6 +119,18 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             });
         }
 
+        Preference osc133FiltersPref = findPreference("osc133_prefix_filters");
+        if (osc133FiltersPref != null) {
+            osc133FiltersPref.setPersistent(false);
+            osc133FiltersPref.setOnPreferenceClickListener(preference -> {
+                new Osc133FiltersDialogFragment()
+                    .show(getParentFragmentManager(), Osc133FiltersDialogFragment.TAG);
+                return true;
+            });
+        }
+
+        configureOsc94ProgressDisplayPreference(prefs);
+
         ListPreference logLevelPref = findPreference("log_level");
         if (logLevelPref != null) {
             setLogLevelListPreferenceData(logLevelPref, context, prefs.getLogLevel());

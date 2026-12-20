@@ -68,6 +68,32 @@
     <string name="title_share_with">Bagikan Dengan</string>
     <!-- FontUtils -->
     <string name="title_select_font">Pilih fonta</string>
+    <string name="font_picker_add">Tambah font…</string>
+    <string name="font_picker_delete_title">Hapus font yang diimpor?</string>
+    <string name="color_scheme_add">Tambah skema warna</string>
+    <string name="color_scheme_editor_edit_title">Edit skema warna</string>
+    <string name="color_scheme_editor_name_hint">Nama skema</string>
+    <string name="color_scheme_editor_name_required">Masukkan nama skema</string>
+    <string name="color_scheme_editor_foreground">Warna teks</string>
+    <string name="color_scheme_editor_background">Warna latar belakang</string>
+    <string name="color_scheme_editor_palette">Palet</string>
+    <string name="color_scheme_editor_invalid">Skema warna tidak valid</string>
+    <string name="color_scheme_editor_save_failed">Gagal menyimpan skema warna</string>
+    <string name="color_scheme_import">Impor</string>
+    <string name="color_scheme_export">Ekspor</string>
+    <string name="color_scheme_imported">Skema warna diimpor</string>
+    <string name="color_scheme_exported">Skema warna diekspor</string>
+    <string name="color_scheme_import_failed">Gagal mengimpor skema warna</string>
+    <string name="color_scheme_export_failed">Gagal mengekspor skema warna</string>
+    <string name="color_scheme_copied">Skema warna disalin</string>
+    <string name="color_scheme_deleted">Skema warna dihapus</string>
+    <string name="color_scheme_delete_failed">Gagal menghapus skema warna</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_paste">Tempel</string>
+    <string name="action_delete">Hapus</string>
+    <string name="color_picker_title">Pilih warna</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Masukkan warna dalam format #RRGGBB</string>
 
     <!-- TextIOActivity -->
     <string name="title_text_input">Input Teks</string>

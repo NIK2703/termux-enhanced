@@ -138,6 +138,8 @@ public final class TermuxAppConstants {
         public static final String INPUT_PANEL_QUICK_ACTIONS_CHANGED = "com.termux.INPUT_PANEL_QUICK_ACTIONS_CHANGED";
         public static final String AUTOCOMPLETE_SETTINGS_CHANGED = "com.termux.AUTOCOMPLETE_SETTINGS_CHANGED";
         public static final String FONT_SIZE_CHANGED = "com.termux.FONT_SIZE_CHANGED";
+        /** The OSC 133 tab prefix filters changed; re-evaluate the per-tab status rule. */
+        public static final String OSC133_FILTERS_CHANGED = "com.termux.OSC133_FILTERS_CHANGED";
 
         private Broadcasts() {}
     }

@@ -616,11 +616,8 @@ public final class TerminalView extends View {
      */
     private static final int PROGRESS_STRIP_FILL_ALPHA = 0x80;
     /** OSC 9;4 progress strip painted along the top edge, like the Compose terminal pane. */
-    private final Paint mProgressTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mProgressFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** Last colours pushed into the two progress-strip paints, to skip per-frame setColor(). */
-    private int mProgressTrackPaintColor;
-    private boolean mProgressTrackPaintColorSet;
+    /** Last colour pushed into the progress-strip fill paint, to skip per-frame setColor(). */
     private int mProgressFillPaintColor;
     private boolean mProgressFillPaintColorSet;
     /** The strip height is a dp constant; resolve it once instead of every frame. */
@@ -1745,8 +1742,9 @@ public final class TerminalView extends View {
     /**
      * Draws the OSC 9;4 progress strip along the top edge. The Compose app renders this as a
      * {@code LinearProgressIndicator} over the terminal; the Canvas path has no such view, so the
-     * same three pixel strip is painted here. An unknown value is shown as an indeterminate band,
-     * matching the Compose fallback.
+     * same three pixel strip is painted here. Only the filled part is drawn — the unfilled track
+     * stays clear so the terminal shows through. An unknown value is shown as an indeterminate
+     * band, matching the Compose fallback.
      */
     private void drawTerminalProgress(Canvas canvas) {
         updateProgressTransition();
@@ -1760,16 +1758,8 @@ public final class TerminalView extends View {
         final float height = mProgressStripHeight;
         final float left = width * mProgressTransition.currentStartFraction();
         final float right = width * mProgressTransition.currentEndFraction();
-        final int progressColor = mProgressTransition.currentColor();
-        final int trackColor = (progressColor & 0x00FFFFFF)
-            | (Math.round(0x33 * visibility) << 24);
-        if (!mProgressTrackPaintColorSet || mProgressTrackPaintColor != trackColor) {
-            mProgressTrackPaint.setColor(trackColor);
-            mProgressTrackPaintColor = trackColor;
-            mProgressTrackPaintColorSet = true;
-        }
-        canvas.drawRect(0f, 0f, width, height, mProgressTrackPaint);
         if (right > left) {
+            final int progressColor = mProgressTransition.currentColor();
             final int fillColor = (progressColor & 0x00FFFFFF)
                 | (Math.round(PROGRESS_STRIP_FILL_ALPHA * visibility) << 24);
             if (!mProgressFillPaintColorSet || mProgressFillPaintColor != fillColor) {

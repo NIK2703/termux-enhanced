@@ -74,6 +74,32 @@
 
     <!-- Font picker -->
     <string name="title_select_font">フォントを選択</string>
+    <string name="font_picker_add">フォントを追加…</string>
+    <string name="font_picker_delete_title">インポートしたフォントを削除しますか？</string>
+    <string name="color_scheme_add">カラースキームを追加</string>
+    <string name="color_scheme_editor_edit_title">カラースキームを編集</string>
+    <string name="color_scheme_editor_name_hint">カラースキーム名</string>
+    <string name="color_scheme_editor_name_required">カラースキーム名を入力してください</string>
+    <string name="color_scheme_editor_foreground">テキストの色</string>
+    <string name="color_scheme_editor_background">背景色</string>
+    <string name="color_scheme_editor_palette">パレット</string>
+    <string name="color_scheme_editor_invalid">無効なカラースキームです</string>
+    <string name="color_scheme_editor_save_failed">カラースキームの保存に失敗しました</string>
+    <string name="color_scheme_import">インポート</string>
+    <string name="color_scheme_export">エクスポート</string>
+    <string name="color_scheme_imported">カラースキームをインポートしました</string>
+    <string name="color_scheme_exported">カラースキームをエクスポートしました</string>
+    <string name="color_scheme_import_failed">カラースキームのインポートに失敗しました</string>
+    <string name="color_scheme_export_failed">カラースキームのエクスポートに失敗しました</string>
+    <string name="color_scheme_copied">カラースキームをコピーしました</string>
+    <string name="color_scheme_deleted">カラースキームを削除しました</string>
+    <string name="color_scheme_delete_failed">カラースキームの削除に失敗しました</string>
+    <string name="action_save">保存</string>
+    <string name="action_paste">貼り付け</string>
+    <string name="action_delete">削除</string>
+    <string name="color_picker_title">色を選択</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">色を #RRGGBB の形式で入力してください</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">テキスト入力</string>

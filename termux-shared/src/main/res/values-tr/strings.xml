@@ -100,6 +100,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Bir yazı tipi seçin</string>
+    <string name="font_picker_add">Yazı tipi ekle…</string>
+    <string name="font_picker_delete_title">İçe aktarılan yazı tipi silinsin mi?</string>
+    <string name="color_scheme_add">Renk şeması ekle</string>
+    <string name="color_scheme_editor_edit_title">Renk şemasını düzenle</string>
+    <string name="color_scheme_editor_name_hint">Renk şeması adı</string>
+    <string name="color_scheme_editor_name_required">Bir renk şeması adı girin</string>
+    <string name="color_scheme_editor_foreground">Metin rengi</string>
+    <string name="color_scheme_editor_background">Arka plan rengi</string>
+    <string name="color_scheme_editor_palette">Palet</string>
+    <string name="color_scheme_editor_invalid">Geçersiz renk şeması</string>
+    <string name="color_scheme_editor_save_failed">Renk şeması kaydedilemedi</string>
+    <string name="color_scheme_import">İçe aktar</string>
+    <string name="color_scheme_export">Dışa aktar</string>
+    <string name="color_scheme_imported">Renk şeması içe aktarıldı</string>
+    <string name="color_scheme_exported">Renk şeması dışa aktarıldı</string>
+    <string name="color_scheme_import_failed">Renk şeması içe aktarılamadı</string>
+    <string name="color_scheme_export_failed">Renk şeması dışa aktarılamadı</string>
+    <string name="color_scheme_copied">Renk şeması kopyalandı</string>
+    <string name="color_scheme_deleted">Renk şeması silindi</string>
+    <string name="color_scheme_delete_failed">Renk şeması silinemedi</string>
+    <string name="action_save">Kaydet</string>
+    <string name="action_paste">Yapıştır</string>
+    <string name="action_delete">Sil</string>
+    <string name="color_picker_title">Renk seç</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Rengi #RRGGBB biçiminde girin</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Metin Girdisi</string>

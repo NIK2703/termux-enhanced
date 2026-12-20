@@ -126,6 +126,7 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Выберите шрифт</string>
+    <string name="font_picker_add">Добавить шрифт…</string>
     <string name="font_picker_delete_title">Удалить импортированный шрифт?</string>
 
     <!-- Color scheme picker / editor -->
