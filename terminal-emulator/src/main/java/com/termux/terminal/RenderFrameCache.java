@@ -120,6 +120,13 @@ public final class RenderFrameCache {
         return ApplyResult.APPLIED;
     }
 
+    /** Release the cached frame snapshot and raw payload store for a closed session. */
+    public void dispose() {
+        reset();
+        mSnapshot.release();
+        mPayloadStore.clear();
+    }
+
     public void reset() {
         mInitialized = false;
         mLoggedMissingInitialFullRebuild = false;

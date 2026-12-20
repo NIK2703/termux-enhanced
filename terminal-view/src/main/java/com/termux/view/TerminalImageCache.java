@@ -74,6 +74,9 @@ public final class TerminalImageCache {
 
     /** Upper bound on remembered decode failures for malformed payloads. */
     private static final int MAX_FAILED_ENTRIES = 256;
+    /** Bound pending/request bookkeeping so a pathological image storm cannot grow them forever. */
+    private static final int MAX_PENDING_ENTRIES = 1024;
+    private static final int MAX_REQUESTED_PAYLOADS = 1024;
 
     private static final Map<TerminalSession, TerminalImageCache> SESSION_CACHES =
         new WeakHashMap<>();
@@ -582,6 +585,9 @@ public final class TerminalImageCache {
         // Everything larger gets a placeholder now and the full bitmap from the pool.
         ensurePreview(imageId, generation, payload);
 
+        if (mPending.size() >= MAX_PENDING_ENTRIES && !mPending.containsKey(key)) {
+            mPending.clear();
+        }
         mPending.put(key, generation);
         final long epoch = mEpoch;
         final int maxPixels = Math.max(1, mMaxBytes / 4);
@@ -628,6 +634,9 @@ public final class TerminalImageCache {
         TerminalSession session = mSessionRef.get();
         if (session == null) {
             return;
+        }
+        if (mRequestedPayloads.size() >= MAX_REQUESTED_PAYLOADS) {
+            mRequestedPayloads.clear();
         }
         mRequestedPayloads.put(imageId, generation);
         session.invalidateGhosttyImagePayload(imageId, generation);

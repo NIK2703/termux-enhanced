@@ -134,9 +134,9 @@ public final class KittyImagePayloadStore {
     }
 
     /**
-     * Evict least-recently-used payloads while over budget. Payloads that belong to the frame
-     * being applied are kept so the very image that just became visible can be decoded; if the
-     * budget cannot be met without them, the store stays above the soft cap for this frame.
+     * Enforce the byte budget. Non-fresh payloads are evicted least-recently-used first; if the
+     * fresh frame alone still exceeds the budget, its oldest payloads are evicted too. One payload
+     * is always retained so a single oversized image can still be decoded and downscaled.
      */
     private boolean evictToBudget(Set<Integer> fresh) {
         boolean changed = false;
@@ -151,6 +151,14 @@ public final class KittyImagePayloadStore {
             if (victim == null) {
                 break;
             }
+            Payload payload = mPayloads.remove(victim);
+            if (payload != null) {
+                mPayloadBytes -= payload.data.length;
+                changed = true;
+            }
+        }
+        while (mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+            Integer victim = mPayloads.keySet().iterator().next();
             Payload payload = mPayloads.remove(victim);
             if (payload != null) {
                 mPayloadBytes -= payload.data.length;

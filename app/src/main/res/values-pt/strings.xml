@@ -144,6 +144,7 @@
     <string name="msg_max_terminals_reached">Feche os terminais existentes antes de criar um novo.</string>
     <string name="msg_select_url_copied_to_clipboard">URL copiada para a área de transferência</string>
     <string name="msg_terminal_font_applied">Fonte aplicada</string>
+    <string name="msg_font_import_failed">Não foi possível importar a fonte</string>
     <string name="msg_terminal_reset">Terminal redefinido</string>
     <string name="notification_action_exit">Sair</string>
     <string name="notification_action_wake_lock">Adquirir wakelock</string>
@@ -160,12 +161,23 @@
     <string name="screen_orientation_title">Orientação da tela</string>
     <string name="session_null_title">Sessão nula</string>
     <string name="session_default_title">Terminal</string>
-    <string name="session_overview_description">Todas as sessões de terminal</string>
     <string name="session_overview_session_description">%1$s, sessão de terminal</string>
     <string name="session_overview_session_selected_description">%1$s, sessão de terminal, selecionada</string>
     <string name="session_overview_close_session_description">Fechar a sessão %1$s</string>
     <string name="shared_user_label">Usuário do Termux</string>
     <string name="tab_close_description">Fechar aba</string>
+    <string name="tab_command_running">Comando em execução</string>
+    <string name="tab_command_success">Comando concluído com sucesso</string>
+    <string name="tab_command_error">Falha no comando</string>
+    <string name="tab_command_cancelled">Comando cancelado</string>
+    <string name="tab_program_idle">Programa ocioso</string>
+    <string name="tab_program_working">Programa em execução</string>
+    <string name="tab_program_done">Programa concluído</string>
+    <string name="tab_program_error">Falha no programa</string>
+    <string name="tab_program_blocked">O programa precisa da sua ação</string>
+    <string name="tab_program_blocked_permission">O programa precisa de aprovação</string>
+    <string name="tab_program_blocked_question">O programa precisa de uma resposta</string>
+    <string name="tab_program_blocked_auth">O programa precisa de login</string>
     <string name="new_tab_placeholder_hint">Nova sessão</string>
     <string name="swipe_rightmost_new_tab_title">Deslizar a última aba para criar nova sessão</string>
     <string name="gesture_directory_history_title">Mostrar histórico de diretórios no gesto de deslizar</string>
@@ -430,7 +442,7 @@
     <string name="terminal_cursor_blink_enabled_title">Piscar o cursor</string>
     <string name="bell_character_title">Comportamento do sinal sonoro</string>
     <string name="terminal_stretch_glyph_grid_title">Esticar a grade de glifos do terminal</string>
-    <string name="terminal_stretch_glyph_grid_summary">Remove o espaçamento interno da área de desenho do terminal.</string>
+    <string name="terminal_stretch_glyph_grid_summary">Preenche a área de desenho do terminal com a grade de células, mantendo as proporções naturais do texto.</string>
 
     <string name="terminal_margin_left_title">Margem esquerda</string>
     <string name="terminal_margin_top_title">Margem superior</string>
@@ -456,7 +468,12 @@
     <string name="terminal_onclick_url_open_title">Abrir links ao tocar</string>
     <string name="title_open_url">Abrir link</string>
     <string name="action_open">Abrir</string>
+    <string name="msg_url_scheme_not_allowed">Este tipo de link não é permitido.</string>
     <string name="fullscreen_title">Tela cheia</string>
+    <string name="terminal_osc94_progress_display_title">Exibição do progresso OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">Na barra de status</string>
+    <string name="terminal_osc94_progress_display_terminal_top">Na parte superior do terminal</string>
+    <string name="terminal_osc94_progress_display_tab_only">Somente na aba</string>
     <string name="fullscreen_mode_entry_off">Desativado</string>
     <string name="fullscreen_mode_entry_landscape">Somente no modo paisagem</string>
     <string name="fullscreen_mode_entry_on">Ativado</string>
@@ -468,6 +485,8 @@
     <string name="shortcut_next_session_title">Próxima sessão</string>
     <string name="shortcut_previous_session_title">Sessão anterior</string>
     <string name="shortcut_rename_session_title">Renomear sessão</string>
+    <string name="shortcut_previous_prompt_title">Prompt anterior</string>
+    <string name="shortcut_next_prompt_title">Próximo prompt</string>
     <string name="allow_external_apps_title">Permitir comandos externos</string>
     <string name="allow_external_apps_summary">Permitir que outros aplicativos iniciem comandos do Termux via RUN_COMMAND.</string>
     <string name="disable_file_share_receiver_title">Desativar recebimento de arquivos compartilhados</string>
@@ -637,6 +656,10 @@
     <string name="terminal_notification_channel_description">Mensagens de programas em execução em uma sessão do terminal</string>
     <string name="termux_notification_deduplication_title">Deduplicação de notificações</string>
     <string name="termux_notification_deduplication_summary">Descartar notificações recebidas até %1$d milissegundos após a última enviada</string>
+    <string name="termux_notification_delivery_mode_title">Entrega de notificações OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">Entrega de notificações OSC 133</string>
+    <string name="termux_notification_delivery_mode_notification">Notificação do sistema</string>
+    <string name="termux_notification_delivery_mode_toast">Toast pop-up</string>
 
     <!-- Prefix filters for terminal notifications. -->
     <string name="termux_notification_prefix_filters_title">Excluir notificações por prefixo...</string>
@@ -652,6 +675,22 @@
     <string name="termux_notification_filter_add">Adicionar</string>
     <string name="termux_notification_filter_save">Salvar</string>
     <string name="termux_notification_filter_delete">Excluir filtro</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">Excluir o tratamento de OSC 133 para abas por prefixo...</string>
+    <string name="termux_osc133_filters_dialog_title">Prefixos de abas excluídas de OSC 133</string>
+    <string name="termux_osc133_filters_close">Fechar</string>
+    <string name="termux_osc133_filters_empty">Nenhum filtro</string>
+    <string name="termux_osc133_filter_dialog_title">Filtro</string>
+    <string name="termux_osc133_filter_mode_notifications">Notificações</string>
+    <string name="termux_osc133_filter_mode_statuses">Status</string>
+    <string name="termux_osc133_filter_modes_both">Notificações, status</string>
+    <string name="termux_osc133_filter_prefix">Prefixo</string>
+    <string name="termux_osc133_filter_prefix_required">Digite um prefixo</string>
+    <string name="termux_osc133_filter_mode_required">Selecione pelo menos uma opção</string>
+    <string name="termux_osc133_filter_duplicate">Este filtro já existe</string>
+    <string name="termux_osc133_filter_add">Adicionar</string>
+    <string name="termux_osc133_filter_save">Salvar</string>
     <string name="command_notification_success">Sucesso</string>
     <string name="command_notification_error">Erro</string>
 </resources>

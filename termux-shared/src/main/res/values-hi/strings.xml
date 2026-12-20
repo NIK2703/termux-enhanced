@@ -80,6 +80,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">एक फ़ॉन्ट चुनें</string>
+    <string name="font_picker_add">फ़ॉन्ट जोड़ें…</string>
+    <string name="font_picker_delete_title">आयातित फ़ॉन्ट हटाएँ?</string>
+    <string name="color_scheme_add">रंग योजना जोड़ें</string>
+    <string name="color_scheme_editor_edit_title">रंग योजना संपादित करें</string>
+    <string name="color_scheme_editor_name_hint">रंग योजना का नाम</string>
+    <string name="color_scheme_editor_name_required">रंग योजना का नाम दर्ज करें</string>
+    <string name="color_scheme_editor_foreground">टेक्स्ट का रंग</string>
+    <string name="color_scheme_editor_background">पृष्ठभूमि का रंग</string>
+    <string name="color_scheme_editor_palette">रंग पैलेट</string>
+    <string name="color_scheme_editor_invalid">अमान्य रंग योजना</string>
+    <string name="color_scheme_editor_save_failed">रंग योजना सहेजी नहीं जा सकी</string>
+    <string name="color_scheme_import">आयात करें</string>
+    <string name="color_scheme_export">निर्यात करें</string>
+    <string name="color_scheme_imported">रंग योजना आयात की गई</string>
+    <string name="color_scheme_exported">रंग योजना निर्यात की गई</string>
+    <string name="color_scheme_import_failed">रंग योजना आयात नहीं की जा सकी</string>
+    <string name="color_scheme_export_failed">रंग योजना निर्यात नहीं की जा सकी</string>
+    <string name="color_scheme_copied">रंग योजना कॉपी की गई</string>
+    <string name="color_scheme_deleted">रंग योजना हटाई गई</string>
+    <string name="color_scheme_delete_failed">रंग योजना हटाई नहीं जा सकी</string>
+    <string name="action_save">सहेजें</string>
+    <string name="action_paste">पेस्ट करें</string>
+    <string name="action_delete">हटाएँ</string>
+    <string name="color_picker_title">रंग चुनें</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">रंग को #RRGGBB के रूप में दर्ज करें</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">टेक्स्ट इनपुट</string>

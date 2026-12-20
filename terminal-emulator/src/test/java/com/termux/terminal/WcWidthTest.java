@@ -66,7 +66,8 @@ public class WcWidthTest extends TestCase {
 	}
 
 	public void testHangul() {
-		assertWidthIs(1, 0x11A3);
+		// GLib (and VTE's generated table) gives Hangul Jamo medial vowels zero width.
+		assertWidthIs(0, 0x11A3);
 	}
 
 	public void testEmojis() {
@@ -105,26 +106,27 @@ public class WcWidthTest extends TestCase {
 		assertWidthIs(2, 0x16FF1); // VIETNAMESE ALTERNATE READING MARK NHAY
 	}
 
-	public void testUnlistedCombiningMarksAreZeroWidth() {
-		assertWidthIs(0, 0x093E); // DEVANAGARI VOWEL SIGN AA — Mc, not in the wide table
-		assertWidthIs(0, 0x093F); // DEVANAGARI VOWEL SIGN I
-		assertWidthIs(0, 0x0940); // DEVANAGARI VOWEL SIGN II
-		// THAI CHARACTER SARA AM is the near miss: the one spacing mark in an
-		// obligatory-shaping script that really does take a cell, escaping the category rule because
-		// it is Lo rather than Mc.
+	public void testSpacingCombiningMarksHaveWidthOne() {
+		// GLib's unichar_iszerowidth() is false for Devanagari spacing marks (Mc), exactly as in
+		// VTE's unicode-width.hh: they own a cell, and the shaper joins them with their base.
+		assertWidthIs(1, 0x093E); // DEVANAGARI VOWEL SIGN AA
+		assertWidthIs(1, 0x093F); // DEVANAGARI VOWEL SIGN I
+		assertWidthIs(1, 0x0940); // DEVANAGARI VOWEL SIGN II
 		assertWidthIs(1, 0x0E33); // THAI CHARACTER SARA AM
 	}
 
 	public void testDevanagariVowelSigns() {
-		assertWidthIs(0, 0x093B); // VOWEL SIGN ORA
-		assertWidthIs(0, 0x093E); // VOWEL SIGN AA
-		assertWidthIs(0, 0x093F); // VOWEL SIGN I
-		assertWidthIs(0, 0x0940); // VOWEL SIGN II
-		assertWidthIs(0, 0x0949); // SIGN CANDRABINDU
-		assertWidthIs(0, 0x094B); // VOWEL SIGN O
-		assertWidthIs(0, 0x094E); // VOWEL SIGN VOCALIC L
-		assertWidthIs(0, 0x094F); // VOWEL SIGN VOCALIC LL
-		assertWidthIs(0, 0x0903); // SIGN VISARGA
+		// Spacing marks (Mc): each occupies one cell in GLib/VTE's table.
+		assertWidthIs(1, 0x093B); // VOWEL SIGN ORA
+		assertWidthIs(1, 0x093E); // VOWEL SIGN AA
+		assertWidthIs(1, 0x093F); // VOWEL SIGN I
+		assertWidthIs(1, 0x0940); // VOWEL SIGN II
+		assertWidthIs(1, 0x0949); // SIGN CANDRABINDU
+		assertWidthIs(1, 0x094B); // VOWEL SIGN O
+		assertWidthIs(1, 0x094E); // VOWEL SIGN VOCALIC L
+		assertWidthIs(1, 0x094F); // VOWEL SIGN VOCALIC LL
+		assertWidthIs(1, 0x0903); // SIGN VISARGA
+		// Nonspacing marks (Mn): zero width.
 		assertWidthIs(0, 0x0901); // SIGN CANDRABINDU
 		assertWidthIs(0, 0x0902); // SIGN ANUSVARA
 		assertWidthIs(0, 0x093C); // SIGN NUKTA
@@ -142,18 +144,19 @@ public class WcWidthTest extends TestCase {
 	}
 
 	public void testOtherIndicVowelSigns() {
-		assertWidthIs(0, 0x09BE); // BENGALI VOWEL SIGN AA
-		assertWidthIs(0, 0x09BF); // BENGALI VOWEL SIGN I
-		assertWidthIs(0, 0x09C7); // BENGALI VOWEL SIGN E
-		assertWidthIs(0, 0x0A3E); // GURMUKHI VOWEL SIGN AA
-		assertWidthIs(0, 0x0A3F); // GURMUKHI VOWEL SIGN I
-		assertWidthIs(0, 0x0ABE); // GUJARATI VOWEL SIGN AA
-		assertWidthIs(0, 0x0B3E); // ORIYA VOWEL SIGN AA
-		assertWidthIs(0, 0x0BBE); // TAMIL VOWEL SIGN AA
+		// GLib/VTE widths: spacing marks are one cell, nonspacing marks are zero.
+		assertWidthIs(1, 0x09BE); // BENGALI VOWEL SIGN AA
+		assertWidthIs(1, 0x09BF); // BENGALI VOWEL SIGN I
+		assertWidthIs(1, 0x09C7); // BENGALI VOWEL SIGN E
+		assertWidthIs(1, 0x0A3E); // GURMUKHI VOWEL SIGN AA
+		assertWidthIs(1, 0x0A3F); // GURMUKHI VOWEL SIGN I
+		assertWidthIs(1, 0x0ABE); // GUJARATI VOWEL SIGN AA
+		assertWidthIs(1, 0x0B3E); // ORIYA VOWEL SIGN AA
+		assertWidthIs(1, 0x0BBE); // TAMIL VOWEL SIGN AA
 		assertWidthIs(0, 0x0C3E); // TELUGU VOWEL SIGN AA
-		assertWidthIs(0, 0x0CBE); // KANNADA VOWEL SIGN AA
-		assertWidthIs(0, 0x0D3E); // MALAYALAM VOWEL SIGN AA
-		assertWidthIs(0, 0x0DCF); // SINHALA VOWEL SIGN AELA-PILLA
+		assertWidthIs(1, 0x0CBE); // KANNADA VOWEL SIGN AA
+		assertWidthIs(1, 0x0D3E); // MALAYALAM VOWEL SIGN AA
+		assertWidthIs(1, 0x0DCF); // SINHALA VOWEL SIGN AELA-PILLA
 		assertWidthIs(0, 0x0E4D); // THAI CHARACTER NIKHAHIT
 	}
 
@@ -167,11 +170,12 @@ public class WcWidthTest extends TestCase {
 	}
 
 	public void testDevanagariSyllableWidths() {
-		assertEquals("पिछली", 3, widthOf("पिछली"));
-		assertEquals("सूचना", 3, widthOf("सूचना"));
-		// स ् व ी क ा र — a virama joins two consonants into one cell, so four consonants are
-		// three cells, and neither vowel sign adds one.
-		assertEquals("स्वीकार", 4, widthOf("स्वीकार"));
+		// Per-code-point VTE widths: the two Mc vowel signs (ि and ी) claim one cell each,
+		// while the Mn vowel sign (ू) claims none.
+		assertEquals("पिछली", 5, widthOf("पिछली"));
+		assertEquals("सूचना", 4, widthOf("सूचना"));
+		// स ् व ी क ा र — virama is zero width, both spacing marks are one cell.
+		assertEquals("स्वीकार", 6, widthOf("स्वीकार"));
 	}
 
 	public void testEmojiWithSkinTone() {

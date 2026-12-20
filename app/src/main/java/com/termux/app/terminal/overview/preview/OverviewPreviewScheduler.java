@@ -19,6 +19,7 @@ import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.app.terminal.overview.SessionOverviewCardView;
 import com.termux.app.terminal.overview.SessionOverviewGridView;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -479,10 +480,35 @@ public final class OverviewPreviewScheduler {
         }
     }
 
+    /**
+     * Release the scheduler state owned by one card. Stops observing the card's session only when
+     * no other live card still displays that session.
+     */
+    public void releaseCard(@NonNull SessionOverviewCardView.Card card) {
+        cancelRetry(card);
+        final TerminalSession session = card.model.session;
+        for (SessionOverviewCardView.Card other : mHost.cards()) {
+            if (other != card && other.model.session == session) {
+                return;
+            }
+        }
+        stopObservingSession(session);
+    }
+
     public void cancelAllRetries(@NonNull List<SessionOverviewCardView.Card> cards) {
         for (SessionOverviewCardView.Card card : cards) {
             cancelRetry(card);
-            stopObservingSession(card.model.session);
+        }
+        stopObservingAllSessions();
+    }
+
+    /** Detach every image-cache decode listener owned by this scheduler. */
+    public void stopObservingAllSessions() {
+        if (mImageListeners.isEmpty()) {
+            return;
+        }
+        for (TerminalSession session : new ArrayList<>(mImageListeners.keySet())) {
+            stopObservingSession(session);
         }
     }
 

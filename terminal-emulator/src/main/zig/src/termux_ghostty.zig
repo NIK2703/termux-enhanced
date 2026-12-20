@@ -2854,6 +2854,10 @@ pub export fn termux_ghostty_session_create(
     session.current_command_line = .empty;
     session.last_command_line = .empty;
     session.last_command_error = .empty;
+    session.prompt_rows_generation = 0;
+    session.prompt_rows_seen = false;
+    session.prompt_rows_changed = false;
+    session.synchronized_output_set_pending = false;
     session.resetCommandState();
     session.viewport_top_row = 0;
     session.render_state_needs_update = true;
@@ -2871,6 +2875,7 @@ pub export fn termux_ghostty_session_create(
     session.mouse_pressed_buttons = 0;
     session.mouse_last_cell = .{ .x = 0, .y = 0 };
     session.mouse_last_cell_valid = false;
+    session.kitty_keyboard_explicit = false;
     session.terminal.width_px = @as(u32, parsed_columns) * parsed_cell_width_pixels;
     session.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     if (ghostty.sys.decode_png == null) {

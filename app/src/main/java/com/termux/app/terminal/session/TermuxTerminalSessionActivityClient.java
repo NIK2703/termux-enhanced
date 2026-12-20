@@ -254,6 +254,25 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
+     * Should be called when mActivity.onDestroy() is called. Removes every callback still queued
+     * on the activity's handler (visibility-delayed frame/title/bell work and any marshal from the
+     * terminal thread) so the destroyed activity is not retained by the main looper.
+     */
+    public void onDestroy() {
+        mDestroyed = true;
+        mMainHandler.removeCallbacksAndMessages(null);
+        mTitleRefreshPending = false;
+        mPendingEndScrollSession = null;
+        mPendingExtraKeysSession = null;
+        mPendingPostStartRecovery = false;
+        mDeferFocusApplyToResume = false;
+        mLastExtraKeysSessionName = null;
+        mBellPlayer.release();
+    }
+
+    private boolean mDestroyed;
+
+    /**
      * Should be called when mActivity.reloadActivityStyling() is called
      */
     public void onReloadActivityStyling() {
@@ -266,7 +285,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private void runIfVisible(java.lang.Runnable action) {
-        if (!mActivity.isVisible()) {
+        if (mDestroyed || !mActivity.isVisible()) {
             return;
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -902,6 +921,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             {
                 termuxSession.getExecutionCommand().shellName = text;
             }
+            // The displayed tab name changed, so the OSC 133 tab prefix rule may now match
+            // differently.
+            service.refreshOsc133StatusFilters();
         }
         // Session-name based extra-keys: re-evaluate if the renamed session is the active one.
         if (mActivity.getCurrentSession() == sessionToRename) {

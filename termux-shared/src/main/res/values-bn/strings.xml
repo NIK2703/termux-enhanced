@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">%1$s ডিরেক্টরির পরম পথ: \"%2$s\"</string>
+    <string name="error_app_not_installed_or_disabled_warning">%1$s (%2$s) অ্যাপটি ইনস্টল করা হয়নি বা নিষ্ক্রিয় আছে।</string>
+    <string name="error_get_package_context_failed_title">প্যাকেজ কনটেক্সট পাওয়া যায়নি</string>
+    <string name="error_get_package_context_failed_message">\"%1$s\" প্যাকেজের জন্য প্যাকেজ কনটেক্সট পাওয়া যায়নি।\nএটি হতে পারে কারণ অ্যাপ প্যাকেজটি ইনস্টল করা হয়নি বা এর APK স্বাক্ষর বর্তমান অ্যাপ থেকে আলাদা।</string>
+    <string name="error_get_package_context_failed_help_url_message">অধিক তথ্যের জন্য %1$s দেখুন।</string>
+    <string name="error_get_component_state_failed">%1$s/%2$s কম্পোনেন্টের অবস্থা পাওয়া যায়নি</string>
+    <string name="error_enable_component_failed">%1$s/%2$s কম্পোনেন্ট সক্রিয় করা যায়নি</string>
+    <string name="error_disable_component_failed">%1$s/%2$s কম্পোনেন্ট নিষ্ক্রিয় করা যায়নি</string>
+    <string name="message_sudo_please_grant_permissions">অনুগ্রহ করে অনুরোধ করা অনুমতি দিন</string>
+    <string name="error_failed_to_request_permissions">রিকোয়েস্ট কোড %1$d দিয়ে অনুমতি অনুরোধ করতে ব্যর্থ হয়েছে: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">অ্যাপ ম্যানিফেস্টে অনুরোধ না করা অনুমতি পরীক্ষা করার চেষ্টা করা হয়েছে: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">অ্যাপ ম্যানিফেস্টে অনুরোধ না করা অনুমতি চাওয়ার চেষ্টা করা হয়েছে: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">\"%1$s\" প্যাকেজটি targetSdkVersion %2$d টার্গেট করছে এবং Android SDK %3$d-এ চলছে, কিন্তু অ্যাপ ম্যানিফেস্টে requestLegacyExternalStorage-কে true সেট করা হয়নি</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">`DUMP` এবং `PACKAGE_USAGE_STATS` অনুমতি প্রয়োজন</string>
+    <string name="error_display_over_other_apps_permission_not_granted">Android 10 বা তার পরবর্তী সংস্করণে ব্যাকগ্রাউন্ড থেকে অ্যাক্টিভিটি ও সার্ভিস চালু করতে %1$s-এর \"অন্যান্য অ্যাপের উপরে দেখান\" অনুমতি প্রয়োজন।\nAndroid সেটিংস → অ্যাপস → %1$s → অ্যাডভান্সড → অন্যান্য অ্যাপের উপরে দেখান থেকে এটি দিন।\nবিভিন্ন ডিভাইসে অনুমতির নাম ভিন্ন হতে পারে, যেমন Xiaomi-তে এটিকে \"ব্যাকগ্রাউন্ডে চলার সময় পপ-আপ উইন্ডো দেখান\" বলা হয়; ডিভাইস-নির্দিষ্ট সমস্যার জন্য https://dontkillmyapp.com দেখুন।</string>
+    <string name="error_allow_external_apps_ungranted">%1$s-এর জন্য `allow-external-apps` প্রপার্টি `%2$s` ফাইলে `true` সেট করা প্রয়োজন।</string>
+    <string name="title_report_text">রিপোর্ট টেক্সট</string>
+    <string name="msg_report_truncated">**রিপোর্ট ছেঁটে ফেলা হয়েছে**\n\nরিপোর্টটি এখানে দেখানোর জন্য খুব বড়।\nঅপশন মেনু (উপরে ডানদিকে 3-ডট) থেকে `ফাইলে সংরক্ষণ করুন` বিকল্প ব্যবহার করে এটি একটি বাহ্যিক টেক্সট এডিটর অ্যাপে দেখুন।\n\n##\n\n</string>
+    <string name="title_share_with">যে অ্যাপে শেয়ার করবেন</string>
+    <string name="title_open_url_with">যে অ্যাপে URL খুলবেন</string>
+    <string name="msg_storage_permission_not_granted">স্টোরেজ অনুমতি দেওয়া হয়নি।</string>
+    <string name="msg_file_saved_successfully">%1$s ফাইলটি সফলভাবে \"%2$s\"-এ সংরক্ষিত হয়েছে</string>
+    <string name="error_sending_sigkill_to_process">ব্যবহারকারীর অনুরোধে বা Android এক্সিকিউশন সার্ভিস বন্ধ করছে বলে প্রসেসে SIGKILL পাঠানো হচ্ছে</string>
+    <string name="error_executable_unset">শেল কমান্ডের জন্য এক্সিকিউটেবল \"%1$s\" সেট করা হয়নি</string>
+    <string name="error_execution_cancelled">এক্সিকিউশন সার্ভিস বন্ধ হচ্ছে বলে এক্সিকিউশন বাতিল করা হয়েছে</string>
+    <string name="error_failed_to_execute_termux_session_command">\"%1$s\" termux সেশন কমান্ড চালাতে ব্যর্থ হয়েছে</string>
+    <string name="error_failed_to_execute_app_shell_command">\"%1$s\" অ্যাপ শেল কমান্ড চালাতে ব্যর্থ হয়েছে</string>
+    <string name="error_exception_received_while_executing_termux_session_command">\"%1$s\" termux সেশন কমান্ড চালানোর সময় ব্যতিক্রম পাওয়া গেছে।\nব্যতিক্রম: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">\"%1$s\" অ্যাপ শেল কমান্ড চালানোর সময় ব্যতিক্রম পাওয়া গেছে।\nব্যতিক্রম: %2$s</string>
+    <string name="msg_report_issue">যদি আপনি এই সমস্যার রিপোর্ট দিতে চান, তবে অপশন মেনু (উপরে ডানদিকে 3-ডট) থেকে এর টেক্সট কপি করুন এবং নিচের যেকোনো লিঙ্কে একটি সমস্যা পোস্ট করুন।\n\nযদি আপনি একটি Termux অ্যাপ ক্র্যাশ রিপোর্ট পোস্ট করছেন, তবে অনুগ্রহ করে বিস্তারিত জানান যে আপনি কী করছিলেন যার ফলে ক্র্যাশটি ঘটেছে এবং সম্ভব হলে এটি কীভাবে পুনরুত্পাদন করা যায়।\n\nযদি আপনি GitHub-এ একটি সমস্যা পোস্ট করছেন, তবে রিপোর্টটি যে রিপোজিটরির সাথে সম্পর্কিত সেখানে পোস্ট করুন। কপি করা টেক্সট বা এই রিপোর্টের ফাইলের বদলে **(আংশিক) স্ক্রিনশট** দিয়ে খোলা সমস্যা বা পাঠানো ইমেল **সম্ভবত স্বয়ংক্রিয়ভাবে বন্ধ/মুছে ফেলা হবে**। আপনি চাইলে ডিভাইস-সংক্রান্ত কোনো তথ্য মুছে ফেলতে পারেন যা আপনি ব্যক্তিগত মনে করেন, শেয়ার করতে চান না বা সমস্যার সাথে অপ্রাসঙ্গিক।\n\nআমরা কোনো হ্যাকিং-সংক্রান্ত টুল/স্ক্রিপ্টের জন্য সহায়তা দিই না। ইমেল, GitHub বা অন্যান্য অফিসিয়াল termux কমিউনিটি ফোরামে এগুলি নিয়ে করা যেকোনো প্রশ্ন **সম্ভবত স্বয়ংক্রিয়ভাবে বন্ধ/মুছে ফেলা হবে** এবং এমনকি **সাময়িক বা স্থায়ী** নিষেধাজ্ঞার কারণও হতে পারে। বিস্তারিত জানতে %1$s/wiki/Hacking দেখুন।</string>
+    <string name="msg_termux_app_required_by_app">termux কমান্ড চালাতে %1$s অ্যাপের জন্য &TERMUX_APP_NAME; প্রয়োজন।</string>
+    <string name="error_termux_app_package_context_not_accessible">&TERMUX_APP_NAME; অ্যাপ (প্যাকেজ কনটেক্সট) অ্যাক্সেসযোগ্য নয়।</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">%1$s অ্যাপটি &TERMUX_APP_NAME; অ্যাপের $PREFIX ডিরেক্টরি অ্যাক্সেস করতে পারে না।\nএটি হতে পারে কারণ আপনি &TERMUX_APP_NAME; অ্যাপ ইনস্টল বা সেটআপ করেননি অথবা\n&TERMUX_APP_NAME; অ্যাপ এবং %1$s অ্যাপের APK স্বাক্ষর আলাদা কারণ আপনি ভিন্ন ভিন্ন উৎস থেকে দুটি অ্যাপ ইনস্টল করেছেন।\nএটি এই কারণেও হতে পারে যে &TERMUX_APP_NAME;-এর $PREFIX ডিরেক্টরিটি (\"&TERMUX_PREFIX_DIR_PATH;\") বিদ্যমান নেই বা এর পড়া,\nলেখা ও চালানোর অনুমতি নেই।</string>
+    <string name="action_yes">হ্যাঁ</string>
+    <string name="action_no">না</string>
+    <string name="action_copy">কপি</string>
+    <string name="action_share">শেয়ার</string>
+    <string name="action_cancel">বাতিল</string>
+    <string name="action_save_to_file">ফাইলে সংরক্ষণ করুন</string>
+    <string name="msg_storage_permission_granted_on_request">অনুরোধে ব্যবহারকারী স্টোরেজ অনুমতি দিয়েছেন</string>
+    <string name="msg_storage_permission_not_granted_on_request">অনুরোধে ব্যবহারকারী স্টোরেজ অনুমতি দেননি</string>
+    <string name="action_enable_launcher_icon">লঞ্চার আইকন সক্রিয় করুন</string>
+    <string name="action_disable_launcher_icon">লঞ্চার আইকন নিষ্ক্রিয় করুন</string>
+    <string name="msg_enabling_launcher_icon">%1$s অ্যাপের লঞ্চার আইকন সক্রিয় করা হচ্ছে</string>
+    <string name="msg_disabling_launcher_icon">%1$s অ্যাপের লঞ্চার আইকন নিষ্ক্রিয় করা হচ্ছে</string>
+    <string name="setting_launcher_icon_title">লঞ্চার আইকন সক্রিয়</string>
+    <string name="setting_launcher_icon_enabled_off">লঞ্চার আইকন নিষ্ক্রিয় করা হবে।</string>
+    <string name="setting_launcher_icon_enabled_on">লঞ্চার আইকন সক্রিয় করা হবে।</string>
+    <string name="log_level_title">লগ লেভেল</string>
+    <string name="log_level_off">বন্ধ</string>
+    <string name="log_level_normal">স্বাভাবিক</string>
+    <string name="log_level_debug">ডিবাগ</string>
+    <string name="log_level_verbose">বিস্তারিত</string>
+    <string name="log_level_unknown">*অজানা*</string>
+    <string name="log_level_value">Logcat লগ লেভেল \"%1$s\" সেট করা হয়েছে</string>
+    <string name="notification_channel_app">Termux অ্যাপ</string>
+    <string name="notification_channel_run_command">Termux RunCommandService</string>
+    <string name="notification_channel_plugin_errors">Termux প্লাগইন কমান্ডের ত্রুটি</string>
+    <string name="font_picker_title">একটি ফন্ট (.ttf) নির্বাচন করুন</string>
+    <string name="title_select_font">একটি ফন্ট নির্বাচন করুন</string>
+    <string name="font_picker_add">ফন্ট যোগ করুন…</string>
+    <string name="font_picker_delete_title">ইমপোর্ট করা ফন্ট মুছবেন?</string>
+    <string name="color_scheme_add">রঙের স্কিম যোগ করুন</string>
+    <string name="color_scheme_editor_edit_title">রঙের স্কিম সম্পাদনা করুন</string>
+    <string name="color_scheme_editor_name_hint">স্কিমের নাম</string>
+    <string name="color_scheme_editor_name_required">একটি স্কিমের নাম লিখুন</string>
+    <string name="color_scheme_editor_foreground">টেক্সটের রঙ</string>
+    <string name="color_scheme_editor_background">পটভূমির রঙ</string>
+    <string name="color_scheme_editor_palette">প্যালেট</string>
+    <string name="color_scheme_editor_invalid">অবৈধ রঙের স্কিম</string>
+    <string name="color_scheme_editor_save_failed">রঙের স্কিম সংরক্ষণ করতে ব্যর্থ হয়েছে</string>
+    <string name="color_scheme_import">ইমপোর্ট</string>
+    <string name="color_scheme_export">এক্সপোর্ট</string>
+    <string name="color_scheme_imported">রঙের স্কিম ইমপোর্ট করা হয়েছে</string>
+    <string name="color_scheme_exported">রঙের স্কিম এক্সপোর্ট করা হয়েছে</string>
+    <string name="color_scheme_import_failed">রঙের স্কিম ইমপোর্ট করতে ব্যর্থ হয়েছে</string>
+    <string name="color_scheme_export_failed">রঙের স্কিম এক্সপোর্ট করতে ব্যর্থ হয়েছে</string>
+    <string name="color_scheme_copied">রঙের স্কিম কপি করা হয়েছে</string>
+    <string name="color_scheme_deleted">রঙের স্কিম মুছে ফেলা হয়েছে</string>
+    <string name="color_scheme_delete_failed">রঙের স্কিম মুছে ফেলতে ব্যর্থ হয়েছে</string>
+    <string name="action_save">সংরক্ষণ</string>
+    <string name="action_paste">পেস্ট</string>
+    <string name="action_delete">মুছুন</string>
+    <string name="color_picker_title">রঙ নির্বাচন করুন</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">#RRGGBB আকারে একটি রঙ লিখুন</string>
+    <string name="title_text_input">টেক্সট ইনপুট</string>
+    <string name="title_crash_report">%1$s ক্র্যাশ রিপোর্ট</string>
+    <string name="title_plugin_execution_command_error">%1$s প্লাগইন এক্সিকিউশন কমান্ড ত্রুটি</string>
+    <string name="error_could_not_open_properties_file">প্রপার্টিজ ফাইল \"%1$s\" খোলা যায়নি: %2$s</string>
+
+</resources>

@@ -72,6 +72,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Sélectionner une police</string>
+    <string name="font_picker_add">Ajouter une police…</string>
+    <string name="font_picker_delete_title">Supprimer la police importée ?</string>
+    <string name="color_scheme_add">Ajouter un jeu de couleurs</string>
+    <string name="color_scheme_editor_edit_title">Modifier le jeu de couleurs</string>
+    <string name="color_scheme_editor_name_hint">Nom du jeu de couleurs</string>
+    <string name="color_scheme_editor_name_required">Saisissez un nom de jeu de couleurs</string>
+    <string name="color_scheme_editor_foreground">Couleur du texte</string>
+    <string name="color_scheme_editor_background">Couleur de fond</string>
+    <string name="color_scheme_editor_palette">Palette</string>
+    <string name="color_scheme_editor_invalid">Jeu de couleurs non valide</string>
+    <string name="color_scheme_editor_save_failed">Impossible d\'enregistrer le jeu de couleurs</string>
+    <string name="color_scheme_import">Importer</string>
+    <string name="color_scheme_export">Exporter</string>
+    <string name="color_scheme_imported">Jeu de couleurs importé</string>
+    <string name="color_scheme_exported">Jeu de couleurs exporté</string>
+    <string name="color_scheme_import_failed">Impossible d\'importer le jeu de couleurs</string>
+    <string name="color_scheme_export_failed">Impossible d\'exporter le jeu de couleurs</string>
+    <string name="color_scheme_copied">Jeu de couleurs copié</string>
+    <string name="color_scheme_deleted">Jeu de couleurs supprimé</string>
+    <string name="color_scheme_delete_failed">Impossible de supprimer le jeu de couleurs</string>
+    <string name="action_save">Enregistrer</string>
+    <string name="action_paste">Coller</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="color_picker_title">Sélectionner une couleur</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Saisissez une couleur au format #RRGGBB</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Saisie de texte</string>

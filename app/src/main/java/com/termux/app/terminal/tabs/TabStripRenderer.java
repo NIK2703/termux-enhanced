@@ -50,7 +50,7 @@ public final class TabStripRenderer {
 
         int tabHeightPx();
 
-        /** Left inset of the large status ink (spinner or blocked ring) inside a tab. */
+        /** Left inset of the large status ink (working spinner) inside a tab. */
         int statusInsetPx();
 
         /** Radius of the large status ink. */
@@ -197,7 +197,7 @@ public final class TabStripRenderer {
     /**
      * Bind the session's leading status ink to the tab background. {@link TabStatusResolver}
      * resolves both OSC 7501 program status and OSC 133 command status into one state, so the
-     * renderer draws the same working arc, blocked ring, or finished/error/idle dot regardless of
+     * renderer draws the same working arc or finished/blocked/error/idle dot regardless of
      * which protocol supplied it.
      *
      * <p>All styles use the close button's outer inset, slot width and gap, so an inactive title
@@ -221,12 +221,10 @@ public final class TabStripRenderer {
         final TabProgressDrawable drawable = tabStatusDrawable(tabView, state);
         if (drawable != null) {
             final boolean running = state.tabStatusRunning;
-            final boolean ring = state.tabStatusRing;
-            final boolean large = running || ring;
             drawable.setTabStatus(state.tabStatusColor,
-                large ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
-                large ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
-                running, ring);
+                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
+                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
+                running);
         }
         applyTitleContentDescription(state);
 
@@ -308,7 +306,6 @@ public final class TabStripRenderer {
         // lands.
         state.tabStatusColor = resolved.color;
         state.tabStatusRunning = resolved.running;
-        state.tabStatusRing = resolved.ring;
         state.tabStatusVisible = resolved.visible;
         state.tabStatusDescription = !selected && resolved.visible
             && resolved.descriptionResId != 0
@@ -702,7 +699,6 @@ public final class TabStripRenderer {
             state.tabStatusColor = 0;
             state.tabStatusVisible = false;
             state.tabStatusRunning = false;
-            state.tabStatusRing = false;
             state.tabStatusDescription = null;
             if (state.bgDrawable != null) {
                 state.bgDrawable.cancelTabStatusFade();
@@ -761,8 +757,6 @@ public final class TabStripRenderer {
         public boolean tabStatusVisible;
         /** True while a command or program is still running and should use the loading arc. */
         public boolean tabStatusRunning;
-        /** True while a blocked program should use a ring instead of a filled dot. */
-        public boolean tabStatusRing;
         /** Status suffix kept in the title's accessibility description. */
         @Nullable public String tabStatusDescription;
         public boolean surfaceOverlay;

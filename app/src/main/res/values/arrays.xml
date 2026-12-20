@@ -44,16 +44,20 @@
         <item>@string/locale_override_entry_system</item>
         <item>@string/locale_override_entry_english</item>
         <item>@string/locale_entry_ar</item>
+        <item>@string/locale_entry_bn</item>
         <item>@string/locale_entry_de</item>
         <item>@string/locale_entry_es</item>
         <item>@string/locale_entry_fr</item>
         <item>@string/locale_entry_hi</item>
         <item>@string/locale_entry_in</item>
+        <item>@string/locale_entry_it</item>
         <item>@string/locale_entry_ja</item>
         <item>@string/locale_entry_ko</item>
+        <item>@string/locale_entry_pl</item>
         <item>@string/locale_entry_pt</item>
         <item>@string/locale_entry_ru</item>
         <item>@string/locale_entry_tr</item>
+        <item>@string/locale_entry_vi</item>
         <item>@string/locale_entry_zh</item>
         <item>@string/locale_entry_zh_hant</item>
     </string-array>
@@ -61,16 +65,20 @@
         <item>system</item>
         <item>en</item>
         <item>ar</item>
+        <item>bn</item>
         <item>de</item>
         <item>es</item>
         <item>fr</item>
         <item>hi</item>
         <item>in</item>
+        <item>it</item>
         <item>ja</item>
         <item>ko</item>
+        <item>pl</item>
         <item>pt</item>
         <item>ru</item>
         <item>tr</item>
+        <item>vi</item>
         <item>zh</item>
         <item>zh-Hant</item>
     </string-array>

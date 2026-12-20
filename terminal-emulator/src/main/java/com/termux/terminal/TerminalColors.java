@@ -12,7 +12,11 @@ public final class TerminalColors {
 
     public static final TerminalColorScheme COLOR_SCHEME = new TerminalColorScheme();
 
-    /** Standard palette slot used for the OSC 9;4 error ink. */
+    /** Standard palette slot used for the normal OSC 9;4 progress ink (ANSI blue). */
+    private static final int COLOR_INDEX_PROGRESS_NORMAL = 4;
+    /** Standard palette slot used for the blocked OSC 7501/133 status ink (ANSI yellow). */
+    private static final int COLOR_INDEX_PROGRESS_BLOCKED = 3;
+    /** Standard palette slot used for the OSC 9;4 error ink and error status ink. */
     private static final int COLOR_INDEX_PROGRESS_ERROR = 1;
     /** Standard palette slot used for the OSC 9;4 paused/warning ink. */
     private static final int COLOR_INDEX_PROGRESS_PAUSE = 8;
@@ -144,9 +148,9 @@ public final class TerminalColors {
     /**
      * Resolve the OSC 9;4 progress ink from the palette that is currently in use.
      *
-     * <p>Error uses the palette's dim red and pause uses its neutral grey, so both follow custom
-     * colour schemes and OSC 4 overrides. Every other state uses the palette foreground. Pass the
-     * session's palette for a live terminal, or {@code null} for the active scheme.</p>
+     * <p>Normal progress uses the palette's ANSI blue (index 4), error uses its dim red and pause
+     * uses its neutral grey, so all states follow custom colour schemes and OSC 4 overrides. Pass
+     * the session's palette for a live terminal, or {@code null} for the active scheme.</p>
      */
     public static int getProgressColor(int state, @Nullable TerminalColors colors) {
         final int[] palette = colors == null ? COLOR_SCHEME.mDefaultColors : colors.mCurrentColors;
@@ -156,15 +160,16 @@ public final class TerminalColors {
         if (state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE) {
             return palette[COLOR_INDEX_PROGRESS_PAUSE];
         }
-        return palette[TextStyle.COLOR_INDEX_FOREGROUND];
+        return palette[COLOR_INDEX_PROGRESS_NORMAL];
     }
 
     /**
      * Resolve the shared tab-status ink from the live terminal palette.
      *
      * <p>Both OSC 133 command status and OSC 7501 program status use this one colour mapping:
-     * working uses the foreground, blocked and error use the error slot, done uses the success
-     * slot, and idle uses the neutral pause slot. {@link TabStatusKind#NONE} is transparent.</p>
+     * working uses the foreground, blocked uses the ANSI yellow slot, error uses the error slot,
+     * done uses the success slot, and idle uses the neutral pause slot.
+     * {@link TabStatusKind#NONE} is transparent.</p>
      */
     public static int getTabStatusColor(@Nullable TabStatusKind kind,
                                         @Nullable TerminalColors colors) {
@@ -178,6 +183,7 @@ public final class TerminalColors {
             case DONE:
                 return palette[COLOR_INDEX_STATUS_SUCCESS];
             case BLOCKED:
+                return palette[COLOR_INDEX_PROGRESS_BLOCKED];
             case ERROR:
                 return palette[COLOR_INDEX_PROGRESS_ERROR];
             case IDLE:

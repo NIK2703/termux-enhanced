@@ -89,6 +89,37 @@ public final class ScreenSnapshot {
         mBuffer = ByteBuffer.allocateDirect(capacityBytes).order(ByteOrder.nativeOrder());
     }
 
+    /**
+     * Drops all buffers and row/image arrays owned by this snapshot. Only called once the
+     * snapshot is no longer readable (a closed session/worker), never on a live frame.
+     */
+    void release() {
+        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+        mCachedBuffer = null;
+        mRowsData = new RowSnapshot[0];
+        mDirtyRows = new int[0];
+        mBacking = BACKING_NONE;
+        mTopRow = 0;
+        mRows = 0;
+        mColumns = 0;
+        mRequiredBytes = 0;
+        mFullRebuild = false;
+        mDirtyRowCount = 0;
+        mMetadataFlags = 0;
+        mFrameSequence = 0;
+        mImageCount = 0;
+        mPlacementsGeneration = 0;
+        mImageInventoryGeneration = 0;
+        mImageInventoryValid = false;
+        mLiveImageCount = 0;
+        mLiveImageIds = new int[0];
+        mImagePlacements = new ImagePlacement[0];
+        mImagePayloads = new ImagePayload[0];
+        mImagePayloadCount = 0;
+        mImagePayloadSection = null;
+        mPayloadStore = null;
+    }
+
     public void ensureCapacity(int minCapacity) {
         if (minCapacity <= 0) {
             throw new IllegalArgumentException("minCapacity must be > 0");

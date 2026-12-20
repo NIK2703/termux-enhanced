@@ -53,10 +53,12 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
+import com.termux.app.terminal.shared.Osc133TabFilter;
 
 /**
  * A service holding a list of {@link TermuxSession} in {@link TermuxShellManager#mTermuxSessions} and background {@link AppShell}
@@ -145,6 +147,15 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 mService, session, commandLine,
                 status == TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR);
         }
+
+        /**
+         * The displayed tab name (shell title or user rename) drives the OSC 133 tab prefix
+         * rules, so re-evaluate the status rule whenever it changes.
+         */
+        @Override
+        public void onTitleChanged(@NonNull TerminalSession updatedSession) {
+            mService.applyOsc133StatusFilter(updatedSession);
+        }
     }
 
     /**
@@ -160,6 +171,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private TermuxAppSharedProperties mProperties;
 
     private TermuxShellManager mShellManager;
+
+    /**
+     * Parsed OSC 133 tab prefix rules for status suppression. Refreshed when the rules change
+     * rather than read on every shell title update (titles can fire 10-30 times a second).
+     */
+    private volatile List<Osc133TabFilter> mOsc133StatusFilters = Collections.emptyList();
 
     /** The wake lock and Wi-Fi lock are always acquired and released together. */
     private final WakeLocks mWakeLocks = new WakeLocks();
@@ -289,6 +306,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mProperties = TermuxAppSharedProperties.getProperties();
 
         mShellManager = TermuxShellManager.getShellManager();
+
+        mOsc133StatusFilters = loadOsc133Filters();
 
         runStartForeground();
 
@@ -437,13 +456,19 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         List<ExecutionCommand> pendingPluginExecutionCommands = new ArrayList<>(mShellManager.mPendingPluginExecutionCommands);
 
         for (int i = 0; i < termuxSessions.size(); i++) {
-            ExecutionCommand executionCommand = termuxSessions.get(i).getExecutionCommand();
+            TermuxSession termuxSession = termuxSessions.get(i);
+            TerminalSession terminalSession = termuxSession.getTerminalSession();
+            ExecutionCommand executionCommand = termuxSession.getExecutionCommand();
             processResult = mWantsToStop || executionCommand.isPluginExecutionCommandWithPendingResult();
-            termuxSessions.get(i).killIfExecuting(this, processResult);
-            if (!processResult)
-            {
-                mShellManager.mTermuxSessions.remove(termuxSessions.get(i));
+            termuxSession.killIfExecuting(this, processResult);
+            // A result callback removes the session itself; every other path (and a callback
+            // skipped for an already-processed command) must drop it here so the service list
+            // keeps no reference to a dead session.
+            if (mShellManager.mTermuxSessions.remove(termuxSession)) {
+                TerminalStateSnapshotStore.shared().removeForSession(terminalSession);
+                TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
             }
+            closeTerminalSession(terminalSession);
         }
 
         for (int i = 0; i < termuxTasks.size(); i++) {
@@ -774,6 +799,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         mShellManager.mTermuxSessions.add(newTermuxSession);
 
+        // Set the status display filter before any window builds the new tab from the session.
+        applyOsc133StatusFilter(newTermuxSession.getTerminalSession());
+
         removePendingPluginExecutionCommand(executionCommand);
 
         // Every bound window gets the notify, otherwise the session list of the window that did
@@ -791,15 +819,69 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return newTermuxSession;
     }
 
+    @NonNull
+    private List<Osc133TabFilter> loadOsc133Filters() {
+        TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(this);
+        String serialized = prefs == null ? null : prefs.getOsc133PrefixFilters(true);
+        return Osc133TabFilter.parse(serialized);
+    }
+
+    /** Re-evaluate the OSC 133 tab prefix status rule for one session. */
+    private void applyOsc133StatusFilter(@NonNull TerminalSession session) {
+        session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
+            this, session, mOsc133StatusFilters, Osc133TabFilter.Effect.STATUSES));
+    }
+
+    /**
+     * Re-evaluate the OSC 133 tab prefix status rule for every session. Called after the rules
+     * are edited in settings and after a tab rename; a changed flag repaints the tab and
+     * overview through the session client callback.
+     */
+    public synchronized void refreshOsc133StatusFilters() {
+        List<Osc133TabFilter> filters = loadOsc133Filters();
+        mOsc133StatusFilters = filters;
+        for (TermuxSession termuxSession : mShellManager.mTermuxSessions) {
+            TerminalSession session = termuxSession.getTerminalSession();
+            if (session == null) {
+                continue;
+            }
+            session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
+                this, session, filters, Osc133TabFilter.Effect.STATUSES));
+        }
+    }
+
     public synchronized int removeTermuxSession(TerminalSession sessionToRemove) {
         int index = getIndexOfSession(sessionToRemove);
 
         if (index >= 0)
         {
-            mShellManager.mTermuxSessions.get(index).finish();
+            TermuxSession termuxSession = mShellManager.mTermuxSessions.get(index);
+            termuxSession.finish();
+            // finish() is a no-op for a running session or an already-failed execution command
+            // and then never delivers onTermuxSessionExited(). Remove the finished shell here so
+            // its worker thread, native content and snapshots cannot outlive the tab.
+            if (!sessionToRemove.isRunning()
+                    && mShellManager.mTermuxSessions.remove(termuxSession)) {
+                TerminalStateSnapshotStore.shared().removeForSession(sessionToRemove);
+                TermuxTerminalNotificationDispatcher.forgetSession(this, sessionToRemove.mHandle);
+                closeTerminalSession(sessionToRemove);
+                mNotifications.update();
+            }
         }
 
         return index;
+    }
+
+    /** Release a session's worker/native state once it has been removed from the service list. */
+    private void closeTerminalSession(@Nullable TerminalSession terminalSession) {
+        if (terminalSession == null) {
+            return;
+        }
+        try {
+            terminalSession.close();
+        } catch (Exception error) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed closing terminal session", error);
+        }
     }
 
     /**
@@ -821,10 +903,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Remove all TermuxSessions (used after a data restore to drop stale sessions
      * whose binaries/config no longer match the restored container). */
     public synchronized void removeAllTermuxSessions() {
-        // Iterate over a copy: finish() triggers onTermuxSessionExited which mutates the list.
+        // Iterate over a copy: callbacks may mutate the list while sessions are removed.
         for (TermuxSession session : new ArrayList<>(mShellManager.mTermuxSessions)) {
-            session.finish();
+            TerminalSession terminalSession = session.getTerminalSession();
+            session.killIfExecuting(this, false);
+            if (mShellManager.mTermuxSessions.remove(session)) {
+                TerminalStateSnapshotStore.shared().removeForSession(terminalSession);
+                TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
+            }
+            closeTerminalSession(terminalSession);
         }
+        mNotifications.update();
     }
 
     /** Callback received when a {@link TermuxSession} finishes. */
@@ -845,8 +934,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             mShellManager.mTermuxSessions.remove(termuxSession);
 
             // Its cards go with it: the reply field would type into a terminal that is gone.
-            TermuxTerminalNotificationDispatcher.forgetSession(this,
-                termuxSession.getTerminalSession().mHandle);
+            TerminalSession terminalSession = termuxSession.getTerminalSession();
+            TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
+            closeTerminalSession(terminalSession);
 
             // Deliberately no activity notify here: removeFinishedSession() does a single,
             // well-timed sync AFTER adjusting the selection index. Notifying from inside this

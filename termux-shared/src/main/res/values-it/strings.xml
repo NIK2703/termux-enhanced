@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">%1$s Percorso assoluto della directory: “%2$s”</string>
+    <string name="error_app_not_installed_or_disabled_warning">L\'app %1$s (%2$s) non è installata o è disabilitata.</string>
+    <string name="error_get_package_context_failed_title">Impossibile ottenere il contesto del pacchetto</string>
+    <string name="error_get_package_context_failed_message">Impossibile ottenere il contesto del pacchetto per “%1$s”.\nCiò può dipendere dal fatto che il pacchetto dell\'app non è installato o ha una firma APK diversa dall\'app corrente.</string>
+    <string name="error_get_package_context_failed_help_url_message">Consulta %1$s per maggiori dettagli.</string>
+    <string name="error_get_component_state_failed">Impossibile ottenere lo stato del componente %1$s/%2$s</string>
+    <string name="error_enable_component_failed">Impossibile abilitare il componente %1$s/%2$s</string>
+    <string name="error_disable_component_failed">Impossibile disabilitare il componente %1$s/%2$s</string>
+    <string name="message_sudo_please_grant_permissions">Concedi le autorizzazioni richieste</string>
+    <string name="error_failed_to_request_permissions">Impossibile richiedere le autorizzazioni con codice di richiesta %1$d: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">Tentativo di verificare autorizzazioni non richieste nel manifest dell\'app: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">Tentativo di richiedere autorizzazioni non richieste nel manifest dell\'app: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">Il pacchetto “%1$s” ha targetSdkVersion %2$d e viene eseguito su Android SDK %3$d, ma non ha impostato requestLegacyExternalStorage su true nel manifest dell\'app</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">Richiede le autorizzazioni `DUMP` e `PACKAGE_USAGE_STATS`</string>
+    <string name="error_display_over_other_apps_permission_not_granted">%1$s richiede l\'autorizzazione “Visualizza sopra altre app” per avviare attività e servizi dallo sfondo su Android >= 10.\nConcedila da Impostazioni Android → App → %1$s → Avanzate → Visualizza sopra altre app.\nIl nome dell\'autorizzazione può variare tra dispositivi; ad esempio su Xiaomi è chiamata “Visualizza finestre pop-up durante l\'esecuzione in background”, controlla https://dontkillmyapp.com per problemi specifici del dispositivo.</string>
+    <string name="error_allow_external_apps_ungranted">%1$s richiede che la proprietà `allow-external-apps` sia impostata su `true` nel file `%2$s`.</string>
+    <string name="title_report_text">Testo del report</string>
+    <string name="msg_report_truncated">**Report troncato**\n\nIl report è troppo grande per essere visualizzato qui.\nUsa l\'opzione `Salva su file` dal menu delle opzioni (tre puntini in alto a destra) e visualizzalo in un editor di testo esterno.\n\n##\n\n</string>
+    <string name="title_share_with">Condividi con</string>
+    <string name="title_open_url_with">Apri l\'URL con</string>
+    <string name="msg_storage_permission_not_granted">L\'autorizzazione di archiviazione non è stata concessa.</string>
+    <string name="msg_file_saved_successfully">Il file %1$s è stato salvato correttamente in “%2$s”</string>
+    <string name="error_sending_sigkill_to_process">Invio di SIGKILL al processo su richiesta dell\'utente o perché Android sta terminando il servizio di esecuzione</string>
+    <string name="error_executable_unset">Eseguibile non impostato per il comando shell: “%1$s”</string>
+    <string name="error_execution_cancelled">Esecuzione annullata perché il servizio di esecuzione è in fase di terminazione</string>
+    <string name="error_failed_to_execute_termux_session_command">Impossibile eseguire il comando della sessione Termux “%1$s”</string>
+    <string name="error_failed_to_execute_app_shell_command">Impossibile eseguire il comando shell dell\'app “%1$s”</string>
+    <string name="error_exception_received_while_executing_termux_session_command">Eccezione ricevuta durante l\'esecuzione del comando della sessione Termux “%1$s”.\nEccezione: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">Eccezione ricevuta durante l\'esecuzione del comando shell dell\'app “%1$s”.\nEccezione: %2$s</string>
+    <string name="msg_report_issue">Se desideri segnalare questo problema, copia il testo dal menu delle opzioni (tre puntini in alto a destra) e pubblica una segnalazione su uno dei seguenti link.\n\nSe stai pubblicando un report di crash dell\'app Termux, fornisci dettagli su ciò che stavi facendo che ha causato il crash e, se possibile, su come riprodurlo.\n\nSe stai pubblicando una segnalazione su GitHub, pubblicala nel repository a cui appartiene il report. Le segnalazioni aperte o le email inviate con **(screenshot parziali)** invece del testo copiato o di un file di questo report **verranno probabilmente chiuse/eliminate automaticamente**. Puoi facoltativamente rimuovere qualsiasi informazione specifica del dispositivo che consideri privata, che non desideri condividere o che non sia pertinente al problema.\n\nNon forniamo supporto per strumenti/script relativi all\'hacking. Eventuali domande poste su di essi via email, su GitHub o su altri forum ufficiali della community di Termux **verranno probabilmente chiuse/eliminate automaticamente** e potrebbero persino comportare un **ban temporaneo o permanente**. Consulta %1$s/wiki/Hacking per i dettagli.</string>
+    <string name="msg_termux_app_required_by_app">L\'app &TERMUX_APP_NAME; è richiesta dall\'app %1$s per eseguire comandi di Termux.</string>
+    <string name="error_termux_app_package_context_not_accessible">L\'app &TERMUX_APP_NAME; (contesto del pacchetto) non è accessibile.</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">La directory $PREFIX dell\'app &TERMUX_APP_NAME; non è accessibile dall\'app %1$s.\nCiò può dipendere dal fatto che non hai installato o configurato l\'app &TERMUX_APP_NAME; oppure\nche l\'app &TERMUX_APP_NAME; e l\'app %1$s hanno firme APK diverse perché hai installato entrambe le app da fonti diverse.\nPuò anche dipendere dal fatto che la directory $PREFIX di &TERMUX_APP_NAME; “&TERMUX_PREFIX_DIR_PATH;” non esiste o non dispone delle autorizzazioni di lettura,\nscrittura ed esecuzione.</string>
+    <string name="action_yes">Sì</string>
+    <string name="action_no">No</string>
+    <string name="action_copy">Copia</string>
+    <string name="action_share">Condividi</string>
+    <string name="action_cancel">Annulla</string>
+    <string name="action_save_to_file">Salva su file</string>
+    <string name="msg_storage_permission_granted_on_request">Autorizzazione di archiviazione concessa dall\'utente su richiesta</string>
+    <string name="msg_storage_permission_not_granted_on_request">Autorizzazione di archiviazione non concessa dall\'utente su richiesta</string>
+    <string name="action_enable_launcher_icon">Abilita icona del launcher</string>
+    <string name="action_disable_launcher_icon">Disabilita icona del launcher</string>
+    <string name="msg_enabling_launcher_icon">Abilitazione dell\'icona del launcher dell\'app %1$s</string>
+    <string name="msg_disabling_launcher_icon">Disabilitazione dell\'icona del launcher dell\'app %1$s</string>
+    <string name="setting_launcher_icon_title">Icona del launcher abilitata</string>
+    <string name="setting_launcher_icon_enabled_off">L\'icona del launcher verrà disabilitata.</string>
+    <string name="setting_launcher_icon_enabled_on">L\'icona del launcher verrà abilitata.</string>
+    <string name="log_level_title">Livello di log</string>
+    <string name="log_level_off">Disattivato</string>
+    <string name="log_level_normal">Normale</string>
+    <string name="log_level_debug">Debug</string>
+    <string name="log_level_verbose">Dettagliato</string>
+    <string name="log_level_unknown">*Sconosciuto*</string>
+    <string name="log_level_value">Livello di log di Logcat impostato su “%1$s”</string>
+    <string name="notification_channel_app">App Termux</string>
+    <string name="notification_channel_run_command">Termux RunCommandService</string>
+    <string name="notification_channel_plugin_errors">Errori dei comandi dei plugin Termux</string>
+    <string name="font_picker_title">Seleziona un font (.ttf)</string>
+    <string name="title_select_font">Seleziona un font</string>
+    <string name="font_picker_add">Aggiungi font…</string>
+    <string name="font_picker_delete_title">Eliminare il font importato?</string>
+    <string name="color_scheme_add">Aggiungi schema colori</string>
+    <string name="color_scheme_editor_edit_title">Modifica schema colori</string>
+    <string name="color_scheme_editor_name_hint">Nome schema</string>
+    <string name="color_scheme_editor_name_required">Inserisci un nome per lo schema</string>
+    <string name="color_scheme_editor_foreground">Colore del testo</string>
+    <string name="color_scheme_editor_background">Colore di sfondo</string>
+    <string name="color_scheme_editor_palette">Palette</string>
+    <string name="color_scheme_editor_invalid">Schema colori non valido</string>
+    <string name="color_scheme_editor_save_failed">Impossibile salvare lo schema colori</string>
+    <string name="color_scheme_import">Importa</string>
+    <string name="color_scheme_export">Esporta</string>
+    <string name="color_scheme_imported">Schema colori importato</string>
+    <string name="color_scheme_exported">Schema colori esportato</string>
+    <string name="color_scheme_import_failed">Impossibile importare lo schema colori</string>
+    <string name="color_scheme_export_failed">Impossibile esportare lo schema colori</string>
+    <string name="color_scheme_copied">Schema colori copiato</string>
+    <string name="color_scheme_deleted">Schema colori eliminato</string>
+    <string name="color_scheme_delete_failed">Impossibile eliminare lo schema colori</string>
+    <string name="action_save">Salva</string>
+    <string name="action_paste">Incolla</string>
+    <string name="action_delete">Elimina</string>
+    <string name="color_picker_title">Seleziona colore</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Inserisci un colore nel formato #RRGGBB</string>
+    <string name="title_text_input">Input di testo</string>
+    <string name="title_crash_report">Report di crash di %1$s</string>
+    <string name="title_plugin_execution_command_error">Errore del comando di esecuzione del plugin %1$s</string>
+    <string name="error_could_not_open_properties_file">Impossibile aprire il file delle proprietà “%1$s”: %2$s</string>
+
+</resources>

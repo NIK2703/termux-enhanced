@@ -656,6 +656,22 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericString(TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, value);
     }
 
+    /** The JSON-encoded tab prefix filters for OSC 133 notifications and tab statuses. */
+    public String getOsc133PrefixFilters(boolean readFromFile) {
+        if (readFromFile)
+        {
+            return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_OSC133_PREFIX_FILTERS, false);
+        }
+        else
+        {
+            return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_OSC133_PREFIX_FILTERS, false);
+        }
+    }
+
+    public void setOsc133PrefixFilters(String value) {
+        setGenericString(TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, value);
+    }
+
     /**
      * The mode a terminal notification is delivered in: a system notification, or a toast. An
      * unknown value is treated as the system notification, so a bad or future value can never
@@ -1129,6 +1145,31 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public void setTerminalStretchGlyphGridEnabled(boolean value) {
         setGenericBoolean(TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID, value);
+    }
+
+    /**
+     * Where the OSC 9;4 progress bar is displayed outside the tab strip. An unknown value falls
+     * back to the default status-bar mode.
+     */
+    public String getOsc94ProgressDisplayMode() {
+        String value = getStringByKey(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE);
+        if (TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(value)
+                || TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP.equals(value)
+                || TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(value))
+        {
+            return value;
+        }
+        return TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
+    }
+
+    public void setOsc94ProgressDisplayMode(String value) {
+        if (!TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(value)
+                && !TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP.equals(value)
+                && !TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(value))
+        {
+            value = TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
+        }
+        setGenericString(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE, value);
     }
 
     /**

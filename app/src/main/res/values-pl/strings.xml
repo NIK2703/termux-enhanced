@@ -1,0 +1,888 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    ]>
+
+<resources>
+
+    <string name="application_name">TermuxEnhanced</string>
+    <string name="shared_user_label">Użytkownik &TERMUX_APP_NAME;</string>
+
+    <!-- Termux RUN_COMMAND permission -->
+    <string name="permission_run_command_label">Uruchamianie poleceń w środowisku &TERMUX_APP_NAME;</string>
+    <string name="permission_run_command_description">Wykonywanie dowolnych poleceń w środowisku &TERMUX_APP_NAME; i dostęp do plików.</string>
+
+    <!-- Termux Bootstrap Packages Installation -->
+    <string name="bootstrap_installer_body">Instalowanie pakietów bootstrap…</string>
+    <string name="bootstrap_error_title">Nie można zainstalować pakietów bootstrap</string>
+    <string name="bootstrap_error_body">Aplikacja &TERMUX_APP_NAME; nie mogła zainstalować pakietów bootstrap.</string>
+    <string name="bootstrap_error_abort">Przerwij</string>
+    <string name="bootstrap_error_try_again">Spróbuj ponownie</string>
+    <string name="bootstrap_error_not_primary_user_message">&TERMUX_APP_NAME; może być uruchamiany tylko jako użytkownik główny.\nPliki binarne bootstrap skompilowane dla &TERMUX_APP_NAME; mają zakodowaną na stałe ścieżkę $PREFIX, więc można je zainstalować tylko pod ścieżką:\n%1$s.</string>
+    <string name="bootstrap_error_installed_on_portable_sd">&TERMUX_APP_NAME; nie można zainstalować na przenośnej/zewnętrznej/wymiennej karcie SD w tym urządzeniu.\nPliki binarne bootstrap skompilowane dla &TERMUX_APP_NAME; mają zakodowaną na stałe ścieżkę $PREFIX, więc można je zainstalować tylko pod ścieżką:\n%1$s.</string>
+
+    <!-- Terminal Sidebar and Shortcuts -->
+    <string name="action_new_session">Nowa sesja</string>
+    <string name="action_failsafe_mode">Tryb awaryjny</string>
+    <string name="title_max_terminals_reached">Osiągnięto maksymalną liczbę terminali</string>
+    <string name="msg_max_terminals_reached">Zamknij istniejące terminale przed utworzeniem nowych.</string>
+
+    <string name="title_rename_session">Ustaw nazwę sesji</string>
+    <string name="action_rename_session_confirm">Ustaw</string>
+    <string name="title_create_named_session">Nowa nazwana sesja</string>
+    <string name="action_create_named_session_confirm">Utwórz</string>
+
+    <string name="action_toggle_text_input">Wprowadzanie tekstu</string>
+    <string name="action_input_history">Historia wprowadzania</string>
+    <string name="action_input_paste">Wklej ze schowka</string>
+    <string name="action_input_attach">Dołącz plik</string>
+    <string name="attachment_picker_error">Nie udało się dołączyć wybranego elementu</string>
+    <string name="attachment_picker_empty">Nie wybrano żadnych czytelnych elementów</string>
+    <string name="attachment_picker_file_not_local">Ten plik nie jest dostępny jako ścieżka lokalna</string>
+    <string name="attachment_picker_directory_not_local">Ten katalog nie jest dostępny jako ścieżka lokalna</string>
+
+    <string name="msg_terminal_panel_enabling">Włączanie panelu terminala</string>
+    <string name="msg_terminal_panel_disabling">Wyłączanie panelu terminala</string>
+
+    <!-- Terminal Popup -->
+    <string name="action_select_url">Wybierz adres URL</string>
+    <string name="title_select_url_dialog">Dotknij adresu URL, aby go skopiować, lub przytrzymaj, aby go otworzyć</string>
+    <string name="title_select_url_none_found">Nie znaleziono żadnych adresów URL w terminalu.</string>
+    <string name="msg_select_url_copied_to_clipboard">Skopiowano adres URL do schowka</string>
+
+    <string name="action_share_transcript">Udostępnij zapis terminala</string>
+    <string name="title_share_transcript">Zapis terminala</string>
+    <string name="title_share_transcript_with">Wyślij zapis terminala do:</string>
+
+    <string name="action_share_selected_text">Udostępnij zaznaczony tekst</string>
+    <string name="title_share_selected_text">Tekst terminala</string>
+    <string name="title_share_selected_text_with">Wyślij zaznaczony tekst do:</string>
+
+    <string name="action_autofill_username">Autouzupełnij nazwę użytkownika</string>
+    <string name="action_autofill_password">Autouzupełnij hasło</string>
+    <string name="msg_autofill_unavailable">Autouzupełnianie jest wyłączone w ustawieniach systemowych</string>
+
+    <string name="action_reset_terminal">Resetuj</string>
+    <string name="msg_terminal_reset">Zresetowano terminal</string>
+    <string name="msg_terminal_font_applied">Zastosowano czcionkę</string>
+    <string name="msg_font_import_failed">Nie udało się zaimportować czcionki</string>
+
+    <string name="action_kill_process">Zakończ proces (%d)</string>
+    <string name="title_confirm_kill_process">Zakończyć tę sesję?</string>
+
+    <string name="action_style_terminal">Styl</string>
+    <string name="action_font_terminal">Czcionka</string>
+    <string name="action_toggle_keep_screen_on">Nie wyłączaj ekranu</string>
+    <string name="action_open_help">Pomoc</string>
+    <string name="action_open_settings">Ustawienia</string>
+
+    <string name="action_report_issue">Zgłoś problem</string>
+    <string name="msg_generating_report">Generowanie raportu…</string>
+    <string name="msg_add_termux_debug_info">Dodać informacje debugowania &TERMUX_APP_NAME; do raportu?</string>
+
+    <string name="error_styling_not_installed">Aplikacja wtyczki &TERMUX_STYLING_APP_NAME; nie jest zainstalowana.</string>
+
+    <!-- Termux Notifications -->
+    <string name="notification_action_exit">Wyjdź</string>
+    <!-- Inline reply on a notification a program in the terminal asked for (kitty OSC 99). -->
+    <string name="notification_action_reply">Odpowiedz</string>
+    <!-- Conversation the terminal-requested notifications and the bubble share. -->
+    <!-- Hint shown in the inline reply field. -->
+    <string name="notification_terminal_reply_hint">Wpisz polecenie i wyślij</string>
+    <string name="notification_action_wake_lock">Uzyskaj blokadę uśpienia</string>
+    <string name="notification_action_wake_unlock">Zwolnij blokadę uśpienia</string>
+
+    <!-- TermuxService -->
+    <string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">&TERMUX_APP_NAME; wymaga uprawnienia „Wyświetlanie nad innymi aplikacjami” do uruchamiania sesji terminala z tła na Androidzie 10 lub nowszym.\nPrzyznaj je w Ustawieniach → Aplikacje → &TERMUX_APP_NAME; → Zaawansowane.</string>
+    <string name="error_termux_service_invalid_execution_command_runner">Nieprawidłowy moduł uruchamiający polecenia dla TermuxService: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_runner">Nieobsługiwany moduł uruchamiający polecenia dla TermuxService: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_shell_create_mode">Nieobsługiwany tryb tworzenia powłoki polecenia w TermuxService: `%1$s`</string>
+    <string name="error_termux_service_execution_command_shell_name_unset">Nie ustawiono nazwy powłoki, ale przekazano tryb tworzenia powłoki `%1$s`</string>
+
+    <!-- Termux RunCommandService -->
+    <string name="error_run_command_service_invalid_intent_action">Nieprawidłowa akcja intencji dla RunCommandService: `%1$s`</string>
+    <string name="error_run_command_service_invalid_execution_command_runner">Nieprawidłowy moduł uruchamiający polecenia dla RunCommandService: `%1$s`</string>
+    <string name="error_run_command_service_mandatory_extra_missing">W RunCommandService brakuje wymaganego parametru dodatkowego: \"%1$s\"</string>
+    <string name="error_run_command_service_api_help">Odwiedź %1$s, aby uzyskać więcej informacji o korzystaniu z intencji RUN_COMMAND.</string>
+
+    <!-- Termux File Receiver -->
+    <string name="title_file_received_save">Zapisz plik w ~/downloads/</string>
+    <string name="action_file_received_edit">Edytuj</string>
+    <string name="action_file_received_open_directory">Otwórz katalog</string>
+
+    <!-- Miscellaneous -->
+    <string name="error_termux_service_start_failed_general">Nie udało się uruchomić TermuxService. Sprawdź logcat, aby zobaczyć komunikat wyjątku.</string>
+    <string name="error_termux_service_start_failed_bg">Nie udało się uruchomić TermuxService, gdy aplikacja działała w tle, z powodu ograniczeń Androida dotyczących pracy w tle.</string>
+
+    <!-- Termux Settings -->
+    <string name="title_activity_termux_settings">Ustawienia &TERMUX_APP_NAME;</string>
+
+    <!-- Termux App Preferences -->
+    <string name="appearance_category_title">Wygląd</string>
+
+    <string name="input_preferences_title">Wprowadzanie</string>
+    <string name="input_preferences_summary">Preferencje dodatkowych przycisków, panelu wprowadzania, klawiatury, skrótów i przycisków systemowych</string>
+
+    <string name="display_preferences_title">Wyświetlanie</string>
+    <string name="display_preferences_summary">Wygląd, karty, widok terminala i okno</string>
+
+    <string name="backup_restore_preferences_title">Kopia zapasowa i przywracanie</string>
+    <string name="backup_restore_preferences_summary">Kontener &TERMUX_APP_NAME; i ustawienia aplikacji</string>
+
+    <!-- Debugging Preferences -->
+    <string name="termux_notification_inline_reply_title">Odpowiadanie z powiadomienia</string>
+    <string name="termux_notification_inline_reply_summary">Pokaż przycisk odpowiedzi w powiadomieniu z sesji, aby wysłać do tej sesji tekst zakończony znakiem Enter</string>
+
+    <string name="termux_debugging_preferences_title">Debugowanie</string>
+        <string name="termux_api_debugging_title">Debugowanie &TERMUX_API_APP_NAME;</string>
+        <string name="termux_float_debugging_title">Debugowanie &TERMUX_FLOAT_APP_NAME;</string>
+        <string name="termux_tasker_debugging_title">Debugowanie &TERMUX_TASKER_APP_NAME;</string>
+        <string name="termux_widget_debugging_title">Debugowanie &TERMUX_WIDGET_APP_NAME;</string>
+        <string name="termux_debugging_preferences_summary">Preferencje debugowania</string>
+
+            <!-- Logging Category -->
+            <string name="plugin_logging_category_title">Rejestrowanie</string>
+
+                <!-- Log Level -->
+                <string name="termux_log_level_title">Poziom logowania</string>
+
+                <!-- Terminal View Key Logging (only the Termux:Float debugging screen uses these now) -->
+                <string name="termux_terminal_view_key_logging_enabled_title">Rejestrowanie naciśnięć klawiszy w widoku terminala</string>
+                <string name="termux_terminal_view_key_logging_enabled_off">Logcat nie będzie zawierać wpisów dotyczących klawiszy widoku terminala.</string>
+                <string name="termux_terminal_view_key_logging_enabled_on">Logcat będzie zawierać wpisy dotyczące klawiszy widoku terminala.\nTe logi są bardzo szczegółowe i powinny być wyłączone w normalnych warunkach, w przeciwnym razie mogą powodować problemy z wydajnością.</string>
+
+                <!-- Plugin Error Notifications -->
+                <string name="termux_plugin_error_notifications_enabled_title">Powiadomienia o błędach wtyczek</string>
+
+                <!-- Crash Report Notifications -->
+                <string name="termux_crash_report_notifications_enabled_title">Powiadomienia o raportach awarii</string>
+
+        <!-- Terminal IO Preferences -->
+
+            <!-- Keyboard Category -->
+            <string name="termux_keyboard_header">Klawiatura</string>
+            <string name="system_buttons_category_title">Przyciski systemowe</string>
+            <string name="input_additional_category_title">Dodatkowe</string>
+
+                <!-- Soft Keyboard -->
+                <string name="termux_soft_keyboard_enabled_title">Klawiatura ekranowa</string>
+
+                <!-- Tab panel position -->
+                <string name="termux_tab_panel_position_title">Położenie panelu kart</string>
+                <string name="termux_tab_panel_position_top">Góra</string>
+                <string name="termux_tab_panel_position_bottom">Dół</string>
+                <string name="termux_tab_panel_position_bottom_landscape_top">Dół; u góry w orientacji poziomej</string>
+                <string name="tab_panel_over_terminal_title">Panel kart nad terminalem</string>
+
+                <!-- Tab height mode -->
+                <string name="termux_tab_height_mode_title">Wysokość kart</string>
+                <string name="termux_tab_height_mode_single">Jedna linia</string>
+                <string name="termux_tab_height_mode_double">Dwie linie</string>
+                <string name="termux_tab_height_mode_double_landscape_single">Dwie linie; jedna linia w orientacji poziomej</string>
+
+                <!-- Extra keys special button mode -->
+                <string name="extra_keys_special_button_mode_title">Działanie klawiszy specjalnych</string>
+                <string name="extra_keys_special_button_mode_sticky">Przyklejane (przełączanie / blokowanie)</string>
+                <string name="extra_keys_special_button_mode_hold">Przytrzymywane (podczas naciskania)</string>
+
+                <!-- Extra keys panel section -->
+                <string name="extra_keys_category_title">Dodatkowe przyciski</string>
+                <string name="extra_keys_style_title">Styl przycisków</string>
+                <string name="extra_keys_style_default">Domyślny</string>
+                <string name="extra_keys_style_arrows_only">Tylko strzałki</string>
+                <string name="extra_keys_style_arrows_all">Wszystkie strzałki</string>
+                <string name="extra_keys_style_all">Wszystkie</string>
+                <string name="extra_keys_style_none">Brak</string>
+                <string name="extra_keys_text_all_caps_title">Etykiety wielkimi literami</string>
+                <string name="extra_keys_dynamic_font_size_title">Dynamiczny rozmiar czcionki</string>
+                <string name="extra_keys_dynamic_font_size_summary">Zmniejszaj rozmiar czcionki, gdy zwiększa się liczba kolumn lub gdy makra są przypisane do głównych akcji.</string>
+                <string name="extra_keys_font_size_title">Podstawowy rozmiar czcionki</string>
+                <string name="extra_keys_editor_tap_suffix"> (Dotknięcie)</string>
+                <string name="extra_keys_editor_swipe_up_suffix"> (↑)</string>
+                <string name="extra_keys_editor_swipe_down_suffix"> (↓)</string>
+                <string name="extra_keys_editor_swipe_left_suffix"> (←)</string>
+                <string name="extra_keys_editor_swipe_right_suffix"> (→)</string>
+                <string name="extra_keys_editor_remove_signal">Usuń %s</string>
+
+                <!-- Soft Keyboard Only If No Hardware-->
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">Ukrywaj klawiaturę ekranową po podłączeniu klawiatury fizycznej</string>
+
+                <!-- Keyboard State On Tab Switch -->
+                <string name="keyboard_state_follow_tab_switch_title">Stan klawiatury podczas przełączania kart</string>
+                <string name="keyboard_state_follow_tab_switch_summary">Przy przełączaniu kart przywracaj każdej z nich stan klawiatury z chwili, gdy ją opuszczałeś.</string>
+
+                <!-- Double Tap Terminal To Open Keyboard -->
+                <string name="double_tap_terminal_opens_keyboard_title">Dwukrotne dotknięcie terminala otwiera klawiaturę</string>
+                <string name="double_tap_terminal_opens_keyboard_summary">Otwiera klawiaturę, gdy pojedyncze dotknięcie jest przechwytywane przez aplikacje terminalowe.</string>
+
+        <!-- Terminal View Preferences -->
+
+            <!-- View Category -->
+            <string name="window_category_title">Okno</string>
+
+                <!-- Button Background Inactive Alpha -->
+                <string name="termux_button_bg_inactive_alpha_title" formatted="false">Nieprzezroczystość nieaktywnych elementów</string>
+
+                <!-- Button Background Active Alpha -->
+                <string name="termux_button_bg_active_alpha_title" formatted="false">Nieprzezroczystość aktywnych elementów</string>
+
+                <!-- Extra Keys Corner Radius -->
+                <string name="extra_keys_corner_radius_title">Promień zaokrąglenia przycisków</string>
+
+                <!-- Extra Keys Button Margin -->
+                <string name="extra_keys_button_margin_title">Odstępy między przyciskami</string>
+
+                <!-- Terminal View Margin Adjustment -->
+
+    <!-- Termux:API App Preferences -->
+    <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>
+    <string name="termux_api_preferences_summary">Preferencje aplikacji &TERMUX_API_APP_NAME;</string>
+
+    <!-- Termux:Float App Preferences -->
+    <string name="termux_float_preferences_title">&TERMUX_FLOAT_APP_NAME;</string>
+    <string name="termux_float_preferences_summary">Preferencje aplikacji &TERMUX_FLOAT_APP_NAME;</string>
+
+    <!-- Termux:Tasker App Preferences -->
+    <string name="termux_tasker_preferences_title">&TERMUX_TASKER_APP_NAME;</string>
+    <string name="termux_tasker_preferences_summary">Preferencje aplikacji &TERMUX_TASKER_APP_NAME;</string>
+
+    <!-- Termux:Widget App Preferences -->
+    <string name="termux_widget_preferences_title">&TERMUX_WIDGET_APP_NAME;</string>
+    <string name="termux_widget_preferences_summary">Preferencje aplikacji &TERMUX_WIDGET_APP_NAME;</string>
+
+    <!-- About Preference -->
+    <string name="about_preference_title">O aplikacji</string>
+
+    <!-- Theme Preference -->
+    <string name="theme_mode_title">Motyw aplikacji</string>
+
+    <!-- Color scheme preferences (per app theme) -->
+    <string name="color_scheme_dialog_title">Schemat kolorów terminala</string>
+    <string name="color_scheme_light_title">Schemat kolorów terminala (jasny motyw)</string>
+    <string name="color_scheme_light_summary">Schemat kolorów stosowany, gdy motyw aplikacji jest jasny.</string>
+    <string name="color_scheme_dark_title">Schemat kolorów terminala (ciemny motyw)</string>
+    <string name="color_scheme_dark_summary">Schemat kolorów stosowany, gdy motyw aplikacji jest ciemny.</string>
+
+    <!-- S5 category titles -->
+    <string name="tabs_category_title">Karty</string>
+
+    <!-- Message history preferences -->
+    <string name="input_history_max_title">Maksymalna liczba wpisów historii wprowadzania</string>
+    <string name="input_history_max_popup_limit_summary">W oknie historii wprowadzania wyświetlanych jest tylko pierwszych %1$d wpisów; pozostałe są dostępne przez autouzupełnianie.</string>
+    <string name="per_directory_input_history_title">Historia wprowadzania według katalogów</string>
+    <string name="per_directory_input_history_summary">Utrzymuj osobną historię wprowadzania dla każdego katalogu roboczego. Po wyłączeniu wszystkie sesje współdzielą jedną historię globalną.</string>
+    <string name="input_history_absorb_prefixes_title">Usuwaj krótsze prefiksy przy dodawaniu do historii wprowadzania</string>
+    <string name="input_history_absorb_prefixes_summary">Gdy do historii wprowadzania zostanie dodany dłuższy wpis, jego krótsze prefiksy są usuwane. Aby wprowadzić prefiks, przesuń w prawo po wpisie w historii lub w oknie autouzupełniania.</string>
+
+    <!-- Text input preferences -->
+    <string name="input_panel_title">Panel wprowadzania</string>
+    <string name="text_input_append_enter_title">Dodawaj znak Enter przy wysyłaniu</string>
+
+    <string name="text_input_action_on_send_title">Działanie po wysłaniu</string>
+    <string-array name="text_input_action_on_send_entries">
+        <item>Nic</item>
+        <item>Ukryj panel wprowadzania</item>
+        <item>Ukryj panel wprowadzania i klawiaturę</item>
+    </string-array>
+    <string-array name="text_input_action_on_send_values">
+        <item>none</item>
+        <item>hide_panel</item>
+        <item>hide_keyboard</item>
+    </string-array>
+
+    <!-- Directory history preferences -->
+    <string name="directory_history_max_title">Maksymalna liczba wpisów historii katalogów</string>
+
+    <!-- Session restore preferences -->
+    <string name="restore_tabs_title">Przywracaj karty przy uruchomieniu</string>
+
+    <!-- Screen orientation preference -->
+    <string name="screen_orientation_title">Orientacja ekranu</string>
+
+    <!-- Theme mode entries -->
+    <string name="theme_mode_entry_dark">Ciemny</string>
+    <string name="theme_mode_entry_light">Jasny</string>
+    <string name="theme_mode_entry_system">Domyślny (system)</string>
+
+    <!-- Screen orientation entries -->
+    <string name="screen_orientation_entry_follow_sensor">Zgodnie z czujnikiem</string>
+    <string name="screen_orientation_entry_portrait_follow_sensor">Pionowo (zgodnie z czujnikiem)</string>
+    <string name="screen_orientation_entry_landscape_follow_sensor">Poziomo (zgodnie z czujnikiem)</string>
+    <string name="screen_orientation_entry_portrait">Pionowo</string>
+    <string name="screen_orientation_entry_landscape">Poziomo</string>
+
+    <!-- Donate Preference -->
+    <string name="donate_preference_title">Wesprzyj</string>
+
+    <!-- Backup / Restore Preference -->
+    <string name="backup_preference_title">Utwórz kopię zapasową kontenera &TERMUX_APP_NAME;</string>
+    <string name="restore_preference_title">Przywróć kontener &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_dialog_title">Kopia zapasowa / przywracanie danych &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_warning_backup">Spowoduje to utworzenie skompresowanego archiwum katalogu danych &TERMUX_APP_NAME; (zainstalowane pakiety i środowisko wraz z katalogiem domowym).\n\nWybierz plik docelowy, w którym zostanie zapisana kopia zapasowa.</string>
+    <string name="backup_restore_warning_restore">Przywrócenie NADPISZE bieżący katalog danych &TERMUX_APP_NAME; (zainstalowane pakiety i katalog domowy) zawartością wybranego pliku kopii zapasowej. Istniejące dane ZOSTANĄ UTRACONE.\n\n⚠ Jeśli przywracanie nie powiedzie się — z powodu uszkodzonego lub niekompletnego pliku kopii zapasowej albo przerwania połączenia w trakcie procesu — środowisko &TERMUX_APP_NAME; zostanie POZOSTAWIONE PUSTE. Nie będzie możliwości odzyskania pierwotnych danych.\n\nTej operacji nie można cofnąć. Zdecydowanie zaleca się NAJPIERW utworzenie kopii zapasowej i sprawdzenie, czy plik kopii zapasowej jest prawidłowy.</string>
+    <string name="backup_restore_backup_started">Tworzenie kopii zapasowej…</string>
+    <string name="backup_restore_restore_started">Przywracanie kopii zapasowej…</string>
+    <string name="backup_restore_tar_not_found">Nie znaleziono pliku binarnego tar aplikacji &TERMUX_APP_NAME;. Otwórz &TERMUX_APP_NAME; co najmniej raz, aby można było skonfigurować kontener.</string>
+    <string name="backup_service_channel_name">Kopia zapasowa / przywracanie &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_title">Kopia zapasowa danych &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_restore_title">Przywracanie danych &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_progress">%1$d%%</string>
+    <string name="backup_progress_calculating_size">Obliczanie rozmiaru kopii zapasowej…</string>
+    <string name="backup_service_notification_success">Kopia zapasowa została utworzona pomyślnie</string>
+    <string name="backup_service_notification_restore_success">Dane zostały przywrócone pomyślnie</string>
+    <string name="backup_service_notification_success_with_warnings">Kopia zapasowa została utworzona z ostrzeżeniami</string>
+    <string name="backup_service_notification_restore_success_with_warnings">Dane zostały przywrócone z ostrzeżeniami</string>
+    <string name="backup_warning_some_files_changed">Niektóre pliki zmieniły się lub zniknęły podczas tworzenia kopii zapasowej</string>
+    <string name="backup_service_notification_failed">Tworzenie kopii zapasowej nie powiodło się</string>
+    <string name="backup_service_notification_restore_failed">Przywracanie nie powiodło się</string>
+    <string name="backup_dialog_run_in_background">Uruchom w tle</string>
+    <string name="backup_dialog_cancel">Anuluj</string>
+    <string name="backup_service_notification_cancel">Anuluj</string>
+    <string name="backup_restore_cancelled">Operacja anulowana</string>
+
+    <!-- Settings Backup / Restore -->
+    <string name="backup_restore_full_data_category_title">Kontener &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_settings_category_title">Ustawienia aplikacji</string>
+    <string name="backup_settings_title">Utwórz kopię zapasową ustawień aplikacji</string>
+    <string name="restore_settings_title">Przywróć ustawienia aplikacji</string>
+    <string name="settings_backup_warning">Spowoduje to zapisanie ustawień aplikacji &TERMUX_APP_NAME; (preferencji, schematu kolorów, czcionki i układu dodatkowych przycisków) w pliku kopii zapasowej.\n\nWybierz plik docelowy.</string>
+    <string name="settings_restore_warning">Spowoduje to przywrócenie ustawień aplikacji &TERMUX_APP_NAME; z pliku kopii zapasowej. Bieżące ustawienia zostaną nadpisane.</string>
+    <string name="settings_backup_progress">Tworzenie kopii zapasowej ustawień…</string>
+    <string name="settings_restore_progress">Przywracanie ustawień…</string>
+    <string name="settings_backup_success">Kopia zapasowa ustawień została utworzona pomyślnie</string>
+    <string name="settings_restore_success">Ustawienia zostały przywrócone pomyślnie</string>
+    <string name="settings_restart_required">Uruchom ponownie &TERMUX_APP_NAME;, aby wszystkie przywrócone ustawienia zaczęły obowiązywać.</string>
+    <string name="settings_backup_failed">Tworzenie kopii zapasowej ustawień nie powiodło się</string>
+    <string name="settings_restore_failed">Przywracanie ustawień nie powiodło się</string>
+    <string name="backup_include_tmp_checkbox">Uwzględnij katalog tmp (usr/tmp/)</string>
+    <string name="error_settings_restore_open_input">Nie udało się otworzyć pliku wejściowego.</string>
+
+    <!-- NEW STRINGS (extracted from hardcoded text) -->
+
+    <!-- Report Issue -->
+    <string name="report_issue_title">Zgłoś problem z &TERMUX_APP_NAME;</string>
+    <string name="report_issue_transcript_header">## Zapis terminala\n</string>
+    <string name="report_issue_transcript_footer">\n##\n</string>
+
+    <!-- Backup -->
+    <string name="backup_error_open_output">Nie udało się otworzyć pliku wyjściowego</string>
+
+    <!-- Session tabs -->
+    <string name="tab_close_description">Zamknij kartę</string>
+    <string name="tab_command_running">Polecenie jest wykonywane</string>
+    <string name="tab_command_success">Polecenie wykonane pomyślnie</string>
+    <string name="tab_command_error">Polecenie nie powiodło się</string>
+    <string name="tab_command_cancelled">Polecenie anulowane</string>
+    <string name="tab_program_idle">Program bezczynny</string>
+    <string name="tab_program_working">Program pracuje</string>
+    <string name="tab_program_done">Program zakończył pracę</string>
+    <string name="tab_program_error">Program zakończył się błędem</string>
+    <string name="tab_program_blocked">Program wymaga Twojej uwagi</string>
+    <string name="tab_program_blocked_permission">Program wymaga zatwierdzenia</string>
+    <string name="tab_program_blocked_question">Program czeka na odpowiedź</string>
+    <string name="tab_program_blocked_auth">Program wymaga zalogowania</string>
+    <string name="session_default_title">Terminal</string>
+    <string name="session_overview_preview_throttle_title">Maksymalna częstotliwość odświeżania terminala w trybie przeglądu</string>
+    <string name="session_overview_preview_throttle_unit">fps</string>
+    <string name="session_overview_preview_throttle_off_value">WYŁ.</string>
+    <string name="session_overview_active_terminal_highlight_title">Wyróżnianie aktywnego terminala w trybie przeglądu</string>
+    <string name="session_overview_session_description">%1$s, sesja terminala</string>
+    <string name="session_overview_session_selected_description">%1$s, sesja terminala, wybrana</string>
+    <string name="session_overview_close_session_description">Zamknij sesję %1$s</string>
+    <string name="swipe_rightmost_new_tab_title">Przesuń skrajną prawą kartę, aby utworzyć nową sesję</string>
+    <string name="gesture_directory_history_title">Pokazuj historię katalogów w geście przesunięcia</string>
+    <string name="new_tab_in_active_session_directory_title">Otwórz nową kartę w katalogu bieżącej sesji</string>
+    <string name="new_tab_placeholder_hint">Nowa sesja</string>
+
+    <!-- Text input show preference -->
+    <string name="text_input_toggle_button_title">Przycisk przełączania panelu wprowadzania</string>
+    <string name="text_input_over_terminal_title">Panel wprowadzania nad terminalem</string>
+    <string name="input_panel_quick_actions_title">Dodatkowe przyciski panelu wprowadzania</string>
+    <string name="input_panel_quick_actions_disabled_summary">Dodatkowe akcje są aktywowane przez przesunięcie palcem po przycisku przełączania panelu wprowadzania: w górę – historia wprowadzania, w dół – wklej ze schowka, w lewo – dołącz plik</string>
+
+    <!-- Message history -->
+    <string name="input_history_empty">Brak historii wprowadzania</string>
+    <string name="input_history_clear_all">Wyczyść historię…</string>
+    <string name="input_history_clear">WYCZYŚĆ</string>
+    <string name="input_history_save">ZAPISZ</string>
+    <string name="input_history_and">ORAZ</string>
+
+    <!-- Message history clear dialogs -->
+    <string name="input_history_clear_dialog_title">Wyczyść historię wprowadzania</string>
+    <string name="input_history_clear_question">Wyczyścić historię wprowadzania?</string>
+    <string name="input_history_clear_confirm_current">Wyczyścić wszystkie zapamiętane wpisy wprowadzania dla bieżącego katalogu? Tej operacji nie można cofnąć.</string>
+    <string name="input_history_clear_confirm_all">Wyczyścić całą historię wprowadzania? Tej operacji nie można cofnąć.</string>
+    <string name="input_history_clear_ok">OK</string>
+    <string name="input_history_clear_all_button">Wszystko</string>
+    <string name="input_history_clear_current_only_question">Wyczyścić historię wprowadzania tylko dla bieżącego katalogu?</string>
+    <string name="input_history_clear_all_question">Spowoduje to trwałe usunięcie wszystkich zapamiętanych wpisów wprowadzania.</string>
+    <string name="input_history_cleared">Historia wprowadzania wyczyszczona</string>
+
+    <!-- Directory history -->
+    <string name="directory_history_clear_dialog_title">Wyczyść historię katalogów</string>
+    <string name="directory_history_clear_confirm">Wyczyścić całą historię katalogów? Tej operacji nie można cofnąć.</string>
+    <string name="directory_history_cleared">Historia katalogów wyczyszczona</string>
+
+    <!-- FileReceiverActivity error messages -->
+    <string name="file_receiver_error_no_content">Akcja wysyłania nie zawiera treści — nie ma czego zapisać.</string>
+    <string name="file_receiver_error_no_data_uri">Nie przekazano URI danych.</string>
+    <string name="file_receiver_error_invalid_path">Ścieżka pliku z URI danych jest pusta, ma wartość null lub jest nieprawidłowa.</string>
+    <string name="file_receiver_error_cannot_open">Nie można otworzyć pliku: %s</string>
+    <string name="file_receiver_error_cannot_receive">Nie można odebrać żadnego pliku ani adresu URL.</string>
+    <string name="file_receiver_error_handle_shared">Nie można obsłużyć udostępnionej treści:\n\n%s</string>
+    <string name="file_receiver_error_no_editor">Nie znaleziono pliku:\n$HOME/bin/termux-file-editor\n\nUtwórz ten plik jako skrypt lub dowiązanie symboliczne. Zostanie wywołany z odebranym plikiem jako jedynym argumentem.</string>
+    <string name="file_receiver_error_no_url_opener">Nie znaleziono pliku:\n$HOME/bin/termux-url-opener\n\nUtwórz ten plik jako skrypt lub dowiązanie symboliczne. Zostanie wywołany z udostępnionym adresem URL jako pierwszym argumentem.</string>
+    <string name="file_receiver_error_empty_name">Nazwa pliku nie może być pusta ani mieć wartości null.</string>
+    <string name="file_receiver_error_cannot_create_dir">Nie można utworzyć katalogu: %s</string>
+    <string name="file_receiver_error_saving_file">Błąd podczas zapisywania pliku:\n\n%s</string>
+
+    <!-- Service notification strings -->
+    <plurals name="notification_sessions">
+        <item quantity="one">%d sesja</item>
+        <item quantity="few">%d sesje</item>
+        <item quantity="many">%d sesji</item>
+        <item quantity="other">%d sesji</item>
+    </plurals>
+    <plurals name="notification_tasks_separator">
+        <item quantity="one">, %d zadanie</item>
+        <item quantity="few">, %d zadania</item>
+        <item quantity="many">, %d zadań</item>
+        <item quantity="other">, %d zadania</item>
+    </plurals>
+    <string name="notification_wake_lock_held"> (blokada uśpienia aktywna)</string>
+
+    <!-- Session list -->
+    <string name="session_null_title">Sesja bez nazwy</string>
+
+    <!-- Extra keys -->
+    <string name="msg_extra_keys_load_failed">Nie udało się wczytać i ustawić właściwości \"%1$s\" z pliku właściwości: %2$s</string>
+    <string name="msg_extra_keys_create_failed">Nie można utworzyć domyślnych dodatkowych przycisków</string>
+
+    <!-- App language override -->
+    <string name="locale_override_title">Język aplikacji</string>
+    <string name="locale_override_entry_system">Domyślny (system)</string>
+    <string name="locale_override_entry_english">Angielski</string>
+
+    <!-- Native-language display names for the app-language picker (always shown in their own script) -->
+
+    <string name="extra_keys_visibility_title">Pokaż panel dodatkowych przycisków</string>
+
+    <!-- Text input auto-complete -->
+    <string name="autocomplete_sentences_enabled_title">Autouzupełnianie zdań</string>
+    <string name="autocomplete_sentences_enabled_summary">Proponuj autouzupełnianie zdań z historii wprowadzania podczas pisania.</string>
+    <string name="suggestions_max_count_title">Maksymalna liczba sugestii autouzupełniania</string>
+
+    <!-- Terminal preferences -->
+    <string name="terminal_advanced_title">Zaawansowane</string>
+    <string name="terminal_advanced_summary">Sesja, dźwięk i powiadomienia, aplikacje zewnętrzne, dodatki i debugowanie</string>
+
+    <string name="terminal_category_title">Terminal</string>
+    <string name="shortcuts_category_title">Skróty klawiaturowe</string>
+
+    <string name="external_apps_category_title">Aplikacje zewnętrzne</string>
+
+    <string name="addons_category_title">Dodatki</string>
+
+    <string name="sound_category_title">Dźwięk i powiadomienia</string>
+
+    <string name="session_category_title">Sesja</string>
+
+    <string name="empty_value_summary">Nie ustawiono</string>
+    <string name="shortcut_empty_summary">Nie ustawiono</string>
+
+    <string name="terminal_transcript_rows_title">Wiersze bufora przewijania terminala</string>
+    <string name="terminal_transcript_rows_summary">Liczba wierszy przechowywanych w buforze przewijania.</string>
+
+    <string name="delete_tmpdir_files_older_than_x_days_on_exit_title">Usuwaj stare pliki TMPDIR przy zamykaniu</string>
+    <string name="delete_tmpdir_files_older_than_x_days_on_exit_summary">Przy zamykaniu usuwaj z TMPDIR sesji pliki starsze niż N dni. Użyj -1, aby nigdy nie usuwać.</string>
+
+    <string name="invalid_number">Wprowadź prawidłową liczbę.</string>
+
+    <string name="session_shortcut_needs_modifier">Ustaw kombinację klawiszy z modyfikatorami Ctrl, Alt, Shift lub Fn.</string>
+    <string name="session_shortcut_needs_key">Dodaj klawisz, do którego mają być zastosowane modyfikatory.</string>
+
+    <string name="terminal_cursor_style_title">Styl kursora</string>
+
+    <string name="terminal_cursor_blink_rate_title">Interwał migania kursora</string>
+    <string name="terminal_cursor_blink_rate_summary">Interwał migania kursora w milisekundach.</string>
+
+    <string name="terminal_cursor_blink_enabled_title">Miganie kursora</string>
+
+    <string name="terminal_stretch_glyph_grid_title">Rozciągaj siatkę znaków terminala</string>
+    <string name="terminal_stretch_glyph_grid_summary">Wypełnia obszar rysowania siatką komórek, zachowując naturalne proporcje tekstu.</string>
+
+    <string name="bell_character_title">Działanie dzwonka</string>
+
+    <string name="terminal_margin_left_title">Lewy margines</string>
+
+    <string name="terminal_margin_top_title">Górny margines</string>
+
+    <string name="terminal_margin_right_title">Prawy margines</string>
+
+    <string name="terminal_margin_bottom_title">Dolny margines</string>
+
+    <string name="terminal_background_transparency_title">Przezroczystość tła</string>
+
+    <string name="terminal_background_blur_radius_title">Promień rozmycia tła</string>
+    <string name="terminal_background_blur_radius_summary">Duży promień rozmycia może zwiększyć zużycie energii w przypadku dynamicznych teł. W przypadku statycznych teł wpływ na zużycie energii jest nieznaczny.</string>
+
+    <string name="terminal_toolbar_scale_title">Skala wysokości panelu</string>
+
+    <string name="default_working_directory_title">Domyślny katalog roboczy</string>
+    <string name="default_working_directory_summary">Katalog otwierany dla nowych sesji. Pozostaw to pole puste, aby używać katalogu domowego.</string>
+
+    <string name="back_key_sends_escape_title">Wysyłaj Escape po naciśnięciu klawisza Wstecz</string>
+
+    <string name="volume_keys_title">Klawisze głośności jako modyfikatory</string>
+    <string name="volume_keys_summary">Przytrzymaj Ctrl lub Fn, naciskając odpowiednio klawisze zmniejszania lub zwiększania głośności urządzenia. Aby w tym trybie otworzyć panel głośności, użyj Fn + v.</string>
+
+    <string name="soft_keyboard_toggle_behaviour_title">Działanie przełączania klawiatury</string>
+
+    <string name="ctrl_space_workaround_title">Obejście problemu z Ctrl+Spacja</string>
+
+    <string name="enforce_char_based_input_title">Wymuszaj wprowadzanie znakowe</string>
+
+    <string name="disable_hardware_keyboard_shortcuts_title">Wyłącz skróty klawiatury fizycznej</string>
+
+    <string name="scroll_on_new_output_title">Przewijaj przy nowych danych wyjściowych</string>
+
+    <string name="terminal_onclick_url_open_title">Otwieraj linki po dotknięciu</string>
+    <string name="title_open_url">Otworzyć link?</string>
+    <string name="action_open">Otwórz</string>
+    <string name="msg_url_scheme_not_allowed">Ten typ linku jest niedozwolony.</string>
+
+    <string name="fullscreen_title">Pełny ekran</string>
+    <string name="terminal_osc94_progress_display_title">Wyświetlanie postępu OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">Na pasku stanu</string>
+    <string name="terminal_osc94_progress_display_terminal_top">Na górze terminala</string>
+    <string name="terminal_osc94_progress_display_tab_only">Tylko na karcie</string>
+    <string name="fullscreen_mode_entry_off">Wyłączone</string>
+    <string name="fullscreen_mode_entry_landscape">Tylko poziomo</string>
+    <string name="fullscreen_mode_entry_on">Włączone</string>
+    <string name="extend_into_cutout_title">Rozszerzaj w obszar wycięcia ekranu</string>
+    <string name="bubble_on_background_title">Bąbel w tle</string>
+    <string name="bubble_on_background_summary">Pokazuj bąbel, gdy aplikacja przechodzi w tło, aby uzyskać szybki dostęp do terminala nad innymi aplikacjami</string>
+    <string name="bubble_window_height_title">Wysokość okna bąbla</string>
+
+    <string name="shortcut_create_session_title">Nowa sesja</string>
+    <string name="shortcut_next_session_title">Następna sesja</string>
+    <string name="shortcut_previous_session_title">Poprzednia sesja</string>
+    <string name="shortcut_rename_session_title">Zmień nazwę sesji</string>
+    <string name="shortcut_previous_prompt_title">Poprzedni znak zachęty</string>
+    <string name="shortcut_next_prompt_title">Następny znak zachęty</string>
+
+    <string name="allow_external_apps_title">Zezwalaj aplikacjom zewnętrznym</string>
+    <string name="allow_external_apps_summary">Zezwalaj innym aplikacjom na uruchamianie poleceń &TERMUX_APP_NAME; za pomocą RUN_COMMAND.</string>
+
+    <string name="disable_file_share_receiver_title">Wyłącz odbiornik udostępnianych plików</string>
+
+    <string name="disable_file_view_receiver_title">Wyłącz odbiornik podglądu plików</string>
+
+    <string name="run_termux_am_socket_server_title">Uruchamiaj serwer gniazd termux-am</string>
+
+    <string name="hide_soft_keyboard_on_startup_title">Ukrywaj klawiaturę ekranową przy uruchomieniu</string>
+
+    <!-- Terminal preference list-entries -->
+    <string name="terminal_cursor_style_block">Blok</string>
+    <string name="terminal_cursor_style_underline">Podkreślenie</string>
+    <string name="terminal_cursor_style_bar">Pasek</string>
+
+    <string name="bell_character_vibrate">Wibracja</string>
+    <string name="bell_character_beep">Sygnał dźwiękowy</string>
+    <string name="bell_character_ignore">Ignoruj</string>
+
+    <string name="soft_keyboard_toggle_show_hide">Pokaż / ukryj</string>
+    <string name="soft_keyboard_toggle_enable_disable">Włącz / wyłącz</string>
+
+    <!-- Extra Keys Editor -->
+    <string name="extra_keys_editor_title">Edytor dodatkowych przycisków</string>
+    <string name="extra_keys_editor_columns_title">Kolumny</string>
+    <string name="extra_keys_editor_rows_title">Wiersze</string>
+    <string name="extra_keys_editor_signal_dialog_title">Przypisz akcję</string>
+    <string name="extra_keys_editor_custom_text_title">Symbol/tekst</string>
+    <string name="extra_keys_editor_max_signals">Maksymalnie 8 akcji na przycisk</string>
+    <string name="extra_keys_editor_done">Gotowe</string>
+    <string name="extra_keys_editor_open_editor">Edytuj dodatkowe przyciski</string>
+    <string name="extra_keys_edge_indicators_title">Wskaźniki kierunku przesunięcia</string>
+    <string name="extra_keys_editor_hint">Dotknij, aby przypisać główną akcję.\nPrzesuń ↑, ↓, ← lub →, aby przypisać akcje do gestów.\nPrzytrzymaj przycisk, aby ustawić jego etykietę.</string>
+    <string name="extra_keys_editor_mode_assign">Przypisz</string>
+    <string name="extra_keys_editor_mode_move">Przenieś</string>
+    <string name="extra_keys_editor_hint_move">Przeciągnij przycisk na inną komórkę, aby przenieść go lub zamienić wszystkie jego akcje.</string>
+    <string name="extra_keys_editor_label_dialog_title">Etykieta</string>
+
+    <string name="extra_keys_haptic_title">Wibracje dotykowe</string>
+    <string name="extra_keys_haptic_all">Dotknięcia i gesty</string>
+    <string name="extra_keys_haptic_gestures">Tylko gesty</string>
+    <string name="extra_keys_haptic_off">Wyłączone</string>
+
+    <!-- Extra keys visibility entries -->
+    <string name="extra_keys_visibility_always">Zawsze</string>
+    <string name="extra_keys_visibility_keyboard">Tylko gdy klawiatura jest otwarta</string>
+    <string name="extra_keys_visibility_keyboard_landscape">Zawsze; w orientacji poziomej tylko gdy klawiatura jest otwarta</string>
+    <string name="extra_keys_visibility_never">Nigdy</string>
+
+    <!-- Extra keys editor signal entries -->
+    <string name="extra_keys_editor_signal_ctrl">CTRL</string>
+    <string name="extra_keys_editor_signal_alt">ALT</string>
+    <string name="extra_keys_editor_signal_shift">SHIFT</string>
+    <string name="extra_keys_editor_signal_fn">FN</string>
+    <string name="extra_keys_editor_signal_keyboard">Przełączanie klawiatury</string>
+    <string name="extra_keys_editor_signal_paste">Wklej</string>
+    <string name="extra_keys_editor_signal_send_input">Wyślij zawartość panelu wprowadzania</string>
+    <string name="extra_keys_editor_signal_toggle_input_panel">Przełączanie panelu wprowadzania</string>
+    <string name="extra_keys_editor_signal_scroll_lock">Scroll Lock</string>
+    <string name="extra_keys_editor_signal_esc">Esc</string>
+    <string name="extra_keys_editor_signal_tab">Tab</string>
+    <string name="extra_keys_editor_signal_home">Home</string>
+    <string name="extra_keys_editor_signal_end">End</string>
+    <string name="extra_keys_editor_signal_page_up">Page Up</string>
+    <string name="extra_keys_editor_signal_page_down">Page Down</string>
+    <string name="extra_keys_editor_signal_insert">Insert</string>
+    <string name="extra_keys_editor_signal_delete">Delete</string>
+    <string name="extra_keys_editor_signal_backspace">Backspace</string>
+    <string name="extra_keys_editor_signal_up">W górę</string>
+    <string name="extra_keys_editor_signal_left">W lewo</string>
+    <string name="extra_keys_editor_signal_right">W prawo</string>
+    <string name="extra_keys_editor_signal_down">W dół</string>
+    <string name="extra_keys_editor_signal_enter">Enter</string>
+    <!-- F1-F12 -->
+    <string name="extra_keys_editor_signal_f1">F1</string>
+    <string name="extra_keys_editor_signal_f2">F2</string>
+    <string name="extra_keys_editor_signal_f3">F3</string>
+    <string name="extra_keys_editor_signal_f4">F4</string>
+    <string name="extra_keys_editor_signal_f5">F5</string>
+    <string name="extra_keys_editor_signal_f6">F6</string>
+    <string name="extra_keys_editor_signal_f7">F7</string>
+    <string name="extra_keys_editor_signal_f8">F8</string>
+    <string name="extra_keys_editor_signal_f9">F9</string>
+    <string name="extra_keys_editor_signal_f10">F10</string>
+    <string name="extra_keys_editor_signal_f11">F11</string>
+    <string name="extra_keys_editor_signal_f12">F12</string>
+    <string name="extra_keys_editor_signal_custom">Symbol/tekst…</string>
+    <string name="extra_keys_editor_signal_add_delay">Opóźnienie…</string>
+    <string name="extra_keys_editor_delay_dialog_title">Dodaj opóźnienie</string>
+    <string name="extra_keys_editor_delay_format">⏱ %d ms</string>
+    <string name="extra_keys_editor_delay_hint">Opóźnienie</string>
+
+    <!-- Bootstrap Selector Activity -->
+    <string name="bootstrap_selector_install_local_title">Zainstalować lokalny bootstrap?</string>
+    <string name="bootstrap_selector_install_local_message">Lokalny plik zip bootstrap może wykonywać dowolny kod. Kontynuuj tylko wtedy, gdy ufasz temu plikowi.</string>
+    <string name="bootstrap_selector_install">Zainstaluj</string>
+    <string name="bootstrap_selector_title">Instalacja bootstrap &TERMUX_APP_NAME;</string>
+
+    <string name="bootstrap_selector_download">Pobierz zalecany bootstrap</string>
+    <string name="bootstrap_selector_pick_zip">Wybierz lokalny plik .zip</string>
+    <string name="bootstrap_selector_retry">Spróbuj ponownie</string>
+    <string name="bootstrap_selector_cancel">Anuluj</string>
+    <string name="bootstrap_selector_offline">Zainstaluj minimalny bootstrap offline (podstawowa powłoka)</string>
+    <string name="bootstrap_progress_title">Instalowanie bootstrap</string>
+
+    <!-- Bootstrap Download Service -->
+    <string name="bootstrap_download_status_connecting">Łączenie</string>
+    <string name="bootstrap_download_progress_preparing">Przygotowywanie pobierania</string>
+    <string name="bootstrap_download_status_installing">Instalowanie</string>
+    <string name="bootstrap_download_progress_extracting">Rozpakowywanie pakietów bootstrap</string>
+    <string name="bootstrap_download_status_done">Gotowe</string>
+    <string name="bootstrap_download_status_installed">Bootstrap zainstalowany</string>
+    <string name="bootstrap_download_status_failed">Niepowodzenie</string>
+    <string name="bootstrap_download_progress_copying_local">Kopiowanie lokalnego pliku</string>
+    <string name="bootstrap_download_progress_copying_internal">Kopiowanie do pamięci wewnętrznej</string>
+    <string name="bootstrap_download_status_downloading">Pobieranie</string>
+    <string name="bootstrap_download_status_verifying">Weryfikowanie</string>
+    <string name="bootstrap_download_progress_checking_sha">Sprawdzanie SHA-256</string>
+    <string name="bootstrap_download_notification_starting">Uruchamianie</string>
+    <string name="bootstrap_download_channel_name">Pobieranie bootstrap &TERMUX_APP_NAME;</string>
+    <string name="bootstrap_download_notification_title_failed">Instalacja bootstrap nie powiodła się</string>
+
+    <!-- File Receiver -->
+    <string name="file_receiver_bootstrap_not_installed">Bootstrap nie jest zainstalowany. Najpierw otwórz aplikację &TERMUX_APP_NAME;.</string>
+
+    <!-- Run Command Service -->
+    <string name="run_command_bootstrap_not_installed">Bootstrap nie jest zainstalowany. Otwórz &TERMUX_APP_NAME;, aby najpierw go zainstalować.</string>
+
+    <!-- Bootstrap install progress (TermuxInstaller) -->
+    <string name="bootstrap_install_progress_verify_manifest">Weryfikowanie manifestu pakietu</string>
+    <string name="bootstrap_install_progress_extract">Rozpakowywanie pakietów</string>
+    <string name="bootstrap_install_progress_finalize">Finalizowanie instalacji</string>
+    <string name="bootstrap_install_progress_write_variant">Zapisywanie znacznika wariantu</string>
+    <string name="bootstrap_install_progress_done">Gotowe</string>
+
+    <!-- AbiUtils error messages -->
+    <string name="error_abi_arch_mismatch">Architektura bootstrap „%1$s” nie pasuje do architektury urządzenia „%2$s”. Dostępne ABI: %3$s</string>
+
+    <!-- BootstrapManifest error messages -->
+    <string name="error_bootstrap_manifest_missing_variant">Brak pola „variant” w BOOTSTRAP_INFO</string>
+    <string name="error_bootstrap_manifest_missing_arch">Brak pola „arch” w BOOTSTRAP_INFO</string>
+
+    <!-- TermuxInstaller error messages -->
+    <string name="error_bootstrap_install_in_progress">Instalacja bootstrap jest już w toku</string>
+    <string name="error_bootstrap_zip_not_found">Nie znaleziono pliku zip bootstrap: %1$s</string>
+    <string name="error_bootstrap_create_temp_dir">Nie udało się utworzyć katalogu tymczasowego: %1$s</string>
+    <string name="error_bootstrap_rename_prefix">Nie udało się zmienić nazwy istniejącego prefiksu na kopię zapasową</string>
+    <string name="error_bootstrap_rename_temp">Nie udało się zmienić nazwy katalogu tymczasowego na katalog prefiksu</string>
+    <string name="error_bootstrap_invalid_zip_entry">Nieprawidłowa nazwa wpisu zip: %1$s</string>
+    <string name="error_bootstrap_duplicate_zip_entry">Zduplikowany wpis zip: %1$s</string>
+    <string name="error_bootstrap_directory_metadata_entry">Wpis katalogowy o nazwie pliku metadanych: %1$s</string>
+    <string name="error_bootstrap_failed_mkdir">Nie udało się utworzyć katalogu: %1$s</string>
+    <string name="error_bootstrap_entry_too_large">Wpis jest zbyt duży: %1$s (%2$s bajtów)</string>
+    <string name="error_bootstrap_compression_ratio">Przekroczono dopuszczalny współczynnik kompresji wpisu: %1$s</string>
+    <string name="error_bootstrap_total_size_exceeded">Całkowity rozmiar po rozpakowaniu przekracza limit</string>
+    <string name="error_bootstrap_too_many_entries">Zbyt wiele wpisów zip</string>
+    <string name="error_bootstrap_symlink_parent_dir">Nie udało się utworzyć katalogu nadrzędnego dla dowiązania symbolicznego: %1$s</string>
+    <string name="error_bootstrap_symlink_create">Nie udało się utworzyć dowiązania symbolicznego: %1$s -&gt; %2$s</string>
+    <string name="error_bootstrap_symlink_line">Nieprawidłowy wiersz dowiązania symbolicznego: %1$s</string>
+    <string name="error_bootstrap_unsupported_file_type">Nieobsługiwany typ pliku: %1$s</string>
+    <string name="error_bootstrap_symlink_target_empty">Pusty cel dowiązania symbolicznego: %1$s</string>
+    <string name="error_bootstrap_symlink_absolute">Bezwzględny cel dowiązania symbolicznego jest niedozwolony: %1$s</string>
+    <string name="error_bootstrap_symlink_no_parent">Dowiązanie symboliczne nie ma katalogu nadrzędnego: %1$s</string>
+    <string name="error_bootstrap_symlink_escapes_root">Dowiązanie symboliczne wykracza poza katalog główny rozpakowywania: %1$s -&gt; %2$s</string>
+    <string name="error_bootstrap_path_traversal">Wykryto próbę wyjścia poza katalog we wpisie zip: %1$s</string>
+    <string name="error_bootstrap_no_symlinks">Nie znaleziono pliku SYMLINKS.txt</string>
+    <string name="error_bootstrap_move_prefix">Nie udało się przenieść katalogu przygotowawczego prefiksu &TERMUX_APP_NAME; do katalogu prefiksu.</string>
+    <string name="error_bootstrap_embedded_lib">Wbudowana biblioteka bootstrap nie jest dostępna</string>
+
+    <!-- BootstrapDownloadService error messages -->
+    <string name="error_bootstrap_download_cache_dir">Nie udało się utworzyć katalogu pamięci podręcznej</string>
+    <string name="error_bootstrap_download_read_uri">Nie można odczytać URI — uprawnienie mogło zostać odebrane.</string>
+    <string name="error_bootstrap_download_storage">Za mało miejsca w pamięci. Potrzebne co najmniej %1$s wolnego miejsca, dostępne %2$s.</string>
+    <string name="error_bootstrap_download_https">Dozwolone są tylko adresy URL HTTPS.</string>
+    <string name="error_bootstrap_download_http">Błąd HTTP %1$d dla adresu %2$s</string>
+    <string name="error_bootstrap_download_sha_mismatch">Niezgodność SHA-256. Oczekiwano %1$s, otrzymano %2$s</string>
+    <string name="error_bootstrap_download_rename">Nie udało się zmienić nazwy pliku tymczasowego</string>
+
+    <!-- TermuxBackupUtils error messages -->
+    <string name="error_tar_health_check_exit">Kontrola stanu pliku binarnego tar nie powiodła się (kod wyjścia %1$d)</string>
+    <string name="error_tar_health_check">Kontrola stanu pliku binarnego tar nie powiodła się: %1$s</string>
+    <string name="error_backup_recreate_dir">Nie udało się ponownie utworzyć %1$s</string>
+    <string name="error_restore_io">Błąd wejścia/wyjścia podczas przywracania: %1$s</string>
+    <string name="error_backup_io">Błąd wejścia/wyjścia: %1$s</string>
+    <string name="error_tar_exit_code">tar zakończył się z kodem %1$d</string>
+
+    <!-- TermuxBootstrapState -->
+    <string name="error_bootstrap_state_create_dir">Nie udało się utworzyć katalogu etc/termux</string>
+
+    <!-- Sha256 -->
+    <string name="error_sha256_not_available">Funkcja SHA-256 jest niedostępna</string>
+
+    <!-- TermuxServiceConnectionManager -->
+    <string name="error_bind_service">Wywołanie bindService() nie powiodło się</string>
+
+    <!-- TermuxOpenReceiver -->
+    <string name="error_invalid_path">Nieprawidłowa ścieżka: %1$s</string>
+
+    <!-- Bootstrap crash notification -->
+    <string name="notification_bootstrap_crash_title">Błąd bootstrap</string>
+    <string name="notification_bootstrap_crash_body">## Błąd bootstrap\n\n%1$s</string>
+
+    <!-- BootstrapDownloadService humanSize -->
+    <string name="human_size_format" formatted="false">%.1f %s</string>
+    <string name="human_size_progress_format">%1$s / %2$s</string>
+    <string-array name="human_size_units">
+        <item>B</item>
+        <item>KB</item>
+        <item>MB</item>
+        <item>GB</item>
+    </string-array>
+    <!-- Extra Keys Editor: session profiles -->
+    <string name="extra_keys_editor_profile_default">Domyślny</string>
+    <string name="extra_keys_editor_profile_add">Dodaj profil</string>
+    <string name="extra_keys_editor_profile_delete">Usuń profil</string>
+    <string name="extra_keys_editor_profile_add_title">Nowy profil dodatkowych przycisków</string>
+    <string name="extra_keys_editor_profile_name_hint">Nazwa profilu</string>
+    <string name="extra_keys_editor_profile_exists">Profil o tej nazwie już istnieje.</string>
+    <string name="extra_keys_editor_profile_delete_title">Usuń profil</string>
+    <string name="extra_keys_editor_profile_delete_confirm">Usunąć profil „%1$s”? Jego prefiksy sesji nie będą już aktywować tego układu.</string>
+    <string name="extra_keys_editor_profile_prefix_title">Prefiksy sesji</string>
+    <string name="extra_keys_editor_profile_prefix_hint">Na przykład: nano, vim, htop</string>
+
+    <!-- Extra Keys Editor: single profile export/import -->
+    <string name="extra_keys_editor_profile_export">Eksportuj profil</string>
+    <string name="extra_keys_editor_profile_import">Importuj profil</string>
+    <string name="extra_keys_editor_profile_export_progress">Eksportowanie profilu…</string>
+    <string name="extra_keys_editor_profile_import_progress">Importowanie profilu…</string>
+    <string name="extra_keys_editor_profile_export_success">Profil został wyeksportowany pomyślnie</string>
+    <string name="extra_keys_editor_profile_import_success">Profil „%1$s” został zaimportowany pomyślnie</string>
+    <string name="extra_keys_editor_profile_export_failed">Eksport nie powiódł się</string>
+    <string name="extra_keys_editor_profile_import_failed">Import nie powiódł się</string>
+    <string name="extra_keys_editor_profile_import_default_name">Zaimportowany</string>
+
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
+         TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
+    <string name="terminal_font_size_title" formatted="false">Rozmiar czcionki</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">Rozmiar czcionki w orientacji poziomej</string>
+    <string name="terminal_font_size_overview_title" formatted="false">Rozmiar czcionki terminala w trybie przeglądu</string>
+    <string name="terminal_font_size_overview_summary">Ponownie przelicza układ terminali przy wchodzeniu do trybu przeglądu i wychodzeniu z niego</string>
+    <string name="terminal_font_size_off_value">WYŁ.</string>
+
+    <!-- ===================== Floating bubble window =====================
+         Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only
+         shown where the platform can actually bubble, and the button on the service notification
+         is now the single manual entry point: there is no context-menu item any more. -->
+    <string name="action_open_in_bubble">Bąbel</string>
+    <string name="bubble_notification_channel_description">Pływające okno terminala na wierzchu innych aplikacji</string>
+    <string name="terminal_notification_channel_description">Wiadomości od programów działających w sesji terminala</string>
+
+    <!-- ===================== Compact extra-keys panel =====================
+         The panel folds its rows when the window is in landscape. The fold is a derived layout, so
+         these strings describe the behaviour and the order of the keys inside a folded row; the
+         stored layout is never rewritten. The preview title labels the read-only preview of the
+         folded panel under the editable grid in the extra-keys editor. -->
+    <string name="extra_keys_compact_landscape_title">Kompaktowy panel w orientacji poziomej</string>
+    <string name="extra_keys_compact_landscape_summary">W orientacji poziomej 2–3 wiersze są zwijane w jeden, a 4 wiersze w dwa.</string>
+    <string name="extra_keys_compact_mode_title">Kolejność zwijania</string>
+    <string name="extra_keys_compact_mode_rows">Według wierszy</string>
+    <string name="extra_keys_compact_mode_columns">Według kolumn</string>
+    <string name="termux_notification_deduplication_title">Deduplikacja powiadomień</string>
+    <string name="termux_notification_deduplication_summary">Odrzucaj powiadomienia przychodzące w ciągu %1$d milisekund od wysłania ostatniego powiadomienia</string>
+
+    <!-- Delivery mode for OSC 99 notifications. The toast is the ordinary system popup Termux
+         already uses and needs no extra permission; the system notification is the original
+         behaviour and needs only notification permission. The toast's vibration/sound is the
+         existing "Bell behavior" setting, so no signal option is repeated here. -->
+    <string name="termux_notification_delivery_mode_title">Dostarczanie powiadomień OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">Dostarczanie powiadomień OSC 133</string>
+    <string name="termux_notification_delivery_mode_notification">Powiadomienie systemowe</string>
+    <string name="termux_notification_delivery_mode_toast">Wyskakujący komunikat</string>
+
+    <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
+    <string name="termux_notification_prefix_filters_title">Wykluczaj powiadomienia OSC 99 według prefiksu…</string>
+    <string name="termux_notification_filters_dialog_title">Prefiksy wykluczonych powiadomień</string>
+    <string name="termux_notification_filters_close">Zamknij</string>
+    <string name="termux_notification_filters_empty">Brak filtrów</string>
+    <string name="termux_notification_filter_dialog_title">Filtr</string>
+    <string name="termux_notification_filter_mode_title">Tytuł</string>
+    <string name="termux_notification_filter_mode_body">Treść</string>
+    <string name="termux_notification_filter_prefix">Prefiks</string>
+    <string name="termux_notification_filter_prefix_required">Wprowadź prefiks</string>
+    <string name="termux_notification_filter_duplicate">Ten filtr już istnieje</string>
+    <string name="termux_notification_filter_add">Dodaj</string>
+    <string name="termux_notification_filter_save">Zapisz</string>
+    <string name="termux_notification_filter_delete">Usuń filtr</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">Wykluczaj obsługę OSC 133 dla kart z prefiksami…</string>
+    <string name="termux_osc133_filters_dialog_title">Prefiksy wykluczonych kart OSC 133</string>
+    <string name="termux_osc133_filters_close">Zamknij</string>
+    <string name="termux_osc133_filters_empty">Brak filtrów</string>
+    <string name="termux_osc133_filter_dialog_title">Filtr</string>
+    <string name="termux_osc133_filter_mode_notifications">Powiadomienia</string>
+    <string name="termux_osc133_filter_mode_statuses">Statusy</string>
+    <string name="termux_osc133_filter_modes_both">Powiadomienia, statusy</string>
+    <string name="termux_osc133_filter_prefix">Prefiks</string>
+    <string name="termux_osc133_filter_prefix_required">Wprowadź prefiks</string>
+    <string name="termux_osc133_filter_mode_required">Wybierz co najmniej jedną opcję</string>
+    <string name="termux_osc133_filter_duplicate">Ten filtr już istnieje</string>
+    <string name="termux_osc133_filter_add">Dodaj</string>
+    <string name="termux_osc133_filter_save">Zapisz</string>
+    <string name="command_notification_success">Sukces</string>
+    <string name="command_notification_error">Błąd</string>
+</resources>

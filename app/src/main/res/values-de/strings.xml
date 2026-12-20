@@ -140,6 +140,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="msg_max_terminals_reached">Schließen Sie bestehende Terminals, bevor Sie neue erstellen.</string>
     <string name="msg_select_url_copied_to_clipboard">URL in die Zwischenablage kopiert</string>
     <string name="msg_terminal_font_applied">Schriftart angewendet</string>
+    <string name="msg_font_import_failed">Schriftart konnte nicht importiert werden</string>
     <string name="msg_terminal_reset">Terminal zurückgesetzt</string>
     <string name="notification_action_exit">Beenden</string>
     <string name="notification_action_wake_lock">Wakelock halten</string>
@@ -170,6 +171,18 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_tab_panel_position_bottom_landscape_top">Unten; im Querformat oben</string>
     <string name="shared_user_label">Termux-Benutzer</string>
     <string name="tab_close_description">Tab schließen</string>
+    <string name="tab_command_running">Befehl wird ausgeführt</string>
+    <string name="tab_command_success">Befehl erfolgreich abgeschlossen</string>
+    <string name="tab_command_error">Befehl fehlgeschlagen</string>
+    <string name="tab_command_cancelled">Befehl abgebrochen</string>
+    <string name="tab_program_idle">Programm im Leerlauf</string>
+    <string name="tab_program_working">Programm arbeitet</string>
+    <string name="tab_program_done">Programm beendet</string>
+    <string name="tab_program_error">Programm fehlgeschlagen</string>
+    <string name="tab_program_blocked">Programm benötigt Ihre Aktion</string>
+    <string name="tab_program_blocked_permission">Programm benötigt eine Genehmigung</string>
+    <string name="tab_program_blocked_question">Programm benötigt eine Antwort</string>
+    <string name="tab_program_blocked_auth">Programm benötigt eine Anmeldung</string>
     <string name="termux_api_preferences_summary">Einstellungen für die Termux:API-App</string>
     <string name="termux_button_bg_active_alpha_title" formatted="false">Hintergrunddeckkraft aktiver Elemente</string>
     <string name="termux_button_bg_inactive_alpha_title" formatted="false">Hintergrunddeckkraft inaktiver Elemente</string>
@@ -382,7 +395,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="bell_character_title">Verhalten bei Bell-Signal</string>
 
     <string name="terminal_stretch_glyph_grid_title">Terminal-Glyphenraster strecken</string>
-    <string name="terminal_stretch_glyph_grid_summary">Entfernt den Innenabstand in der Zeichenfläche des Terminals.</string>
+    <string name="terminal_stretch_glyph_grid_summary">Füllt die Zeichenfläche des Terminals mit dem Zellenraster und behält dabei die natürlichen Proportionen des Textes bei.</string>
 
     <string name="terminal_margin_left_title">Linker Abstand</string>
     <string name="terminal_margin_top_title">Oberer Abstand</string>
@@ -418,8 +431,13 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="terminal_onclick_url_open_title">Links durch Antippen öffnen</string>
     <string name="title_open_url">Link öffnen</string>
     <string name="action_open">Öffnen</string>
+    <string name="msg_url_scheme_not_allowed">Dieser Linktyp ist nicht zulässig.</string>
 
     <string name="fullscreen_title">Vollbildmodus</string>
+    <string name="terminal_osc94_progress_display_title">Fortschrittsanzeige für OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">In der Statusleiste</string>
+    <string name="terminal_osc94_progress_display_terminal_top">Oben im Terminal</string>
+    <string name="terminal_osc94_progress_display_tab_only">Nur im Tab</string>
     <string name="fullscreen_mode_entry_off">Aus</string>
     <string name="fullscreen_mode_entry_landscape">Nur im Querformat</string>
     <string name="fullscreen_mode_entry_on">Ein</string>
@@ -434,6 +452,8 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="shortcut_next_session_title">Nächste Sitzung</string>
     <string name="shortcut_previous_session_title">Vorherige Sitzung</string>
     <string name="shortcut_rename_session_title">Sitzung umbenennen</string>
+    <string name="shortcut_previous_prompt_title">Vorheriger Prompt</string>
+    <string name="shortcut_next_prompt_title">Nächster Prompt</string>
 
     <string name="allow_external_apps_title">Externe Befehle erlauben</string>
     <string name="allow_external_apps_summary">Anderen Apps erlauben, Termux-Befehle über RUN_COMMAND zu starten.</string>
@@ -537,7 +557,6 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="session_overview_preview_throttle_unit">fps</string>
     <string name="session_overview_preview_throttle_off_value">AUS</string>
     <string name="session_default_title">Terminal</string>
-    <string name="session_overview_description">Alle Terminalsitzungen</string>
     <string name="session_overview_session_description">%1$s, Terminalsitzung</string>
     <string name="session_overview_session_selected_description">%1$s, Terminalsitzung, ausgewählt</string>
     <string name="session_overview_close_session_description">Sitzung %1$s schließen</string>
@@ -711,6 +730,10 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="terminal_notification_channel_description">Nachrichten von Programmen, die in einer Terminalsitzung laufen</string>
     <string name="termux_notification_deduplication_title">Doppelte Benachrichtigungen verwerfen</string>
     <string name="termux_notification_deduplication_summary">Benachrichtigungen verwerfen, die innerhalb von %1$d Millisekunden nach der zuletzt gesendeten Benachrichtigung eintreffen</string>
+    <string name="termux_notification_delivery_mode_title">Zustellung von OSC-99-Benachrichtigungen</string>
+    <string name="termux_notification_osc133_delivery_mode_title">Zustellung von OSC-133-Benachrichtigungen</string>
+    <string name="termux_notification_delivery_mode_notification">Systembenachrichtigung</string>
+    <string name="termux_notification_delivery_mode_toast">Pop-up-Toast</string>
 
     <!-- Prefix filters for terminal notifications. -->
     <string name="termux_notification_prefix_filters_title">Benachrichtigungen anhand von Präfixen ausschließen...</string>
@@ -726,6 +749,22 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_notification_filter_add">Hinzufügen</string>
     <string name="termux_notification_filter_save">Speichern</string>
     <string name="termux_notification_filter_delete">Filter löschen</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">OSC-133-Verarbeitung für Tabs mit Präfixen ausschließen...</string>
+    <string name="termux_osc133_filters_dialog_title">Präfixe ausgeschlossener OSC-133-Tabs</string>
+    <string name="termux_osc133_filters_close">Schließen</string>
+    <string name="termux_osc133_filters_empty">Keine Filter</string>
+    <string name="termux_osc133_filter_dialog_title">Filter</string>
+    <string name="termux_osc133_filter_mode_notifications">Benachrichtigungen</string>
+    <string name="termux_osc133_filter_mode_statuses">Status</string>
+    <string name="termux_osc133_filter_modes_both">Benachrichtigungen, Status</string>
+    <string name="termux_osc133_filter_prefix">Präfix</string>
+    <string name="termux_osc133_filter_prefix_required">Präfix eingeben</string>
+    <string name="termux_osc133_filter_mode_required">Mindestens eine Option auswählen</string>
+    <string name="termux_osc133_filter_duplicate">Dieser Filter existiert bereits</string>
+    <string name="termux_osc133_filter_add">Hinzufügen</string>
+    <string name="termux_osc133_filter_save">Speichern</string>
     <string name="command_notification_success">Erfolg</string>
     <string name="command_notification_error">Fehler</string>
 </resources>

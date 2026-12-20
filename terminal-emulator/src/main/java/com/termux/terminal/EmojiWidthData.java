@@ -2,7 +2,7 @@
 //
 // Adapted from VTE src/unicode-width-generate.py (LGPL-3.0-or-later).
 // Emoji properties: Unicode emoji-data.txt (Unicode 15.1).
-// Width predicates: GLib 2.90.0.
+// Width predicates: GLib 2.90.2.
 package com.termux.terminal;
 
 /**

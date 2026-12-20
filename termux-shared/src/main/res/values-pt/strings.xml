@@ -69,6 +69,32 @@
 
     <!-- FontUtils.java -->
     <string name="title_select_font">Selecionar uma fonte</string>
+    <string name="font_picker_add">Adicionar fonte…</string>
+    <string name="font_picker_delete_title">Excluir a fonte importada?</string>
+    <string name="color_scheme_add">Adicionar esquema de cores</string>
+    <string name="color_scheme_editor_edit_title">Editar esquema de cores</string>
+    <string name="color_scheme_editor_name_hint">Nome do esquema de cores</string>
+    <string name="color_scheme_editor_name_required">Digite um nome para o esquema de cores</string>
+    <string name="color_scheme_editor_foreground">Cor do texto</string>
+    <string name="color_scheme_editor_background">Cor de fundo</string>
+    <string name="color_scheme_editor_palette">Paleta</string>
+    <string name="color_scheme_editor_invalid">Esquema de cores inválido</string>
+    <string name="color_scheme_editor_save_failed">Falha ao salvar o esquema de cores</string>
+    <string name="color_scheme_import">Importar</string>
+    <string name="color_scheme_export">Exportar</string>
+    <string name="color_scheme_imported">Esquema de cores importado</string>
+    <string name="color_scheme_exported">Esquema de cores exportado</string>
+    <string name="color_scheme_import_failed">Falha ao importar o esquema de cores</string>
+    <string name="color_scheme_export_failed">Falha ao exportar o esquema de cores</string>
+    <string name="color_scheme_copied">Esquema de cores copiado</string>
+    <string name="color_scheme_deleted">Esquema de cores excluído</string>
+    <string name="color_scheme_delete_failed">Falha ao excluir o esquema de cores</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_paste">Colar</string>
+    <string name="action_delete">Excluir</string>
+    <string name="color_picker_title">Selecionar cor</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Digite uma cor no formato #RRGGBB</string>
 
     <!-- TextIOActivity.java -->
     <string name="title_text_input">Entrada de Texto</string>

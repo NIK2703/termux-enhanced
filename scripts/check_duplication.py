@@ -26,7 +26,7 @@ SOURCE_ROOTS = [
     ROOT / "termux-shared/src/main/java",
 ]
 EXCLUDED_DIRS = {"build", "generated", ".gradle", ".cxx"}
-EXCLUDED_FILES = {"EmojiWidthData.java"}
+EXCLUDED_FILES = {"EmojiWidthData.java", "UnicodeWidthData.java"}
 DEFAULT_MIN_LINES = 40
 DEFAULT_MAX_FINDINGS = 20
 

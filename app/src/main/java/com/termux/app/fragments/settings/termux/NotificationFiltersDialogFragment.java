@@ -94,6 +94,8 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
                     prefixText.setGravity(Gravity.CENTER);
                     delete.setVisibility(View.GONE);
                     delete.setOnClickListener(null);
+                    row.setClickable(false);
+                    row.setOnClickListener(null);
                     return row;
                 }
 
@@ -107,6 +109,10 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
                 prefixText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 delete.setVisibility(View.VISIBLE);
                 delete.setOnClickListener(v -> deleteFilter(filter));
+                // The row itself opens the editor: the delete button's click handling makes the
+                // list skip its own item-click path for rows that contain focusable children.
+                row.setClickable(true);
+                row.setOnClickListener(v -> openFilterDialog(position));
                 return row;
             }
         };
@@ -123,10 +129,8 @@ public class NotificationFiltersDialogFragment extends DialogFragment {
             // The add button opens another dialog, so it must not dismiss this one first.
             dialog.getButton(DialogInterface.BUTTON_POSITIVE)
                 .setOnClickListener(v -> openFilterDialog(-1));
-            // AlertDialog would dismiss this list before the editor opens; keep it visible.
-            dialog.getListView().setOnItemClickListener(
-                (parent, row, position, id) -> openFilterDialog(position));
-            // Rows carry their own spacing; the dialog's default separators would double it.
+            // Rows carry their own click listener and spacing; the dialog's default separators
+            // would double the spacing.
             dialog.getListView().setDivider(null);
             dialog.getListView().setDividerHeight(0);
         });

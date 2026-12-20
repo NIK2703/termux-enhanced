@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">%1$s Bezwzględna ścieżka katalogu: \"%2$s\"</string>
+
+    <!-- PackageUtils -->
+    <string name="error_app_not_installed_or_disabled_warning">Aplikacja %1$s (%2$s) nie jest zainstalowana lub jest wyłączona.</string>
+    <string name="error_get_package_context_failed_title">Nie udało się pobrać kontekstu pakietu</string>
+    <string name="error_get_package_context_failed_message">Nie udało się pobrać kontekstu pakietu \"%1$s\".\nMoże to być spowodowane tym, że pakiet aplikacji nie jest zainstalowany lub ma inny podpis APK niż bieżąca aplikacja.</string>
+    <string name="error_get_package_context_failed_help_url_message">Sprawdź %1$s, aby uzyskać więcej informacji.</string>
+    <string name="error_get_component_state_failed">Nie udało się pobrać stanu komponentu %1$s/%2$s</string>
+    <string name="error_enable_component_failed">Nie udało się włączyć komponentu %1$s/%2$s</string>
+    <string name="error_disable_component_failed">Nie udało się wyłączyć komponentu %1$s/%2$s</string>
+
+    <!-- PermissionUtils -->
+    <string name="message_sudo_please_grant_permissions">Przyznaj wymagane uprawnienia</string>
+    <string name="error_failed_to_request_permissions">Nie udało się zażądać uprawnień z kodem żądania %1$d: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">Podjęto próbę sprawdzenia uprawnień, których nie zadeklarowano w manifeście aplikacji: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">Podjęto próbę zażądania uprawnień, których nie zadeklarowano w manifeście aplikacji: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">Pakiet \"%1$s\" ma targetSdkVersion %2$d i działa na Androidzie SDK %3$d, ale w manifeście aplikacji nie ustawiono requestLegacyExternalStorage na true</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">Wymaga uprawnień `DUMP` i `PACKAGE_USAGE_STATS`</string>
+    <string name="error_display_over_other_apps_permission_not_granted">%1$s wymaga uprawnienia „Wyświetlanie nad innymi aplikacjami” do uruchamiania aktywności i usług z tła na Androidzie 10 lub nowszym.\nPrzyznaj je w Ustawieniach Androida → Aplikacje → %1$s → Zaawansowane → Wyświetlanie nad innymi aplikacjami.\nNazwa uprawnienia może się różnić na różnych urządzeniach; na przykład na urządzeniach Xiaomi nazywa się\n„Wyświetlanie okien pop-up podczas działania w tle”.\nSprawdź https://dontkillmyapp.com w przypadku problemów specyficznych dla urządzenia.</string>
+
+    <!-- TermuxPluginUtils -->
+    <string name="error_allow_external_apps_ungranted">%1$s wymaga ustawienia właściwości `allow-external-apps` na `true`\nw pliku `%2$s`.</string>
+
+    <!-- ReportActivity -->
+    <string name="title_report_text">Tekst raportu</string>
+    <string name="msg_report_truncated">**Raport obcięty**\n\nRaport jest zbyt duży, aby wyświetlić go tutaj.\nUżyj opcji `Zapisz do pliku` w menu opcji (trzy kropki w prawym górnym rogu) i wyświetl go w zewnętrznym edytorze tekstu.\n\n##\n\n</string>
+
+    <!-- ShareUtils -->
+    <string name="title_share_with">Udostępnij za pomocą</string>
+    <string name="title_open_url_with">Otwórz adres URL za pomocą</string>
+    <string name="msg_storage_permission_not_granted">Nie przyznano uprawnienia do pamięci.</string>
+    <string name="msg_file_saved_successfully">Plik %1$s został pomyślnie zapisany w \"%2$s\"</string>
+
+    <!-- Shell -->
+    <string name="error_sending_sigkill_to_process">Wysyłanie SIGKILL do procesu na żądanie użytkownika lub dlatego, że Android zabija usługę wykonawczą</string>
+    <string name="error_executable_unset">Nie ustawiono pliku wykonywalnego \"%1$s\" dla polecenia powłoki</string>
+    <string name="error_execution_cancelled">Wykonywanie zostało anulowane, ponieważ usługa wykonawcza jest zatrzymywana</string>
+    <string name="error_failed_to_execute_termux_session_command">Nie udało się wykonać polecenia sesji Termux \"%1$s\"</string>
+    <string name="error_failed_to_execute_app_shell_command">Nie udało się wykonać polecenia powłoki aplikacji \"%1$s\"</string>
+    <string name="error_exception_received_while_executing_termux_session_command">Wystąpił wyjątek podczas wykonywania polecenia sesji Termux \"%1$s\".\nWyjątek: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">Wystąpił wyjątek podczas wykonywania polecenia powłoki aplikacji \"%1$s\".\nWyjątek: %2$s</string>
+
+    <!-- TermuxUtils -->
+    <string name="msg_report_issue">Jeśli chcesz zgłosić ten problem, skopiuj jego tekst z menu opcji (trzy kropki w prawym górnym rogu) i opublikuj zgłoszenie, korzystając z jednego z poniższych linków.\n\nJeśli publikujesz raport o awarii aplikacji Termux, podaj szczegóły tego, co robiłeś, gdy doszło do awarii, oraz w miarę możliwości sposób jej odtworzenia.\n\nJeśli publikujesz zgłoszenie na GitHubie, opublikuj je w repozytorium, do którego należy raport. Zgłoszenia lub wiadomości e-mail zawierające **(częściowe) zrzuty ekranu** zamiast skopiowanego tekstu lub pliku tego raportu **najprawdopodobniej zostaną automatycznie zamknięte/usunięte**. Możesz opcjonalnie usunąć wszelkie informacje specyficzne dla urządzenia, które uważasz za prywatne, nie chcesz ich udostępniać lub nie są związane ze zgłoszeniem.\n\nNie zapewniamy wsparcia dla narzędzi ani skryptów związanych z hakowaniem. Wszelkie pytania ich dotyczące zadawane pocztą e-mail, na GitHubie lub innych oficjalnych forach społeczności Termux **najprawdopodobniej zostaną automatycznie zamknięte/usunięte**, a nawet mogą skutkować **tymczasowym lub stałym** zakazem. Szczegóły znajdziesz w %1$s/wiki/Hacking.</string>
+
+    <string name="msg_termux_app_required_by_app">Do uruchamiania poleceń Termux aplikacja %1$s wymaga aplikacji &TERMUX_APP_NAME;.</string>
+    <string name="error_termux_app_package_context_not_accessible">Aplikacja &TERMUX_APP_NAME; (kontekst pakietu) jest niedostępna.</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">Katalog $PREFIX aplikacji &TERMUX_APP_NAME; nie jest dostępny dla aplikacji %1$s.\nMoże to być spowodowane tym, że nie zainstalowano lub nie skonfigurowano aplikacji &TERMUX_APP_NAME; albo\nże aplikacja &TERMUX_APP_NAME; i aplikacja %1$s mają różne podpisy APK, ponieważ udało się zainstalować obie aplikacje z różnych źródeł.\nMoże to być również spowodowane tym, że katalog $PREFIX aplikacji &TERMUX_APP_NAME; \"&TERMUX_PREFIX_DIR_PATH;\" nie istnieje lub nie ma uprawnień do odczytu,\nzapisu i wykonywania.</string>
+
+    <!-- Miscellaneous -->
+    <string name="action_yes">Tak</string>
+    <string name="action_no">Nie</string>
+    <string name="action_copy">Kopiuj</string>
+    <string name="action_share">Udostępnij</string>
+    <string name="action_cancel">Anuluj</string>
+    <string name="action_save_to_file">Zapisz do pliku</string>
+
+    <string name="msg_storage_permission_granted_on_request">Uprawnienie do pamięci zostało przyznane przez użytkownika na żądanie</string>
+    <string name="msg_storage_permission_not_granted_on_request">Uprawnienie do pamięci nie zostało przyznane przez użytkownika na żądanie</string>
+
+    <!-- Launcher Icons -->
+    <string name="action_enable_launcher_icon">Włącz ikonę w launcherze</string>
+    <string name="action_disable_launcher_icon">Wyłącz ikonę w launcherze</string>
+    <string name="msg_enabling_launcher_icon">Włączanie ikony aplikacji %1$s w launcherze</string>
+    <string name="msg_disabling_launcher_icon">Wyłączanie ikony aplikacji %1$s w launcherze</string>
+    <string name="setting_launcher_icon_title">Ikona w launcherze włączona</string>
+    <string name="setting_launcher_icon_enabled_off">Ikona w launcherze zostanie wyłączona.</string>
+    <string name="setting_launcher_icon_enabled_on">Ikona w launcherze zostanie włączona.</string>
+
+    <!-- Log Level -->
+    <string name="log_level_title">Poziom logowania</string>
+    <string name="log_level_off">Wyłączony</string>
+    <string name="log_level_normal">Normalny</string>
+    <string name="log_level_debug">Debug</string>
+    <string name="log_level_verbose">Szczegółowy</string>
+    <string name="log_level_unknown">*Nieznany*</string>
+    <string name="log_level_value">Poziom logowania w Logcat ustawiono na \"%1$s\"</string>
+
+    <!-- Notification channels -->
+    <string name="notification_channel_app">Aplikacja Termux</string>
+    <string name="notification_channel_run_command">Usługa Termux RunCommandService</string>
+    <string name="notification_channel_plugin_errors">Błędy poleceń wtyczek Termux</string>
+
+    <!-- Font picker -->
+    <string name="font_picker_title">Wybierz czcionkę (.ttf)</string>
+
+    <!-- FontUtils.java -->
+    <string name="title_select_font">Wybierz czcionkę</string>
+    <string name="font_picker_add">Dodaj czcionkę…</string>
+    <string name="font_picker_delete_title">Usunąć zaimportowaną czcionkę?</string>
+
+    <!-- Color scheme picker / editor -->
+    <string name="color_scheme_add">Dodaj schemat kolorów</string>
+    <string name="color_scheme_editor_edit_title">Edytuj schemat kolorów</string>
+    <string name="color_scheme_editor_name_hint">Nazwa schematu</string>
+    <string name="color_scheme_editor_name_required">Wprowadź nazwę schematu</string>
+    <string name="color_scheme_editor_foreground">Kolor tekstu</string>
+    <string name="color_scheme_editor_background">Kolor tła</string>
+    <string name="color_scheme_editor_palette">Paleta</string>
+    <string name="color_scheme_editor_invalid">Nieprawidłowy schemat kolorów</string>
+    <string name="color_scheme_editor_save_failed">Nie udało się zapisać schematu kolorów</string>
+    <string name="color_scheme_import">Importuj</string>
+    <string name="color_scheme_export">Eksportuj</string>
+    <string name="color_scheme_imported">Zaimportowano schemat kolorów</string>
+    <string name="color_scheme_exported">Wyeksportowano schemat kolorów</string>
+    <string name="color_scheme_import_failed">Nie udało się zaimportować schematu kolorów</string>
+    <string name="color_scheme_export_failed">Nie udało się wyeksportować schematu kolorów</string>
+    <string name="color_scheme_copied">Skopiowano schemat kolorów</string>
+    <string name="color_scheme_deleted">Usunięto schemat kolorów</string>
+    <string name="color_scheme_delete_failed">Nie udało się usunąć schematu kolorów</string>
+    <string name="action_save">Zapisz</string>
+    <string name="action_paste">Wklej</string>
+    <string name="action_delete">Usuń</string>
+    <string name="color_picker_title">Wybierz kolor</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Wprowadź kolor w formacie #RRGGBB</string>
+
+    <!-- TextIOActivity.java -->
+    <string name="title_text_input">Wprowadzanie tekstu</string>
+
+    <!-- TermuxCrashUtils.java -->
+    <string name="title_crash_report">Raport o awarii %1$s</string>
+
+    <!-- TermuxPluginUtils.java -->
+    <string name="title_plugin_execution_command_error">Błąd wykonywania polecenia wtyczki %1$s</string>
+
+    <!-- SharedProperties.java -->
+    <string name="error_could_not_open_properties_file">Nie można otworzyć pliku właściwości \"%1$s\": %2$s</string>
+
+</resources>

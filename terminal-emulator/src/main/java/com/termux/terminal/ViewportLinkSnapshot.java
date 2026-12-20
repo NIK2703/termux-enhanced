@@ -32,6 +32,18 @@ public final class ViewportLinkSnapshot {
         mBuffer = ByteBuffer.allocateDirect(capacityBytes).order(ByteOrder.nativeOrder());
     }
 
+    /** Drops the native buffer and parsed segments for a resource being torn down. */
+    void release() {
+        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+        mCachedBuffer = null;
+        mFrameSequence = 0;
+        mTopRow = 0;
+        mRows = 0;
+        mColumns = 0;
+        mRequiredBytes = 0;
+        mSegments = EMPTY_SEGMENTS;
+    }
+
     public void ensureCapacity(int minCapacity) {
         if (minCapacity <= 0) {
             throw new IllegalArgumentException("minCapacity must be > 0");

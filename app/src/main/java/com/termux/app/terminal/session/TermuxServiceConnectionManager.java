@@ -136,6 +136,9 @@ public class TermuxServiceConnectionManager implements ServiceConnection {
         // created tabs controller still has only the (+) button.
         if (mTermuxService != null && !mTermuxService.isTermuxSessionsEmpty()) {
             mActivity.termuxSessionListNotifyUpdated();
+            // The existing sessions may carry a stale OSC 133 status suppression from the rules
+            // that were in force when they were last evaluated.
+            mTermuxService.refreshOsc133StatusFilters();
         }
     }
 

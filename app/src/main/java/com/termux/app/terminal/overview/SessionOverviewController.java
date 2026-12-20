@@ -505,10 +505,6 @@ public final class SessionOverviewController {
             public float activeTerminalHighlight() {
                 return mActiveTerminalHighlight;
             }
-            @Override
-            public int progressBaseColor(@Nullable TerminalSession session) {
-                return mHost.getSessionWindowBackgroundColor(session);
-            }
         }, mCardTabMetrics);
         mAddButtonMorph = new OverviewAddButtonMorphController(host, mViews.addButton);
         mAddButtonHover = new AddButtonHoverController(
@@ -2827,7 +2823,7 @@ public final class SessionOverviewController {
 
     private void releaseCard(@androidx.annotation.NonNull com.termux.app.terminal.overview.SessionOverviewCardView.Card removed) {
         removed.views.root.animate().cancel();
-        this.mPreviewScheduler.cancelRetry(removed);
+        this.mPreviewScheduler.releaseCard(removed);
         removed.render.previewRetryRunnable = null;
         removed.views.preview.setImageDrawable(null);
         OverviewPreviewScheduler.releaseBuffers(removed);
@@ -3373,6 +3369,7 @@ public final class SessionOverviewController {
 
     public void onActivityDestroyed() {
         this.mRasterizer.shutdown();
+        this.mPreviewScheduler.stopObservingAllSessions();
         this.mTabAddFlight.cancel();
         cancelAddTabFlight(false, false);
         if (this.mClosingTransition == null) {
@@ -7821,6 +7818,7 @@ public final class SessionOverviewController {
             OverviewPreviewScheduler.releaseBuffers(card);
         }
         mCards.clear();
+        mPreviewScheduler.stopObservingAllSessions();
         if (mViews.grid != null) {
             mViews.grid.removeAllViews();
         }

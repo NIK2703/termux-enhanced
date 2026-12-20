@@ -17,6 +17,7 @@ import androidx.annotation.RequiresApi;
 import com.termux.R;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.bubble.TermuxBubbleManager;
+import com.termux.app.terminal.shared.Osc133TabFilter;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.notification.TermuxNotificationUtils;
@@ -224,7 +225,8 @@ public final class TermuxTerminalNotificationDispatcher {
         boolean deduplicate = prefs != null && prefs.isNotificationDeduplicationEnabled(true);
         // Check before an id is allocated or the duplicate window is extended: a filtered
         // notification must affect neither.
-        if (isDropped(prefs, title, body, deduplicate, session, notification.getId())) {
+        if (isDropped(context, prefs, title, body, deduplicate, session, notification.getId(),
+                commandNotification)) {
             return -1;
         }
 
@@ -321,13 +323,21 @@ public final class TermuxTerminalNotificationDispatcher {
         return id;
     }
 
-    private static boolean isDropped(TermuxAppSharedPreferences prefs, CharSequence title,
+    private static boolean isDropped(@NonNull Context context,
+                                     TermuxAppSharedPreferences prefs, CharSequence title,
                                      CharSequence body, boolean deduplicate,
-                                     TerminalSession session, String notificationId) {
+                                     TerminalSession session, String notificationId,
+                                     boolean commandNotification) {
         if (prefs != null && NotificationPrefixFilter.matchesAny(
             prefs.getNotificationPrefixFilters(true), title, body)) {
             Logger.logDebug(LOG_TAG, "Filtered notification " + notificationId
                 + " for " + session.mHandle + ": prefix filter");
+            return true;
+        }
+        if (commandNotification && prefs != null && Osc133TabFilter.isExcluded(context, session,
+            prefs.getOsc133PrefixFilters(true), Osc133TabFilter.Effect.NOTIFICATIONS)) {
+            Logger.logDebug(LOG_TAG, "Filtered notification " + notificationId
+                + " for " + session.mHandle + ": osc133 tab prefix filter");
             return true;
         }
         if (deduplicate && insideDuplicateWindow()) {

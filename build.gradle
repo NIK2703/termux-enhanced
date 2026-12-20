@@ -250,11 +250,12 @@ tasks.named('cpdCheck') {
             fileTree('termux-shared/src/main/java') { include '**/*.java' },
             fileTree('terminal-view/src/main/java') { include '**/*.java' },
             fileTree('terminal-emulator/src/main/java') { include '**/*.java' })
-    // EmojiWidthData is produced by scripts/generate_emoji_widths.py and is
-    // already excluded from the local duplication guard. The tests package
-    // lives under src/main/java in termux-shared, so exclude it by name too.
+    // EmojiWidthData and UnicodeWidthData are produced by
+    // scripts/generate_emoji_widths.py and scripts/generate_unicode_widths.py.
+    // The tests package lives under src/main/java in termux-shared, so exclude
+    // it by name too.
     exclude '**/build/**', '**/generated/**', '**/test/**', '**/tests/**',
-            '**/EmojiWidthData.java'
+            '**/EmojiWidthData.java', '**/UnicodeWidthData.java'
     reports {
         text.required = true
         xml.required = true
@@ -467,6 +468,14 @@ tasks.register('emojiGeneratedCheck', Exec) {
     commandLine 'bash', 'scripts/check-emoji-generated.sh'
 }
 
+tasks.register('unicodeWidthsGeneratedCheck', Exec) {
+    group = 'verification'
+    description = 'Check that generated Unicode width data matches the VTE generator'
+    workingDir rootProject.projectDir
+    inputs.files('scripts/check-unicode-widths-generated.sh')
+    commandLine 'bash', 'scripts/check-unicode-widths-generated.sh'
+}
+
 tasks.register('checkstyleAll') {
     group = 'verification'
     description = 'Run Checkstyle on every Java module'
@@ -485,7 +494,7 @@ tasks.register('lintAll') {
     description = 'Run every configured linter and source guard'
     dependsOn 'ktlintCheck', 'cppLint', 'cppFormatCheck', 'checkstyleAll',
             'pmdAll', 'cpdCheck', 'architectureCheck', 'duplicationCheck',
-            'emojiGeneratedCheck'
+            'emojiGeneratedCheck', 'unicodeWidthsGeneratedCheck'
 }
 
 // Full release: the normal release variant builds the shared app payload for

@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">%1$s Đường dẫn tuyệt đối của thư mục: “%2$s”</string>
+
+
+
+    <!-- PackageUtils -->
+    <string name="error_app_not_installed_or_disabled_warning">Ứng dụng %1$s (%2$s) chưa được cài đặt hoặc đang bị tắt.</string>
+    <string name="error_get_package_context_failed_title">Không thể lấy ngữ cảnh gói</string>
+    <string name="error_get_package_context_failed_message">Không thể lấy ngữ cảnh gói cho gói “%1$s”.\nĐiều này có thể do ứng dụng chưa được cài đặt hoặc có chữ ký APK khác với ứng dụng hiện tại.</string>
+    <string name="error_get_package_context_failed_help_url_message">Xem %1$s để biết thêm chi tiết.</string>
+    <string name="error_get_component_state_failed">Không thể lấy trạng thái thành phần %1$s/%2$s</string>
+    <string name="error_enable_component_failed">Không thể bật thành phần %1$s/%2$s</string>
+    <string name="error_disable_component_failed">Không thể tắt thành phần %1$s/%2$s</string>
+
+
+
+    <!-- PermissionUtils -->
+    <string name="message_sudo_please_grant_permissions">Vui lòng cấp quyền được yêu cầu</string>
+    <string name="error_failed_to_request_permissions">Không thể yêu cầu quyền với mã yêu cầu %1$d: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">Đã thử kiểm tra các quyền chưa được yêu cầu trong manifest ứng dụng: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">Đã thử yêu cầu các quyền chưa được yêu cầu trong manifest ứng dụng: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">Gói “%1$s” nhắm đến targetSdkVersion %2$d và đang chạy trên Android SDK %3$d nhưng chưa đặt requestLegacyExternalStorage thành true trong manifest ứng dụng</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">Yêu cầu quyền `DUMP` và `PACKAGE_USAGE_STATS`</string>
+    <string name="error_display_over_other_apps_permission_not_granted">%1$s yêu cầu quyền “Hiển thị trên các ứng dụng khác” để khởi chạy activity và service từ chế độ nền trên Android >= 10.\nCấp quyền này trong Cài đặt Android → Ứng dụng → %1$s → Nâng cao → Hiển thị trên ứng dụng khác.\nTên quyền có thể khác nhau trên các thiết bị khác nhau, ví dụ trên Xiaomi, quyền này được gọi là “Hiển thị cửa sổ bật lên khi chạy nền”, hãy xem https://dontkillmyapp.com để biết các vấn đề dành riêng cho thiết bị.</string>
+
+
+
+    <!-- TermuxPluginUtils -->
+    <string name="error_allow_external_apps_ungranted">%1$s yêu cầu thuộc tính `allow-external-apps` được đặt thành `true` trong tệp `%2$s`.</string>
+
+
+
+    <!-- ReportActivity -->
+    <string name="title_report_text">Văn bản báo cáo</string>
+    <string name="msg_report_truncated">**Báo cáo bị cắt ngắn**\n\nBáo cáo quá lớn để xem tại đây.\nHãy dùng tùy chọn `Lưu vào tệp` trong menu tùy chọn (3 dấu chấm ở trên cùng bên phải) và xem tệp bằng ứng dụng soạn thảo văn bản bên ngoài.\n\n##\n\n</string>
+
+
+
+    <!-- ShareUtils -->
+    <string name="title_share_with">Chia sẻ với</string>
+    <string name="title_open_url_with">Mở URL bằng</string>
+    <string name="msg_storage_permission_not_granted">Chưa được cấp quyền lưu trữ.</string>
+    <string name="msg_file_saved_successfully">Tệp %1$s đã được lưu thành công tại “%2$s”</string>
+
+
+
+    <!-- Shell -->
+    <string name="error_sending_sigkill_to_process">Đang gửi SIGKILL đến tiến trình theo yêu cầu người dùng hoặc do Android đang dừng dịch vụ thực thi</string>
+    <string name="error_executable_unset">Chưa đặt tệp thực thi “%1$s” cho lệnh shell</string>
+    <string name="error_execution_cancelled">Quá trình thực thi đã bị hủy do dịch vụ thực thi đang bị dừng</string>
+    <string name="error_failed_to_execute_termux_session_command">Không thể thực thi lệnh phiên termux “%1$s”</string>
+    <string name="error_failed_to_execute_app_shell_command">Không thể thực thi lệnh shell ứng dụng “%1$s”</string>
+    <string name="error_exception_received_while_executing_termux_session_command">Đã nhận ngoại lệ khi thực thi lệnh phiên termux “%1$s”.\nNgoại lệ: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">Đã nhận ngoại lệ khi thực thi lệnh shell ứng dụng “%1$s”.\nNgoại lệ: %2$s</string>
+
+
+
+    <!-- TermuxUtils -->
+    <string name="msg_report_issue">Nếu bạn muốn báo cáo sự cố này, hãy sao chép văn bản của sự cố từ menu tùy chọn (3 dấu chấm ở trên cùng bên phải) và đăng một báo cáo tại một trong các liên kết sau.\n\nNếu bạn đang đăng báo cáo sự cố ứng dụng Termux, vui lòng cung cấp chi tiết về những gì bạn đang làm gây ra sự cố và cách tái hiện sự cố, nếu có thể.\n\nNếu bạn đang đăng báo cáo trên GitHub, hãy đăng trong kho lưu trữ mà báo cáo thuộc về. Các báo cáo được đăng hoặc email được gửi kèm **(ảnh chụp màn hình một phần)** thay vì văn bản đã sao chép hoặc tệp của báo cáo này **nhiều khả năng sẽ bị tự động đóng/xóa**. Bạn có thể xóa bất kỳ thông tin riêng nào của thiết bị mà bạn coi là riêng tư, không muốn chia sẻ hoặc không liên quan đến sự cố.\n\nChúng tôi không cung cấp hỗ trợ cho bất kỳ công cụ/script nào liên quan đến hack. Mọi câu hỏi về chúng qua email, trên GitHub hoặc các diễn đàn cộng đồng termux chính thức khác **nhiều khả năng sẽ bị tự động đóng/xóa** và thậm chí có thể dẫn đến lệnh cấm **tạm thời hoặc vĩnh viễn**. Xem %1$s/wiki/Hacking để biết chi tiết.</string>
+
+    <string name="msg_termux_app_required_by_app">Ứng dụng %1$s yêu cầu &TERMUX_APP_NAME; để chạy lệnh termux.</string>
+    <string name="error_termux_app_package_context_not_accessible">Không thể truy cập ứng dụng &TERMUX_APP_NAME; (ngữ cảnh gói).</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">Ứng dụng %1$s không thể truy cập thư mục $PREFIX của ứng dụng &TERMUX_APP_NAME;.\nĐiều này có thể do bạn chưa cài đặt hoặc thiết lập ứng dụng &TERMUX_APP_NAME; hoặc\nứng dụng &TERMUX_APP_NAME; và ứng dụng %1$s có chữ ký APK khác nhau vì bạn đã cài đặt cả hai ứng dụng từ các nguồn khác nhau.\nCũng có thể do thư mục $PREFIX của &TERMUX_APP_NAME; “&TERMUX_PREFIX_DIR_PATH;” không tồn tại hoặc không có quyền đọc,\nghi và thực thi.</string>
+
+
+
+    <!-- Miscellaneous -->
+    <string name="action_yes">Có</string>
+    <string name="action_no">Không</string>
+    <string name="action_copy">Sao chép</string>
+    <string name="action_share">Chia sẻ</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_save_to_file">Lưu vào tệp</string>
+
+    <string name="msg_storage_permission_granted_on_request">Người dùng đã cấp quyền lưu trữ theo yêu cầu</string>
+    <string name="msg_storage_permission_not_granted_on_request">Người dùng không cấp quyền lưu trữ theo yêu cầu</string>
+
+
+
+    <!-- Launcher Icons -->
+    <string name="action_enable_launcher_icon">Bật biểu tượng trình khởi chạy</string>
+    <string name="action_disable_launcher_icon">Tắt biểu tượng trình khởi chạy</string>
+    <string name="msg_enabling_launcher_icon">Đang bật biểu tượng trình khởi chạy của ứng dụng %1$s</string>
+    <string name="msg_disabling_launcher_icon">Đang tắt biểu tượng trình khởi chạy của ứng dụng %1$s</string>
+    <string name="setting_launcher_icon_title">Biểu tượng trình khởi chạy đang bật</string>
+    <string name="setting_launcher_icon_enabled_off">Biểu tượng trình khởi chạy sẽ bị tắt.</string>
+    <string name="setting_launcher_icon_enabled_on">Biểu tượng trình khởi chạy sẽ được bật.</string>
+
+
+
+    <!-- Log Level -->
+    <string name="log_level_title">Mức độ nhật ký</string>
+    <string name="log_level_off">Tắt</string>
+    <string name="log_level_normal">Bình thường</string>
+    <string name="log_level_debug">Gỡ lỗi</string>
+    <string name="log_level_verbose">Chi tiết</string>
+    <string name="log_level_unknown">*Không xác định*</string>
+    <string name="log_level_value">Mức độ nhật ký Logcat đã được đặt thành “%1$s”</string>
+
+    <!-- Notification channels -->
+    <string name="notification_channel_app">Ứng dụng Termux</string>
+    <string name="notification_channel_run_command">Termux RunCommandService</string>
+    <string name="notification_channel_plugin_errors">Lỗi lệnh plugin Termux</string>
+
+    <!-- Font picker -->
+    <string name="font_picker_title">Chọn phông chữ (.ttf)</string>
+
+    <!-- FontUtils.java -->
+    <string name="title_select_font">Chọn phông chữ</string>
+    <string name="font_picker_add">Thêm phông chữ…</string>
+    <string name="font_picker_delete_title">Xóa phông chữ đã nhập?</string>
+
+    <!-- Color scheme picker / editor -->
+    <string name="color_scheme_add">Thêm bảng màu</string>
+    <string name="color_scheme_editor_edit_title">Chỉnh sửa bảng màu</string>
+    <string name="color_scheme_editor_name_hint">Tên bảng màu</string>
+    <string name="color_scheme_editor_name_required">Nhập tên bảng màu</string>
+    <string name="color_scheme_editor_foreground">Màu văn bản</string>
+    <string name="color_scheme_editor_background">Màu nền</string>
+    <string name="color_scheme_editor_palette">Bảng màu</string>
+    <string name="color_scheme_editor_invalid">Bảng màu không hợp lệ</string>
+    <string name="color_scheme_editor_save_failed">Không thể lưu bảng màu</string>
+    <string name="color_scheme_import">Nhập</string>
+    <string name="color_scheme_export">Xuất</string>
+    <string name="color_scheme_imported">Đã nhập bảng màu</string>
+    <string name="color_scheme_exported">Đã xuất bảng màu</string>
+    <string name="color_scheme_import_failed">Không thể nhập bảng màu</string>
+    <string name="color_scheme_export_failed">Không thể xuất bảng màu</string>
+    <string name="color_scheme_copied">Đã sao chép bảng màu</string>
+    <string name="color_scheme_deleted">Đã xóa bảng màu</string>
+    <string name="color_scheme_delete_failed">Không thể xóa bảng màu</string>
+    <string name="action_save">Lưu</string>
+    <string name="action_paste">Dán</string>
+    <string name="action_delete">Xóa</string>
+    <string name="color_picker_title">Chọn màu</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">Nhập màu dưới dạng #RRGGBB</string>
+
+    <!-- TextIOActivity.java -->
+    <string name="title_text_input">Nhập văn bản</string>
+
+    <!-- TermuxCrashUtils.java -->
+    <string name="title_crash_report">Báo cáo sự cố %1$s</string>
+
+    <!-- TermuxPluginUtils.java -->
+    <string name="title_plugin_execution_command_error">Lỗi thực thi lệnh plugin %1$s</string>
+
+    <!-- SharedProperties.java -->
+    <string name="error_could_not_open_properties_file">Không thể mở tệp thuộc tính “%1$s”: %2$s</string>
+
+</resources>
