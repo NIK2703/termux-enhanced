@@ -107,9 +107,11 @@ final class GhosttySessionWorker extends Thread {
     private ScreenSnapshot mCurrentStaging = mSnapshotA;
     private ViewportLinkSnapshot mCurrentViewportLinkStaging = mViewportLinksA;
 
+    private static final int[] EMPTY_INTS = new int[0];
+
     private int[] mPromptRowsScratch = new int[PromptMarksSnapshot.MAX_ROWS];
-    private final int[] mEmptyPromptRows = new int[0];
-    private int[] mPromptRows = new int[0];
+    private final int[] mEmptyPromptRows = EMPTY_INTS;
+    private int[] mPromptRows = EMPTY_INTS;
     private int mPromptRowOffset;
     private int mPromptTranscriptRows;
     private int mPromptScreenRows;
@@ -499,29 +501,31 @@ final class GhosttySessionWorker extends Thread {
      * so a closed terminal session does not retain its staging buffers, payloads or messages.
      */
     private void releaseWorkerResources() {
-        if (mResourcesReleased.compareAndSet(false, true)) {
-            mPublishedSnapshot.set(null);
-            mPublishedFrameDelta.set(null);
-            mSnapshotA.release();
-            mSnapshotB.release();
-            mViewportLinksA.release();
-            mViewportLinksB.release();
-            if (mVerifyShadow != null) {
-                mVerifyShadow.dispose();
-                mVerifyShadow = null;
-            }
-            if (mVerifyFull != null) {
-                mVerifyFull.release();
-                mVerifyFull = null;
-            }
-            mPromptRowsScratch = new int[0];
-            mPromptRows = new int[0];
-            mPromptMarksSnapshotRows = new int[0];
-            mPromptMarksSnapshot = PromptMarksSnapshot.empty();
-            mVerifyLastMillis = 0L;
-            mVerifyMismatchLogMillis = 0L;
-            mVerifyStatsMillis = 0L;
+        mShutdownRequested = true;
+        if (!mResourcesReleased.compareAndSet(false, true)) {
+            return;
         }
+        mPublishedSnapshot.set(null);
+        mPublishedFrameDelta.set(null);
+        mSnapshotA.release();
+        mSnapshotB.release();
+        mViewportLinksA.release();
+        mViewportLinksB.release();
+        if (mVerifyShadow != null) {
+            mVerifyShadow.dispose();
+            mVerifyShadow = null;
+        }
+        if (mVerifyFull != null) {
+            mVerifyFull.release();
+            mVerifyFull = null;
+        }
+        mPromptRowsScratch = EMPTY_INTS;
+        mPromptRows = EMPTY_INTS;
+        mPromptMarksSnapshotRows = EMPTY_INTS;
+        mPromptMarksSnapshot = PromptMarksSnapshot.empty();
+        mVerifyLastMillis = 0L;
+        mVerifyMismatchLogMillis = 0L;
+        mVerifyStatsMillis = 0L;
         Handler handler;
         synchronized (this) {
             handler = mWorkerHandler;

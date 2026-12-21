@@ -5933,7 +5933,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * owns the backdrop while it is open, so it temporarily suppresses the band as well.</p>
      */
     private void updateWindowProgress() {
-        final int statusBarHeight = visibleStatusBarHeightPx();
+        final String progressMode = osc94ProgressDisplayMode();
+        final int statusBarHeight = visibleStatusBarHeightPx(progressMode);
         mWindowProgressStatusBarHeight = statusBarHeight;
         final boolean showInStatusBar = statusBarHeight > 0;
         // Tab-only mode hides every separate progress bar and leaves progress to the tab strip.
@@ -5941,7 +5942,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // flag drives the same fade as a status-bar hand-off instead of leaving a live strip
         // under the grid.
         final boolean tabOnly = TermuxPreferenceConstants.TERMUX_APP
-            .VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(osc94ProgressDisplayMode());
+            .VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(progressMode);
         final boolean showInTerminalStrip = !showInStatusBar && !tabOnly
             && !isSessionOverviewShowing();
 
@@ -6113,11 +6114,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * progress into exactly this band.
      */
     private int visibleStatusBarHeightPx() {
+        return visibleStatusBarHeightPx(osc94ProgressDisplayMode());
+    }
+
+    private int visibleStatusBarHeightPx(@NonNull String progressMode) {
         // Only status-bar mode paints progress into the status bar; the other modes leave the
         // window background clear. A bubble window has no status bar either.
         if (!TermuxPreferenceConstants.TERMUX_APP
-                .VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(
-                    osc94ProgressDisplayMode())) {
+                .VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(progressMode)) {
             return 0;
         }
         if (mFullScreenApplied || isBubbleWindow()) {

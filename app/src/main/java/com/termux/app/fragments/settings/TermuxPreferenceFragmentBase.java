@@ -110,21 +110,24 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
         final String currentMode = prefs != null
             ? prefs.getOsc94ProgressDisplayMode()
             : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
-        int foundIndex = 0;
-        for (int i = 0; i < modeValues.length; i++) {
-            if (modeValues[i].equals(currentMode)) {
-                foundIndex = i;
-                break;
-            }
-        }
-        final int currentIndex = foundIndex;
+        final int currentIndex = indexOf(modeValues, currentMode);
         pref.setSummary(modeLabels[currentIndex]);
 
         pref.setOnPreferenceClickListener(preference -> {
+            // The preference can change outside this row (or after another surface updates it),
+            // so resolve the selected item when the dialog opens instead of capturing it once.
+            final String mode = prefs != null
+                ? prefs.getOsc94ProgressDisplayMode()
+                : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
+            final int selectedIndex = indexOf(modeValues, mode);
             new MaterialAlertDialogBuilder(context,
                 R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.terminal_osc94_progress_display_title)
-                .setSingleChoiceItems(modeLabels, currentIndex, (dialog, which) -> {
+                .setSingleChoiceItems(modeLabels, selectedIndex, (dialog, which) -> {
+                    if (which == selectedIndex) {
+                        dialog.dismiss();
+                        return;
+                    }
                     if (prefs != null) {
                         prefs.setOsc94ProgressDisplayMode(modeValues[which]);
                     }
@@ -136,5 +139,14 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
                 .show();
             return true;
         });
+    }
+
+    private static int indexOf(@NonNull String[] values, @Nullable String value) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(value)) {
+                return i;
+            }
+        }
+        return 0;
     }
 }

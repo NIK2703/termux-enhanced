@@ -140,28 +140,26 @@ public final class KittyImagePayloadStore {
      */
     private boolean evictToBudget(Set<Integer> fresh) {
         boolean changed = false;
-        while (mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
-            Integer victim = null;
-            for (Integer imageId : mPayloads.keySet()) {
-                if (!fresh.contains(imageId)) {
-                    victim = imageId;
-                    break;
-                }
+        // First pass: drop non-fresh payloads in least-recently-used order. Iterating the
+        // access-ordered map once avoids rescanning from the head after every removal.
+        Iterator<Map.Entry<Integer, Payload>> iterator = mPayloads.entrySet().iterator();
+        while (iterator.hasNext() && mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+            Map.Entry<Integer, Payload> entry = iterator.next();
+            if (fresh.contains(entry.getKey())) {
+                continue;
             }
-            if (victim == null) {
-                break;
-            }
-            Payload payload = mPayloads.remove(victim);
-            if (payload != null) {
-                mPayloadBytes -= payload.data.length;
-                changed = true;
-            }
+            mPayloadBytes -= entry.getValue().data.length;
+            iterator.remove();
+            changed = true;
         }
-        while (mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
-            Integer victim = mPayloads.keySet().iterator().next();
-            Payload payload = mPayloads.remove(victim);
-            if (payload != null) {
+        // Second pass: if the fresh frame alone still exceeds the budget, evict its oldest
+        // payloads too, always retaining one entry.
+        if (mPayloadBytes > mMaxBytes) {
+            Iterator<Map.Entry<Integer, Payload>> oldest = mPayloads.entrySet().iterator();
+            while (oldest.hasNext() && mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+                Payload payload = oldest.next().getValue();
                 mPayloadBytes -= payload.data.length;
+                oldest.remove();
                 changed = true;
             }
         }

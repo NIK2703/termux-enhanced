@@ -472,7 +472,9 @@ tasks.register('unicodeWidthsGeneratedCheck', Exec) {
     group = 'verification'
     description = 'Check that generated Unicode width data matches the VTE generator'
     workingDir rootProject.projectDir
-    inputs.files('scripts/check-unicode-widths-generated.sh')
+    inputs.files('scripts/check-unicode-widths-generated.sh',
+            'scripts/generate_unicode_widths.py',
+            'terminal-emulator/src/main/java/com/termux/terminal/UnicodeWidthData.java')
     commandLine 'bash', 'scripts/check-unicode-widths-generated.sh'
 }
 

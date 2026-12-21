@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -86,10 +87,6 @@ public final class DirectoryPickerView extends View {
      * draw pass, so a fade can never leave a stale alpha behind.
      */
     private float mRowFadeAlpha = 1f;
-    /** Alpha baked into the text colour by {@link #setColors}; the fade scales it. */
-    private int mTextBaseAlpha = 255;
-    /** Alpha baked into the separator colour by {@link #setColors}; the fade scales it. */
-    private int mSeparatorBaseAlpha = 255;
 
     private float mPaddingH;
     private float mCornerRadius;
@@ -100,17 +97,17 @@ public final class DirectoryPickerView extends View {
      */
     private float mEdgeFadeWidth;
     /** Colours as installed by {@link #setColors}; the edge shaders bake them in. */
-    private int mTextColor;
-    private int mFillColor;
-    private int mSeparatorColor;
-    /** Alpha baked into the highlight fill by {@link #setColors}; the shader carries it. */
-    private int mFillBaseAlpha = 255;
+    private int mTextColor = Color.BLACK;
+    private int mFillColor = Color.BLACK;
+    private int mSeparatorColor = Color.BLACK;
 
     /**
-     * Left coordinate (view-local px) the current edge shaders were built for;
-     * {@code Integer.MIN_VALUE} = none or stale, so the next edge-fade pass rebuilds them.
+     * View-local x the edge shaders are currently translated to; {@code NaN} when the shaders must
+     * be (re)built or have not been positioned yet. Shader objects are reused for the whole
+     * gesture and only their local matrix moves with the reveal.
      */
-    private int mShaderEdge = Integer.MIN_VALUE;
+    private float mShaderEdge = Float.NaN;
+    private final Matrix mShaderMatrix = new Matrix();
     @Nullable
     private LinearGradient mTextEdgeShader;
     @Nullable
@@ -177,11 +174,15 @@ public final class DirectoryPickerView extends View {
             return;
         }
         mEdgeFadeWidth = clamped;
-        mShaderEdge = Integer.MIN_VALUE;
+        dropEdgeShaders();
         invalidate();
     }
 
     public void setColors(int textColor, int highlightFill, int separatorColor) {
+        if (textColor == mTextColor && highlightFill == mFillColor
+                && separatorColor == mSeparatorColor) {
+            return;
+        }
         mTextPaint.setColor(textColor);
         mFadeTextPaint.setColor(textColor);
         mFillPaint.setColor(highlightFill);
@@ -190,13 +191,21 @@ public final class DirectoryPickerView extends View {
         mTextColor = textColor;
         mFillColor = highlightFill;
         mSeparatorColor = separatorColor;
-        mTextBaseAlpha = Color.alpha(textColor);
-        mFillBaseAlpha = Color.alpha(highlightFill);
-        mSeparatorBaseAlpha = Color.alpha(separatorColor);
         // The edge shaders bake the colours in, so a restyle must rebuild (or drop) them; the fade
         // alphas are re-derived at the top of every draw pass.
-        mShaderEdge = Integer.MIN_VALUE;
+        dropEdgeShaders();
         invalidate();
+    }
+
+    /** Forget cached edge shaders after a colour or fade-width change. */
+    private void dropEdgeShaders() {
+        if (mShadersInstalled) {
+            clearEdgeShaders();
+        }
+        mTextEdgeShader = null;
+        mFillEdgeShader = null;
+        mSeparatorEdgeShader = null;
+        mShaderEdge = Float.NaN;
     }
 
     /**
@@ -296,8 +305,12 @@ public final class DirectoryPickerView extends View {
         mRevealedWidth = clamped;
         applyRevealTranslation();
         // The edge fade is anchored to the page's clipped left edge, so a reveal frame moves the
-        // gradient along with the translation and needs a fresh draw pass (see class doc).
-        invalidate();
+        // gradient along with the translation and needs a fresh draw pass (see class doc). The
+        // translation itself is a render-node property and needs no invalidation.
+        if ((mEdgeFadeWidth > 0f || mShadersInstalled)
+                && getVisibility() == VISIBLE && canDraw(mLayout)) {
+            invalidate();
+        }
     }
 
     /**
@@ -391,8 +404,9 @@ public final class DirectoryPickerView extends View {
 
     /**
      * Put the paints into the state this pass needs: the edge-fade shaders (anchored at the moving
-     * clip line) and the release-fade alphas. Everything is re-derived per pass, so a frame can
-     * never inherit a stale alpha or a shader pointing at the previous boundary.
+     * clip line) and the release-fade alphas. Edge shaders are removed once the page settles and
+     * fade alphas are recomputed whenever a fade is active, so a drawn paint never keeps a stale
+     * shader or alpha from the previous pass.
      */
     private void preparePaints(boolean rowFading, boolean edgeFade, float revealStart) {
         if (edgeFade) {
@@ -411,27 +425,30 @@ public final class DirectoryPickerView extends View {
             clearEdgeShaders();
         }
         if (rowFading) {
-            mFadeTextPaint.setAlpha(Math.round(mTextBaseAlpha * mRowFadeAlpha));
-            mFadeSeparatorPaint.setAlpha(Math.round(mSeparatorBaseAlpha * mRowFadeAlpha));
+            mFadeTextPaint.setAlpha(Math.round(Color.alpha(mTextColor) * mRowFadeAlpha));
+            mFadeSeparatorPaint.setAlpha(Math.round(Color.alpha(mSeparatorColor) * mRowFadeAlpha));
         }
     }
 
     /**
      * Install the three edge shaders (text, highlight fill, separators) — the same alpha ramp from
      * transparent at the clip line to the paint's own colour at {@code revealStart + fade width}.
-     * The shader objects are rebuilt only when the boundary moves, and re-attached whenever a
-     * previous pass removed them.
+     * The shader objects are built once per colour/fade width; only their local matrix follows the
+     * moving boundary, and they are re-attached whenever a previous pass removed them.
      */
     private void installEdgeShaders(float revealStart) {
-        final int edge = Math.round(revealStart);
-        if (edge != mShaderEdge) {
-            mShaderEdge = edge;
-            final float x1 = edge + mEdgeFadeWidth;
-            mTextEdgeShader = makeEdgeShader(edge, x1, mTextColor);
-            mFillEdgeShader = makeEdgeShader(edge, x1, mFillColor);
-            mSeparatorEdgeShader = makeEdgeShader(edge, x1, mSeparatorColor);
-            attachEdgeShaders();
-            return;
+        if (mTextEdgeShader == null) {
+            mTextEdgeShader = makeEdgeShader(mEdgeFadeWidth, mTextColor);
+            mFillEdgeShader = makeEdgeShader(mEdgeFadeWidth, mFillColor);
+            mSeparatorEdgeShader = makeEdgeShader(mEdgeFadeWidth, mSeparatorColor);
+            mShaderEdge = Float.NaN;
+        }
+        if (revealStart != mShaderEdge) {
+            mShaderEdge = revealStart;
+            mShaderMatrix.setTranslate(revealStart, 0f);
+            mTextEdgeShader.setLocalMatrix(mShaderMatrix);
+            mFillEdgeShader.setLocalMatrix(mShaderMatrix);
+            mSeparatorEdgeShader.setLocalMatrix(mShaderMatrix);
         }
         if (!mShadersInstalled) {
             attachEdgeShaders();
@@ -454,23 +471,25 @@ public final class DirectoryPickerView extends View {
         mFillPaint.setShader(null);
         mSeparatorPaint.setShader(null);
         mFadeSeparatorPaint.setShader(null);
-        mTextPaint.setAlpha(mTextBaseAlpha);
-        mFadeTextPaint.setAlpha(mTextBaseAlpha);
-        mFillPaint.setAlpha(mFillBaseAlpha);
-        mSeparatorPaint.setAlpha(mSeparatorBaseAlpha);
-        mFadeSeparatorPaint.setAlpha(mSeparatorBaseAlpha);
+        mTextPaint.setAlpha(Color.alpha(mTextColor));
+        mFadeTextPaint.setAlpha(Color.alpha(mTextColor));
+        mFillPaint.setAlpha(Color.alpha(mFillColor));
+        mSeparatorPaint.setAlpha(Color.alpha(mSeparatorColor));
+        mFadeSeparatorPaint.setAlpha(Color.alpha(mSeparatorColor));
         mShadersInstalled = false;
     }
 
     /**
-     * A horizontal gradient that keeps {@code color}'s RGB and ramps its alpha from 0 at
-     * {@code x0} to its own value at {@code x1}: a fade to transparency, never a second colour —
-     * the page sits over a translucent background, so a solid stop would show as a band.
+     * A horizontal gradient that keeps {@code color}'s RGB and ramps its alpha from 0 at x=0 to its
+     * own value at {@code width}: a fade to transparency, never a second colour — the page sits
+     * over a translucent background, so a solid stop would show as a band. The caller positions
+     * it with the shader's local matrix.
      */
     @NonNull
-    private static LinearGradient makeEdgeShader(float x0, float x1, int color) {
+    private static LinearGradient makeEdgeShader(float width, int color) {
         final int transparent = color & 0x00FFFFFF;
-        return new LinearGradient(x0, 0f, x1, 0f, transparent, color, Shader.TileMode.CLAMP);
+        return new LinearGradient(0f, 0f, width, 0f, transparent, color,
+                Shader.TileMode.CLAMP);
     }
 
     private void drawRow(@NonNull Canvas canvas, @NonNull DirectoryPickerLayout.Result layout,

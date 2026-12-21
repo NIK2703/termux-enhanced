@@ -823,7 +823,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private List<Osc133TabFilter> loadOsc133Filters() {
         TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(this);
         String serialized = prefs == null ? null : prefs.getOsc133PrefixFilters(true);
-        return Osc133TabFilter.parse(serialized);
+        return Osc133TabFilter.parseCached(serialized);
     }
 
     /** Re-evaluate the OSC 133 tab prefix status rule for one session. */

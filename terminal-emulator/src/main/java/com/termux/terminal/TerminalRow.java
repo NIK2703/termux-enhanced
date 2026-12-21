@@ -12,6 +12,9 @@ public final class TerminalRow {
 
     private static final float SPARE_CAPACITY_FACTOR = 1.5f;
     private static final AtomicLong NEXT_ROW_ID = new AtomicLong(1);
+    private static final int[] EMPTY_CELL_STARTS = new int[0];
+    private static final short[] EMPTY_CELL_LENGTHS = new short[0];
+    private static final byte[] EMPTY_CELL_WIDTHS = new byte[0];
 
     /**
      * Max combining characters per column, separate from the base character; extras are ignored.
@@ -37,6 +40,15 @@ public final class TerminalRow {
      * word has no room for a third 24-bit colour, so it travels in this parallel array.
      */
     final int[] mUnderlineColor;
+    /**
+     * Native cell layout, parallel to the columns. Valid only while {@link #mHasCellLayout} is
+     * true: a snapshot-backed row keeps the backend's own grapheme boundaries and display widths
+     * instead of letting Java re-segment the packed text with different width tables.
+     */
+    private int[] mCellTextStart = EMPTY_CELL_STARTS;
+    private short[] mCellTextLength = EMPTY_CELL_LENGTHS;
+    private byte[] mCellDisplayWidth = EMPTY_CELL_WIDTHS;
+    private boolean mHasCellLayout;
     /** If this row might contain chars with width != 1, used for deactivating fast path */
     boolean mHasNonOneWidthOrSurrogateChars;
     /**
@@ -103,6 +115,7 @@ public final class TerminalRow {
     void noteContentChanged() {
         mContentVersion++;
         mSourceGeneration = 0;
+        mHasCellLayout = false;
     }
 
     /** Version of this row's rendered content. */
@@ -195,6 +208,12 @@ public final class TerminalRow {
         mStyleUniformFrom = source.mStyleUniformFrom;
         mContentVersion = source.mContentVersion;
         mSourceGeneration = source.mSourceGeneration;
+        mHasCellLayout = source.mHasCellLayout;
+        if (mHasCellLayout) {
+            mCellTextStart = Arrays.copyOf(source.mCellTextStart, mColumns);
+            mCellTextLength = Arrays.copyOf(source.mCellTextLength, mColumns);
+            mCellDisplayWidth = Arrays.copyOf(source.mCellDisplayWidth, mColumns);
+        }
     }
 
     /**
@@ -312,6 +331,20 @@ public final class TerminalRow {
         if (column == mColumns) {
             return getSpaceUsed();
         }
+        if (mHasCellLayout) {
+            if (column < 0 || column >= mColumns) {
+                return mSpaceUsed;
+            }
+            final int width = mCellDisplayWidth[column] & 0xFF;
+            if (width > 0) {
+                return mCellTextStart[column];
+            }
+            if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+                // Second half of a wide cell: report the owning cell's start.
+                return mCellTextStart[column - 1];
+            }
+            return mSpaceUsed;
+        }
 
         // A1: resume the scan from the memoized position when the requested column is at or after it,
         // which is the common case for left-to-right output. Otherwise scan from the start.
@@ -358,6 +391,16 @@ public final class TerminalRow {
      */
     int getClusterWidth(int column) {
         if (column < 0 || column >= mColumns) {
+            return 0;
+        }
+        if (mHasCellLayout) {
+            final int width = mCellDisplayWidth[column] & 0xFF;
+            if (width > 0) {
+                return width;
+            }
+            if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+                return 2;
+            }
             return 0;
         }
         final int charIndex = findStartOfColumn(column);
@@ -421,6 +464,9 @@ public final class TerminalRow {
     private boolean wideDisplayCharacterStartingAt(int column) {
         if (column < 0 || column >= mColumns) {
             return false;
+        }
+        if (mHasCellLayout) {
+            return (mCellDisplayWidth[column] & 0xFF) == 2;
         }
         int currentColumn;
         int currentCharIndex;
@@ -905,12 +951,20 @@ public final class TerminalRow {
         mCachedColumn = -1;
 
         if (source.hasCellLayout()) {
+            ensureCellLayoutCapacity(columns);
+            if (columns > 0) {
+                System.arraycopy(source.getCellTextStartArray(), 0, mCellTextStart, 0, columns);
+                System.arraycopy(source.getCellTextLengthArray(), 0, mCellTextLength, 0, columns);
+                System.arraycopy(source.getCellDisplayWidthArray(), 0, mCellDisplayWidth, 0, columns);
+            }
+            mHasCellLayout = true;
             // Native snapshots precompute all three derived flags while validating the row on
             // the worker thread, so the main-thread copy only copies the packed arrays.
             mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
             mBlankAndUniform = source.isBlankAndUniformSummary();
             mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
         } else {
+            mHasCellLayout = false;
             boolean complex = false;
             for (int column = 0; column < columns; column++) {
                 final char c = text[column];
@@ -956,8 +1010,40 @@ public final class TerminalRow {
         mSourceGeneration = source.getContentGeneration();
     }
 
-    int getColumns() {
+    private void ensureCellLayoutCapacity(int size) {
+        if (mCellTextStart.length < size) {
+            mCellTextStart = new int[size];
+        }
+        if (mCellTextLength.length < size) {
+            mCellTextLength = new short[size];
+        }
+        if (mCellDisplayWidth.length < size) {
+            mCellDisplayWidth = new byte[size];
+        }
+    }
+
+    public int getColumns() {
         return mColumns;
+    }
+
+    /** Whether the backend cell layout arrays below are valid for this row. */
+    public boolean hasCellLayout() {
+        return mHasCellLayout;
+    }
+
+    /** Start index in {@link #mText} of the cell at {@code column}. */
+    public int getCellTextStart(int column) {
+        return mCellTextStart[column];
+    }
+
+    /** Number of Java chars in {@link #mText} that belong to the cell at {@code column}. */
+    public int getCellTextLength(int column) {
+        return mCellTextLength[column] & 0xFFFF;
+    }
+
+    /** Terminal display width (0, 1 or 2) of the cell at {@code column}. */
+    public int getCellDisplayWidth(int column) {
+        return mCellDisplayWidth[column] & 0xFF;
     }
 
     public final long getStyle(int column) {

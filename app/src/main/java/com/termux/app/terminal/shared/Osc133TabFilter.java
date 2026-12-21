@@ -26,6 +26,27 @@ public final class Osc133TabFilter {
     private static final String JSON_NOTIFICATIONS = "notifications";
     private static final String JSON_STATUSES = "statuses";
 
+    /**
+     * Last parsed rules keyed by their serialized preference string. Hot callers (notification
+     * dispatch and status refresh) evaluate the same preference on every event and title change,
+     * so re-parsing JSON each time is avoided while callers that edit rules can still use
+     * {@link #parse(String)} directly.
+     */
+    private static final class CachedFilters {
+        @Nullable
+        final String serialized;
+        @NonNull
+        final List<Osc133TabFilter> filters;
+
+        CachedFilters(@Nullable String serialized, @NonNull List<Osc133TabFilter> filters) {
+            this.serialized = serialized;
+            this.filters = filters;
+        }
+    }
+
+    private static volatile CachedFilters sCache =
+        new CachedFilters(null, Collections.emptyList());
+
     /** Which part of OSC 133 handling the rule suppresses. */
     public enum Effect {
         NOTIFICATIONS,
@@ -75,7 +96,7 @@ public final class Osc133TabFilter {
      */
     public static boolean isExcluded(@NonNull Context context, @Nullable TerminalSession session,
                                      @Nullable String serialized, @NonNull Effect effect) {
-        return isExcluded(context, session, parse(serialized), effect);
+        return isExcluded(context, session, parseCached(serialized), effect);
     }
 
     /**
@@ -129,7 +150,25 @@ public final class Osc133TabFilter {
         } catch (JSONException e) {
             // See the method contract.
         }
-        return filters;
+        return filters.isEmpty() ? Collections.emptyList()
+            : Collections.unmodifiableList(filters);
+    }
+
+    /**
+     * Like {@link #parse(String)} but reuses the previous immutable list when the serialized
+     * preference has not changed. Returns the same list instance for the same input, so callers
+     * comparing identity can skip work.
+     */
+    @NonNull
+    public static List<Osc133TabFilter> parseCached(@Nullable String serialized) {
+        final CachedFilters cached = sCache;
+        if (serialized != null ? serialized.equals(cached.serialized)
+                : cached.serialized == null) {
+            return cached.filters;
+        }
+        final List<Osc133TabFilter> parsed = parse(serialized);
+        sCache = new CachedFilters(serialized, parsed);
+        return parsed;
     }
 
     @NonNull

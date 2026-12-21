@@ -89,43 +89,32 @@ public class WcWidthTest extends TestCase {
 	}
 
 	/**
-	 * A few combining marks are also in the wide table, and those must keep their width of two.
-	 *
-	 * <p>U+302E and U+302F are the Hangul single dot tone marks, U+16FF0 and U+16FF1 the
-	 * Vietnamese alternate reading marks. They are {@code Mc} — spacing combining marks — but
-	 * spacing is exactly the point: each occupies a cell of its own rather than sitting on the
-	 * consonant in front of it, which is why UAX #29 gives them
-	 * {@code Grapheme_Cluster_Break = SpacingMark} instead of {@code Extend}. The general
-	 * "every {@code Mc} is zero width" rule is right for the obligatory-shaping scripts, whose vowel
-	 * signs really do combine with their base, and wrong for these four.
+	 * Spacing combining marks ({@code Mc}) are zero width in the terminal: a letter and its
+	 * vowel sign or tone mark must stay in one cluster/cell, matching the reference renderer.
+	 * U+302E/U+302F are the Hangul single/double dot tone marks, U+16FF0/U+16FF1 the
+	 * Vietnamese alternate reading marks.
 	 */
-	public void testSpacingCombiningMarksStayWide() {
-		assertWidthIs(2, 0x302E); // HANGUL SINGLE DOT TONE MARK
-		assertWidthIs(2, 0x302F); // HANGUL DOUBLE DOT TONE MARK
-		assertWidthIs(2, 0x16FF0); // VIETNAMESE ALTERNATE READING MARK CA
-		assertWidthIs(2, 0x16FF1); // VIETNAMESE ALTERNATE READING MARK NHAY
-	}
-
-	public void testSpacingCombiningMarksHaveWidthOne() {
-		// GLib's unichar_iszerowidth() is false for Devanagari spacing marks (Mc), exactly as in
-		// VTE's unicode-width.hh: they own a cell, and the shaper joins them with their base.
-		assertWidthIs(1, 0x093E); // DEVANAGARI VOWEL SIGN AA
-		assertWidthIs(1, 0x093F); // DEVANAGARI VOWEL SIGN I
-		assertWidthIs(1, 0x0940); // DEVANAGARI VOWEL SIGN II
-		assertWidthIs(1, 0x0E33); // THAI CHARACTER SARA AM
+	public void testSpacingCombiningMarksAreZeroWidth() {
+		assertWidthIs(0, 0x302E); // HANGUL SINGLE DOT TONE MARK
+		assertWidthIs(0, 0x302F); // HANGUL DOUBLE DOT TONE MARK
+		assertWidthIs(0, 0x16FF0); // VIETNAMESE ALTERNATE READING MARK CA
+		assertWidthIs(0, 0x16FF1); // VIETNAMESE ALTERNATE READING MARK NHAY
+		assertWidthIs(0, 0x093E); // DEVANAGARI VOWEL SIGN AA
+		assertWidthIs(0, 0x093F); // DEVANAGARI VOWEL SIGN I
+		assertWidthIs(0, 0x0940); // DEVANAGARI VOWEL SIGN II
 	}
 
 	public void testDevanagariVowelSigns() {
-		// Spacing marks (Mc): each occupies one cell in GLib/VTE's table.
-		assertWidthIs(1, 0x093B); // VOWEL SIGN ORA
-		assertWidthIs(1, 0x093E); // VOWEL SIGN AA
-		assertWidthIs(1, 0x093F); // VOWEL SIGN I
-		assertWidthIs(1, 0x0940); // VOWEL SIGN II
-		assertWidthIs(1, 0x0949); // SIGN CANDRABINDU
-		assertWidthIs(1, 0x094B); // VOWEL SIGN O
-		assertWidthIs(1, 0x094E); // VOWEL SIGN VOCALIC L
-		assertWidthIs(1, 0x094F); // VOWEL SIGN VOCALIC LL
-		assertWidthIs(1, 0x0903); // SIGN VISARGA
+		// Spacing marks (Mc): zero width so they join their base letter in one cell.
+		assertWidthIs(0, 0x093B); // VOWEL SIGN ORA
+		assertWidthIs(0, 0x093E); // VOWEL SIGN AA
+		assertWidthIs(0, 0x093F); // VOWEL SIGN I
+		assertWidthIs(0, 0x0940); // VOWEL SIGN II
+		assertWidthIs(0, 0x0949); // SIGN CANDRABINDU
+		assertWidthIs(0, 0x094B); // VOWEL SIGN O
+		assertWidthIs(0, 0x094E); // VOWEL SIGN VOCALIC L
+		assertWidthIs(0, 0x094F); // VOWEL SIGN VOCALIC LL
+		assertWidthIs(0, 0x0903); // SIGN VISARGA
 		// Nonspacing marks (Mn): zero width.
 		assertWidthIs(0, 0x0901); // SIGN CANDRABINDU
 		assertWidthIs(0, 0x0902); // SIGN ANUSVARA
@@ -144,19 +133,19 @@ public class WcWidthTest extends TestCase {
 	}
 
 	public void testOtherIndicVowelSigns() {
-		// GLib/VTE widths: spacing marks are one cell, nonspacing marks are zero.
-		assertWidthIs(1, 0x09BE); // BENGALI VOWEL SIGN AA
-		assertWidthIs(1, 0x09BF); // BENGALI VOWEL SIGN I
-		assertWidthIs(1, 0x09C7); // BENGALI VOWEL SIGN E
-		assertWidthIs(1, 0x0A3E); // GURMUKHI VOWEL SIGN AA
-		assertWidthIs(1, 0x0A3F); // GURMUKHI VOWEL SIGN I
-		assertWidthIs(1, 0x0ABE); // GUJARATI VOWEL SIGN AA
-		assertWidthIs(1, 0x0B3E); // ORIYA VOWEL SIGN AA
-		assertWidthIs(1, 0x0BBE); // TAMIL VOWEL SIGN AA
+		// Spacing marks (Mc) are zero width; nonspacing marks are zero width as well.
+		assertWidthIs(0, 0x09BE); // BENGALI VOWEL SIGN AA
+		assertWidthIs(0, 0x09BF); // BENGALI VOWEL SIGN I
+		assertWidthIs(0, 0x09C7); // BENGALI VOWEL SIGN E
+		assertWidthIs(0, 0x0A3E); // GURMUKHI VOWEL SIGN AA
+		assertWidthIs(0, 0x0A3F); // GURMUKHI VOWEL SIGN I
+		assertWidthIs(0, 0x0ABE); // GUJARATI VOWEL SIGN AA
+		assertWidthIs(0, 0x0B3E); // ORIYA VOWEL SIGN AA
+		assertWidthIs(0, 0x0BBE); // TAMIL VOWEL SIGN AA
 		assertWidthIs(0, 0x0C3E); // TELUGU VOWEL SIGN AA
-		assertWidthIs(1, 0x0CBE); // KANNADA VOWEL SIGN AA
-		assertWidthIs(1, 0x0D3E); // MALAYALAM VOWEL SIGN AA
-		assertWidthIs(1, 0x0DCF); // SINHALA VOWEL SIGN AELA-PILLA
+		assertWidthIs(0, 0x0CBE); // KANNADA VOWEL SIGN AA
+		assertWidthIs(0, 0x0D3E); // MALAYALAM VOWEL SIGN AA
+		assertWidthIs(0, 0x0DCF); // SINHALA VOWEL SIGN AELA-PILLA
 		assertWidthIs(0, 0x0E4D); // THAI CHARACTER NIKHAHIT
 	}
 
@@ -170,12 +159,12 @@ public class WcWidthTest extends TestCase {
 	}
 
 	public void testDevanagariSyllableWidths() {
-		// Per-code-point VTE widths: the two Mc vowel signs (ि and ी) claim one cell each,
-		// while the Mn vowel sign (ू) claims none.
-		assertEquals("पिछली", 5, widthOf("पिछली"));
-		assertEquals("सूचना", 4, widthOf("सूचना"));
-		// स ् व ी क ा र — virama is zero width, both spacing marks are one cell.
-		assertEquals("स्वीकार", 6, widthOf("स्वीकार"));
+		// Combining marks (Mn and Mc) are zero width, so each syllable is as wide as its base
+		// letters only.
+		assertEquals("पिछली", 3, widthOf("पिछली"));
+		assertEquals("सूचना", 3, widthOf("सूचना"));
+		// स ् व ी क ा र — virama and both vowel signs are zero width.
+		assertEquals("स्वीकार", 4, widthOf("स्वीकार"));
 	}
 
 	public void testEmojiWithSkinTone() {

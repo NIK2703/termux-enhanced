@@ -2,6 +2,11 @@ apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
 def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
+def termuxBuildTarget = rootProject.ext.resolveTermuxBuildTarget()
+// A single-target ARMv8.4 build reuses the release app payload, but its
+// arm64 Ghostty library comes from the dedicated armv84 variant. Never
+// compile the release arm64 staging directory with the v8.4 CPU profile.
+def termuxReleaseUsesArmV84Payload = termuxBuildTarget?.name == 'armv8.4'
 
 // Keep the Gradle module filters in sync with the Android ABIs the Zig
 // project produces. Materialized dependency sources are patched for the strict
@@ -69,7 +74,9 @@ android {
             jniLibs.srcDir("$buildDir/generated/zigJniLibs/debug/jni")
         }
         release {
-            jniLibs.srcDir("$buildDir/generated/zigJniLibs/release/jni")
+            jniLibs.srcDir(termuxReleaseUsesArmV84Payload
+                ? "$buildDir/generated/zigJniLibs/armv84/jni"
+                : "$buildDir/generated/zigJniLibs/release/jni")
         }
         armv84 {
             jniLibs.srcDir("$buildDir/generated/zigJniLibs/armv84/jni")
@@ -216,6 +223,14 @@ def resolveTermuxGhosttyCpu = { abiConfig, variantConfig = null ->
     }
 
     def buildTarget = rootProject.ext.resolveTermuxBuildTarget()
+    // The release arm64 task always produces the ARMv8.0-A payload. A
+    // single-target ARMv8.4 build gets arm64 from the dedicated armv84
+    // variant instead, so the explicit target must not retarget release
+    // arm64 to generic+v8_4a and contaminate generated/zigJniLibs/release.
+    if (variantConfig?.name == 'release' && abiConfig.abi == 'arm64-v8a'
+            && buildTarget?.name == 'armv8.4') {
+        return abiConfig.defaultCpu.toString()
+    }
     if (buildTarget && buildTarget.abi == abiConfig.abi && buildTarget.cpu) {
         return buildTarget.cpu.toString()
     }
@@ -300,6 +315,31 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
             if (text.contains(oldLine)) {
                 page.setText(text.replace(oldLine, newLine), 'UTF-8')
             }
+        }
+
+        // Termux: spacing combining marks (Mc) stay inside the base cell, like every other
+        // combining mark. Upstream uucode treats them as width-1 grapheme continuations, which
+        // widens Devanagari/Bengali syllables from one cell to two in the terminal layout.
+        def uucodeComponents = project.fileTree(termuxGhosttyZigProjectDir) {
+            include 'zig-pkg/uucode-*/src/components.zig'
+        }.files
+        if (uucodeComponents.isEmpty()) {
+            throw new GradleException('uucode components.zig was not materialized')
+        }
+        uucodeComponents.each { componentsFile ->
+            patchExact(
+                componentsFile,
+                '''            if (width == 0 or
+                input.is_emoji_modifier or
+                gc == .mark_nonspacing or
+                gc == .mark_enclosing or''',
+                '''            if (width == 0 or
+                input.is_emoji_modifier or
+                gc == .mark_nonspacing or
+                gc == .mark_spacing_combining or
+                gc == .mark_enclosing or''',
+                'uucode spacing combining mark width'
+            )
         }
 
         // Wuffs: disable all CPU-architecture-specific code (SSE/AVX targets).
@@ -581,7 +621,12 @@ afterEvaluate {
     }
 
     tasks.named('preReleaseBuild').configure {
-        dependsOn(buildTermuxGhosttyVariantTasks.release)
+        // Single-target ARMv8.4 builds stage the arm64 library from the
+        // dedicated armv84 variant so the armv8a release directory stays
+        // compiled with generic+v8a.
+        dependsOn(termuxReleaseUsesArmV84Payload
+            ? buildTermuxGhosttyVariantTasks.armv84
+            : buildTermuxGhosttyVariantTasks.release)
     }
 
     tasks.named('preArmv84Build').configure {

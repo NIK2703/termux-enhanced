@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.util.Log;
 import android.util.SparseArray;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.KittyImagePayloadStore;
@@ -14,6 +15,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -351,11 +353,11 @@ public final class TerminalImageCache {
     private final int mMaxBytes;
     /** Set when an entry was evicted/inserted, so the generation-only fast path cannot miss it. */
     private boolean mNeedsRescan = true;
-    private final Map<Long, Long> mPending = new HashMap<>();
-    private final Map<Long, Long> mFailed = new HashMap<>();
+    private final Map<Long, Long> mPending = new LinkedHashMap<>();
+    private final Map<Long, Long> mFailed = new LinkedHashMap<>();
     private final BucketGenerations mReconciledPlacements = new BucketGenerations();
     private final BucketGenerations mReconciledPayloads = new BucketGenerations();
-    private final Map<Integer, Long> mRequestedPayloads = new HashMap<>();
+    private final Map<Integer, Long> mRequestedPayloads = new LinkedHashMap<>();
     private final List<Runnable> mListeners = new ArrayList<>();
     private final WeakReference<TerminalSession> mSessionRef;
     private long mEpoch;
@@ -585,10 +587,7 @@ public final class TerminalImageCache {
         // Everything larger gets a placeholder now and the full bitmap from the pool.
         ensurePreview(imageId, generation, payload);
 
-        if (mPending.size() >= MAX_PENDING_ENTRIES && !mPending.containsKey(key)) {
-            mPending.clear();
-        }
-        mPending.put(key, generation);
+        putBounded(mPending, key, generation, MAX_PENDING_ENTRIES);
         final long epoch = mEpoch;
         final int maxPixels = Math.max(1, mMaxBytes / 4);
         KittyImageDecoder.submit(() -> {
@@ -635,10 +634,7 @@ public final class TerminalImageCache {
         if (session == null) {
             return;
         }
-        if (mRequestedPayloads.size() >= MAX_REQUESTED_PAYLOADS) {
-            mRequestedPayloads.clear();
-        }
-        mRequestedPayloads.put(imageId, generation);
+        putBounded(mRequestedPayloads, imageId, generation, MAX_REQUESTED_PAYLOADS);
         session.invalidateGhosttyImagePayload(imageId, generation);
     }
 
@@ -673,12 +669,9 @@ public final class TerminalImageCache {
         }
         mPending.remove(key);
         if (bitmap == null) {
-            if (mFailed.size() > MAX_FAILED_ENTRIES) {
-                // Malformed payloads are rare; bound the bookkeeping instead of pruning it on
-                // every placement change.
-                mFailed.clear();
-            }
-            mFailed.put(key, generation);
+            // Malformed payloads are rare; bound the bookkeeping by evicting the oldest failed
+            // entry instead of dropping every remembered failure at once.
+            putBounded(mFailed, key, generation, MAX_FAILED_ENTRIES);
             return;
         }
         // The caller's frame is already being drawn from this bitmap, so no extra repaint is
@@ -766,6 +759,17 @@ public final class TerminalImageCache {
                 requested.remove();
             }
         }
+    }
+
+    /** Insert into a bookkeeping map, evicting only its oldest entry when the bound is reached. */
+    private static <K, V> void putBounded(@NonNull Map<K, V> map, K key, V value, int maxEntries) {
+        if (!map.containsKey(key) && map.size() >= maxEntries) {
+            final Iterator<K> iterator = map.keySet().iterator();
+            if (iterator.hasNext()) {
+                iterator.remove();
+            }
+        }
+        map.put(key, value);
     }
 
     private static void prunePendingByLiveInventory(Map<Long, Long> pending,

@@ -14,6 +14,12 @@ public final class ScreenSnapshot {
     private static final int BACKING_NONE = 0;
     private static final int BACKING_JAVA = 1;
     private static final int BACKING_NATIVE = 2;
+    private static final ByteBuffer EMPTY_BUFFER =
+        ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+    private static final RowSnapshot[] EMPTY_ROWS = new RowSnapshot[0];
+    private static final int[] EMPTY_INTS = new int[0];
+    private static final ImagePlacement[] EMPTY_PLACEMENTS = new ImagePlacement[0];
+    private static final ImagePayload[] EMPTY_PAYLOADS = new ImagePayload[0];
 
     /**
      * Snapshot v4. The image section now carries the live image-id inventory and its generation,
@@ -38,8 +44,8 @@ public final class ScreenSnapshot {
     private ByteBuffer mBuffer;
     private ByteBuffer mCachedBuffer;
     private final int[] mPalette = new int[TextStyle.NUM_INDEXED_COLORS];
-    private RowSnapshot[] mRowsData = new RowSnapshot[0];
-    private int[] mDirtyRows = new int[0];
+    private RowSnapshot[] mRowsData = EMPTY_ROWS;
+    private int[] mDirtyRows = EMPTY_INTS;
     private int mBacking = BACKING_NONE;
     private int mTopRow;
     private int mRows;
@@ -66,10 +72,10 @@ public final class ScreenSnapshot {
     private boolean mImageInventoryValid;
     private int mLiveImageCount;
     /** Sorted ids currently held by the active screen's Kitty image storage. */
-    private int[] mLiveImageIds = new int[0];
-    private ImagePlacement[] mImagePlacements = new ImagePlacement[0];
+    private int[] mLiveImageIds = EMPTY_INTS;
+    private ImagePlacement[] mImagePlacements = EMPTY_PLACEMENTS;
     /** payload records carried by the current native snapshot (new or changed images only). */
-    private ImagePayload[] mImagePayloads = new ImagePayload[0];
+    private ImagePayload[] mImagePayloads = EMPTY_PAYLOADS;
     private int mImagePayloadCount;
     /** Transient view over the payload pixel bytes of the current native snapshot. */
     @Nullable
@@ -94,10 +100,10 @@ public final class ScreenSnapshot {
      * snapshot is no longer readable (a closed session/worker), never on a live frame.
      */
     void release() {
-        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+        mBuffer = EMPTY_BUFFER;
         mCachedBuffer = null;
-        mRowsData = new RowSnapshot[0];
-        mDirtyRows = new int[0];
+        mRowsData = EMPTY_ROWS;
+        mDirtyRows = EMPTY_INTS;
         mBacking = BACKING_NONE;
         mTopRow = 0;
         mRows = 0;
@@ -112,9 +118,9 @@ public final class ScreenSnapshot {
         mImageInventoryGeneration = 0;
         mImageInventoryValid = false;
         mLiveImageCount = 0;
-        mLiveImageIds = new int[0];
-        mImagePlacements = new ImagePlacement[0];
-        mImagePayloads = new ImagePayload[0];
+        mLiveImageIds = EMPTY_INTS;
+        mImagePlacements = EMPTY_PLACEMENTS;
+        mImagePayloads = EMPTY_PAYLOADS;
         mImagePayloadCount = 0;
         mImagePayloadSection = null;
         mPayloadStore = null;
@@ -1171,6 +1177,18 @@ public final class ScreenSnapshot {
         /** Backing style array, for bulk copies inside the terminal package. */
         long[] getStyleArray() {
             return mStyle;
+        }
+
+        int[] getCellTextStartArray() {
+            return mCellTextStart;
+        }
+
+        short[] getCellTextLengthArray() {
+            return mCellTextLength;
+        }
+
+        byte[] getCellDisplayWidthArray() {
+            return mCellDisplayWidth;
         }
 
         public int getUnderlineColor(int column) {

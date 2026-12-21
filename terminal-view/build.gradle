@@ -1,6 +1,75 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
+// Indic parity test bench: compile the terminal implementation from the 6e9ca22 commit itself
+// (emulator + renderer) next to the live one, under parallel packages, so the instrumented test
+// compares the real historical implementation against the real current implementation on the
+// same terminal stream. Nothing in that comparison is a hand-written copy of the old rules.
+def indicReferenceCommit = '6e9ca22e4fe85b69a17e2de00056d04da91e0a2f'
+def indicReferenceJavaDir = layout.buildDirectory.dir('generated/indicReference/java')
+
+def generateIndicReferenceSources = tasks.register('generateIndicReferenceSources') {
+    inputs.property('commit', indicReferenceCommit)
+    outputs.dir(indicReferenceJavaDir)
+    doLast {
+        def projectRoot = rootProject.projectDir.absolutePath
+        def outRoot = indicReferenceJavaDir.get().asFile
+        outRoot.deleteDir()
+
+        def git = { List<String> args ->
+            def command = ['git', '-C', projectRoot] + args
+            def process = new ProcessBuilder(command.collect { it.toString() }).redirectErrorStream(true).start()
+            def output = process.inputStream.getText('UTF-8')
+            def exit = process.waitFor()
+            if (exit != 0) {
+                throw new GradleException("git ${args.join(' ')} failed (${exit}):\n${output}")
+            }
+            return output
+        }
+
+        def emulatorTree = 'terminal-emulator/src/main/java/com/termux/terminal'
+        def emulatorFiles = git(['ls-tree', '-r', '--name-only', indicReferenceCommit, emulatorTree])
+            .readLines().findAll { it.endsWith('.java') }
+        if (emulatorFiles.isEmpty()) {
+            throw new GradleException("No terminal-emulator sources found at ${indicReferenceCommit}")
+        }
+        def pairs = emulatorFiles.collect { [path: it, packageName: 'com.termux.terminal'] }
+        pairs << [path: 'terminal-view/src/main/java/com/termux/view/TerminalRenderer.java',
+                  packageName: 'com.termux.view']
+
+        pairs.each { entry ->
+            def source = git(['show', "${indicReferenceCommit}:${entry.path}"])
+            if (entry.packageName == 'com.termux.terminal') {
+                source = source.replace('package com.termux.terminal;',
+                    'package com.termux.terminal.reference;')
+                if (!source.contains('package com.termux.terminal.reference;')) {
+                    throw new GradleException("Unexpected package in ${entry.path}")
+                }
+                def name = entry.path.substring(entry.path.lastIndexOf('/') + 1)
+                def target = new File(outRoot, "com/termux/terminal/reference/${name}")
+                target.parentFile.mkdirs()
+                target.setText(source, 'UTF-8')
+            } else {
+                source = source.replace('package com.termux.view;',
+                        'package com.termux.view.reference;')
+                    .replace('import com.termux.terminal.', 'import com.termux.terminal.reference.')
+                if (!source.contains('package com.termux.view.reference;')) {
+                    throw new GradleException("Unexpected package in ${entry.path}")
+                }
+                def target = new File(outRoot, 'com/termux/view/reference/TerminalRenderer.java')
+                target.parentFile.mkdirs()
+                target.setText(source, 'UTF-8')
+            }
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name.endsWith('AndroidTestJavaWithJavac')) {
+        task.dependsOn(generateIndicReferenceSources)
+    }
+}
+
 android {
     namespace = "com.termux.view"
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
@@ -40,6 +109,17 @@ android {
             // Reuse the Unicode 15.1 sequence table that the terminal-emulator
             // unit tests already keep as their source of truth.
             assets.srcDirs += rootProject.file("terminal-emulator/src/test/resources")
+            java.srcDir(indicReferenceJavaDir)
+            if (project.hasProperty('indicParityTestOnly')) {
+                // The historical androidTest renderer tests still target the pre-Ghostty
+                // TerminalEmulator constructor and do not compile on this branch. This switch
+                // compiles only the Indic parity bench and the reference sources from 6e9ca22.
+                java.setIncludes([
+                    'com/termux/view/IndicReferenceParityTest.java',
+                    'com/termux/terminal/reference/**',
+                    'com/termux/view/reference/**',
+                ])
+            }
         }
     }
 

@@ -59,7 +59,7 @@ public final class DirectoryPickerController {
      * clipped left edge (the boundary with the left terminal) while the placeholder slides in.
      * Wide enough that the cut reads as a fade, narrow enough that the newest path stays legible.
      */
-    private static final int EDGE_FADE_DP = 24;
+    private static final int EDGE_FADE_DP = 12;
     private static final int TEXT_SIZE_SP = 15;
     /** Fallback hint height (48dp icon + 8dp gap + one text line) used before the first measure. */
     private static final int HINT_FALLBACK_DP = 76;
