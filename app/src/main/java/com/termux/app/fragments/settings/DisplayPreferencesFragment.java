@@ -324,9 +324,17 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.isTerminalLongPressArrowGestureEnabled(),
             prefs::setTerminalLongPressArrowGestureEnabled);
 
-        configureSeekBarInt(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
-            prefs.getTerminalLongPressArrowGestureStepDp(),
-            prefs::setTerminalLongPressArrowGestureStepDp);
+        configureSeekBarInt(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP,
+            prefs.getTerminalLongPressArrowGestureHorizontalStepDp(),
+            prefs::setTerminalLongPressArrowGestureHorizontalStepDp);
+
+        configureSeekBarInt(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP,
+            prefs.getTerminalLongPressArrowGestureVerticalStepDp(),
+            prefs::setTerminalLongPressArrowGestureVerticalStepDp);
+
+        configureLongPressArrowStepDependencies();
 
         configureSeekBarInt("terminal-margin-left", prefs.getTerminalMarginLeft(),
             value -> prefs.setTerminalMarginLeft(value));
@@ -444,6 +452,47 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.setOverviewFontSize(fontSizeDp);
             TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
             return true;
+        });
+    }
+
+    /**
+     * Step sliders only matter while the long-press arrow gesture is enabled, so they are
+     * disabled together with the switch and follow it live.
+     */
+    private void configureLongPressArrowStepDependencies() {
+        final SwitchPreferenceCompat arrowGesture = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE);
+        if (arrowGesture == null) {
+            return;
+        }
+        final SeekBarPreference horizontalStep = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP);
+        final SeekBarPreference verticalStep = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP);
+
+        final boolean enabled = arrowGesture.isChecked();
+        if (horizontalStep != null) {
+            horizontalStep.setEnabled(enabled);
+        }
+        if (verticalStep != null) {
+            verticalStep.setEnabled(enabled);
+        }
+
+        final Preference.OnPreferenceChangeListener previousListener =
+            arrowGesture.getOnPreferenceChangeListener();
+        arrowGesture.setOnPreferenceChangeListener((preference, newValue) -> {
+            final boolean accepted = previousListener == null
+                || previousListener.onPreferenceChange(preference, newValue);
+            if (accepted) {
+                final boolean enabledNow = (Boolean) newValue;
+                if (horizontalStep != null) {
+                    horizontalStep.setEnabled(enabledNow);
+                }
+                if (verticalStep != null) {
+                    verticalStep.setEnabled(enabledNow);
+                }
+            }
+            return accepted;
         });
     }
 

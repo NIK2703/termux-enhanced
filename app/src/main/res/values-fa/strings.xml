@@ -1,0 +1,890 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    ]>
+
+<resources>
+
+    <string name="application_name">TermuxEnhanced</string>
+    <string name="shared_user_label">کاربر &TERMUX_APP_NAME;</string>
+
+    <!-- Termux RUN_COMMAND permission -->
+    <string name="permission_run_command_label">اجرای دستورها در محیط &TERMUX_APP_NAME;</string>
+    <string name="permission_run_command_description">اجرای دستورهای دلخواه در محیط &TERMUX_APP_NAME; و دسترسی به فایل‌ها.</string>
+
+    <!-- Termux Bootstrap Packages Installation -->
+    <string name="bootstrap_installer_body">در حال نصب بسته‌های بوت‌استرپ…</string>
+    <string name="bootstrap_error_title">نصب بوت‌استرپ ممکن نیست</string>
+    <string name="bootstrap_error_body">برنامه &TERMUX_APP_NAME; نتوانست بسته‌های بوت‌استرپ را نصب کند.</string>
+    <string name="bootstrap_error_abort">لغو</string>
+    <string name="bootstrap_error_try_again">تلاش دوباره</string>
+    <string name="bootstrap_error_not_primary_user_message">&TERMUX_APP_NAME; فقط می‌تواند به‌عنوان کاربر اصلی اجرا شود.\nفایل‌های باینری بوت‌استرپ که برای &TERMUX_APP_NAME; کامپایل شده‌اند مسیر $PREFIX را به‌صورت ثابت در خود دارند و نمی‌توانند در مسیری غیر از این نصب شوند:\n%1$s.</string>
+    <string name="bootstrap_error_installed_on_portable_sd">&TERMUX_APP_NAME; را نمی‌توان روی کارت SD قابل حمل/خارجی/قابل جدا شدن دستگاه نصب کرد.\nفایل‌های باینری بوت‌استرپ کامپایل‌شده برای &TERMUX_APP_NAME; مسیر $PREFIX را به‌صورت ثابت در خود دارند و نمی‌توانند در مسیری غیر از این نصب شوند:\n%1$s.</string>
+
+    <!-- Terminal Sidebar and Shortcuts -->
+    <string name="action_new_session">نشست جدید</string>
+    <string name="action_failsafe_mode">حالت ایمنی</string>
+    <string name="title_max_terminals_reached">به حداکثر تعداد ترمینال‌ها رسیدید</string>
+    <string name="msg_max_terminals_reached">پیش از ایجاد ترمینال جدید، ترمینال‌های موجود را ببندید.</string>
+
+    <string name="title_rename_session">تعیین نام نشست</string>
+    <string name="action_rename_session_confirm">تعیین</string>
+    <string name="title_create_named_session">نشست جدید با نام</string>
+    <string name="action_create_named_session_confirm">ایجاد</string>
+
+    <string name="action_toggle_text_input">ورودی متن</string>
+    <string name="action_input_history">تاریخچه ورودی</string>
+    <string name="action_input_paste">چسباندن از کلیپ‌بورد</string>
+    <string name="action_input_attach">پیوست کردن فایل</string>
+    <string name="attachment_picker_error">پیوست کردن مورد انتخاب‌شده ممکن نیست</string>
+    <string name="attachment_picker_empty">هیچ مورد قابل خواندنی انتخاب نشده است</string>
+    <string name="attachment_picker_file_not_local">این فایل به‌صورت مسیر محلی در دسترس نیست</string>
+    <string name="attachment_picker_directory_not_local">این پوشه به‌صورت مسیر محلی در دسترس نیست</string>
+
+    <string name="msg_terminal_panel_enabling">در حال فعال کردن پنل ترمینال</string>
+    <string name="msg_terminal_panel_disabling">در حال غیرفعال کردن پنل ترمینال</string>
+
+    <!-- Terminal Popup -->
+    <string name="action_select_url">انتخاب URL</string>
+    <string name="title_select_url_dialog">برای کپی روی URL ضربه بزنید یا برای باز کردن، روی آن لمس طولانی کنید</string>
+    <string name="title_select_url_none_found">هیچ URLی در ترمینال پیدا نشد.</string>
+    <string name="msg_select_url_copied_to_clipboard">URL در کلیپ‌بورد کپی شد</string>
+
+    <string name="action_share_transcript">اشتراک‌گذاری رونوشت</string>
+    <string name="title_share_transcript">رونوشت ترمینال</string>
+    <string name="title_share_transcript_with">ارسال رونوشت به:</string>
+
+    <string name="action_share_selected_text">اشتراک‌گذاری متن انتخاب‌شده</string>
+    <string name="title_share_selected_text">متن ترمینال</string>
+    <string name="title_share_selected_text_with">ارسال متن انتخاب‌شده به:</string>
+
+    <string name="action_autofill_username">پر کردن خودکار نام کاربری</string>
+    <string name="action_autofill_password">پر کردن خودکار رمز عبور</string>
+    <string name="msg_autofill_unavailable">پر کردن خودکار در تنظیمات سیستم غیرفعال است</string>
+
+    <string name="action_reset_terminal">بازنشانی</string>
+    <string name="msg_terminal_reset">ترمینال بازنشانی شد</string>
+    <string name="msg_terminal_font_applied">قلم اعمال شد</string>
+    <string name="msg_font_import_failed">وارد کردن قلم ممکن نشد</string>
+
+    <string name="action_kill_process">پایان دادن به فرآیند (%d)</string>
+    <string name="title_confirm_kill_process">این نشست پایان یابد؟</string>
+
+    <string name="action_style_terminal">سبک</string>
+    <string name="action_font_terminal">قلم</string>
+    <string name="action_toggle_keep_screen_on">روشن ماندن صفحه</string>
+    <string name="action_open_help">راهنما</string>
+    <string name="action_open_settings">تنظیمات</string>
+
+    <string name="action_report_issue">گزارش مشکل</string>
+    <string name="msg_generating_report">در حال تولید گزارش…</string>
+    <string name="msg_add_termux_debug_info">اطلاعات اشکال‌زدایی &TERMUX_APP_NAME; به گزارش اضافه شود؟</string>
+
+    <string name="error_styling_not_installed">برنامه افزونه &TERMUX_STYLING_APP_NAME; نصب نشده است.</string>
+
+    <!-- Termux Notifications -->
+    <string name="notification_action_exit">خروج</string>
+    <!-- Inline reply on a notification a program in the terminal asked for (kitty OSC 99). -->
+    <string name="notification_action_reply">پاسخ</string>
+    <!-- Conversation the terminal-requested notifications and the bubble share. -->
+    <!-- Hint shown in the inline reply field. -->
+    <string name="notification_terminal_reply_hint">یک دستور بنویسید و ارسال کنید</string>
+    <string name="notification_action_wake_lock">فعال‌سازی قفل بیداری</string>
+    <string name="notification_action_wake_unlock">آزادسازی قفل بیداری</string>
+
+    <!-- TermuxService -->
+    <string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">&TERMUX_APP_NAME; برای راه‌اندازی نشست‌های ترمینال از پس‌زمینه در Android 10 یا جدیدتر به مجوز «نمایش روی برنامه‌های دیگر» نیاز دارد.\nبرای اعطای آن، به تنظیمات → برنامه‌ها → &TERMUX_APP_NAME; → پیشرفته بروید.</string>
+    <string name="error_termux_service_invalid_execution_command_runner">اجراکننده دستور اجرا برای TermuxService نامعتبر است: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_runner">اجراکننده دستور اجرا برای TermuxService پشتیبانی نمی‌شود: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_shell_create_mode">حالت ایجاد پوسته دستور اجرا برای TermuxService پشتیبانی نمی‌شود: `%1$s`</string>
+    <string name="error_termux_service_execution_command_shell_name_unset">نام پوسته تنظیم نشده است، اما حالت ایجاد پوسته `%1$s` ارسال شده است</string>
+
+    <!-- Termux RunCommandService -->
+    <string name="error_run_command_service_invalid_intent_action">اکشن Intent برای RunCommandService نامعتبر است: `%1$s`</string>
+    <string name="error_run_command_service_invalid_execution_command_runner">اجراکننده دستور اجرا برای RunCommandService نامعتبر است: `%1$s`</string>
+    <string name="error_run_command_service_mandatory_extra_missing">RunCommandService فاقد مقدار اضافی اجباری است: «%1$s»</string>
+    <string name="error_run_command_service_api_help">برای اطلاعات بیشتر درباره استفاده از Intent مربوط به RUN_COMMAND، به %1$s مراجعه کنید.</string>
+
+    <!-- Termux File Receiver -->
+    <string name="title_file_received_save">ذخیره فایل در ~/downloads/</string>
+    <string name="action_file_received_edit">ویرایش</string>
+    <string name="action_file_received_open_directory">باز کردن پوشه</string>
+
+    <!-- Miscellaneous -->
+    <string name="error_termux_service_start_failed_general">راه‌اندازی TermuxService ناموفق بود. برای مشاهده پیام خطا، Logcat را بررسی کنید.</string>
+    <string name="error_termux_service_start_failed_bg">به دلیل محدودیت‌های پس‌زمینه Android، راه‌اندازی TermuxService هنگام اجرای برنامه در پس‌زمینه ناموفق بود.</string>
+
+    <!-- Termux Settings -->
+    <string name="title_activity_termux_settings">تنظیمات &TERMUX_APP_NAME;</string>
+
+    <!-- Termux App Preferences -->
+    <string name="appearance_category_title">ظاهر</string>
+
+    <string name="input_preferences_title">ورودی</string>
+    <string name="input_preferences_summary">تنظیمات دکمه‌های اضافی، پنل ورودی، صفحه‌کلید، میانبرها و دکمه‌های سیستم</string>
+
+    <string name="display_preferences_title">نمایش</string>
+    <string name="display_preferences_summary">ظاهر، برگه‌ها، نمای ترمینال و پنجره</string>
+
+    <string name="backup_restore_preferences_title">پشتیبان‌گیری و بازیابی</string>
+    <string name="backup_restore_preferences_summary">کانتینر &TERMUX_APP_NAME; و تنظیمات برنامه</string>
+
+    <!-- Debugging Preferences -->
+    <string name="termux_notification_inline_reply_title">پاسخ از اعلان</string>
+    <string name="termux_notification_inline_reply_summary">نمایش دکمه پاسخ روی اعلان یک نشست، برای ارسال متن به‌همراه Enter به آن نشست</string>
+
+    <string name="termux_debugging_preferences_title">اشکال‌زدایی</string>
+        <string name="termux_api_debugging_title">اشکال‌زدایی &TERMUX_API_APP_NAME;</string>
+        <string name="termux_float_debugging_title">اشکال‌زدایی &TERMUX_FLOAT_APP_NAME;</string>
+        <string name="termux_tasker_debugging_title">اشکال‌زدایی &TERMUX_TASKER_APP_NAME;</string>
+        <string name="termux_widget_debugging_title">اشکال‌زدایی &TERMUX_WIDGET_APP_NAME;</string>
+        <string name="termux_debugging_preferences_summary">تنظیمات اشکال‌زدایی</string>
+
+            <!-- Logging Category -->
+            <string name="plugin_logging_category_title">ثبت گزارش</string>
+
+                <!-- Log Level -->
+                <string name="termux_log_level_title">سطح گزارش</string>
+
+                <!-- Terminal View Key Logging (only the Termux:Float debugging screen uses these now) -->
+                <string name="termux_terminal_view_key_logging_enabled_title">ثبت کلیدهای نمای ترمینال</string>
+                <string name="termux_terminal_view_key_logging_enabled_off">Logcat شامل ورودی‌هایی برای کلیدهای نمای ترمینال نخواهد بود.</string>
+                <string name="termux_terminal_view_key_logging_enabled_on">Logcat شامل ورودی‌هایی برای کلیدهای نمای ترمینال خواهد بود.\nاین گزارش‌ها بسیار پرجزئیات هستند و در شرایط عادی باید غیرفعال باشند، در غیر این صورت ممکن است باعث افت عملکرد شوند.</string>
+
+                <!-- Plugin Error Notifications -->
+                <string name="termux_plugin_error_notifications_enabled_title">اعلان‌های خطای افزونه</string>
+
+                <!-- Crash Report Notifications -->
+                <string name="termux_crash_report_notifications_enabled_title">اعلان‌های گزارش خرابی</string>
+
+        <!-- Terminal IO Preferences -->
+
+            <!-- Keyboard Category -->
+            <string name="termux_keyboard_header">صفحه‌کلید</string>
+            <string name="system_buttons_category_title">دکمه‌های سیستم</string>
+            <string name="input_additional_category_title">موارد اضافی</string>
+
+                <!-- Soft Keyboard -->
+                <string name="termux_soft_keyboard_enabled_title">صفحه‌کلید مجازی</string>
+
+                <!-- Tab panel position -->
+                <string name="termux_tab_panel_position_title">موقعیت پنل برگه‌ها</string>
+                <string name="termux_tab_panel_position_top">بالا</string>
+                <string name="termux_tab_panel_position_bottom">پایین</string>
+                <string name="termux_tab_panel_position_bottom_landscape_top">پایین؛ در حالت افقی بالا</string>
+                <string name="tab_panel_over_terminal_title">پنل برگه‌ها روی ترمینال</string>
+
+                <!-- Tab height mode -->
+                <string name="termux_tab_height_mode_title">ارتفاع برگه</string>
+                <string name="termux_tab_height_mode_single">یک سطر</string>
+                <string name="termux_tab_height_mode_double">دو سطر</string>
+                <string name="termux_tab_height_mode_double_landscape_single">دو سطر؛ در حالت افقی یک سطر</string>
+
+                <!-- Extra keys special button mode -->
+                <string name="extra_keys_special_button_mode_title">رفتار کلیدهای ویژه</string>
+                <string name="extra_keys_special_button_mode_sticky">چسبنده (تغییر وضعیت / قفل)</string>
+                <string name="extra_keys_special_button_mode_hold">نگه‌داشتن (هنگام فشردن)</string>
+
+                <!-- Extra keys panel section -->
+                <string name="extra_keys_category_title">دکمه‌های اضافی</string>
+                <string name="extra_keys_style_title">سبک دکمه‌ها</string>
+                <string name="extra_keys_style_default">پیش‌فرض</string>
+                <string name="extra_keys_style_arrows_only">فقط پیکان‌ها</string>
+                <string name="extra_keys_style_arrows_all">همه پیکان‌ها</string>
+                <string name="extra_keys_style_all">همه</string>
+                <string name="extra_keys_style_none">هیچ‌کدام</string>
+                <string name="extra_keys_text_all_caps_title">برچسب‌های حروف بزرگ</string>
+                <string name="extra_keys_dynamic_font_size_title">اندازه قلم پویا</string>
+                <string name="extra_keys_dynamic_font_size_summary">هنگام افزایش تعداد ستون‌ها یا اختصاص ماکروها به عملکردهای اصلی، اندازه قلم را کاهش می‌دهد.</string>
+                <string name="extra_keys_font_size_title">اندازه قلم پایه</string>
+                <string name="extra_keys_editor_tap_suffix"> (ضربه)</string>
+                <string name="extra_keys_editor_swipe_up_suffix"> (↑)</string>
+                <string name="extra_keys_editor_swipe_down_suffix"> (↓)</string>
+                <string name="extra_keys_editor_swipe_left_suffix"> (←)</string>
+                <string name="extra_keys_editor_swipe_right_suffix"> (→)</string>
+                <string name="extra_keys_editor_remove_signal">حذف %s</string>
+
+                <!-- Soft Keyboard Only If No Hardware-->
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">پنهان کردن صفحه‌کلید مجازی هنگام اتصال صفحه‌کلید سخت‌افزاری</string>
+
+                <!-- Keyboard State On Tab Switch -->
+                <string name="keyboard_state_follow_tab_switch_title">وضعیت صفحه‌کلید هنگام جابه‌جایی بین برگه‌ها</string>
+                <string name="keyboard_state_follow_tab_switch_summary">هنگام جابه‌جایی بین برگه‌ها، وضعیت صفحه‌کلید هر برگه به همان حالتی که هنگام ترک آن داشت بازگردانده می‌شود.</string>
+
+                <!-- Double Tap Terminal To Open Keyboard -->
+                <string name="double_tap_terminal_opens_keyboard_title">باز کردن صفحه‌کلید با دو ضربه روی ترمینال</string>
+                <string name="double_tap_terminal_opens_keyboard_summary">وقتی یک ضربه توسط برنامه‌های ترمینال مصرف می‌شود، صفحه‌کلید را باز می‌کند.</string>
+
+        <!-- Terminal View Preferences -->
+
+            <!-- View Category -->
+            <string name="window_category_title">پنجره</string>
+
+                <!-- Button Background Inactive Alpha -->
+                <string name="termux_button_bg_inactive_alpha_title" formatted="false">کدری عنصر غیرفعال</string>
+
+                <!-- Button Background Active Alpha -->
+                <string name="termux_button_bg_active_alpha_title" formatted="false">کدری عنصر فعال</string>
+
+                <!-- Extra Keys Corner Radius -->
+                <string name="extra_keys_corner_radius_title">شعاع گوشه دکمه</string>
+
+                <!-- Extra Keys Button Margin -->
+                <string name="extra_keys_button_margin_title">فاصله بین دکمه‌ها</string>
+
+                <!-- Terminal View Margin Adjustment -->
+
+    <!-- Termux:API App Preferences -->
+    <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>
+    <string name="termux_api_preferences_summary">تنظیمات برنامه &TERMUX_API_APP_NAME;</string>
+
+    <!-- Termux:Float App Preferences -->
+    <string name="termux_float_preferences_title">&TERMUX_FLOAT_APP_NAME;</string>
+    <string name="termux_float_preferences_summary">تنظیمات برنامه &TERMUX_FLOAT_APP_NAME;</string>
+
+    <!-- Termux:Tasker App Preferences -->
+    <string name="termux_tasker_preferences_title">&TERMUX_TASKER_APP_NAME;</string>
+    <string name="termux_tasker_preferences_summary">تنظیمات برنامه &TERMUX_TASKER_APP_NAME;</string>
+
+    <!-- Termux:Widget App Preferences -->
+    <string name="termux_widget_preferences_title">&TERMUX_WIDGET_APP_NAME;</string>
+    <string name="termux_widget_preferences_summary">تنظیمات برنامه &TERMUX_WIDGET_APP_NAME;</string>
+
+    <!-- About Preference -->
+    <string name="about_preference_title">درباره</string>
+
+    <!-- Theme Preference -->
+    <string name="theme_mode_title">تم برنامه</string>
+
+    <!-- Color scheme preferences (per app theme) -->
+    <string name="color_scheme_dialog_title">طرح رنگ ترمینال</string>
+    <string name="color_scheme_light_title">طرح رنگ ترمینال (تم روشن)</string>
+    <string name="color_scheme_light_summary">طرح رنگی که هنگام استفاده از تم روشن برنامه اعمال می‌شود.</string>
+    <string name="color_scheme_dark_title">طرح رنگ ترمینال (تم تیره)</string>
+    <string name="color_scheme_dark_summary">طرح رنگی که هنگام استفاده از تم تیره برنامه اعمال می‌شود.</string>
+
+    <!-- S5 category titles -->
+    <string name="tabs_category_title">برگه‌ها</string>
+
+    <!-- Message history preferences -->
+    <string name="input_history_max_title">حداکثر تعداد موارد تاریخچه ورودی</string>
+    <string name="input_history_max_popup_limit_summary">فقط %1$d مورد اول در پنجره تاریخچه ورودی نمایش داده می‌شود؛ بقیه از طریق تکمیل خودکار در دسترس هستند.</string>
+    <string name="per_directory_input_history_title">تاریخچه ورودی برای هر پوشه</string>
+    <string name="per_directory_input_history_summary">برای هر پوشه کاری یک تاریخچه ورودی جداگانه نگه می‌دارد. وقتی خاموش باشد، همه نشست‌ها از یک تاریخچه سراسری مشترک استفاده می‌کنند.</string>
+    <string name="input_history_absorb_prefixes_title">حذف پیشوندهای کوتاه‌تر هنگام افزودن به تاریخچه ورودی</string>
+    <string name="input_history_absorb_prefixes_summary">وقتی مورد بلندتری به تاریخچه ورودی اضافه می‌شود، پیشوندهای کوتاه‌تر آن حذف می‌شوند. برای وارد کردن یک پیشوند، روی یک مورد در تاریخچه یا پنجره تکمیل خودکار به سمت راست بکشید.</string>
+
+    <!-- Text input preferences -->
+    <string name="input_panel_title">پنل ورودی</string>
+    <string name="text_input_append_enter_title">افزودن Enter هنگام ارسال</string>
+
+    <string name="text_input_action_on_send_title">عملکرد هنگام ارسال</string>
+    <string-array name="text_input_action_on_send_entries">
+        <item>هیچ کاری</item>
+        <item>پنهان کردن پنل ورودی</item>
+        <item>پنهان کردن پنل ورودی و صفحه‌کلید</item>
+    </string-array>
+    <string-array name="text_input_action_on_send_values">
+        <item>none</item>
+        <item>hide_panel</item>
+        <item>hide_keyboard</item>
+    </string-array>
+
+    <!-- Directory history preferences -->
+    <string name="directory_history_max_title">حداکثر تعداد موارد تاریخچه پوشه</string>
+
+    <!-- Session restore preferences -->
+    <string name="restore_tabs_title">بازیابی برگه‌ها هنگام راه‌اندازی</string>
+
+    <!-- Screen orientation preference -->
+    <string name="screen_orientation_title">جهت صفحه‌نمایش</string>
+
+    <!-- Theme mode entries -->
+    <string name="theme_mode_entry_dark">تیره</string>
+    <string name="theme_mode_entry_light">روشن</string>
+    <string name="theme_mode_entry_system">پیش‌فرض سیستم</string>
+
+    <!-- Screen orientation entries -->
+    <string name="screen_orientation_entry_follow_sensor">پیروی از حسگر</string>
+    <string name="screen_orientation_entry_portrait_follow_sensor">عمودی (پیروی از حسگر)</string>
+    <string name="screen_orientation_entry_landscape_follow_sensor">افقی (پیروی از حسگر)</string>
+    <string name="screen_orientation_entry_portrait">عمودی</string>
+    <string name="screen_orientation_entry_landscape">افقی</string>
+
+    <!-- Donate Preference -->
+    <string name="donate_preference_title">حمایت مالی</string>
+
+    <!-- Backup / Restore Preference -->
+    <string name="backup_preference_title">پشتیبان‌گیری از کانتینر &TERMUX_APP_NAME;</string>
+    <string name="restore_preference_title">بازیابی کانتینر &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_dialog_title">پشتیبان‌گیری / بازیابی داده‌های &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_warning_backup">یک آرشیو فشرده از پوشه داده‌های &TERMUX_APP_NAME; (بسته‌های نصب‌شده و محیط به‌همراه پوشه خانگی شما) ایجاد می‌کند.\n\nیک فایل مقصد برای ذخیره پشتیبان انتخاب کنید.</string>
+    <string name="backup_restore_warning_restore">بازیابی، پوشه داده‌های فعلی &TERMUX_APP_NAME; (بسته‌های نصب‌شده و پوشه خانگی شما) را با محتویات فایل پشتیبان انتخاب‌شده بازنویسی می‌کند. داده‌های موجود از بین خواهند رفت.\n\n⚠ اگر بازیابی ناموفق باشد — به دلیل خراب یا ناقص بودن فایل پشتیبان یا قطع اتصال در طول فرآیند — محیط &TERMUX_APP_NAME; خالی باقی می‌ماند. راهی برای بازیابی داده‌های اصلی وجود نخواهد داشت.\n\nاین کار قابل بازگشت نیست. اکیداً توصیه می‌شود ابتدا پشتیبان بگیرید و از معتبر بودن فایل پشتیبان مطمئن شوید.</string>
+    <string name="backup_restore_backup_started">در حال ایجاد پشتیبان…</string>
+    <string name="backup_restore_restore_started">در حال بازیابی پشتیبان…</string>
+    <string name="backup_restore_tar_not_found">باینری tar مربوط به &TERMUX_APP_NAME; پیدا نشد. لطفاً حداقل یک بار &TERMUX_APP_NAME; را باز کنید تا کانتینر راه‌اندازی شود.</string>
+    <string name="backup_service_channel_name">پشتیبان‌گیری / بازیابی &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_title">پشتیبان‌گیری از داده‌های &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_restore_title">بازیابی داده‌های &TERMUX_APP_NAME;</string>
+    <string name="backup_service_notification_progress">%1$d%%</string>
+    <string name="backup_progress_calculating_size">در حال محاسبه اندازه پشتیبان…</string>
+    <string name="backup_service_notification_success">پشتیبان با موفقیت ایجاد شد</string>
+    <string name="backup_service_notification_restore_success">داده‌ها با موفقیت بازیابی شدند</string>
+    <string name="backup_service_notification_success_with_warnings">پشتیبان با هشدارهایی ایجاد شد</string>
+    <string name="backup_service_notification_restore_success_with_warnings">داده‌ها با هشدارهایی بازیابی شدند</string>
+    <string name="backup_warning_some_files_changed">برخی فایل‌ها هنگام اجرای پشتیبان‌گیری تغییر کردند یا ناپدید شدند</string>
+    <string name="backup_service_notification_failed">پشتیبان‌گیری ناموفق بود</string>
+    <string name="backup_service_notification_restore_failed">بازیابی ناموفق بود</string>
+    <string name="backup_dialog_run_in_background">اجرا در پس‌زمینه</string>
+    <string name="backup_dialog_cancel">لغو</string>
+    <string name="backup_service_notification_cancel">لغو</string>
+    <string name="backup_restore_cancelled">عملیات لغو شد</string>
+
+    <!-- Settings Backup / Restore -->
+    <string name="backup_restore_full_data_category_title">کانتینر &TERMUX_APP_NAME;</string>
+    <string name="backup_restore_settings_category_title">تنظیمات برنامه</string>
+    <string name="backup_settings_title">پشتیبان‌گیری از تنظیمات برنامه</string>
+    <string name="restore_settings_title">بازیابی تنظیمات برنامه</string>
+    <string name="settings_backup_warning">این کار تنظیمات برنامه &TERMUX_APP_NAME; (گزینه‌ها، طرح رنگ، قلم و چیدمان دکمه‌های اضافی) را در یک فایل پشتیبان ذخیره می‌کند.\n\nیک فایل مقصد انتخاب کنید.</string>
+    <string name="settings_restore_warning">این کار تنظیمات برنامه &TERMUX_APP_NAME; را از یک فایل پشتیبان بازیابی می‌کند. تنظیمات فعلی بازنویسی خواهند شد.</string>
+    <string name="settings_backup_progress">در حال پشتیبان‌گیری از تنظیمات…</string>
+    <string name="settings_restore_progress">در حال بازیابی تنظیمات…</string>
+    <string name="settings_backup_success">تنظیمات با موفقیت پشتیبان‌گیری شد</string>
+    <string name="settings_restore_success">تنظیمات با موفقیت بازیابی شد</string>
+    <string name="settings_restart_required">برای اعمال همه تنظیمات بازیابی‌شده، &TERMUX_APP_NAME; را دوباره راه‌اندازی کنید.</string>
+    <string name="settings_backup_failed">پشتیبان‌گیری از تنظیمات ناموفق بود</string>
+    <string name="settings_restore_failed">بازیابی تنظیمات ناموفق بود</string>
+    <string name="backup_include_tmp_checkbox">پوشه tmp نیز شامل شود (usr/tmp/)</string>
+    <string name="error_settings_restore_open_input">باز کردن فایل ورودی ناموفق بود.</string>
+
+    <!-- NEW STRINGS (extracted from hardcoded text) -->
+
+    <!-- Report Issue -->
+    <string name="report_issue_title">گزارش مشکل &TERMUX_APP_NAME;</string>
+    <string name="report_issue_transcript_header">## رونوشت\n</string>
+    <string name="report_issue_transcript_footer">\n##\n</string>
+
+    <!-- Backup -->
+    <string name="backup_error_open_output">باز کردن فایل خروجی ناموفق بود</string>
+
+    <!-- Session tabs -->
+    <string name="tab_close_description">بستن برگه</string>
+    <string name="tab_command_running">دستور در حال اجراست</string>
+    <string name="tab_command_success">دستور با موفقیت تکمیل شد</string>
+    <string name="tab_command_error">دستور ناموفق بود</string>
+    <string name="tab_command_cancelled">دستور لغو شد</string>
+    <string name="tab_program_idle">برنامه بی‌کار است</string>
+    <string name="tab_program_working">برنامه در حال اجراست</string>
+    <string name="tab_program_done">برنامه به پایان رسید</string>
+    <string name="tab_program_error">برنامه ناموفق بود</string>
+    <string name="tab_program_blocked">برنامه به شما نیاز دارد</string>
+    <string name="tab_program_blocked_permission">برنامه به تأیید نیاز دارد</string>
+    <string name="tab_program_blocked_question">برنامه به پاسخ نیاز دارد</string>
+    <string name="tab_program_blocked_auth">برنامه به ورود نیاز دارد</string>
+    <string name="session_default_title">ترمینال</string>
+    <string name="session_overview_preview_throttle_title">حداکثر نرخ تازه‌سازی ترمینال در حالت نمای کلی</string>
+    <string name="session_overview_preview_throttle_unit">fps</string>
+    <string name="session_overview_preview_throttle_off_value">خاموش</string>
+    <string name="session_overview_active_terminal_highlight_title">برجسته‌سازی ترمینال فعال در حالت نمای کلی</string>
+    <string name="session_overview_session_description">%1$s، نشست ترمینال</string>
+    <string name="session_overview_session_selected_description">%1$s، نشست ترمینال، انتخاب‌شده</string>
+    <string name="session_overview_close_session_description">بستن نشست %1$s</string>
+    <string name="swipe_rightmost_new_tab_title">کشیدن راست‌ترین برگه برای ایجاد نشست جدید</string>
+    <string name="gesture_directory_history_title">نمایش تاریخچه پوشه هنگام کشیدن انگشت</string>
+    <string name="new_tab_in_active_session_directory_title">باز کردن برگه جدید در پوشه نشست فعلی</string>
+    <string name="new_tab_placeholder_hint">نشست جدید</string>
+
+    <!-- Text input show preference -->
+    <string name="text_input_toggle_button_title">دکمه تغییر وضعیت پنل ورودی</string>
+    <string name="text_input_over_terminal_title">پنل ورودی روی ترمینال</string>
+    <string name="input_panel_quick_actions_title">دکمه‌های اضافی پنل ورودی</string>
+    <string name="input_panel_quick_actions_disabled_summary">عملکردهای اضافی با کشیدن انگشت روی دکمه تغییر وضعیت پنل ورودی فعال می‌شوند: به سمت بالا - تاریخچه ورودی، به سمت پایین - چسباندن از کلیپ‌بورد، به سمت چپ - پیوست کردن فایل</string>
+
+    <!-- Message history -->
+    <string name="input_history_empty">تاریخچه ورودی وجود ندارد</string>
+    <string name="input_history_clear_all">پاک کردن تاریخچه…</string>
+    <string name="input_history_clear">پاک کردن</string>
+    <string name="input_history_save">ذخیره</string>
+    <string name="input_history_and">و</string>
+
+    <!-- Message history clear dialogs -->
+    <string name="input_history_clear_dialog_title">پاک کردن تاریخچه ورودی</string>
+    <string name="input_history_clear_question">تاریخچه ورودی پاک شود؟</string>
+    <string name="input_history_clear_confirm_current">همه ورودی‌های ذخیره‌شده برای پوشه فعلی پاک شوند؟ این کار قابل بازگشت نیست.</string>
+    <string name="input_history_clear_confirm_all">کل تاریخچه ورودی پاک شود؟ این کار قابل بازگشت نیست.</string>
+    <string name="input_history_clear_ok">تأیید</string>
+    <string name="input_history_clear_all_button">همه</string>
+    <string name="input_history_clear_current_only_question">تاریخچه ورودی فقط برای پوشه فعلی پاک شود؟</string>
+    <string name="input_history_clear_all_question">این کار همه ورودی‌های ذخیره‌شده را برای همیشه حذف می‌کند.</string>
+    <string name="input_history_cleared">تاریخچه ورودی پاک شد</string>
+
+    <!-- Directory history -->
+    <string name="directory_history_clear_dialog_title">پاک کردن تاریخچه پوشه</string>
+    <string name="directory_history_clear_confirm">کل تاریخچه پوشه پاک شود؟ این کار قابل بازگشت نیست.</string>
+    <string name="directory_history_cleared">تاریخچه پوشه پاک شد</string>
+
+    <!-- FileReceiverActivity error messages -->
+    <string name="file_receiver_error_no_content">عملیات ارسال محتوایی ندارد — چیزی برای ذخیره نیست.</string>
+    <string name="file_receiver_error_no_data_uri">Data URI ارسال نشده است.</string>
+    <string name="file_receiver_error_invalid_path">مسیر فایل حاصل از Data URI null، خالی یا نامعتبر است.</string>
+    <string name="file_receiver_error_cannot_open">باز کردن فایل ممکن نیست: %s</string>
+    <string name="file_receiver_error_cannot_receive">دریافت هیچ فایل یا URLی ممکن نیست.</string>
+    <string name="file_receiver_error_handle_shared">پردازش محتوای اشتراکی ممکن نیست:\n\n%s</string>
+    <string name="file_receiver_error_no_editor">فایل پیدا نشد:\n$HOME/bin/termux-file-editor\n\nاین فایل را به‌صورت اسکریپت یا پیوند نمادین ایجاد کنید. با فایل دریافتی به‌عنوان تنها آرگومان فراخوانی خواهد شد.</string>
+    <string name="file_receiver_error_no_url_opener">فایل پیدا نشد:\n$HOME/bin/termux-url-opener\n\nاین فایل را به‌صورت اسکریپت یا پیوند نمادین ایجاد کنید. با URL اشتراک‌گذاشته‌شده به‌عنوان آرگومان اول فراخوانی خواهد شد.</string>
+    <string name="file_receiver_error_empty_name">نام فایل نمی‌تواند null یا خالی باشد.</string>
+    <string name="file_receiver_error_cannot_create_dir">ایجاد پوشه ممکن نیست: %s</string>
+    <string name="file_receiver_error_saving_file">خطا در ذخیره فایل:\n\n%s</string>
+
+    <!-- Service notification strings -->
+    <plurals name="notification_sessions">
+        <item quantity="one">%d نشست</item>
+        <item quantity="other">%d نشست</item>
+    </plurals>
+    <plurals name="notification_tasks_separator">
+        <item quantity="one">, %d وظیفه</item>
+        <item quantity="other">, %d وظیفه</item>
+    </plurals>
+    <string name="notification_wake_lock_held"> (قفل بیداری فعال است)</string>
+
+    <!-- Session list -->
+    <string name="session_null_title">نشست بدون نام</string>
+
+    <!-- Extra keys -->
+    <string name="msg_extra_keys_load_failed">بارگذاری و تنظیم ویژگی «%1$s» از فایل ویژگی‌ها ممکن نشد: %2$s</string>
+    <string name="msg_extra_keys_create_failed">ایجاد دکمه‌های اضافی پیش‌فرض ممکن نیست</string>
+
+    <!-- App language override -->
+    <string name="locale_override_title">زبان برنامه</string>
+    <string name="locale_override_entry_system">پیش‌فرض سیستم</string>
+    <string name="locale_override_entry_english">انگلیسی</string>
+
+    <!-- Native-language display names for the app-language picker (always shown in their own script) -->
+
+    <string name="extra_keys_visibility_title">نمایش پنل دکمه‌های اضافی</string>
+
+    <!-- Text input auto-complete -->
+    <string name="autocomplete_sentences_enabled_title">تکمیل خودکار جمله</string>
+    <string name="autocomplete_sentences_enabled_summary">هنگام تایپ، تکمیل خودکار جمله را از تاریخچه ورودی پیشنهاد می‌دهد.</string>
+    <string name="suggestions_max_count_title">حداکثر پیشنهادهای تکمیل خودکار</string>
+
+    <!-- Terminal preferences -->
+    <string name="terminal_advanced_title">پیشرفته</string>
+    <string name="terminal_advanced_summary">نشست، صدا و اعلان‌ها، برنامه‌های خارجی، افزونه‌ها و اشکال‌زدایی</string>
+
+    <string name="terminal_category_title">ترمینال</string>
+    <string name="shortcuts_category_title">میانبرهای صفحه‌کلید</string>
+
+    <string name="external_apps_category_title">برنامه‌های خارجی</string>
+
+    <string name="addons_category_title">افزونه‌ها</string>
+
+    <string name="sound_category_title">صدا و اعلان‌ها</string>
+
+    <string name="session_category_title">نشست</string>
+
+    <string name="empty_value_summary">تنظیم نشده</string>
+    <string name="shortcut_empty_summary">تنظیم نشده</string>
+
+    <string name="terminal_transcript_rows_title">تعداد سطرهای تاریخچه اسکرول ترمینال</string>
+    <string name="terminal_transcript_rows_summary">تعداد سطرهایی که در بافر تاریخچه اسکرول نگهداری می‌شوند.</string>
+
+    <string name="delete_tmpdir_files_older_than_x_days_on_exit_title">حذف فایل‌های قدیمی TMPDIR هنگام خروج</string>
+    <string name="delete_tmpdir_files_older_than_x_days_on_exit_summary">هنگام خروج، فایل‌های قدیمی‌تر از N روز را از TMPDIR نشست حذف می‌کند. برای اینکه هرگز حذف نشوند، از -1 استفاده کنید.</string>
+
+    <string name="invalid_number">لطفاً یک عدد معتبر وارد کنید.</string>
+
+    <string name="session_shortcut_needs_modifier">یک ترکیب کلید با کلیدهای اصلاح‌کننده Ctrl، Alt، Shift یا Fn تنظیم کنید.</string>
+    <string name="session_shortcut_needs_key">یک کلید اضافه کنید تا اصلاح‌کننده‌ها روی آن اعمال شوند.</string>
+
+    <string name="terminal_cursor_style_title">سبک نشانگر</string>
+
+    <string name="terminal_cursor_blink_rate_title">فاصله چشمک زدن نشانگر</string>
+    <string name="terminal_cursor_blink_rate_summary">فاصله چشمک زدن نشانگر بر حسب میلی‌ثانیه.</string>
+
+    <string name="terminal_cursor_blink_enabled_title">چشمک زدن نشانگر</string>
+
+    <string name="terminal_stretch_glyph_grid_title">کشیده کردن شبکه گلیف ترمینال</string>
+    <string name="terminal_stretch_glyph_grid_summary">ناحیه ترسیم را با شبکه سلول‌ها پر می‌کند و در عین حال متن را با نسبت‌های طبیعی خود نگه می‌دارد.</string>
+    <string name="terminal_long_press_arrow_gesture_title">ارسال کلیدهای پیکان با کشیدن انگشت پس از لمس طولانی</string>
+    <string name="terminal_long_press_arrow_gesture_step_title">گام حرکت اشاره پیکان</string>
+    <string name="terminal_haptic_feedback_title">بازخورد لمسی</string>
+    <string name="terminal_haptic_overview_card_hover_title">عبور انگشت روی کارت ترمینال در نمای کلی</string>
+    <string name="terminal_haptic_scrollbar_mark_title">عبور از یک نشانه هنگام کشیدن دستگیره نوار اسکرول</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">گام حرکت اشاره پیکان در ترمینال</string>
+
+    <string name="bell_character_title">رفتار زنگ</string>
+
+    <string name="terminal_margin_left_title">حاشیه چپ</string>
+
+    <string name="terminal_margin_top_title">حاشیه بالا</string>
+
+    <string name="terminal_margin_right_title">حاشیه راست</string>
+
+    <string name="terminal_margin_bottom_title">حاشیه پایین</string>
+
+    <string name="terminal_background_transparency_title">شفافیت پس‌زمینه</string>
+
+    <string name="terminal_background_blur_radius_title">شعاع محو پس‌زمینه</string>
+    <string name="terminal_background_blur_radius_summary">شعاع محو زیاد ممکن است با پس‌زمینه‌های پویا مصرف انرژی را افزایش دهد. با پس‌زمینه‌های ثابت، تأثیر آن بر انرژی ناچیز است.</string>
+
+    <string name="terminal_toolbar_scale_title">مقیاس ارتفاع پنل</string>
+
+    <string name="default_working_directory_title">پوشه کاری پیش‌فرض</string>
+    <string name="default_working_directory_summary">پوشه‌ای که برای نشست‌های جدید باز می‌شود. برای استفاده از پوشه خانگی، خالی بگذارید.</string>
+
+    <string name="back_key_sends_escape_title">ارسال Escape با فشردن کلید بازگشت</string>
+
+    <string name="volume_keys_title">کلیدهای صدا به‌عنوان کلیدهای اصلاح‌کننده</string>
+    <string name="volume_keys_summary">هنگام فشردن کلیدهای کاهش یا افزایش صدای دستگاه، به‌ترتیب Ctrl یا Fn را نگه دارید. برای باز کردن پنل صدا در این حالت، از Fn + v استفاده کنید.</string>
+
+    <string name="soft_keyboard_toggle_behaviour_title">رفتار دکمه تغییر وضعیت صفحه‌کلید</string>
+
+    <string name="ctrl_space_workaround_title">راه‌حل موقت Ctrl+Space</string>
+
+    <string name="enforce_char_based_input_title">اعمال ورودی کاراکترمحور</string>
+
+    <string name="disable_hardware_keyboard_shortcuts_title">غیرفعال کردن میانبرهای صفحه‌کلید سخت‌افزاری</string>
+
+    <string name="scroll_on_new_output_title">اسکرول با خروجی جدید</string>
+
+    <string name="terminal_onclick_url_open_title">باز کردن پیوندها با ضربه</string>
+    <string name="title_open_url">پیوند باز شود؟</string>
+    <string name="action_open">باز کردن</string>
+    <string name="msg_url_scheme_not_allowed">این نوع پیوند مجاز نیست.</string>
+
+    <string name="fullscreen_title">تمام‌صفحه</string>
+    <string name="terminal_osc94_progress_display_title">نمایش پیشرفت OSC 9;4</string>
+    <string name="terminal_osc94_progress_display_status_bar">در نوار وضعیت</string>
+    <string name="terminal_osc94_progress_display_terminal_top">در بالای ترمینال</string>
+    <string name="terminal_osc94_progress_display_tab_only">فقط برگه</string>
+    <string name="fullscreen_mode_entry_off">خاموش</string>
+    <string name="fullscreen_mode_entry_landscape">فقط افقی</string>
+    <string name="fullscreen_mode_entry_on">روشن</string>
+    <string name="extend_into_cutout_title">گسترش به بریدگی نمایشگر</string>
+    <string name="bubble_on_background_title">حباب پس‌زمینه</string>
+    <string name="bubble_on_background_summary">نمایش یک حباب وقتی برنامه به پس‌زمینه می‌رود تا دسترسی سریع به ترمینال روی برنامه‌های دیگر فراهم شود</string>
+    <string name="bubble_window_height_title">ارتفاع پنجره حباب</string>
+
+    <string name="shortcut_create_session_title">نشست جدید</string>
+    <string name="shortcut_next_session_title">نشست بعدی</string>
+    <string name="shortcut_previous_session_title">نشست قبلی</string>
+    <string name="shortcut_rename_session_title">تغییر نام نشست</string>
+    <string name="shortcut_previous_prompt_title">خط فرمان قبلی</string>
+    <string name="shortcut_next_prompt_title">خط فرمان بعدی</string>
+
+    <string name="allow_external_apps_title">اجازه دادن به برنامه‌های خارجی</string>
+    <string name="allow_external_apps_summary">اجازه دادن به برنامه‌های دیگر برای اجرای دستورهای &TERMUX_APP_NAME; از طریق RUN_COMMAND.</string>
+
+    <string name="disable_file_share_receiver_title">غیرفعال کردن گیرنده فایل اشتراکی</string>
+
+    <string name="disable_file_view_receiver_title">غیرفعال کردن گیرنده نمایش فایل</string>
+
+    <string name="run_termux_am_socket_server_title">اجرای سرور سوکت termux-am</string>
+
+    <string name="hide_soft_keyboard_on_startup_title">پنهان کردن صفحه‌کلید مجازی هنگام راه‌اندازی</string>
+
+    <!-- Terminal preference list-entries -->
+    <string name="terminal_cursor_style_block">بلوکی</string>
+    <string name="terminal_cursor_style_underline">زیرخط</string>
+    <string name="terminal_cursor_style_bar">خط عمودی</string>
+
+    <string name="bell_character_vibrate">لرزش</string>
+    <string name="bell_character_beep">بوق</string>
+    <string name="bell_character_ignore">نادیده گرفتن</string>
+
+    <string name="soft_keyboard_toggle_show_hide">نمایش / پنهان</string>
+    <string name="soft_keyboard_toggle_enable_disable">فعال / غیرفعال</string>
+
+    <!-- Extra Keys Editor -->
+    <string name="extra_keys_editor_title">ویرایشگر دکمه‌های اضافی</string>
+    <string name="extra_keys_editor_columns_title">ستون‌ها</string>
+    <string name="extra_keys_editor_rows_title">سطرها</string>
+    <string name="extra_keys_editor_signal_dialog_title">اختصاص عملکرد</string>
+    <string name="extra_keys_editor_custom_text_title">نماد/متن</string>
+    <string name="extra_keys_editor_max_signals">حداکثر ۸ عملکرد در هر دکمه</string>
+    <string name="extra_keys_editor_done">انجام شد</string>
+    <string name="extra_keys_editor_open_editor">ویرایش دکمه‌های اضافی</string>
+    <string name="extra_keys_edge_indicators_title">نشانگرهای جهت کشیدن</string>
+    <string name="extra_keys_editor_hint">برای اختصاص عملکرد اصلی ضربه بزنید.\nبرای اختصاص عملکردهای اشاره، به بالا ↑، پایین ↓، چپ ← یا راست → بکشید.\nبرای تعیین برچسب دکمه، آن را لمس طولانی کنید.</string>
+    <string name="extra_keys_editor_mode_assign">اختصاص</string>
+    <string name="extra_keys_editor_mode_move">جابه‌جایی</string>
+    <string name="extra_keys_editor_hint_move">برای جابه‌جایی یا تعویض همه عملکردهای یک دکمه، آن را روی سلول دیگری بکشید.</string>
+    <string name="extra_keys_editor_label_dialog_title">برچسب</string>
+
+    <string name="extra_keys_haptic_title">بازخورد لمسی</string>
+    <string name="extra_keys_haptic_all">ضربه و اشارات</string>
+    <string name="extra_keys_haptic_gestures">فقط اشارات</string>
+    <string name="extra_keys_haptic_off">خاموش</string>
+
+    <!-- Extra keys visibility entries -->
+    <string name="extra_keys_visibility_always">همیشه</string>
+    <string name="extra_keys_visibility_keyboard">فقط هنگام باز بودن صفحه‌کلید</string>
+    <string name="extra_keys_visibility_keyboard_landscape">همیشه؛ در حالت افقی فقط هنگام باز بودن صفحه‌کلید</string>
+    <string name="extra_keys_visibility_never">هرگز</string>
+
+    <!-- Extra keys editor signal entries -->
+    <string name="extra_keys_editor_signal_ctrl">CTRL</string>
+    <string name="extra_keys_editor_signal_alt">ALT</string>
+    <string name="extra_keys_editor_signal_shift">SHIFT</string>
+    <string name="extra_keys_editor_signal_fn">FN</string>
+    <string name="extra_keys_editor_signal_keyboard">تغییر وضعیت صفحه‌کلید</string>
+    <string name="extra_keys_editor_signal_paste">چسباندن</string>
+    <string name="extra_keys_editor_signal_send_input">ارسال محتوای پنل ورودی</string>
+    <string name="extra_keys_editor_signal_toggle_input_panel">تغییر وضعیت پنل ورودی</string>
+    <string name="extra_keys_editor_signal_scroll_lock">Scroll Lock</string>
+    <string name="extra_keys_editor_signal_esc">Esc</string>
+    <string name="extra_keys_editor_signal_tab">Tab</string>
+    <string name="extra_keys_editor_signal_home">Home</string>
+    <string name="extra_keys_editor_signal_end">End</string>
+    <string name="extra_keys_editor_signal_page_up">Page Up</string>
+    <string name="extra_keys_editor_signal_page_down">Page Down</string>
+    <string name="extra_keys_editor_signal_insert">Insert</string>
+    <string name="extra_keys_editor_signal_delete">Delete</string>
+    <string name="extra_keys_editor_signal_backspace">Backspace</string>
+    <string name="extra_keys_editor_signal_up">بالا</string>
+    <string name="extra_keys_editor_signal_left">چپ</string>
+    <string name="extra_keys_editor_signal_right">راست</string>
+    <string name="extra_keys_editor_signal_down">پایین</string>
+    <string name="extra_keys_editor_signal_enter">Enter</string>
+    <!-- F1-F12 -->
+    <string name="extra_keys_editor_signal_f1">F1</string>
+    <string name="extra_keys_editor_signal_f2">F2</string>
+    <string name="extra_keys_editor_signal_f3">F3</string>
+    <string name="extra_keys_editor_signal_f4">F4</string>
+    <string name="extra_keys_editor_signal_f5">F5</string>
+    <string name="extra_keys_editor_signal_f6">F6</string>
+    <string name="extra_keys_editor_signal_f7">F7</string>
+    <string name="extra_keys_editor_signal_f8">F8</string>
+    <string name="extra_keys_editor_signal_f9">F9</string>
+    <string name="extra_keys_editor_signal_f10">F10</string>
+    <string name="extra_keys_editor_signal_f11">F11</string>
+    <string name="extra_keys_editor_signal_f12">F12</string>
+    <string name="extra_keys_editor_signal_custom">نماد/متن…</string>
+    <string name="extra_keys_editor_signal_add_delay">تأخیر…</string>
+    <string name="extra_keys_editor_delay_dialog_title">افزودن تأخیر</string>
+    <string name="extra_keys_editor_delay_format">⏱ %d میلی‌ثانیه</string>
+    <string name="extra_keys_editor_delay_hint">تأخیر</string>
+
+    <!-- Bootstrap Selector Activity -->
+    <string name="bootstrap_selector_install_local_title">بوت‌استرپ محلی نصب شود؟</string>
+    <string name="bootstrap_selector_install_local_message">فایل zip بوت‌استرپ محلی ممکن است کد دلخواه اجرا کند. فقط در صورت اطمینان به این فایل ادامه دهید.</string>
+    <string name="bootstrap_selector_install">نصب</string>
+    <string name="bootstrap_selector_title">نصب بوت‌استرپ &TERMUX_APP_NAME;</string>
+
+    <string name="bootstrap_selector_download">دریافت بوت‌استرپ توصیه‌شده</string>
+    <string name="bootstrap_selector_pick_zip">انتخاب فایل .zip محلی</string>
+    <string name="bootstrap_selector_retry">تلاش مجدد</string>
+    <string name="bootstrap_selector_cancel">لغو</string>
+    <string name="bootstrap_selector_offline">نصب بوت‌استرپ حداقلی آفلاین (پوسته پایه)</string>
+    <string name="bootstrap_progress_title">در حال نصب بوت‌استرپ</string>
+
+    <!-- Bootstrap Download Service -->
+    <string name="bootstrap_download_status_connecting">در حال اتصال</string>
+    <string name="bootstrap_download_progress_preparing">در حال آماده‌سازی دریافت</string>
+    <string name="bootstrap_download_status_installing">در حال نصب</string>
+    <string name="bootstrap_download_progress_extracting">در حال استخراج بوت‌استرپ</string>
+    <string name="bootstrap_download_status_done">انجام شد</string>
+    <string name="bootstrap_download_status_installed">بوت‌استرپ نصب شد</string>
+    <string name="bootstrap_download_status_failed">ناموفق</string>
+    <string name="bootstrap_download_progress_copying_local">در حال کپی کردن فایل محلی</string>
+    <string name="bootstrap_download_progress_copying_internal">در حال کپی کردن به حافظه داخلی</string>
+    <string name="bootstrap_download_status_downloading">در حال دریافت</string>
+    <string name="bootstrap_download_status_verifying">در حال بررسی</string>
+    <string name="bootstrap_download_progress_checking_sha">در حال بررسی SHA-256</string>
+    <string name="bootstrap_download_notification_starting">در حال شروع</string>
+    <string name="bootstrap_download_channel_name">دریافت‌های بوت‌استرپ &TERMUX_APP_NAME;</string>
+    <string name="bootstrap_download_notification_title_failed">نصب بوت‌استرپ ناموفق بود</string>
+
+    <!-- File Receiver -->
+    <string name="file_receiver_bootstrap_not_installed">بوت‌استرپ نصب نشده است. لطفاً ابتدا برنامه &TERMUX_APP_NAME; را باز کنید.</string>
+
+    <!-- Run Command Service -->
+    <string name="run_command_bootstrap_not_installed">بوت‌استرپ نصب نشده است. لطفاً ابتدا &TERMUX_APP_NAME; را برای نصب آن باز کنید.</string>
+
+    <!-- Bootstrap install progress (TermuxInstaller) -->
+    <string name="bootstrap_install_progress_verify_manifest">در حال بررسی مانیفست بسته</string>
+    <string name="bootstrap_install_progress_extract">در حال استخراج بسته‌ها</string>
+    <string name="bootstrap_install_progress_finalize">در حال نهایی‌سازی نصب</string>
+    <string name="bootstrap_install_progress_write_variant">در حال نوشتن نشانگر نوع</string>
+    <string name="bootstrap_install_progress_done">انجام شد</string>
+
+    <!-- AbiUtils error messages -->
+    <string name="error_abi_arch_mismatch">معماری بوت‌استرپ «%1$s» با معماری دستگاه «%2$s» مطابقت ندارد. ABIهای موجود: %3$s</string>
+
+    <!-- BootstrapManifest error messages -->
+    <string name="error_bootstrap_manifest_missing_variant">ویژگی «variant» در BOOTSTRAP_INFO وجود ندارد</string>
+    <string name="error_bootstrap_manifest_missing_arch">ویژگی «arch» در BOOTSTRAP_INFO وجود ندارد</string>
+
+    <!-- TermuxInstaller error messages -->
+    <string name="error_bootstrap_install_in_progress">نصب بوت‌استرپ از قبل در حال انجام است</string>
+    <string name="error_bootstrap_zip_not_found">فایل zip بوت‌استرپ پیدا نشد: %1$s</string>
+    <string name="error_bootstrap_create_temp_dir">ایجاد پوشه موقت ناموفق بود: %1$s</string>
+    <string name="error_bootstrap_rename_prefix">تغییر نام پوشه پیشوند موجود به پشتیبان ناموفق بود</string>
+    <string name="error_bootstrap_rename_temp">تغییر نام پوشه موقت به پیشوند ناموفق بود</string>
+    <string name="error_bootstrap_invalid_zip_entry">نام ورودی zip نامعتبر است: %1$s</string>
+    <string name="error_bootstrap_duplicate_zip_entry">ورودی zip تکراری است: %1$s</string>
+    <string name="error_bootstrap_directory_metadata_entry">ورودی پوشه با نام فایل فراداده: %1$s</string>
+    <string name="error_bootstrap_failed_mkdir">ایجاد پوشه ناموفق بود: %1$s</string>
+    <string name="error_bootstrap_entry_too_large">ورودی بیش از حد بزرگ است: %1$s (%2$s بایت)</string>
+    <string name="error_bootstrap_compression_ratio">نسبت فشرده‌سازی برای %1$s از حد مجاز گذشت</string>
+    <string name="error_bootstrap_total_size_exceeded">حجم کل پس از استخراج از حد مجاز بیشتر است</string>
+    <string name="error_bootstrap_too_many_entries">تعداد ورودی‌های zip بیش از حد مجاز است</string>
+    <string name="error_bootstrap_symlink_parent_dir">ایجاد پوشه والد برای پیوند نمادین ناموفق بود: %1$s</string>
+    <string name="error_bootstrap_symlink_create">ایجاد پیوند نمادین ناموفق بود: %1$s -&gt; %2$s</string>
+    <string name="error_bootstrap_symlink_line">خط پیوند نمادین نامعتبر: %1$s</string>
+    <string name="error_bootstrap_unsupported_file_type">نوع فایل پشتیبانی نمی‌شود: %1$s</string>
+    <string name="error_bootstrap_symlink_target_empty">هدف پیوند نمادین خالی است: %1$s</string>
+    <string name="error_bootstrap_symlink_absolute">هدف مطلق پیوند نمادین مجاز نیست: %1$s</string>
+    <string name="error_bootstrap_symlink_no_parent">پیوند نمادین پوشه والد ندارد: %1$s</string>
+    <string name="error_bootstrap_symlink_escapes_root">پیوند نمادین از ریشه استخراج خارج می‌شود: %1$s -&gt; %2$s</string>
+    <string name="error_bootstrap_path_traversal">عبور از مسیر در ورودی zip شناسایی شد: %1$s</string>
+    <string name="error_bootstrap_no_symlinks">SYMLINKS.txt پیدا نشد</string>
+    <string name="error_bootstrap_move_prefix">انتقال پوشه آماده‌سازی پیشوند &TERMUX_APP_NAME; به پوشه پیشوند ناموفق بود.</string>
+    <string name="error_bootstrap_embedded_lib">کتابخانه بوت‌استرپ تعبیه‌شده در دسترس نیست</string>
+
+    <!-- BootstrapDownloadService error messages -->
+    <string name="error_bootstrap_download_cache_dir">ایجاد پوشه کش ناموفق بود</string>
+    <string name="error_bootstrap_download_read_uri">خواندن URI ممکن نیست — ممکن است مجوز لغو شده باشد.</string>
+    <string name="error_bootstrap_download_storage">فضای ذخیره‌سازی کافی نیست. حداقل %1$s فضای خالی لازم است، اما %2$s موجود است.</string>
+    <string name="error_bootstrap_download_https">فقط URLهای HTTPS مجاز هستند.</string>
+    <string name="error_bootstrap_download_http">خطای HTTP %1$d برای %2$s</string>
+    <string name="error_bootstrap_download_sha_mismatch">عدم تطابق SHA-256. مقدار مورد انتظار %1$s، مقدار دریافتی %2$s</string>
+    <string name="error_bootstrap_download_rename">تغییر نام فایل موقت ناموفق بود</string>
+
+    <!-- TermuxBackupUtils error messages -->
+    <string name="error_tar_health_check_exit">بررسی سلامت باینری tar ناموفق بود (کد خروج %1$d)</string>
+    <string name="error_tar_health_check">بررسی سلامت باینری tar ناموفق بود: %1$s</string>
+    <string name="error_backup_recreate_dir">بازسازی %1$s ناموفق بود</string>
+    <string name="error_restore_io">خطای ورودی/خروجی بازیابی: %1$s</string>
+    <string name="error_backup_io">خطای ورودی/خروجی: %1$s</string>
+    <string name="error_tar_exit_code">tar با کد خروج %1$d پایان یافت</string>
+
+    <!-- TermuxBootstrapState -->
+    <string name="error_bootstrap_state_create_dir">ایجاد پوشه etc/termux ناموفق بود</string>
+
+    <!-- Sha256 -->
+    <string name="error_sha256_not_available">SHA-256 در دسترس نیست</string>
+
+    <!-- TermuxServiceConnectionManager -->
+    <string name="error_bind_service">bindService() ناموفق بود</string>
+
+    <!-- TermuxOpenReceiver -->
+    <string name="error_invalid_path">مسیر نامعتبر: %1$s</string>
+
+    <!-- Bootstrap crash notification -->
+    <string name="notification_bootstrap_crash_title">خطای بوت‌استرپ</string>
+    <string name="notification_bootstrap_crash_body">## خطای بوت‌استرپ\n\n%1$s</string>
+
+    <!-- BootstrapDownloadService humanSize -->
+    <string name="human_size_format" formatted="false">%.1f %s</string>
+    <string name="human_size_progress_format">%1$s / %2$s</string>
+    <string-array name="human_size_units">
+        <item>B</item>
+        <item>KB</item>
+        <item>MB</item>
+        <item>GB</item>
+    </string-array>
+    <!-- Extra Keys Editor: session profiles -->
+    <string name="extra_keys_editor_profile_default">پیش‌فرض</string>
+    <string name="extra_keys_editor_profile_add">افزودن نمایه</string>
+    <string name="extra_keys_editor_profile_delete">حذف نمایه</string>
+    <string name="extra_keys_editor_profile_add_title">نمایه جدید دکمه‌های اضافی</string>
+    <string name="extra_keys_editor_profile_name_hint">نام نمایه</string>
+    <string name="extra_keys_editor_profile_exists">نمایه‌ای با این نام از قبل وجود دارد.</string>
+    <string name="extra_keys_editor_profile_delete_title">حذف نمایه</string>
+    <string name="extra_keys_editor_profile_delete_confirm">نمایه «%1$s» حذف شود؟ پیشوندهای نشست آن دیگر این چیدمان را فعال نمی‌کنند.</string>
+    <string name="extra_keys_editor_profile_prefix_title">پیشوندهای نشست</string>
+    <string name="extra_keys_editor_profile_prefix_hint">برای مثال: nano، vim، htop</string>
+
+    <!-- Extra Keys Editor: single profile export/import -->
+    <string name="extra_keys_editor_profile_export">صادر کردن نمایه</string>
+    <string name="extra_keys_editor_profile_import">وارد کردن نمایه</string>
+    <string name="extra_keys_editor_profile_export_progress">در حال صادر کردن نمایه…</string>
+    <string name="extra_keys_editor_profile_import_progress">در حال وارد کردن نمایه…</string>
+    <string name="extra_keys_editor_profile_export_success">نمایه با موفقیت صادر شد</string>
+    <string name="extra_keys_editor_profile_import_success">نمایه «%1$s» با موفقیت وارد شد</string>
+    <string name="extra_keys_editor_profile_export_failed">صادر کردن نمایه ناموفق بود</string>
+    <string name="extra_keys_editor_profile_import_failed">وارد کردن نمایه ناموفق بود</string>
+    <string name="extra_keys_editor_profile_import_default_name">وارد‌شده</string>
+
+    <!-- Terminal font size (Display > Terminal). Base size for portrait and the landscape
+         fallback; the same bounds and step the pinch gesture uses — see
+         TermuxAppSharedPreferences.getFontSize()/changeFontSize(). -->
+    <string name="terminal_font_size_title" formatted="false">اندازه قلم</string>
+    <string name="terminal_font_size_landscape_title" formatted="false">اندازه قلم در حالت افقی</string>
+    <string name="terminal_font_size_overview_title" formatted="false">اندازه قلم ترمینال در حالت نمای کلی</string>
+    <string name="terminal_font_size_overview_summary">با ورود به حالت نمای کلی یا خروج از آن، چیدمان ترمینال‌ها را دوباره محاسبه می‌کند</string>
+    <string name="terminal_font_size_off_value">خاموش</string>
+
+    <!-- ===================== Floating bubble window =====================
+         Strings for the bubble (a floating terminal window hosted by SystemUI). The label is only
+         shown where the platform can actually bubble, and the button on the service notification
+         is now the single manual entry point: there is no context-menu item any more. -->
+    <string name="action_open_in_bubble">حباب</string>
+    <string name="bubble_notification_channel_description">پنجره شناور ترمینال روی برنامه‌های دیگر</string>
+    <string name="terminal_notification_channel_description">پیام‌های برنامه‌های در حال اجرا در نشست ترمینال</string>
+
+    <!-- ===================== Compact extra-keys panel =====================
+         The panel folds its rows when the window is in landscape. The fold is a derived layout, so
+         these strings describe the behaviour and the order of the keys inside a folded row; the
+         stored layout is never rewritten. The preview title labels the read-only preview of the
+         folded panel under the editable grid in the extra-keys editor. -->
+    <string name="extra_keys_compact_landscape_title">پنل فشرده در حالت افقی</string>
+    <string name="extra_keys_compact_landscape_summary">در حالت افقی، ۲ تا ۳ سطر در یک سطر و ۴ سطر در دو سطر ادغام می‌شوند.</string>
+    <string name="extra_keys_compact_mode_title">ترتیب ادغام</string>
+    <string name="extra_keys_compact_mode_rows">بر اساس سطرها</string>
+    <string name="extra_keys_compact_mode_columns">بر اساس ستون‌ها</string>
+    <string name="termux_notification_deduplication_title">حذف اعلان‌های تکراری</string>
+    <string name="termux_notification_deduplication_summary">اعلان‌هایی که در فاصله %1$d میلی‌ثانیه پس از آخرین اعلان ارسالی می‌رسند نادیده گرفته می‌شوند</string>
+
+    <!-- Delivery mode for OSC 99 notifications. The toast is the ordinary system popup Termux
+         already uses and needs no extra permission; the system notification is the original
+         behaviour and needs only notification permission. The toast's vibration/sound is the
+         existing "Bell behavior" setting, so no signal option is repeated here. -->
+    <string name="termux_notification_delivery_mode_title">روش ارسال اعلان OSC 99</string>
+    <string name="termux_notification_osc133_delivery_mode_title">روش ارسال اعلان OSC 133</string>
+    <string name="termux_notification_delivery_mode_notification">اعلان سیستمی</string>
+    <string name="termux_notification_delivery_mode_toast">پیام کوتاه شناور</string>
+
+    <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
+    <string name="termux_notification_prefix_filters_title">استثنا کردن اعلان‌های OSC 99 بر اساس پیشوند...</string>
+    <string name="termux_notification_filters_dialog_title">پیشوندهای اعلان‌های مستثنی‌شده</string>
+    <string name="termux_notification_filters_close">بستن</string>
+    <string name="termux_notification_filters_empty">هیچ فیلتری وجود ندارد</string>
+    <string name="termux_notification_filter_dialog_title">فیلتر</string>
+    <string name="termux_notification_filter_mode_title">عنوان</string>
+    <string name="termux_notification_filter_mode_body">متن</string>
+    <string name="termux_notification_filter_prefix">پیشوند</string>
+    <string name="termux_notification_filter_prefix_required">یک پیشوند وارد کنید</string>
+    <string name="termux_notification_filter_duplicate">این فیلتر از قبل وجود دارد</string>
+    <string name="termux_notification_filter_add">افزودن</string>
+    <string name="termux_notification_filter_save">ذخیره</string>
+    <string name="termux_notification_filter_delete">حذف فیلتر</string>
+
+    <!-- Prefix filters for OSC 133 handling of tabs. Matching tabs lose the selected effects. -->
+    <string name="termux_osc133_prefix_filters_title">استثنا کردن مدیریت OSC 133 برای برگه‌های دارای پیشوند...</string>
+    <string name="termux_osc133_filters_dialog_title">پیشوندهای برگه‌های مستثنی‌شده OSC 133</string>
+    <string name="termux_osc133_filters_close">بستن</string>
+    <string name="termux_osc133_filters_empty">هیچ فیلتری وجود ندارد</string>
+    <string name="termux_osc133_filter_dialog_title">فیلتر</string>
+    <string name="termux_osc133_filter_mode_notifications">اعلان‌ها</string>
+    <string name="termux_osc133_filter_mode_statuses">وضعیت‌ها</string>
+    <string name="termux_osc133_filter_modes_both">اعلان‌ها، وضعیت‌ها</string>
+    <string name="termux_osc133_filter_prefix">پیشوند</string>
+    <string name="termux_osc133_filter_prefix_required">یک پیشوند وارد کنید</string>
+    <string name="termux_osc133_filter_mode_required">حداقل یکی را انتخاب کنید</string>
+    <string name="termux_osc133_filter_duplicate">این فیلتر از قبل وجود دارد</string>
+    <string name="termux_osc133_filter_add">افزودن</string>
+    <string name="termux_osc133_filter_save">ذخیره</string>
+    <string name="command_notification_success">موفقیت</string>
+    <string name="command_notification_error">خطا</string>
+</resources>

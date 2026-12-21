@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">مسیر مطلق پوشه %1$s: «%2$s»</string>
+
+    <!-- PackageUtils -->
+    <string name="error_app_not_installed_or_disabled_warning">برنامه %1$s (%2$s) نصب نشده یا غیرفعال است.</string>
+    <string name="error_get_package_context_failed_title">دریافت کانتکست بسته ناموفق بود</string>
+    <string name="error_get_package_context_failed_message">دریافت کانتکست بسته برای بسته «%1$s» ناموفق بود.\nاین ممکن است به این دلیل باشد که بسته برنامه نصب نشده یا امضای APK آن با برنامه فعلی متفاوت است.</string>
+    <string name="error_get_package_context_failed_help_url_message">برای جزئیات بیشتر %1$s را بررسی کنید.</string>
+    <string name="error_get_component_state_failed">دریافت وضعیت مؤلفه %1$s/%2$s ناموفق بود</string>
+    <string name="error_enable_component_failed">فعال کردن مؤلفه %1$s/%2$s ناموفق بود</string>
+    <string name="error_disable_component_failed">غیرفعال کردن مؤلفه %1$s/%2$s ناموفق بود</string>
+
+    <!-- PermissionUtils -->
+    <string name="message_sudo_please_grant_permissions">لطفاً مجوزهای درخواستی را اعطا کنید</string>
+    <string name="error_failed_to_request_permissions">درخواست مجوز با کد درخواست %1$d ناموفق بود: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">تلاش برای بررسی مجوزهایی که در مانیفست برنامه درخواست نشده‌اند: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">تلاش برای درخواست مجوزهایی که در مانیفست برنامه درخواست نشده‌اند: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">بسته «%1$s» دارای targetSdkVersion %2$d است و روی Android SDK %3$d اجرا می‌شود، اما requestLegacyExternalStorage در مانیفست برنامه روی true تنظیم نشده است</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">نیازمند مجوزهای `DUMP` و `PACKAGE_USAGE_STATS` است</string>
+    <string name="error_display_over_other_apps_permission_not_granted">%1$s برای شروع فعالیت‌ها و سرویس‌ها از پس‌زمینه در Android 10 یا جدیدتر به مجوز «نمایش روی برنامه‌های دیگر» نیاز دارد.\nبرای اعطای آن، به تنظیمات Android → برنامه‌ها → %1$s → پیشرفته → نمایش روی برنامه‌های دیگر بروید.\nنام مجوز ممکن است در دستگاه‌های مختلف متفاوت باشد؛ برای مثال در دستگاه‌های Xiaomi با نام\n«نمایش پنجره‌های بازشو هنگام اجرا در پس‌زمینه» شناخته می‌شود.\nبرای مشکلات خاص دستگاه، https://dontkillmyapp.com را بررسی کنید.</string>
+
+    <!-- TermuxPluginUtils -->
+    <string name="error_allow_external_apps_ungranted">%1$s نیازمند تنظیم ویژگی `allow-external-apps` روی `true` در فایل `%2$s` است.</string>
+
+    <!-- ReportActivity -->
+    <string name="title_report_text">متن گزارش</string>
+    <string name="msg_report_truncated">**گزارش بریده شد**\n\nگزارش برای نمایش در اینجا بسیار بزرگ است.\nاز گزینه `ذخیره در فایل` در منوی گزینه\u200cها (سه نقطه در بالا سمت راست) استفاده کنید و آن را در یک برنامه ویرایشگر متن خارجی مشاهده کنید.\n\n##\n\n</string>
+
+    <!-- ShareUtils -->
+    <string name="title_share_with">اشتراک‌گذاری با</string>
+    <string name="title_open_url_with">باز کردن URL با</string>
+    <string name="msg_storage_permission_not_granted">مجوز ذخیره‌سازی اعطا نشده است.</string>
+    <string name="msg_file_saved_successfully">فایل %1$s با موفقیت در «%2$s» ذخیره شد</string>
+
+    <!-- Shell -->
+    <string name="error_sending_sigkill_to_process">ارسال SIGKILL به فرآیند به درخواست کاربر یا به این دلیل که Android در حال پایان دادن به سرویس اجراست</string>
+    <string name="error_executable_unset">فایل اجرایی «%1$s» برای دستور پوسته تنظیم نشده است</string>
+    <string name="error_execution_cancelled">اجرا لغو شد زیرا سرویس اجرا در حال پایان یافتن است</string>
+    <string name="error_failed_to_execute_termux_session_command">اجرای دستور نشست Termux «%1$s» ناموفق بود</string>
+    <string name="error_failed_to_execute_app_shell_command">اجرای دستور پوسته برنامه «%1$s» ناموفق بود</string>
+    <string name="error_exception_received_while_executing_termux_session_command">هنگام اجرای دستور نشست Termux «%1$s» استثنا دریافت شد.\nاستثنا: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">هنگام اجرای دستور پوسته برنامه «%1$s» استثنا دریافت شد.\nاستثنا: %2$s</string>
+
+    <!-- TermuxUtils -->
+    <string name="msg_report_issue">اگر می‌خواهید این مشکل را گزارش کنید، متن آن را از منوی گزینه‌ها (سه نقطه در بالا سمت راست) کپی کنید و مشکل را از یکی از پیوندهای زیر ارسال کنید.\n\nاگر گزارش خرابی برنامه Termux را ارسال می‌کنید، لطفاً جزئیات کاری که باعث خرابی شد و در صورت امکان نحوه بازتولید آن را ارائه دهید.\n\nاگر مشکلی در GitHub ارسال می‌کنید، آن را در مخزن مربوط به گزارش ارسال کنید. گزارش‌ها یا ایمیل‌هایی که به‌جای متن کپی‌شده یا فایل این گزارش با **تصاویر صفحه (جزئی)** ارسال شوند **احتمالاً به‌طور خودکار بسته/حذف خواهند شد**. می‌توانید به‌صورت اختیاری هرگونه اطلاعات خاص دستگاه را که خصوصی می‌دانید یا نمی‌خواهید به اشتراک بگذارید یا به مشکل مربوط نیست حذف کنید.\n\nما از هیچ ابزار یا اسکریپت مرتبط با هک پشتیبانی نمی‌کنیم. هرگونه سؤالی درباره آن‌ها از طریق ایمیل، GitHub یا سایر انجمن‌های رسمی Termux **احتمالاً به‌طور خودکار بسته/حذف خواهد شد** و حتی ممکن است به **ممنوعیت موقت یا دائمی** منجر شود. برای جزئیات %1$s/wiki/Hacking را بررسی کنید.</string>
+
+    <string name="msg_termux_app_required_by_app">برنامه %1$s برای اجرای دستورهای Termux به برنامه &TERMUX_APP_NAME; نیاز دارد.</string>
+    <string name="error_termux_app_package_context_not_accessible">برنامه &TERMUX_APP_NAME; (کانتکست بسته) در دسترس نیست.</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">پوشه $PREFIX برنامه &TERMUX_APP_NAME; برای برنامه %1$s در دسترس نیست.\nاین ممکن است به این دلیل باشد که برنامه &TERMUX_APP_NAME; را نصب یا پیکربندی نکرده‌اید، یا\nبرنامه &TERMUX_APP_NAME; و برنامه %1$s امضای APK متفاوتی دارند زیرا هر دو برنامه را از منابع مختلف نصب کرده‌اید.\nهمچنین ممکن است به این دلیل باشد که پوشه $PREFIX برنامه &TERMUX_APP_NAME; «&TERMUX_PREFIX_DIR_PATH;» وجود ندارد یا مجوز خواندن،\nنوشتن و اجرا ندارد.</string>
+
+    <!-- Miscellaneous -->
+    <string name="action_yes">بله</string>
+    <string name="action_no">خیر</string>
+    <string name="action_copy">کپی</string>
+    <string name="action_share">اشتراک‌گذاری</string>
+    <string name="action_cancel">لغو</string>
+    <string name="action_save_to_file">ذخیره در فایل</string>
+
+    <string name="msg_storage_permission_granted_on_request">مجوز ذخیره‌سازی به درخواست کاربر اعطا شد</string>
+    <string name="msg_storage_permission_not_granted_on_request">مجوز ذخیره‌سازی به درخواست کاربر اعطا نشد</string>
+
+    <!-- Launcher Icons -->
+    <string name="action_enable_launcher_icon">فعال کردن نماد راه‌انداز</string>
+    <string name="action_disable_launcher_icon">غیرفعال کردن نماد راه‌انداز</string>
+    <string name="msg_enabling_launcher_icon">فعال کردن نماد راه‌انداز برنامه %1$s</string>
+    <string name="msg_disabling_launcher_icon">غیرفعال کردن نماد راه‌انداز برنامه %1$s</string>
+    <string name="setting_launcher_icon_title">نماد راه‌انداز فعال</string>
+    <string name="setting_launcher_icon_enabled_off">نماد راه‌انداز غیرفعال خواهد شد.</string>
+    <string name="setting_launcher_icon_enabled_on">نماد راه‌انداز فعال خواهد شد.</string>
+
+    <!-- Log Level -->
+    <string name="log_level_title">سطح گزارش</string>
+    <string name="log_level_off">خاموش</string>
+    <string name="log_level_normal">عادی</string>
+    <string name="log_level_debug">اشکال‌زدایی</string>
+    <string name="log_level_verbose">پرجزئیات</string>
+    <string name="log_level_unknown">*نامشخص*</string>
+    <string name="log_level_value">سطح گزارش Logcat روی «%1$s» تنظیم شد</string>
+
+    <!-- Notification channels -->
+    <string name="notification_channel_app">برنامه Termux</string>
+    <string name="notification_channel_run_command">سرویس RunCommandService در Termux</string>
+    <string name="notification_channel_plugin_errors">خطاهای دستورهای افزونه Termux</string>
+
+    <!-- Font picker -->
+    <string name="font_picker_title">انتخاب قلم (.ttf)</string>
+
+    <!-- FontUtils.java -->
+    <string name="title_select_font">انتخاب قلم</string>
+    <string name="font_picker_add">افزودن قلم…</string>
+    <string name="font_picker_delete_title">قلم وارد‌شده حذف شود؟</string>
+
+    <!-- Color scheme picker / editor -->
+    <string name="color_scheme_add">افزودن طرح رنگ</string>
+    <string name="color_scheme_editor_edit_title">ویرایش طرح رنگ</string>
+    <string name="color_scheme_editor_name_hint">نام طرح</string>
+    <string name="color_scheme_editor_name_required">نام طرح را وارد کنید</string>
+    <string name="color_scheme_editor_foreground">رنگ متن</string>
+    <string name="color_scheme_editor_background">رنگ پس‌زمینه</string>
+    <string name="color_scheme_editor_palette">پالت رنگ</string>
+    <string name="color_scheme_editor_invalid">طرح رنگ نامعتبر است</string>
+    <string name="color_scheme_editor_save_failed">ذخیره طرح رنگ ناموفق بود</string>
+    <string name="color_scheme_import">وارد کردن</string>
+    <string name="color_scheme_export">صادر کردن</string>
+    <string name="color_scheme_imported">طرح رنگ وارد شد</string>
+    <string name="color_scheme_exported">طرح رنگ صادر شد</string>
+    <string name="color_scheme_import_failed">وارد کردن طرح رنگ ناموفق بود</string>
+    <string name="color_scheme_export_failed">صادر کردن طرح رنگ ناموفق بود</string>
+    <string name="color_scheme_copied">طرح رنگ کپی شد</string>
+    <string name="color_scheme_deleted">طرح رنگ حذف شد</string>
+    <string name="color_scheme_delete_failed">حذف طرح رنگ ناموفق بود</string>
+    <string name="action_save">ذخیره</string>
+    <string name="action_paste">چسباندن</string>
+    <string name="action_delete">حذف</string>
+    <string name="color_picker_title">انتخاب رنگ</string>
+    <string name="color_picker_hex_hint">#RRGGBB</string>
+    <string name="color_picker_invalid">رنگ را به‌صورت #RRGGBB وارد کنید</string>
+
+    <!-- TextIOActivity.java -->
+    <string name="title_text_input">ورودی متن</string>
+
+    <!-- TermuxCrashUtils.java -->
+    <string name="title_crash_report">گزارش خرابی %1$s</string>
+
+    <!-- TermuxPluginUtils.java -->
+    <string name="title_plugin_execution_command_error">خطای دستور اجرای افزونه %1$s</string>
+
+    <!-- SharedProperties.java -->
+    <string name="error_could_not_open_properties_file">باز کردن فایل ویژگی‌ها «%1$s» ممکن نشد: %2$s</string>
+
+</resources>

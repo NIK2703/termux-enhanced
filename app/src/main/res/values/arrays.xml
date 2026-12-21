@@ -47,6 +47,7 @@
         <item>@string/locale_entry_bn</item>
         <item>@string/locale_entry_de</item>
         <item>@string/locale_entry_es</item>
+        <item>@string/locale_entry_fa</item>
         <item>@string/locale_entry_fr</item>
         <item>@string/locale_entry_hi</item>
         <item>@string/locale_entry_in</item>
@@ -68,6 +69,7 @@
         <item>bn</item>
         <item>de</item>
         <item>es</item>
+        <item>fa</item>
         <item>fr</item>
         <item>hi</item>
         <item>in</item>

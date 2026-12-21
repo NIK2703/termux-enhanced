@@ -25,6 +25,20 @@ public final class TextFade {
         com.termux.view.TextFade.applyFadeContract(view);
     }
 
+    /**
+     * Contract for a view whose lines were already wrapped by {@code TabTitleRenderer}: the
+     * fade contract plus no platform re-wrapping. The renderer inserts explicit line breaks and
+     * cuts every line to the measured width, but a near-full line can still be a fraction of a
+     * pixel wider when TextView lays it out again; TextView's word-aware wrapper then moves the
+     * whole last word to an extra line that {@code maxLines} hides. Horizontal scrolling makes
+     * each explicit line render as one line, so the platform cannot discard a word the renderer
+     * kept.
+     */
+    public static void applyPreWrappedContract(@NonNull TextView view) {
+        applyFadeContract(view);
+        view.setHorizontallyScrolling(true);
+    }
+
     /** Alpha for a character {@code step} code points from the tail cut (1 = outermost). */
     public static int alphaForStep(int step) {
         return com.termux.view.TextFade.alphaForStep(step);

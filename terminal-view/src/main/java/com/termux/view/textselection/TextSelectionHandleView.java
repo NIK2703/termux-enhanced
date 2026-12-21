@@ -302,36 +302,67 @@ public class TextSelectionHandleView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         terminalView.updateFloatingToolbarVisibility(event);
         switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: {
-                final float rawX = event.getRawX();
-                final float rawY = event.getRawY();
-                mTouchToWindowOffsetX = rawX - mPointX;
-                mTouchToWindowOffsetY = rawY - mPointY;
-                final int[] coords = terminalWindowCoords();
-                mLastParentX = coords[0];
-                mLastParentY = coords[1];
-                mIsDragging = true;
+            case MotionEvent.ACTION_DOWN:
+                startDrag(event);
                 break;
-            }
-
-            case MotionEvent.ACTION_MOVE: {
-                final float rawX = event.getRawX();
-                final float rawY = event.getRawY();
-
-                final float newPosX = rawX - mTouchToWindowOffsetX + mHotspotX;
-                final float newPosY = rawY - mTouchToWindowOffsetY + mHotspotY + mTouchOffsetY;
-
-                mCursorController.updatePosition(this, Math.round(newPosX), Math.round(newPosY));
+            case MotionEvent.ACTION_MOVE:
+                continueDrag(event);
                 break;
-            }
-
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                mIsDragging = false;
+                stopDrag();
                 break;
             default: break;
         }
         return true;
+    }
+
+    /**
+     * Start a drag whose pointer is not on this handle view, such as the finger that began a
+     * long press on the terminal. The pointer sits directly on the terminal text, so there is
+     * no touch-to-handle offset to preserve.
+     */
+    public void startExternalDrag() {
+        mIsDragging = true;
+    }
+
+    /**
+     * Put this handle under a pointer that is on the terminal view. Unlike a direct handle
+     * drag, the event coordinates are already the finger's position on the text, so they map
+     * straight to the handle position without any stored offset.
+     */
+    public void dragExternalTo(MotionEvent event) {
+        mCursorController.updatePosition(this, Math.round(event.getX()), Math.round(event.getY()));
+    }
+
+    /** Finish a drag started with {@link #startExternalDrag()}. */
+    public void stopExternalDrag() {
+        stopDrag();
+    }
+
+    private void startDrag(MotionEvent event) {
+        final float rawX = event.getRawX();
+        final float rawY = event.getRawY();
+        mTouchToWindowOffsetX = rawX - mPointX;
+        mTouchToWindowOffsetY = rawY - mPointY;
+        final int[] coords = terminalWindowCoords();
+        mLastParentX = coords[0];
+        mLastParentY = coords[1];
+        mIsDragging = true;
+    }
+
+    private void continueDrag(MotionEvent event) {
+        final float rawX = event.getRawX();
+        final float rawY = event.getRawY();
+
+        final float newPosX = rawX - mTouchToWindowOffsetX + mHotspotX;
+        final float newPosY = rawY - mTouchToWindowOffsetY + mHotspotY + mTouchOffsetY;
+
+        mCursorController.updatePosition(this, Math.round(newPosX), Math.round(newPosY));
+    }
+
+    private void stopDrag() {
+        mIsDragging = false;
     }
 
     @Override

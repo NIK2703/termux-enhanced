@@ -218,6 +218,35 @@ final class RowPictureCache {
         mHits++;
     }
 
+    /**
+     * Drop a record that was filled but must not stay cached: it is removed from the table when
+     * present and recycled. Used when a row with a still-unpromoted emoji batch was recorded.
+     */
+    void remove(TerminalRow row, Entry entry) {
+        final long key = row.getContentGeneration();
+        final int bucket = bucketOf(key);
+        final int base = bucket * BUCKET_SIZE;
+        final int length = mLengths[bucket];
+        for (int i = length - 1; i >= 0; i--) {
+            final int slot = base + i;
+            if (mKeys[slot] != key || mValues[slot] != entry) {
+                continue;
+            }
+            final int moved = length - 1 - i;
+            if (moved > 0) {
+                System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
+                System.arraycopy(mValues, slot + 1, mValues, slot, moved);
+            }
+            mKeys[base + length - 1] = 0L;
+            mValues[base + length - 1] = null;
+            mLengths[bucket] = (byte) (length - 1);
+            mSize--;
+            recycle(entry);
+            return;
+        }
+        recycle(entry);
+    }
+
     void onMiss() {
         mMisses++;
     }

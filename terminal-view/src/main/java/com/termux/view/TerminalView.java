@@ -480,9 +480,9 @@ public final class TerminalView extends View {
     //
     // When the client enables the gesture, a long press alone still starts text selection, but
     // only when the finger is lifted without moving by one step. Dragging after recognition
-    // sends arrow keys instead: one arrow per full step in dp, the same for both axes, so every
-    // direction reacts at the same distance. The first axis to reach a step wins, so a slightly
-    // diagonal drag cannot alternate between two arrows.
+    // sends arrow keys instead: one arrow per horizontal step when horizontal wins, or per
+    // vertical step when vertical wins. The first axis to reach its own step locks the gesture,
+    // so a diagonal drag cannot alternate between two arrows.
 
     private static final int LONG_PRESS_AXIS_NONE = 0;
     private static final int LONG_PRESS_AXIS_HORIZONTAL = 1;
@@ -492,14 +492,18 @@ public final class TerminalView extends View {
     /** Finger position captured when the long press was recognized. */
     private float mLongPressAnchorX;
     private float mLongPressAnchorY;
-    /** Distance in pixels the finger must travel per arrow, same on both axes. */
-    private float mLongPressArrowStepPx;
+    /** Distance in pixels the finger must travel per left/right arrow. */
+    private float mLongPressArrowHorizontalStepPx;
+    /** Distance in pixels the finger must travel per up/down arrow. */
+    private float mLongPressArrowVerticalStepPx;
     /** Direction family locked by the first full-step displacement. */
     private int mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
     /** Last signed number of steps emitted along the locked axis. */
     private int mLongPressArrowStep;
     /** True once at least one arrow was sent; release then keeps the drag instead of selecting. */
     private boolean mLongPressArrowSent;
+    /** True while a long press with the arrow gesture disabled drags the selection end handle. */
+    private boolean mLongPressSelectionDrag;
 
     // ── Interactive scrollbar (draggable thumb) ──
 
@@ -831,6 +835,7 @@ public final class TerminalView extends View {
             public boolean onDown(float x, float y) {
                 interruptFlingForNewTouch();
                 clearLongPressArrowGesture();
+                clearLongPressSelectionDrag();
                 scrolledWithFinger = false;
                 mOverdragEngaged = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
@@ -863,18 +868,37 @@ public final class TerminalView extends View {
                     if (mClient.shouldSendArrowsOnLongPressDrag()) {
                         beginLongPressArrowGesture(event);
                     } else {
+                        requestParentDisallowIntercept(true);
                         startTextSelectionMode(event);
+                        if (isSelectingText()) {
+                            mLongPressSelectionDrag = true;
+                            getTextSelectionCursorController().beginLongPressHandleDrag(event);
+                        }
                     }
                 }
             }
 
             @Override
             public void onLongPressMove(MotionEvent event) {
+                if (mLongPressSelectionDrag) {
+                    if (event.getPointerCount() != 1) {
+                        clearLongPressSelectionDrag();
+                        return;
+                    }
+                    getTextSelectionCursorController().moveLongPressHandleDrag(event);
+                    return;
+                }
                 handleLongPressArrowMove(event);
             }
 
             @Override
             public void onLongPressUp(MotionEvent event) {
+                if (mLongPressSelectionDrag) {
+                    getTextSelectionCursorController().moveLongPressHandleDrag(event);
+                    clearLongPressSelectionDrag();
+                    requestParentDisallowIntercept(false);
+                    return;
+                }
                 finishLongPressArrowGesture(event);
             }
 
@@ -885,6 +909,7 @@ public final class TerminalView extends View {
                 scrolledWithFinger = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
                 clearLongPressArrowGesture();
+                clearLongPressSelectionDrag();
                 requestParentDisallowIntercept(false);
             }
         });
@@ -5320,7 +5345,7 @@ public final class TerminalView extends View {
      * Arms the long-press arrow gesture at the position where the press was recognized.
      *
      * <p>Text selection is deliberately deferred: it only starts on release when the finger
-     * never travelled a whole terminal cell. Moving by a cell turns the same held gesture into
+     * never travelled a full arrow step. Moving by a step turns the same held gesture into
      * arrow-key input instead.</p>
      */
     private void beginLongPressArrowGesture(MotionEvent event) {
@@ -5331,8 +5356,14 @@ public final class TerminalView extends View {
         mLongPressArrowGesture = true;
         mLongPressAnchorX = event.getX();
         mLongPressAnchorY = event.getY();
-        int stepDp = mClient != null ? mClient.getLongPressArrowDragStepDp() : 16;
-        mLongPressArrowStepPx = Math.max(1f, dpToPx(Math.max(1, stepDp), mDensity));
+        int horizontalStepDp = mClient != null
+            ? mClient.getLongPressArrowDragHorizontalStepDp() : 16;
+        int verticalStepDp = mClient != null
+            ? mClient.getLongPressArrowDragVerticalStepDp() : 16;
+        mLongPressArrowHorizontalStepPx =
+            Math.max(1f, dpToPx(Math.max(1, horizontalStepDp), mDensity));
+        mLongPressArrowVerticalStepPx =
+            Math.max(1f, dpToPx(Math.max(1, verticalStepDp), mDensity));
         mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
         mLongPressArrowStep = 0;
         mLongPressArrowSent = false;
@@ -5345,12 +5376,25 @@ public final class TerminalView extends View {
         mLongPressArrowSent = false;
     }
 
+    /** Drops the selection-handle drag owned by a long press with the arrow gesture disabled. */
+    private void clearLongPressSelectionDrag() {
+        if (!mLongPressSelectionDrag) {
+            return;
+        }
+        mLongPressSelectionDrag = false;
+        if (mTextSelectionCursorController != null) {
+            mTextSelectionCursorController.endLongPressHandleDrag();
+        }
+    }
+
     /**
-     * Sends one arrow for every step in dp the finger crossed in the locked direction.
+     * Sends one arrow for every horizontal or vertical step in dp the finger crossed in the
+     * locked direction.
      *
-     * <p>Both axes use the same step distance, so horizontal and vertical drags have identical
-     * sensitivity. The first axis to reach a step locks the gesture; the other axis is ignored
-     * until the finger is lifted so a diagonal drag cannot produce two conflicting arrows.</p>
+     * <p>Each axis has its own step distance. The first axis to reach its step locks the
+     * gesture; when both cross on the same event, the one with the larger fraction of its step
+     * wins. The other axis is ignored until the finger is lifted so a diagonal drag cannot
+     * produce two conflicting arrows.</p>
      */
     private void handleLongPressArrowMove(MotionEvent event) {
         if (!mLongPressArrowGesture) {
@@ -5360,21 +5404,23 @@ public final class TerminalView extends View {
             clearLongPressArrowGesture();
             return;
         }
-        float stepSize = mLongPressArrowStepPx;
-        if (stepSize <= 0f) {
+        float horizontalStepSize = mLongPressArrowHorizontalStepPx;
+        float verticalStepSize = mLongPressArrowVerticalStepPx;
+        if (horizontalStepSize <= 0f || verticalStepSize <= 0f) {
             return;
         }
         float dx = event.getX() - mLongPressAnchorX;
         float dy = event.getY() - mLongPressAnchorY;
         if (mLongPressArrowAxis == LONG_PRESS_AXIS_NONE) {
-            boolean horizontalReady = Math.abs(dx) >= stepSize;
-            boolean verticalReady = Math.abs(dy) >= stepSize;
+            boolean horizontalReady = Math.abs(dx) >= horizontalStepSize;
+            boolean verticalReady = Math.abs(dy) >= verticalStepSize;
             if (!horizontalReady && !verticalReady) {
                 return;
             }
             if (horizontalReady && verticalReady) {
-                mLongPressArrowAxis = Math.abs(dx) >= Math.abs(dy)
-                    ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
+                mLongPressArrowAxis =
+                    Math.abs(dx) / horizontalStepSize >= Math.abs(dy) / verticalStepSize
+                        ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
             } else {
                 mLongPressArrowAxis = horizontalReady
                     ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
@@ -5383,6 +5429,7 @@ public final class TerminalView extends View {
 
         boolean horizontal = mLongPressArrowAxis == LONG_PRESS_AXIS_HORIZONTAL;
         float offset = horizontal ? dx : dy;
+        float stepSize = horizontal ? horizontalStepSize : verticalStepSize;
         int step = (int) (offset / stepSize);
         int delta = step - mLongPressArrowStep;
         if (delta == 0) {
@@ -5407,7 +5454,7 @@ public final class TerminalView extends View {
 
     /** Falls back to text selection on release only when the drag never sent an arrow. */
     private void finishLongPressArrowGesture(MotionEvent event) {
-        // The lift can be the first event that reports a whole-cell displacement on a quick
+        // The lift can be the first event that reports a full step displacement on a quick
         // flick, so give it the same chance to turn into an arrow as an ordinary move.
         handleLongPressArrowMove(event);
         boolean shouldSelectText = mLongPressArrowGesture && !mLongPressArrowSent;
@@ -5521,6 +5568,7 @@ public final class TerminalView extends View {
         mScrollbarDragCenterY = 0f;
         resetScrollbarMarkFeedback();
         clearLongPressArrowGesture();
+        clearLongPressSelectionDrag();
         mGestureRecognizer.reset();
         mScrollAxis = SCROLL_AXIS_UNDECIDED;
         requestParentDisallowIntercept(false);

@@ -464,7 +464,8 @@
     <string name="terminal_stretch_glyph_grid_title">Растягивать сетку глифов терминала</string>
     <string name="terminal_stretch_glyph_grid_summary">Заполняет область отрисовки терминала сеткой ячеек, сохраняя естественные пропорции текста.</string>
     <string name="terminal_long_press_arrow_gesture_title">Отправлять сигналы стрелок по сдвигу пальца после долгого зажатия</string>
-    <string name="terminal_long_press_arrow_gesture_step_title">Шаг сдвига для стрелок</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Горизонтальный шаг сдвига для стрелок</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Вертикальный шаг сдвига для стрелок</string>
     <string name="terminal_haptic_feedback_title">Виброотклик</string>
     <string name="terminal_haptic_overview_card_hover_title">Наведение на карточку терминала в режиме обзора</string>
     <string name="terminal_haptic_scrollbar_mark_title">Прохождение метки при перемещении ручки скроллбара</string>

@@ -485,6 +485,7 @@
     <string name="locale_entry_bn" translatable="false">বাংলা</string>
     <string name="locale_entry_de" translatable="false">Deutsch</string>
     <string name="locale_entry_es" translatable="false">Español</string>
+    <string name="locale_entry_fa" translatable="false">فارسی</string>
     <string name="locale_entry_fr" translatable="false">Français</string>
     <string name="locale_entry_hi" translatable="false">हिन्दी</string>
     <string name="locale_entry_in" translatable="false">Indonesia</string>
@@ -546,7 +547,8 @@
     <string name="terminal_stretch_glyph_grid_title">Stretch terminal glyph grid</string>
     <string name="terminal_stretch_glyph_grid_summary">Fills the drawing area with the cell grid while keeping text at its natural proportions.</string>
     <string name="terminal_long_press_arrow_gesture_title">Send arrow keys on drag after long press</string>
-    <string name="terminal_long_press_arrow_gesture_step_title">Arrow gesture step</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Horizontal arrow gesture step</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Vertical arrow gesture step</string>
     <string name="terminal_haptic_feedback_title">Haptic feedback</string>
     <string name="terminal_haptic_overview_card_hover_title">Hovering over a terminal card in overview</string>
     <string name="terminal_haptic_scrollbar_mark_title">Crossing a mark while dragging the scrollbar thumb</string>

@@ -42,7 +42,7 @@ public class SessionOverviewTabTitleView extends TextView {
     public SessionOverviewTabTitleView(Context context, @Nullable AttributeSet attrs,
                                        int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        TextFade.applyFadeContract(this);
+        TextFade.applyPreWrappedContract(this);
         // The overview uses this title as a flying ghost above the terminal. Its Z offset keeps
         // it above the terminal snapshot, but the default background outline would make that
         // offset cast a shadow. A title never needs an outline.
@@ -72,7 +72,7 @@ public class SessionOverviewTabTitleView extends TextView {
      */
     public void setPreRenderedTitle(@Nullable CharSequence title) {
         mPreRendered = true;
-        TextFade.applyFadeContract(this);
+        TextFade.applyPreWrappedContract(this);
         super.setText(title == null ? "" : title, BufferType.SPANNABLE);
     }
 
@@ -109,8 +109,9 @@ public class SessionOverviewTabTitleView extends TextView {
             return;
         }
         // A theme, inflation attribute, or line-count change may have installed an ellipsis
-        // since the last render; clear it before the TextView measures the faded prefix.
-        TextFade.applyFadeContract(this);
+        // since the last render; clear it and stop platform re-wrapping before the TextView
+        // measures the faded prefix.
+        TextFade.applyPreWrappedContract(this);
         final int maxWidth = getWidth() - getPaddingStart() - getPaddingEnd();
         final TabTitleRenderer.TitleRender render =
                 TabTitleRenderer.renderTitle(this, mFullTitle, maxWidth);

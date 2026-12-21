@@ -580,13 +580,21 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = true;
 
         /**
-         * Distance in dp the finger must travel along the locked axis for the long-press gesture
-         * to emit one arrow key. The same step is used for horizontal and vertical directions.
+         * Distance in dp the finger must travel along the horizontal axis for the long-press
+         * gesture to emit one horizontal arrow key.
          */
-        public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = "terminal-long-press-arrow-gesture-step";
-        public static final int DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 16;
+        public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP = "terminal-long-press-arrow-gesture-horizontal-step";
+        public static final int DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP = 16;
+
+        /**
+         * Distance in dp the finger must travel along the vertical axis for the long-press
+         * gesture to emit one vertical arrow key.
+         */
+        public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP = "terminal-long-press-arrow-gesture-vertical-step";
+        public static final int DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP = 16;
+
         public static final int MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 4;
-        public static final int MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 64;
+        public static final int MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 32;
 
         /**
          * Whether hovering over a terminal card in the overview plays a soft haptic tick.

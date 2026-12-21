@@ -78,9 +78,10 @@ public final class TabTitleLayoutRenderer {
         // widths or line count may have changed since the last frame.
         state.titleTransition = null;
         mHost.ensureDimens();
-        // setMaxLines() may have run since the view was inflated; re-assert the fade contract
-        // after every line-count change so a platform or theme ellipsis cannot come back.
-        TextFade.applyFadeContract(titleView);
+        // setMaxLines() may have run since the view was inflated; re-assert the pre-wrapped
+        // fade contract after every line-count change so a platform or theme ellipsis cannot
+        // come back and TextView cannot re-wrap a rendered line into a hidden extra line.
+        TextFade.applyPreWrappedContract(titleView);
 
         final int baseMaxWidth = mHost.titleMaxWidthPx();
         final int gap = mHost.closeGapPx();

@@ -1139,6 +1139,27 @@ public final class TerminalRenderer {
     private final VisualShapedGlyphCache mVisualShapedGlyphCache;
 
     /**
+     * Guarded cache of shaped emoji-cluster batches replayed through {@link Canvas#drawGlyphs}.
+     * Null when the platform or renderer paint does not meet the safe subset; every such batch
+     * keeps the legacy per-cluster drawTextRun path.
+     */
+    private final EmojiBatchShapedCache mEmojiBatchShapedCache;
+    /** Reused per-batch request, so a cache hit allocates nothing. */
+    private final EmojiBatchShapedCache.Batch mEmojiBatch = new EmojiBatchShapedCache.Batch();
+    /** Measures one fragment's shaped advance exactly like the legacy path. */
+    private final EmojiBatchShapedCache.AdvanceMeasurer mEmojiBatchAdvanceMeasurer =
+        this::measureEmojiBatchAdvance;
+    /**
+     * Frame identity for the two-phase batch rule: a batch recorded on frame N is promoted no
+     * earlier than frame N+1, even when the same row is rendered twice within one frame (row
+     * picture recording followed by a direct draw).
+     */
+    private int mEmojiBatchFrame;
+    /** Set when a batch was recorded on this row during this frame; blocks row-picture caching. */
+    private boolean mEmojiBatchSeenInRow;
+    private boolean mEmojiBatchShaping = true;
+
+    /**
      * Create a renderer from a pixel size.
      *
      * <p>This is the legacy API kept for Termux:Float and external consumers. Termux itself uses
@@ -1332,6 +1353,8 @@ public final class TerminalRenderer {
         mTextDecorationStrikeOffset = mRenderLineSpacing * 0.2f;
         mVisualShapedGlyphCache = VisualShapedGlyphCache.createIfSupported(
             textPaint != null, typeface, mTextPaint);
+        mEmojiBatchShapedCache = EmojiBatchShapedCache.createIfSupported(
+            textPaint != null, typeface, mTextPaint);
 
         premeasureAscii(explicitGrid, typeface);
     }
@@ -1403,6 +1426,23 @@ public final class TerminalRenderer {
     }
 
     /**
+     * Test/comparison hook for the batched emoji shaped-glyph path. When disabled the renderer
+     * keeps the legacy per-cluster measure + drawTextRun path; disabling also drops cached row
+     * pictures so a picture can never carry glyphs from the other path.
+     */
+    void setEmojiBatchShapingEnabledForTest(boolean enabled) {
+        if (mEmojiBatchShaping == enabled) {
+            return;
+        }
+        mEmojiBatchShaping = enabled;
+        clearRowCache();
+    }
+
+    boolean isEmojiBatchShapingEnabled() {
+        return mEmojiBatchShaping && mEmojiBatchShapedCache != null;
+    }
+
+    /**
      * Set how transparent the terminal background is, so the real device wallpaper shows
      * through it.
      *
@@ -1447,11 +1487,20 @@ public final class TerminalRenderer {
         if (mVisualShapedGlyphCache != null) {
             mVisualShapedGlyphCache.clear();
         }
+        if (mEmojiBatchShapedCache != null) {
+            mEmojiBatchShapedCache.clear();
+        }
     }
 
     /** Manual diagnostics only; not part of the rendering path. */
     String rowCacheDebugStats() {
         return mRowCache.debugStats();
+    }
+
+    /** Manual diagnostics only; not part of the rendering path. */
+    String emojiBatchDebugStats() {
+        return mEmojiBatchShapedCache == null ? "disabled"
+            : mEmojiBatchShapedCache.debugStats();
     }
 
     /**
@@ -1643,6 +1692,7 @@ public final class TerminalRenderer {
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
                              KittyImageLayer images) {
+        mEmojiBatchFrame++;
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -2097,9 +2147,26 @@ public final class TerminalRenderer {
                             selx1, selx2, cursorShape, cursorOverrideColor, reverseVideo,
                             palette, rawBgColor, mRenderLineSpacing, mFontWidth,
                             mRowPictureRenderer);
-                    mRowCache.put(lineObject, cached);
-                    mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
-                    mRowCache.onRowRecorded(rowDirty);
+                    if (mEmojiBatchSeenInRow) {
+                        // The row holds an emoji batch recorded on this frame. Caching its
+                        // picture now would freeze the legacy drawTextRun call forever and the
+                        // batch would never promote; draw directly and let the next frame
+                        // promote the batch before recording.
+                        mRowCache.remove(lineObject, cached);
+                        if (dirtyRect != null) {
+                            canvas.save();
+                            canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+                        }
+                        renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                                cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
+                        if (dirtyRect != null) {
+                            canvas.restore();
+                        }
+                    } else {
+                        mRowCache.put(lineObject, cached);
+                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
+                        mRowCache.onRowRecorded(rowDirty);
+                    }
                 } else {
                     if (dirtyRect != null) {
                         canvas.save();
@@ -2248,6 +2315,7 @@ public final class TerminalRenderer {
         mRunHasVectorText = false;
         mRunCursorIndex = -1;
         mRunCursorCount = 0;
+        mEmojiBatchSeenInRow = false;
         // Cell metrics are frame-constant; keep them in locals across the per-cell scan so the
         // hot loop does not reload the renderer fields on every cell.
         final float fontWidth = mFontWidth;
@@ -2895,28 +2963,46 @@ public final class TerminalRenderer {
         // backgrounds in the frame must be laid down before the first glyph, so a glyph that
         // overflows its cell cannot be clipped by a later row's background.
         if (drawText) {
-            for (int i = 0; i < mRunCount; i++) {
+            int i = 0;
+            while (i < mRunCount) {
                 final int base = i * RUN_STRIDE;
-                drawRunText(canvas, line, heightOffset,
-                    mRunData[base + RUN_START_COLUMN],
-                    mRunData[base + RUN_WIDTH_COLUMNS],
-                    mRunData[base + RUN_TEXT_COLUMNS],
-                    mRunData[base + RUN_START_CHAR],
-                    mRunData[base + RUN_CHAR_COUNT],
-                    Float.intBitsToFloat(mRunData[base + RUN_MEASURED_WIDTH]),
-                    mRunData[base + RUN_CURSOR_COLOR],
-                    mRunData[base + RUN_CURSOR_STYLE],
-                    mRunData[base + RUN_EFFECT],
-                    mRunData[base + RUN_FORE_COLOR],
-                    mRunData[base + RUN_BACK_COLOR],
-                    mRunData[base + RUN_UNDERLINE_COLOR],
-                    mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
-                    mRunData[base + RUN_BACKGROUND_MODE],
-                    mRunData[base + RUN_BLOCK_FILL] != 0,
-                    mRunData[base + RUN_EMOJI_CLUSTER] != 0,
-                    mRunData[base + RUN_ASCII_ONLY] != 0,
-                    mRunData[base + RUN_MINIFONT] != 0,
-                    mRunData[base + RUN_MINIFONT_UNIFORM]);
+                if (isBatchableNaturalEmojiRun(i)) {
+                    final int effect = mRunData[base + RUN_EFFECT];
+                    final int foreColor = mRunData[base + RUN_FORE_COLOR];
+                    final int underlineColor = mRunData[base + RUN_UNDERLINE_COLOR];
+                    int end = i + 1;
+                    int endColumn = mRunData[base + RUN_START_COLUMN]
+                        + mRunData[base + RUN_WIDTH_COLUMNS];
+                    int endChar = mRunData[base + RUN_START_CHAR]
+                        + mRunData[base + RUN_CHAR_COUNT];
+                    while (end < mRunCount && end - i < EmojiBatchShapedCache.MAX_FRAGMENTS) {
+                        final int eb = end * RUN_STRIDE;
+                        if (!isBatchableNaturalEmojiRun(end)
+                                || mRunData[eb + RUN_EFFECT] != effect
+                                || mRunData[eb + RUN_FORE_COLOR] != foreColor
+                                || mRunData[eb + RUN_UNDERLINE_COLOR] != underlineColor
+                                || mRunData[eb + RUN_START_COLUMN] != endColumn
+                                || mRunData[eb + RUN_START_CHAR] != endChar) {
+                            break;
+                        }
+                        endColumn = mRunData[eb + RUN_START_COLUMN]
+                            + mRunData[eb + RUN_WIDTH_COLUMNS];
+                        endChar = mRunData[eb + RUN_START_CHAR]
+                            + mRunData[eb + RUN_CHAR_COUNT];
+                        end++;
+                    }
+                    if (drawNaturalEmojiBatch(canvas, line, i, end, heightOffset)) {
+                        i = end;
+                        continue;
+                    }
+                    for (int k = i; k < end; k++) {
+                        drawNaturalRunText(canvas, line, heightOffset, k);
+                    }
+                    i = end;
+                    continue;
+                }
+                drawNaturalRunText(canvas, line, heightOffset, i);
+                i++;
             }
             if (!mVisualGrid) {
                 // Ghostty paints the cursor above glyphs; a hollow outline must not be covered
@@ -2924,6 +3010,127 @@ public final class TerminalRenderer {
                 drawNaturalHollowCursor(canvas, heightOffset);
             }
         }
+    }
+
+    private void drawNaturalRunText(Canvas canvas, char[] text, float heightOffset, int index) {
+        final int base = index * RUN_STRIDE;
+        drawRunText(canvas, text, heightOffset,
+            mRunData[base + RUN_START_COLUMN],
+            mRunData[base + RUN_WIDTH_COLUMNS],
+            mRunData[base + RUN_TEXT_COLUMNS],
+            mRunData[base + RUN_START_CHAR],
+            mRunData[base + RUN_CHAR_COUNT],
+            Float.intBitsToFloat(mRunData[base + RUN_MEASURED_WIDTH]),
+            mRunData[base + RUN_CURSOR_COLOR],
+            mRunData[base + RUN_CURSOR_STYLE],
+            mRunData[base + RUN_EFFECT],
+            mRunData[base + RUN_FORE_COLOR],
+            mRunData[base + RUN_BACK_COLOR],
+            mRunData[base + RUN_UNDERLINE_COLOR],
+            mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0,
+            mRunData[base + RUN_BACKGROUND_MODE],
+            mRunData[base + RUN_BLOCK_FILL] != 0,
+            mRunData[base + RUN_EMOJI_CLUSTER] != 0,
+            mRunData[base + RUN_ASCII_ONLY] != 0,
+            mRunData[base + RUN_MINIFONT] != 0,
+            mRunData[base + RUN_MINIFONT_UNIFORM]);
+    }
+
+    /**
+     * True when a natural run can join a shaped emoji batch. The batch draws glyphs only, so a run
+     * that paints a cursor or mismatch background inside pass B, carries text decorations,
+     * synthetic bold/italic, invisible text or local graphics stays on the per-run path.
+     */
+    private boolean isBatchableNaturalEmojiRun(int index) {
+        final int base = index * RUN_STRIDE;
+        if (mRunData[base + RUN_EMOJI_CLUSTER] == 0
+                || mRunData[base + RUN_FONT_WIDTH_MISMATCH] != 0
+                || mRunData[base + RUN_BLOCK_FILL] != 0
+                || mRunData[base + RUN_MINIFONT] != 0
+                || mRunData[base + RUN_ASCII_ONLY] != 0) {
+            return false;
+        }
+        if (mRunCursorIndex >= 0) {
+            final int cursorEnd = Math.min(mRunCount,
+                mRunCursorIndex + Math.max(1, mRunCursorCount));
+            if (index >= mRunCursorIndex && index < cursorEnd) {
+                return false;
+            }
+        }
+        final int effect = mRunData[base + RUN_EFFECT];
+        if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK
+                | TextStyle.CHARACTER_ATTRIBUTE_ITALIC
+                | TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE
+                | PAINTED_DECORATION_MASK)) != 0) {
+            return false;
+        }
+        return mRunData[base + RUN_CHAR_COUNT] > 0
+            && mRunData[base + RUN_WIDTH_COLUMNS] > 0
+            && mRunData[base + RUN_TEXT_COLUMNS] > 0;
+    }
+
+    /**
+     * Replay a run of adjacent natural emoji runs as one shaped batch. Returns true when the
+     * batch was promoted or served from the cache and already drawn; false when the caller must
+     * draw every run in the range through {@link #drawRunText}.
+     */
+    private boolean drawNaturalEmojiBatch(Canvas canvas, char[] text, int firstRun, int endRun,
+                                          float heightOffset) {
+        final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
+        if (!mEmojiBatchShaping || cache == null) {
+            return false;
+        }
+        final int firstBase = firstRun * RUN_STRIDE;
+        final int batchColumn = mRunData[firstBase + RUN_START_COLUMN];
+        final int batchStartChar = mRunData[firstBase + RUN_START_CHAR];
+        final Paint paint = vectorTextPaintForEffect(mRunData[firstBase + RUN_EFFECT],
+            mRunData[firstBase + RUN_FORE_COLOR],
+            mRunData[firstBase + RUN_UNDERLINE_COLOR] != 0, false);
+        if (!(paint instanceof CachedVectorPaint)) {
+            return false;
+        }
+        final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
+        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
+            return false;
+        }
+        final EmojiBatchShapedCache.Batch batch = mEmojiBatch;
+        int fragmentCount = 0;
+        for (int i = firstRun; i < endRun
+                && fragmentCount < EmojiBatchShapedCache.MAX_FRAGMENTS; i++) {
+            final int base = i * RUN_STRIDE;
+            batch.fragmentStarts[fragmentCount] = mRunData[base + RUN_START_CHAR];
+            batch.fragmentCharCounts[fragmentCount] = mRunData[base + RUN_CHAR_COUNT];
+            batch.fragmentColumns[fragmentCount] =
+                mRunData[base + RUN_START_COLUMN] - batchColumn;
+            batch.fragmentSpanColumns[fragmentCount] = mRunData[base + RUN_WIDTH_COLUMNS];
+            batch.fragmentTextColumns[fragmentCount] = mRunData[base + RUN_TEXT_COLUMNS];
+            fragmentCount++;
+        }
+        final int lastBase = (endRun - 1) * RUN_STRIDE;
+        batch.text = text;
+        batch.textStart = batchStartChar;
+        batch.textCount = mRunData[lastBase + RUN_START_CHAR]
+            + mRunData[lastBase + RUN_CHAR_COUNT] - batchStartChar;
+        batch.fragmentCount = fragmentCount;
+        batch.batchOriginX = batchColumn * mFontWidth;
+        batch.cellWidth = mFontWidth;
+        batch.baselineY = heightOffset - mRenderLineSpacingAndAscent;
+        batch.paint = paint;
+        batch.mode = EmojiBatchShapedCache.MODE_NATURAL;
+        batch.frameId = mEmojiBatchFrame;
+        batch.cellFitted = mCellFitted;
+        batch.skewBits = cachedPaint.skewBits;
+        batch.scaleXBits = cachedPaint.scaleXBits;
+        batch.textSizeBits = cachedPaint.textSizeBits;
+        batch.fakeBold = cachedPaint.fakeBold;
+        batch.measurer = mEmojiBatchAdvanceMeasurer;
+        setPaintLetterSpacing(paint, 0f);
+        final int result = cache.drawOrShape(canvas, batch);
+        if (result == EmojiBatchShapedCache.RESULT_SEEN) {
+            mEmojiBatchSeenInRow = true;
+        }
+        return result == EmojiBatchShapedCache.RESULT_HIT
+            || result == EmojiBatchShapedCache.RESULT_PROMOTED;
     }
 
     /**
@@ -3873,22 +4080,171 @@ public final class TerminalRenderer {
         final char[] text = line.mText;
         final int count = entry.textSpanCount;
         final int[] spans = entry.textSpans;
-        for (int i = 0, offset = 0; i < count; i++, offset += VISUAL_SPAN_STRIDE) {
-            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
-            drawVisualTextRun(canvas, line, text,
-                spans[offset + VISUAL_SPAN_START_COLUMN],
-                spans[offset + VISUAL_SPAN_WIDTH_COLUMNS],
-                spans[offset + VISUAL_SPAN_START_CHAR],
-                spans[offset + VISUAL_SPAN_CHAR_COUNT],
-                spans[offset + VISUAL_SPAN_EFFECT],
-                spans[offset + VISUAL_SPAN_FORE_COLOR],
-                spans[offset + VISUAL_SPAN_UNDERLINE_COLOR],
-                (flags & VISUAL_SPAN_MISMATCH) != 0,
-                (flags & VISUAL_SPAN_EMOJI) != 0,
-                (flags & VISUAL_SPAN_ASCII) != 0,
-                (flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0,
-                (flags & VISUAL_SPAN_DECORATION) != 0);
+        final int nativeColumns = line.hasCellLayout() ? line.getColumns() : 0;
+        int i = 0;
+        while (i < count) {
+            final int offset = i * VISUAL_SPAN_STRIDE;
+            if (isBatchableVisualEmojiSpan(spans, offset)) {
+                final int effect = spans[offset + VISUAL_SPAN_EFFECT];
+                final int foreColor = spans[offset + VISUAL_SPAN_FORE_COLOR];
+                final int underlineColor = spans[offset + VISUAL_SPAN_UNDERLINE_COLOR];
+                int end = i + 1;
+                int endColumn = spans[offset + VISUAL_SPAN_START_COLUMN]
+                    + spans[offset + VISUAL_SPAN_WIDTH_COLUMNS];
+                int endChar = spans[offset + VISUAL_SPAN_START_CHAR]
+                    + spans[offset + VISUAL_SPAN_CHAR_COUNT];
+                while (end < count && end - i < EmojiBatchShapedCache.MAX_FRAGMENTS) {
+                    final int no = end * VISUAL_SPAN_STRIDE;
+                    if (!isBatchableVisualEmojiSpan(spans, no)
+                            || spans[no + VISUAL_SPAN_EFFECT] != effect
+                            || spans[no + VISUAL_SPAN_FORE_COLOR] != foreColor
+                            || spans[no + VISUAL_SPAN_UNDERLINE_COLOR] != underlineColor
+                            || spans[no + VISUAL_SPAN_START_COLUMN] != endColumn
+                            || spans[no + VISUAL_SPAN_START_CHAR] != endChar) {
+                        break;
+                    }
+                    endColumn = spans[no + VISUAL_SPAN_START_COLUMN]
+                        + spans[no + VISUAL_SPAN_WIDTH_COLUMNS];
+                    endChar = spans[no + VISUAL_SPAN_START_CHAR]
+                        + spans[no + VISUAL_SPAN_CHAR_COUNT];
+                    end++;
+                }
+                if (drawVisualEmojiBatch(canvas, line, nativeColumns, text, spans, i, end)) {
+                    i = end;
+                    continue;
+                }
+                for (int k = i; k < end; k++) {
+                    drawVisualSpan(canvas, line, text, spans, k);
+                }
+                i = end;
+                continue;
+            }
+            drawVisualSpan(canvas, line, text, spans, i);
+            i++;
         }
+    }
+
+    private void drawVisualSpan(Canvas canvas, TerminalRow line, char[] text, int[] spans,
+                                int index) {
+        final int offset = index * VISUAL_SPAN_STRIDE;
+        final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+        drawVisualTextRun(canvas, line, text,
+            spans[offset + VISUAL_SPAN_START_COLUMN],
+            spans[offset + VISUAL_SPAN_WIDTH_COLUMNS],
+            spans[offset + VISUAL_SPAN_START_CHAR],
+            spans[offset + VISUAL_SPAN_CHAR_COUNT],
+            spans[offset + VISUAL_SPAN_EFFECT],
+            spans[offset + VISUAL_SPAN_FORE_COLOR],
+            spans[offset + VISUAL_SPAN_UNDERLINE_COLOR],
+            (flags & VISUAL_SPAN_MISMATCH) != 0,
+            (flags & VISUAL_SPAN_EMOJI) != 0,
+            (flags & VISUAL_SPAN_ASCII) != 0,
+            (flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0,
+            (flags & VISUAL_SPAN_DECORATION) != 0);
+    }
+
+    /**
+     * True when a visual span can join a shaped emoji batch: an isolated emoji cluster that the
+     * legacy cluster walk would draw through {@code drawVisualTextCluster} (centred, no letter
+     * spacing, no synthetic style, no decorations or mismatch fill) and that is not atomic.
+     * Atomic single-character clusters take the uniform letter-spacing path in the legacy walk,
+     * so they stay there.
+     */
+    private static boolean isBatchableVisualEmojiSpan(int[] spans, int offset) {
+        final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+        if ((flags & (VISUAL_SPAN_EMOJI | VISUAL_SPAN_DECORATION | VISUAL_SPAN_MISMATCH
+                | VISUAL_SPAN_ALL_SINGLE_COLUMN)) != VISUAL_SPAN_EMOJI) {
+            return false;
+        }
+        final int effect = spans[offset + VISUAL_SPAN_EFFECT];
+        if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK
+                | TextStyle.CHARACTER_ATTRIBUTE_ITALIC
+                | TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE)) != 0) {
+            return false;
+        }
+        return spans[offset + VISUAL_SPAN_CHAR_COUNT] > 1
+            && spans[offset + VISUAL_SPAN_WIDTH_COLUMNS] > 0;
+    }
+
+    /**
+     * Replay a run of adjacent emoji spans as one shaped batch. Returns true when the batch was
+     * promoted or served from the cache and therefore already drawn; false when the caller must
+     * keep the legacy per-cluster path for every span in the range.
+     */
+    private boolean drawVisualEmojiBatch(Canvas canvas, TerminalRow line, int nativeColumns,
+                                         char[] text, int[] spans, int firstSpan, int spanEnd) {
+        final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
+        if (!mEmojiBatchShaping || cache == null) {
+            return false;
+        }
+        final int firstOffset = firstSpan * VISUAL_SPAN_STRIDE;
+        final int batchColumn = spans[firstOffset + VISUAL_SPAN_START_COLUMN];
+        final Paint paint = visualTextPaint(spans[firstOffset + VISUAL_SPAN_EFFECT],
+            spans[firstOffset + VISUAL_SPAN_FORE_COLOR]);
+        if (!(paint instanceof CachedVectorPaint)) {
+            return false;
+        }
+        final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
+        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
+            return false;
+        }
+        final EmojiBatchShapedCache.Batch batch = mEmojiBatch;
+        final int batchStartChar = spans[firstOffset + VISUAL_SPAN_START_CHAR];
+        int fragmentCount = 0;
+        for (int i = firstSpan; i < spanEnd
+                && fragmentCount < EmojiBatchShapedCache.MAX_FRAGMENTS; i++) {
+            final int offset = i * VISUAL_SPAN_STRIDE;
+            final int startChar = spans[offset + VISUAL_SPAN_START_CHAR];
+            final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
+            final int column = spans[offset + VISUAL_SPAN_START_COLUMN];
+            final int spanColumns = spans[offset + VISUAL_SPAN_WIDTH_COLUMNS];
+            // Confirm against the same native/Java cluster boundaries the legacy walk uses; a
+            // disagreement falls back to the per-span path instead of guessing.
+            final long cluster = visualClusterSpan(line, nativeColumns, text, startChar, column,
+                startChar + charCount);
+            if ((int) (cluster >>> 32) - startChar != charCount
+                    || (int) (cluster & 0xFFFFFFFFL) != spanColumns) {
+                return false;
+            }
+            batch.fragmentStarts[fragmentCount] = startChar;
+            batch.fragmentCharCounts[fragmentCount] = charCount;
+            batch.fragmentColumns[fragmentCount] = column - batchColumn;
+            batch.fragmentSpanColumns[fragmentCount] = spanColumns;
+            batch.fragmentTextColumns[fragmentCount] = spanColumns;
+            fragmentCount++;
+        }
+        final int lastOffset = (spanEnd - 1) * VISUAL_SPAN_STRIDE;
+        batch.text = text;
+        batch.textStart = batchStartChar;
+        batch.textCount = spans[lastOffset + VISUAL_SPAN_START_CHAR]
+            + spans[lastOffset + VISUAL_SPAN_CHAR_COUNT] - batchStartChar;
+        batch.fragmentCount = fragmentCount;
+        batch.batchOriginX = visualTextColumnX(batchColumn);
+        batch.cellWidth = mVisualTextCellWidth;
+        batch.baselineY = mVisualTextBaseline;
+        batch.paint = paint;
+        batch.mode = EmojiBatchShapedCache.MODE_VISUAL;
+        batch.frameId = mEmojiBatchFrame;
+        batch.cellFitted = mCellFitted;
+        batch.skewBits = cachedPaint.skewBits;
+        batch.scaleXBits = cachedPaint.scaleXBits;
+        batch.textSizeBits = cachedPaint.textSizeBits;
+        batch.fakeBold = cachedPaint.fakeBold;
+        batch.measurer = mEmojiBatchAdvanceMeasurer;
+        // The legacy cluster draw forces zero letter spacing on the shared cached paint; a hit
+        // must draw with the same paint state.
+        setPaintLetterSpacing(paint, 0f);
+        final int result = cache.drawOrShape(canvas, batch);
+        return result == EmojiBatchShapedCache.RESULT_HIT
+            || result == EmojiBatchShapedCache.RESULT_PROMOTED;
+    }
+
+    private float measureEmojiBatchAdvance(char[] text, int start, int count, Paint paint,
+                                           int mode) {
+        if (mode == EmojiBatchShapedCache.MODE_VISUAL) {
+            return measureRunWidth(paint, text, start, count, false);
+        }
+        return measureShapedRunWidth(text, start, count);
     }
 
     /**

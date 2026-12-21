@@ -241,10 +241,20 @@
             app:iconSpaceReserved="false" />
 
         <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-long-press-arrow-gesture-step"
-            app:title="@string/terminal_long_press_arrow_gesture_step_title"
+            app:key="terminal-long-press-arrow-gesture-horizontal-step"
+            app:title="@string/terminal_long_press_arrow_gesture_horizontal_step_title"
             app:min="4"
-            android:max="64"
+            android:max="32"
+            app:defaultValue="16"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:iconSpaceReserved="false" />
+
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-long-press-arrow-gesture-vertical-step"
+            app:title="@string/terminal_long_press_arrow_gesture_vertical_step_title"
+            app:min="4"
+            android:max="32"
             app:defaultValue="16"
             app:showSeekBarValue="true"
             app:valueUnit="dp"

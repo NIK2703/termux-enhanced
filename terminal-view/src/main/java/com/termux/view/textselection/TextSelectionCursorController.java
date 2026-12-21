@@ -9,6 +9,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -29,6 +30,7 @@ public class TextSelectionCursorController implements CursorController {
     private long mShowStartTime = System.currentTimeMillis();
 
     private final int mHandleHeight;
+    private final float mLongPressDragSlopSq;
     private int mSelX1 = -1;
     private int mSelX2 = -1;
     private int mSelY1 = -1;
@@ -66,6 +68,8 @@ public class TextSelectionCursorController implements CursorController {
         mEndHandle = new TextSelectionHandleView(terminalView, this, TextSelectionHandleView.RIGHT);
 
         mHandleHeight = Math.max(mStartHandle.getHandleHeight(), mEndHandle.getHandleHeight());
+        final int touchSlop = ViewConfiguration.get(terminalView.getContext()).getScaledTouchSlop();
+        mLongPressDragSlopSq = (float) touchSlop * touchSlop;
     }
 
     @Override
@@ -84,6 +88,7 @@ public class TextSelectionCursorController implements CursorController {
         if (!isActive()) {
             return false;
         }
+        endLongPressHandleDrag();
 
         // prevent hide calls right after a show call, like long pressing the down key
         // 300ms seems long enough that it wouldn't cause hide problems if action button
@@ -297,6 +302,120 @@ public class TextSelectionCursorController implements CursorController {
         }, ActionMode.TYPE_FLOATING);
     }
 
+    private static final int LONG_PRESS_DRAG_TARGET_NONE = 0;
+    private static final int LONG_PRESS_DRAG_TARGET_START = 1;
+    private static final int LONG_PRESS_DRAG_TARGET_END = 2;
+    private boolean mLongPressDragActive;
+    private int mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
+    private float mLongPressDragAnchorX;
+    private float mLongPressDragAnchorY;
+    private int mLongPressInitX1;
+    private int mLongPressInitY1;
+    private int mLongPressInitX2;
+    private int mLongPressInitY2;
+
+    /**
+     * Arms a handle drag from the finger that began a long press on the terminal rather than
+     * from a touch on a handle. The handle is chosen on the first movement: left/up drags the
+     * start handle, right/down drags the end handle.
+     */
+    public void beginLongPressHandleDrag(MotionEvent event) {
+        endLongPressHandleDrag();
+        if (!isActive()) {
+            return;
+        }
+        mLongPressDragActive = true;
+        mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
+        mLongPressDragAnchorX = event.getX();
+        mLongPressDragAnchorY = event.getY();
+        mLongPressInitX1 = mSelX1;
+        mLongPressInitY1 = mSelY1;
+        mLongPressInitX2 = mSelX2;
+        mLongPressInitY2 = mSelY2;
+    }
+
+    /** Attach the selected handle directly to the finger and move the selection with it. */
+    public void moveLongPressHandleDrag(MotionEvent event) {
+        if (!isActive() || !mLongPressDragActive) {
+            return;
+        }
+
+        int target = mLongPressDragTarget;
+        if (target == LONG_PRESS_DRAG_TARGET_NONE) {
+            final float dx = event.getX() - mLongPressDragAnchorX;
+            final float dy = event.getY() - mLongPressDragAnchorY;
+            // Keep the handles on the word selected by the long press until the finger really
+            // moves; sub-slop jitter must not pull a handle away from its initial position.
+            if (dx * dx + dy * dy <= mLongPressDragSlopSq) {
+                return;
+            }
+            target = dx < 0f || dy < 0f
+                ? LONG_PRESS_DRAG_TARGET_START : LONG_PRESS_DRAG_TARGET_END;
+        }
+
+        final TerminalBuffer screen = terminalView.mEmulator.getScreen();
+        final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
+        final int selX = clampSelectionColumn(terminalView.getCursorX(event.getX()));
+        final int selY = clampSelectionRow(terminalView.getCursorY(event.getY()), scrollRows);
+
+        // Crossing the initial selection's line or its outer edges hands the drag to the
+        // opposite handle: the old handle returns to where it started and the new one attaches
+        // under the finger. This mirrors normal text selection: rows above grow the start,
+        // rows below grow the end, and on the initial row the two outer edges split them.
+        if (target == LONG_PRESS_DRAG_TARGET_END
+                && (selY < mLongPressInitY1
+                    || (selY == mLongPressInitY1 && selX < mLongPressInitX1))) {
+            target = LONG_PRESS_DRAG_TARGET_START;
+        } else if (target == LONG_PRESS_DRAG_TARGET_START
+                && (selY > mLongPressInitY2
+                    || (selY == mLongPressInitY2 && selX > mLongPressInitX2))) {
+            target = LONG_PRESS_DRAG_TARGET_END;
+        }
+
+        if (target != mLongPressDragTarget) {
+            setLongPressDragTarget(target);
+        }
+        final TextSelectionHandleView handle =
+            target == LONG_PRESS_DRAG_TARGET_START ? mStartHandle : mEndHandle;
+        handle.dragExternalTo(event);
+    }
+
+    /**
+     * Selects the handle that follows the finger. The other handle is restored to the
+     * selection the long press started with, so switching sides does not leave stale bounds.
+     */
+    private void setLongPressDragTarget(int target) {
+        if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_START) {
+            mStartHandle.stopExternalDrag();
+        } else if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_END) {
+            mEndHandle.stopExternalDrag();
+        }
+        mLongPressDragTarget = target;
+        if (target == LONG_PRESS_DRAG_TARGET_START) {
+            mSelX2 = mLongPressInitX2;
+            mSelY2 = mLongPressInitY2;
+            mStartHandle.startExternalDrag();
+        } else if (target == LONG_PRESS_DRAG_TARGET_END) {
+            mSelX1 = mLongPressInitX1;
+            mSelY1 = mLongPressInitY1;
+            mEndHandle.startExternalDrag();
+        }
+    }
+
+    /** Finish the synthetic long-press handle drag. */
+    public void endLongPressHandleDrag() {
+        if (!mLongPressDragActive) {
+            return;
+        }
+        if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_START) {
+            mStartHandle.stopExternalDrag();
+        } else if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_END) {
+            mEndHandle.stopExternalDrag();
+        }
+        mLongPressDragActive = false;
+        mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
+    }
+
     @Override
     public void updatePosition(TextSelectionHandleView handle, int x, int y) {
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
@@ -332,18 +451,23 @@ public class TextSelectionCursorController implements CursorController {
         mSelY2 = selY;
     }
 
-    private void updateHandlePosition(TerminalBuffer screen, int scrollRows, boolean isStart, int x, int y) {
-        int selX = terminalView.getCursorX(x);
-        int selY = terminalView.getCursorY(y);
-        if (selX < 0) {
-            selX = 0;
-        }
+    private int clampSelectionColumn(int selX) {
+        return selX < 0 ? 0 : selX;
+    }
 
+    private int clampSelectionRow(int selY, int scrollRows) {
         if (selY < -scrollRows) {
-            selY = -scrollRows;
-        } else if (selY > terminalView.mEmulator.mRows - 1) {
-            selY = terminalView.mEmulator.mRows - 1;
+            return -scrollRows;
         }
+        if (selY > terminalView.mEmulator.mRows - 1) {
+            return terminalView.mEmulator.mRows - 1;
+        }
+        return selY;
+    }
+
+    private void updateHandlePosition(TerminalBuffer screen, int scrollRows, boolean isStart, int x, int y) {
+        int selX = clampSelectionColumn(terminalView.getCursorX(x));
+        int selY = clampSelectionRow(terminalView.getCursorY(y), scrollRows);
 
         if (isStart) {
             updateStartHandle(selX, selY);

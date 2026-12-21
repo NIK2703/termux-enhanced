@@ -1161,20 +1161,41 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
-     * Step in dp the finger must travel in the locked direction to emit one arrow key from the
-     * long-press gesture. Same step for every direction.
+     * Horizontal step in dp the finger must travel to emit one left/right arrow key from the
+     * long-press gesture.
      */
-    public int getTerminalLongPressArrowGestureStepDp() {
-        int value = getInt(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
-            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP);
-        return Math.max(TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
-            Math.min(TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value));
+    public int getTerminalLongPressArrowGestureHorizontalStepDp() {
+        return getTerminalLongPressArrowGestureStepDp(
+            TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP);
     }
 
-    public void setTerminalLongPressArrowGestureStepDp(int value) {
-        setIntClamped(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value,
+    public void setTerminalLongPressArrowGestureHorizontalStepDp(int value) {
+        setIntClamped(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP, value,
             TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
             TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP);
+    }
+
+    /**
+     * Vertical step in dp the finger must travel to emit one up/down arrow key from the
+     * long-press gesture.
+     */
+    public int getTerminalLongPressArrowGestureVerticalStepDp() {
+        return getTerminalLongPressArrowGestureStepDp(
+            TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP);
+    }
+
+    public void setTerminalLongPressArrowGestureVerticalStepDp(int value) {
+        setIntClamped(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP, value,
+            TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP);
+    }
+
+    private int getTerminalLongPressArrowGestureStepDp(String key, int defaultValue) {
+        int value = getInt(key, defaultValue);
+        return Math.max(TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            Math.min(TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value));
     }
 
     /** Whether hovering over a terminal card in the overview plays a soft haptic tick. */

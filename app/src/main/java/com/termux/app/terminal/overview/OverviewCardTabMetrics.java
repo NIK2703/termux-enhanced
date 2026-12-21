@@ -127,8 +127,9 @@ public final class OverviewCardTabMetrics {
         card.views.tab.setLayoutParams(tabParams);
         applyTabStatusPadding(card);
         card.views.tab.setMaxLines(maxLines);
-        // The overview never uses a platform ellipsis in either line-count mode.
-        TextFade.applyFadeContract(card.views.tab);
+        // The overview never uses a platform ellipsis or platform re-wrapping in either
+        // line-count mode; the title renderer owns the line breaks.
+        TextFade.applyPreWrappedContract(card.views.tab);
         card.views.tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize);
         card.views.tab.refreshTitle();
 

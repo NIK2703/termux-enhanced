@@ -113,7 +113,19 @@ def termuxGhosttyVariants = [
 ]
 
 def termuxGhosttyZigProjectDir = file('src/main/zig')
+// Zig writes its local cache and materialized packages next to build.zig by
+// default, which pollutes the source tree. Keep both under the module build
+// directory so `./gradlew clean` removes them with the rest of the build.
+// The package directory must be passed as a path relative to the Zig working
+// directory: nested path dependencies (Ghostty's pkg/*) reject absolute
+// package roots, so resolve it with Path.relativize below.
+def termuxGhosttyZigCacheDir = file("$buildDir/zig/cache")
+def termuxGhosttyZigPkgDir = file("$buildDir/zig/pkg")
+def termuxGhosttyZigPkgDirArg = termuxGhosttyZigProjectDir.toPath()
+        .relativize(termuxGhosttyZigPkgDir.toPath())
+        .toString()
 def termuxGhosttyInputs = fileTree(termuxGhosttyZigProjectDir) {
+    // Legacy locations from builds made before the caches moved into build/.
     exclude '.zig-cache/**'
     exclude '.zig-out/**'
     exclude 'zig-cache/**'
@@ -278,6 +290,8 @@ def termuxGhosttyMaterializeTask = tasks.register('materializeTermuxGhosttySourc
     outputs.upToDateWhen { false }
     doFirst {
         environment 'ANDROID_NDK_HOME', resolveTermuxGhosttyNdkHome()
+        environment 'ZIG_LOCAL_CACHE_DIR', termuxGhosttyZigCacheDir.absolutePath
+        environment 'ZIG_LOCAL_PKG_DIR', termuxGhosttyZigPkgDirArg
     }
 }
 
@@ -299,12 +313,12 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
             file.setText(text.replace(oldText, newText), 'UTF-8')
         }
 
-        def ghosttyFiles = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/ghostty-*/src/terminal/page.zig'
+        def ghosttyFiles = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'ghostty-*/src/terminal/page.zig'
         }.files
         if (ghosttyFiles.isEmpty()) {
             throw new GradleException(
-                "Ghostty source was not materialized under ${termuxGhosttyZigProjectDir}/zig-pkg"
+                "Ghostty source was not materialized under ${termuxGhosttyZigPkgDir}"
             )
         }
 
@@ -320,8 +334,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
         // Termux: spacing combining marks (Mc) stay inside the base cell, like every other
         // combining mark. Upstream uucode treats them as width-1 grapheme continuations, which
         // widens Devanagari/Bengali syllables from one cell to two in the terminal layout.
-        def uucodeComponents = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/uucode-*/src/components.zig'
+        def uucodeComponents = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'uucode-*/src/components.zig'
         }.files
         if (uucodeComponents.isEmpty()) {
             throw new GradleException('uucode components.zig was not materialized')
@@ -343,8 +357,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
         }
 
         // Wuffs: disable all CPU-architecture-specific code (SSE/AVX targets).
-        def wuffsBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/ghostty-*/pkg/wuffs/build.zig'
+        def wuffsBuilds = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'ghostty-*/pkg/wuffs/build.zig'
         }.files
         if (wuffsBuilds.isEmpty()) throw new GradleException('Wuffs build.zig was not materialized')
         wuffsBuilds.each { buildFile ->
@@ -361,8 +375,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
         }
 
         // simdutf: do not compile the optional AVX2 Haswell backend.
-        def simdutfBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/ghostty-*/pkg/simdutf/build.zig'
+        def simdutfBuilds = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'ghostty-*/pkg/simdutf/build.zig'
         }.files
         if (simdutfBuilds.isEmpty()) throw new GradleException('simdutf build.zig was not materialized')
         simdutfBuilds.each { buildFile ->
@@ -384,8 +398,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
 
         // Highway: disable optional runtime targets and optional x86 AES/PCLMUL
         // target attributes in the vendored runtime library build.
-        def highwayBuilds = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/ghostty-*/pkg/highway/build.zig'
+        def highwayBuilds = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'ghostty-*/pkg/highway/build.zig'
         }.files
         if (highwayBuilds.isEmpty()) throw new GradleException('Highway build.zig was not materialized')
         highwayBuilds.each { buildFile ->
@@ -424,8 +438,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
 
         // SharedDeps (Ghostty): pass the same Highway target flags to the
         // Ghostty C++ translation units and match simdutf's Haswell exclusion.
-        def sharedDepsFiles = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/ghostty-*/src/build/SharedDeps.zig'
+        def sharedDepsFiles = project.fileTree(termuxGhosttyZigPkgDir) {
+            include 'ghostty-*/src/build/SharedDeps.zig'
         }.files
         if (sharedDepsFiles.isEmpty()) throw new GradleException('Ghostty SharedDeps.zig was not materialized')
         sharedDepsFiles.each { sharedDepsFile ->
@@ -500,8 +514,8 @@ def termuxGhosttyPatchTask = tasks.register('patchTermuxGhosttySources') {
         // mbedTLS: disable optional hardware AES backends in the upstream
         // source config header. The package still compiles the translation
         // units, which become empty when the macros are undefined.
-        def mbedtlsConfigs = project.fileTree(termuxGhosttyZigProjectDir) {
-            include 'zig-pkg/*/include/mbedtls/mbedtls_config.h'
+        def mbedtlsConfigs = project.fileTree(termuxGhosttyZigPkgDir) {
+            include '*/include/mbedtls/mbedtls_config.h'
         }.files
         if (mbedtlsConfigs.isEmpty()) {
             throw new GradleException('mbedTLS mbedtls_config.h was not materialized')
@@ -541,6 +555,8 @@ termuxGhosttyVariants.each { variantConfig ->
     def variantAbis = variantConfig.name == 'armv84'
         ? termuxGhosttyAbis.findAll { it.abi == 'arm64-v8a' }
         : termuxGhosttyAbis
+    def variantInstallRoot = file("$buildDir/intermediates/zigInstall/${variantConfig.name}")
+    def variantJniRoot = file("$buildDir/generated/zigJniLibs/${variantConfig.name}/jni")
     def abiTasks = variantAbis.collect { abiConfig ->
         tasks.register("buildTermuxGhostty${variantConfig.taskSuffix}${abiConfig.taskSuffix}", Exec) {
             def installDir = file("$buildDir/intermediates/zigInstall/${variantConfig.name}/${abiConfig.abi}")
@@ -591,6 +607,8 @@ termuxGhosttyVariants.each { variantConfig ->
                 installDir.mkdirs()
                 abiJniDir.mkdirs()
                 environment 'ANDROID_NDK_HOME', resolveTermuxGhosttyNdkHome()
+                environment 'ZIG_LOCAL_CACHE_DIR', termuxGhosttyZigCacheDir.absolutePath
+                environment 'ZIG_LOCAL_PKG_DIR', termuxGhosttyZigPkgDirArg
             }
 
             doLast {
@@ -606,6 +624,19 @@ termuxGhosttyVariants.each { variantConfig ->
         group = 'build'
         description = "Build libtermux-ghostty.so for the ${variantConfig.name} Android variant"
         dependsOn(abiTasks)
+        doLast {
+            // Drop libraries for ABIs that are no longer part of this variant
+            // so they cannot leak into the APK. Current ABIs are untouched and
+            // keep their incremental/up-to-date state.
+            def currentAbis = variantAbis.collect { it.abi } as Set
+            [variantInstallRoot, variantJniRoot].each { root ->
+                root.listFiles()?.each { child ->
+                    if (child.isDirectory() && !currentAbis.contains(child.name)) {
+                        project.delete(child)
+                    }
+                }
+            }
+        }
     }
 }
 

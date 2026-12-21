@@ -786,7 +786,7 @@ public final class TabStripRenderer {
             titleView = tabView.findViewById(R.id.session_tab_title);
             closeButton = tabView.findViewById(R.id.session_tab_close);
             if (titleView != null) {
-                TextFade.applyFadeContract(titleView);
+                TextFade.applyPreWrappedContract(titleView);
             }
         }
 

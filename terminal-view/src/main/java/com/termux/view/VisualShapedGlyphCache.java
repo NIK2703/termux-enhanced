@@ -70,7 +70,7 @@ abstract class VisualShapedGlyphCache {
      * not change glyph IDs or positions and the current paint is passed to drawGlyphs at draw
      * time.
      */
-    private static long shapingConfigHash(Typeface typeface, Paint paint) {
+    static long shapingConfigHash(Typeface typeface, Paint paint) {
         long hash = FNV_OFFSET;
         hash = mix(hash, System.identityHashCode(typeface));
         hash = mix(hash, typeface.getStyle());

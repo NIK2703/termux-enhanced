@@ -769,12 +769,21 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     @Override
-    public int getLongPressArrowDragStepDp() {
+    public int getLongPressArrowDragHorizontalStepDp() {
         TermuxAppSharedPreferences prefs = getPreferences();
         if (prefs == null) {
-            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP;
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP;
         }
-        return prefs.getTerminalLongPressArrowGestureStepDp();
+        return prefs.getTerminalLongPressArrowGestureHorizontalStepDp();
+    }
+
+    @Override
+    public int getLongPressArrowDragVerticalStepDp() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP;
+        }
+        return prefs.getTerminalLongPressArrowGestureVerticalStepDp();
     }
 
     @Nullable

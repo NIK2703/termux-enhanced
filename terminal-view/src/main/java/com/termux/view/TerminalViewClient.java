@@ -78,10 +78,18 @@ public interface TerminalViewClient {
     }
 
     /**
-     * Distance in dp the finger must travel along the locked axis after a long press to emit one
-     * arrow key. The same step applies to horizontal and vertical movement.
+     * Distance in dp the finger must travel horizontally after a long press to emit one
+     * left/right arrow key.
      */
-    default int getLongPressArrowDragStepDp() {
+    default int getLongPressArrowDragHorizontalStepDp() {
+        return 16;
+    }
+
+    /**
+     * Distance in dp the finger must travel vertically after a long press to emit one up/down
+     * arrow key.
+     */
+    default int getLongPressArrowDragVerticalStepDp() {
         return 16;
     }
 
