@@ -133,11 +133,6 @@ abstract class EmojiBatchShapedCache {
 
     abstract void clear();
 
-    /** Manual diagnostics only; not part of the rendering path. */
-    String debugStats() {
-        return "disabled";
-    }
-
     /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous, mirroring
      * {@link VisualShapedGlyphCache#createIfSupported}.

@@ -1503,17 +1503,6 @@ public final class TerminalRenderer {
         // changes and page recycling.
     }
 
-    /** Manual diagnostics only; not part of the rendering path. */
-    String rowCacheDebugStats() {
-        return mRowCache.debugStats();
-    }
-
-    /** Manual diagnostics only; not part of the rendering path. */
-    String emojiBatchDebugStats() {
-        return mEmojiBatchShapedCache == null ? "disabled"
-            : mEmojiBatchShapedCache.debugStats();
-    }
-
     /**
      * Measure text with the shared measuring Paint, which is guaranteed style-neutral.
      *
@@ -2109,7 +2098,6 @@ public final class TerminalRenderer {
                     cached = mRowCache.get(lineObject);
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                             cursorShape, selx1, selx2, cursorOverrideColor)) {
-                        mRowCache.onHit();
                         final float pictureTop = rowTop - mRenderLineSpacing;
                         if (!cachedBatchOpen) {
                             // record() shifts the row down by one line so the picture's clip
@@ -2124,7 +2112,6 @@ public final class TerminalRenderer {
                         mRowCache.drawTranslated(canvas, cached);
                         continue;
                     }
-                    mRowCache.onMiss();
                 }
                 if (cachedBatchOpen) {
                     canvas.restore();

@@ -129,7 +129,6 @@ final class RowPictureCache {
     private static final int FREE_ENTRY_LIMIT = 16;
     private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
     private int mFreeCount;
-    private int mSize;
 
     private static int bucketOf(long contentGeneration) {
         long hash = contentGeneration * 0x9E3779B97F4A7C15L;
@@ -142,12 +141,6 @@ final class RowPictureCache {
     private boolean mReverseVideo;
     private long mPaletteHash;
     private final RecordBudget mRecordBudget = new RecordBudget();
-
-    /** Manual diagnostics only: hit/miss/record/evict totals since the renderer was created. */
-    private long mHits;
-    private long mMisses;
-    private long mRecords;
-    private long mEvictions;
 
     Entry get(TerminalRow row) {
         final long key = row.getContentGeneration();
@@ -200,7 +193,6 @@ final class RowPictureCache {
             mKeys[base + length] = key;
             mValues[base + length] = entry;
             mLengths[bucket] = (byte) (length + 1);
-            mSize++;
             return;
         }
         // Full bucket: evict the least-recently-used entry and append the new one.
@@ -211,11 +203,6 @@ final class RowPictureCache {
         mKeys[base + last] = key;
         mValues[base + last] = entry;
         recycle(evicted);
-        mEvictions++;
-    }
-
-    void onHit() {
-        mHits++;
     }
 
     /**
@@ -240,15 +227,10 @@ final class RowPictureCache {
             mKeys[base + length - 1] = 0L;
             mValues[base + length - 1] = null;
             mLengths[bucket] = (byte) (length - 1);
-            mSize--;
             recycle(entry);
             return;
         }
         recycle(entry);
-    }
-
-    void onMiss() {
-        mMisses++;
     }
 
     /** Drop every entry and force the next frame to reinitialise the frame-wide inputs. */
@@ -258,7 +240,6 @@ final class RowPictureCache {
         Arrays.fill(mLengths, (byte) 0);
         Arrays.fill(mFreeEntries, null);
         mFreeCount = 0;
-        mSize = 0;
         mInitialized = false;
     }
 
@@ -282,7 +263,6 @@ final class RowPictureCache {
         Arrays.fill(mKeys, 0L);
         Arrays.fill(mValues, null);
         Arrays.fill(mLengths, (byte) 0);
-        mSize = 0;
         mColumns = columns;
         mReverseVideo = reverseVideo;
         mPaletteHash = paletteHash;
@@ -298,15 +278,6 @@ final class RowPictureCache {
 
     void onRowRecorded(boolean rowDirty) {
         mRecordBudget.recorded(rowDirty);
-    }
-
-    /** Manual diagnostics only; not part of the rendering path. */
-    String debugStats() {
-        return "hits=" + mHits
-                + " misses=" + mMisses
-                + " records=" + mRecords
-                + " evictions=" + mEvictions
-                + " size=" + mSize;
     }
 
     /** Whether a cached picture still describes this row's current inputs. */
@@ -363,7 +334,6 @@ final class RowPictureCache {
         final float gridRight = columns * fontWidth;
         final int width = Math.max(1, (int) Math.ceil(gridRight));
         final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
-        mRecords++;
         if (cached.picture == null) {
             cached.picture = new Picture();
         }

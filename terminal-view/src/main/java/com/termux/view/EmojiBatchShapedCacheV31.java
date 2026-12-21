@@ -11,7 +11,6 @@ import android.os.Process;
 import androidx.annotation.RequiresApi;
 
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Android 31+ implementation of {@link EmojiBatchShapedCache}.
@@ -137,13 +136,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static final Object TABLE_LOCK = new Object();
     private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
     private static final byte[] sLengths = new byte[BUCKET_COUNT];
-    private static final AtomicLong sHits = new AtomicLong();
-    private static final AtomicLong sSeen = new AtomicLong();
-    private static final AtomicLong sPromoted = new AtomicLong();
-    private static final AtomicLong sRejected = new AtomicLong();
-    private static final AtomicLong sEvictions = new AtomicLong();
-    private static final AtomicLong sGlyphDrawCalls = new AtomicLong();
-    private static final AtomicLong sGlyphCount = new AtomicLong();
 
     private final ShapingProfile mShapeProfile;
     /** Batch-sized scratch arrays, reused by one renderer across lookups and replays. */
@@ -157,17 +149,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static final ArrayBlockingQueue<Entry> WORKER_QUEUE =
         new ArrayBlockingQueue<>(WORKER_QUEUE_LIMIT);
     private static volatile boolean sWorkerStarted;
-
-    @Override
-    String debugStats() {
-        return "seen=" + sSeen.get()
-            + " promoted=" + sPromoted.get()
-            + " hits=" + sHits.get()
-            + " rejected=" + sRejected.get()
-            + " evictions=" + sEvictions.get()
-            + " drawGlyphs=" + sGlyphDrawCalls.get()
-            + " glyphs=" + sGlyphCount.get();
-    }
 
     EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint) {
         super(configHash);
@@ -299,11 +280,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             // Evicted or cleared while shaping: the work happened, but nothing should observe it.
             return;
         }
-        if (data.rejected) {
-            sRejected.incrementAndGet();
-        } else {
-            sPromoted.incrementAndGet();
-        }
         // Volatile publication: the next render-thread lookup observes the ready data.
         entry.data = data;
     }
@@ -416,7 +392,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         System.arraycopy(sBuckets, base + 1, sBuckets, base, BUCKET_SIZE - 1);
         sBuckets[base + BUCKET_SIZE - 1] = entry;
-        sEvictions.incrementAndGet();
     }
 
     private boolean shapePropertiesMatch(int skewBits, int scaleXBits, int textSizeBits,
@@ -495,7 +470,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             return RESULT_REJECTED;
         }
         if (pendingCount != 0) {
-            sSeen.incrementAndGet();
             return RESULT_SEEN;
         }
         final float[] origins = mScratchOrigins;
@@ -516,7 +490,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (!drawn) {
             return RESULT_REJECTED;
         }
-        sHits.incrementAndGet();
         return RESULT_HIT;
     }
 
@@ -558,7 +531,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             return RESULT_REJECTED;
         }
         if (!allReady) {
-            sSeen.incrementAndGet();
             return RESULT_SEEN;
         }
         final boolean drawn;
@@ -582,7 +554,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (!drawn) {
             return RESULT_REJECTED;
         }
-        sHits.incrementAndGet();
         return RESULT_HIT;
     }
 
@@ -666,8 +637,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                                   int glyphCount, Font font) {
         canvas.drawGlyphs(glyphIds, glyphOffset, positions, positionOffset, glyphCount,
             font, paint);
-        sGlyphDrawCalls.incrementAndGet();
-        sGlyphCount.addAndGet(glyphCount);
     }
 
     private boolean replayNatural(Canvas canvas, Batch b, int fragmentCount) {
@@ -707,8 +676,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 }
                 canvas.drawGlyphs(data.glyphIds, segmentStart, scratch, 0, segmentCount,
                     data.segmentFonts[s], b.paint);
-                sGlyphDrawCalls.incrementAndGet();
-                sGlyphCount.addAndGet(segmentCount);
             }
             if (scaled) {
                 canvas.restore();
