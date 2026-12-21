@@ -17,6 +17,12 @@ import androidx.annotation.RequiresApi;
  * copied into a bounded LRU bucket table; a run that shapes to multiple fonts, no glyphs or an
  * unexpected failure is rejected so the caller falls back to the original text draw.</p>
  *
+ * <p>The bucket table is process-wide and shared by every renderer instance, so a run shaped in
+ * one terminal session is reused by every other session that uses the same shaping
+ * configuration. Entries are immutable once inserted; the short table lock only guards lookup,
+ * LRU reordering and insertion, and the per-handle scratch array keeps replay independent between
+ * threads that draw different renderers.</p>
+ *
  * <p>Only the normal typeface style and unstyled/normal shifting runs reach this class, so Minikin
  * per-glyph fakery (which {@code drawGlyphs} cannot reproduce) is not expected; a multi-font run,
  * the most likely source of fallback fonts with different styles, is rejected explicitly.</p>
@@ -24,30 +30,57 @@ import androidx.annotation.RequiresApi;
 @RequiresApi(Build.VERSION_CODES.S)
 final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
 
-    private static final int BUCKET_COUNT = 32;
+    /**
+     * Bounded process-wide table: 128 buckets x 8 LRU slots = 1024 entries. Shared entries serve
+     * every terminal session, so the table holds the combined working set of several tabs.
+     */
+    private static final int BUCKET_COUNT = 128;
     private static final int BUCKET_SIZE = 8;
     private static final int BUCKET_MASK = BUCKET_COUNT - 1;
     private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
-    private static final int FREE_ENTRY_LIMIT = 32;
 
     private static final class Entry {
-        long hash;
-        int skewBits;
-        int scaleXBits;
-        int textSizeBits;
-        int spacingBits;
-        boolean fakeBold;
-        boolean drawText;
-        char[] text;
-        int textLength;
-        int glyphCount;
-        int[] glyphIds;
-        float[] positions;
-        Font font;
+        final long configHash;
+        final long hash;
+        final int skewBits;
+        final int scaleXBits;
+        final int textSizeBits;
+        final int spacingBits;
+        final boolean fakeBold;
+        final boolean drawText;
+        final char[] text;
+        final int textLength;
+        final int glyphCount;
+        final int[] glyphIds;
+        final float[] positions;
+        final Font font;
 
-        boolean matches(char[] source, int start, int count, int skewBits, int scaleXBits,
-                        int textSizeBits, int spacingBits, boolean fakeBold, boolean drawText) {
-            if (this.textLength != count
+        Entry(long configHash, long hash, char[] source, int start, int count,
+              int skewBits, int scaleXBits, int textSizeBits, int spacingBits,
+              boolean fakeBold, boolean drawText, int glyphCount, int[] glyphIds,
+              float[] positions, Font font) {
+            this.configHash = configHash;
+            this.hash = hash;
+            this.skewBits = skewBits;
+            this.scaleXBits = scaleXBits;
+            this.textSizeBits = textSizeBits;
+            this.spacingBits = spacingBits;
+            this.fakeBold = fakeBold;
+            this.drawText = drawText;
+            this.textLength = count;
+            this.text = new char[count];
+            System.arraycopy(source, start, this.text, 0, count);
+            this.glyphCount = glyphCount;
+            this.glyphIds = glyphIds;
+            this.positions = positions;
+            this.font = font;
+        }
+
+        boolean matches(long configHash, char[] source, int start, int count, int skewBits,
+                        int scaleXBits, int textSizeBits, int spacingBits, boolean fakeBold,
+                        boolean drawText) {
+            if (this.configHash != configHash
+                    || this.textLength != count
                     || this.skewBits != skewBits
                     || this.scaleXBits != scaleXBits
                     || this.textSizeBits != textSizeBits
@@ -66,14 +99,60 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         }
     }
 
-    private final Entry[] mBuckets = new Entry[SLOT_COUNT];
-    private final byte[] mLengths = new byte[BUCKET_COUNT];
-    private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
-    private int mFreeCount;
+    /** Guards every mutation and lookup of the process-wide shaped run table. */
+    private static final Object TABLE_LOCK = new Object();
+    private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
+    private static final byte[] sLengths = new byte[BUCKET_COUNT];
+
+    /** Replay scratch owned by one renderer; entries themselves are immutable. */
     private float[] mScratchPositions = new float[64];
 
     VisualShapedGlyphCacheV31(long configHash) {
         super(configHash);
+    }
+
+    private static int bucketIndex(long hash) {
+        final long mixed = hash ^ (hash >>> 32);
+        return (int) mixed & BUCKET_MASK;
+    }
+
+    /** Search and touch the shared table. Caller must hold {@link #TABLE_LOCK}. */
+    private static Entry findLocked(long hash, long configHash, char[] text, int start,
+                                    int count, int skewBits, int scaleXBits, int textSizeBits,
+                                    int spacingBits, boolean fakeBold, boolean drawText) {
+        final int bucket = bucketIndex(hash);
+        final int base = bucket * BUCKET_SIZE;
+        final int length = sLengths[bucket];
+        for (int i = length - 1; i >= 0; i--) {
+            final int slot = base + i;
+            final Entry entry = sBuckets[slot];
+            if (entry.hash != hash
+                    || !entry.matches(configHash, text, start, count, skewBits, scaleXBits,
+                        textSizeBits, spacingBits, fakeBold, drawText)) {
+                continue;
+            }
+            if (i != length - 1) {
+                final int moved = length - 1 - i;
+                System.arraycopy(sBuckets, slot + 1, sBuckets, slot, moved);
+                sBuckets[base + length - 1] = entry;
+            }
+            return entry;
+        }
+        return null;
+    }
+
+    /** Insert one immutable entry into the LRU head. Caller must hold {@link #TABLE_LOCK}. */
+    private static void insertLocked(Entry entry) {
+        final int bucket = bucketIndex(entry.hash);
+        final int base = bucket * BUCKET_SIZE;
+        final int length = sLengths[bucket];
+        if (length < BUCKET_SIZE) {
+            sBuckets[base + length] = entry;
+            sLengths[bucket] = (byte) (length + 1);
+            return;
+        }
+        System.arraycopy(sBuckets, base + 1, sBuckets, base, BUCKET_SIZE - 1);
+        sBuckets[base + BUCKET_SIZE - 1] = entry;
     }
 
     @Override
@@ -85,23 +164,13 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         }
         final long hash = VisualShapedGlyphCache.hash(text, start, count, configHash,
             skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
-        final int bucket = bucket(hash);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            final Entry entry = mBuckets[slot];
-            if (entry.hash != hash
-                    || !entry.matches(text, start, count, skewBits, scaleXBits, textSizeBits,
-                        spacingBits, fakeBold, drawText)) {
-                continue;
-            }
-            if (i != length - 1) {
-                final int moved = length - 1 - i;
-                System.arraycopy(mBuckets, slot + 1, mBuckets, slot, moved);
-                mBuckets[base + length - 1] = entry;
-            }
-            drawEntry(canvas, entry, x, y, paint);
+        final Entry hit;
+        synchronized (TABLE_LOCK) {
+            hit = findLocked(hash, configHash, text, start, count, skewBits, scaleXBits,
+                textSizeBits, spacingBits, fakeBold, drawText);
+        }
+        if (hit != null) {
+            drawEntry(canvas, hit, x, y, paint);
             return RESULT_HIT;
         }
 
@@ -116,38 +185,42 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         if (glyphCount <= 0) {
             return RESULT_REJECT_EMPTY;
         }
-        final Entry entry = takeEntry(count, glyphCount);
-        entry.hash = hash;
-        entry.skewBits = skewBits;
-        entry.scaleXBits = scaleXBits;
-        entry.textSizeBits = textSizeBits;
-        entry.spacingBits = spacingBits;
-        entry.fakeBold = fakeBold;
-        entry.drawText = drawText;
-        entry.textLength = count;
-        System.arraycopy(text, start, entry.text, 0, count);
-        entry.glyphCount = glyphCount;
+        final int[] glyphIds = new int[glyphCount];
+        final float[] positions = new float[glyphCount * 2];
         Font font = null;
         for (int i = 0; i < glyphCount; i++) {
             final Font glyphFont = shaped.getFont(i);
             if (font == null) {
                 font = glyphFont;
             } else if (!font.equals(glyphFont)) {
-                recycle(entry);
                 return RESULT_REJECT_MULTI_FONT;
             }
-            entry.glyphIds[i] = shaped.getGlyphId(i);
-            entry.positions[i * 2] = shaped.getGlyphX(i);
-            entry.positions[i * 2 + 1] = shaped.getGlyphY(i);
+            glyphIds[i] = shaped.getGlyphId(i);
+            positions[i * 2] = shaped.getGlyphX(i);
+            positions[i * 2 + 1] = shaped.getGlyphY(i);
         }
         if (font == null) {
-            recycle(entry);
             return RESULT_REJECT_EMPTY;
         }
-        entry.font = font;
-        insert(bucket, base, length, entry);
+        final Entry candidate = new Entry(configHash, hash, text, start, count,
+            skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText,
+            glyphCount, glyphIds, positions, font);
+        final Entry entry;
+        final boolean stored;
+        synchronized (TABLE_LOCK) {
+            final Entry existing = findLocked(hash, configHash, text, start, count,
+                skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
+            if (existing != null) {
+                entry = existing;
+                stored = false;
+            } else {
+                insertLocked(candidate);
+                entry = candidate;
+                stored = true;
+            }
+        }
         drawEntry(canvas, entry, x, y, paint);
-        return RESULT_STORED;
+        return stored ? RESULT_STORED : RESULT_HIT;
     }
 
     private void drawEntry(Canvas canvas, Entry entry, float x, float y, Paint paint) {
@@ -165,65 +238,15 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         canvas.drawGlyphs(entry.glyphIds, 0, absolute, 0, glyphCount, entry.font, paint);
     }
 
-    private Entry takeEntry(int textCount, int glyphCount) {
-        final Entry entry;
-        if (mFreeCount > 0) {
-            entry = mFreeEntries[--mFreeCount];
-            mFreeEntries[mFreeCount] = null;
-        } else {
-            entry = new Entry();
-        }
-        if (entry.text == null || entry.text.length < textCount) {
-            entry.text = new char[textCount];
-        }
-        if (entry.glyphIds == null || entry.glyphIds.length < glyphCount) {
-            entry.glyphIds = new int[glyphCount];
-        }
-        final int positionCount = glyphCount * 2;
-        if (entry.positions == null || entry.positions.length < positionCount) {
-            entry.positions = new float[positionCount];
-        }
-        entry.font = null;
-        return entry;
-    }
-
-    private void insert(int bucket, int base, int length, Entry entry) {
-        if (length < BUCKET_SIZE) {
-            mBuckets[base + length] = entry;
-            mLengths[bucket] = (byte) (length + 1);
-            return;
-        }
-        final Entry evicted = mBuckets[base];
-        System.arraycopy(mBuckets, base + 1, mBuckets, base, BUCKET_SIZE - 1);
-        mBuckets[base + BUCKET_SIZE - 1] = entry;
-        recycle(evicted);
-    }
-
-    private void recycle(Entry entry) {
-        if (entry == null) {
-            return;
-        }
-        entry.font = null;
-        if (mFreeCount < mFreeEntries.length) {
-            mFreeEntries[mFreeCount++] = entry;
-        }
-    }
-
     @Override
     void clear() {
-        for (int i = 0; i < SLOT_COUNT; i++) {
-            mBuckets[i] = null;
-        }
-        for (int i = 0; i < BUCKET_COUNT; i++) {
-            mLengths[i] = 0;
-        }
-        for (int i = 0; i < mFreeCount; i++) {
-            final Entry entry = mFreeEntries[i];
-            if (entry != null) {
-                entry.font = null;
+        synchronized (TABLE_LOCK) {
+            for (int i = 0; i < SLOT_COUNT; i++) {
+                sBuckets[i] = null;
             }
-            mFreeEntries[i] = null;
+            for (int i = 0; i < BUCKET_COUNT; i++) {
+                sLengths[i] = 0;
+            }
         }
-        mFreeCount = 0;
     }
 }

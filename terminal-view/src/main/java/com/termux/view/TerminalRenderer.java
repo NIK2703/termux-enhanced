@@ -1521,12 +1521,9 @@ public final class TerminalRenderer {
     public void clearRowCache() {
         mRowCache.clear();
         mVisualRunCache.clear();
-        if (mVisualShapedGlyphCache != null) {
-            mVisualShapedGlyphCache.clear();
-        }
-        if (mEmojiBatchShapedCache != null) {
-            mEmojiBatchShapedCache.clear();
-        }
+        // Shaped glyph caches are position-independent and shared process-wide. Dropping them
+        // here would make every other session re-warm the same glyphs on tab switches, theme
+        // changes and page recycling.
     }
 
     /** Manual diagnostics only; not part of the rendering path. */
