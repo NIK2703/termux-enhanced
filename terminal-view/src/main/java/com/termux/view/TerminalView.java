@@ -67,6 +67,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.ViewportLinkSnapshot;
 
+import com.termux.view.support.QuantizedScroll;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 import java.lang.reflect.Method;
@@ -305,16 +306,15 @@ public final class TerminalView extends View {
 
     final OverScroller mScroller;
 
-    /** What was left in from scrolling movement. Shared px accumulator for finger drag and mouse wheel. */
-    float mScrollRemainder;
+    /** Shared quantized scroll accumulator for finger drag, mouse wheel and fling frames. */
+    final QuantizedScroll mScroll = new QuantizedScroll();
 
     // ── Fling physics in pixel space, rendered in whole glyph rows ──
     //
-    // The OverScroller axis is PIXELS (0 = bottom of the screen, negative = into history),
-    // so the fling obeys the exact system physics (SplineOverScroller, SCROLL_FRICTION,
-    // real px/s velocities). Only the output is quantized to rows via pxToRows().
-    // mTopRow remains the source of truth for the position; the px axis exists only
-    // for the duration of a fling and is derived from mTopRow on start.
+    // The OverScroller axis is a displacement axis in PIXELS (positive = towards the live bottom),
+    // so the fling obeys the exact system physics (SplineOverScroller, SCROLL_FRICTION, real px/s
+    // velocities). Each frame's displacement goes through the same quantized accumulator as drag
+    // and wheel; mTopRow remains the only visible position.
 
     /** Currently posted fling animation frame. */
     private Runnable mFlingRunnable;
@@ -330,37 +330,11 @@ public final class TerminalView extends View {
      */
     private boolean mFlingDeltaMode;
 
-    /** Last fling position in whole rows (px axis / row height), used in delta mode. */
-    private int mFlingLastRowPx;
+    /** Last scroller displacement (px) already fed into {@link #mScroll}. */
+    private int mFlingLastPx;
 
-    /**
-     * Output shift already folded into the fling's px axis, in px (0 or negative).
-     *
-     * <p>{@code mTopRow} is an <em>address</em> whose origin is the live bottom: when the program
-     * prints N lines, every old row's address moves N rows deeper into history
-     * ({@code mTopRow -= N} keeps the same text on screen). The fling, however, is a single
-     * absolute {@link OverScroller} whose bounds were snapshotted at gesture start, so an address
-     * that stays put while output arrives silently loses N rows of travel: the fling lands N rows
-     * short of the end it was heading for.</p>
-     *
-     * <p>The fix is to move <em>both</em> sides by the same amount: this field accumulates the
-     * shift in the scroller's own px space, and {@code mTopRow} is moved by the same number of
-     * rows in {@link #anchorFlingToContent(int)}. {@code diff = newRow - mTopRow} is therefore
-     * unchanged by output, so the scroller never fights the compensation, and the frozen
-     * {@code minPx} becomes correct again — in the shifted axis the oldest line is always at
-     * {@code -T0 * rowHeight}. Only applied while the fling heads into history: the other end, the
-     * live bottom, is anchored to "now", not to content, and must NOT recede.</p>
-     */
-    private float mFlingAnchorShiftPx;
-
-    /** True when the current fling ends exactly at an edge (then no tail-cut, land precisely). */
-    private boolean mFlingEndsAtEdge;
-
-    /** Integer lower bound of the current fling's pixel axis, or 0 when no fling is running. */
-    private int mFlingMinPx;
-
-    /** True once the edge glow absorbed the fling impact (prevents repeated absorbs). */
-    private boolean mFlingAbsorbedAtEdge;
+    /** Whole rows owed to an app-scrolled (delta) fling after per-frame rate limiting. */
+    private int mFlingPendingRows;
 
     /** Raw gesture-space velocity of the current fling (px/s). */
     private float mFlingRawVelocity;
@@ -424,12 +398,11 @@ public final class TerminalView extends View {
     /** Deferred {@link #settleOverdragNow()}: the "never displaced while idle" safety net. */
     private final Runnable mOverdragSettleRunnable = this::settleOverdragNow;
 
-    /** Finish a fling early once it slows below this many rows/s: the remaining travel is
-     *  on the order of a row, but the quantized steps become individually visible. */
-    private static final float FLING_TAIL_ROWS_PER_SEC = 4f;
-
     /** Max synthetic wheel/key rows emitted per animation frame in delta (mouse tracking) mode. */
     private static final int FLING_DELTA_MAX_ROWS_PER_FRAME = 8;
+
+    /** Cap on the delta-mode backlog so a janked frame cannot turn into a long constant tail. */
+    private static final int FLING_DELTA_MAX_PENDING_ROWS = FLING_DELTA_MAX_ROWS_PER_FRAME * 2;
 
     /**
      * Half-range of the px axis a delta (app-scrolled) fling runs on. There is no content edge
@@ -475,6 +448,10 @@ public final class TerminalView extends View {
     private float mScrollDownY;
     /** Minimum total displacement (px) before the scroll axis is locked. */
     private final int mScrollAxisSlop;
+    /** Vertical scroll delta received while the axis was still undecided. */
+    private float mPendingScrollY;
+    /** True until the first vertical drag delta has had the touch slop subtracted. */
+    private boolean mScrollSlopPending;
 
     // ── Long-press arrow gestures ───────────────────────────────────────────────────────────
     //
@@ -728,11 +705,13 @@ public final class TerminalView extends View {
 
             @Override
             public boolean onUp(MotionEvent event) {
-                // mScrollRemainder is deliberately NOT reset here: system lists keep their
+                // mScroll's remainder is deliberately NOT reset here: system lists keep their
                 // sub-pixel position across gestures, and the leftover is always < 1 row.
                 // It is only dropped when the geometry changes (zoom, session, cancel) — see
                 // stopFlingAndClear().
                 releaseOverdrag();
+                mPendingScrollY = 0f;
+                mScrollSlopPending = false;
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, false);
@@ -780,11 +759,28 @@ public final class TerminalView extends View {
                     return true;
                 }
                 interruptFlingForNewTouch();
+                // GestureDetector starts calling onScroll only after the touch slop is crossed,
+                // but its first distance includes that slop travel. AOSP lists (AbsListView,
+                // ScrollView, RecyclerView) subtract the slop from the first drag delta so the
+                // content does not jump on gesture start. Keep deltas that arrived while the
+                // axis was still undecided so no movement is lost before the subtraction.
+                float scrollDeltaY = mPendingScrollY + distanceY;
                 if (!resolveScrollAxisFromEvent(e)) {
+                    mPendingScrollY = scrollDeltaY;
                     return true; // not enough movement to decide yet
                 }
+                mPendingScrollY = 0f;
                 // Horizontal axis: session paging belongs to the ViewPager2 — ignore here.
                 if (mScrollAxis == SCROLL_AXIS_HORIZONTAL) {
+                    mScrollSlopPending = false;
+                    return true;
+                }
+                if (mScrollSlopPending) {
+                    mScrollSlopPending = false;
+                    scrollDeltaY = QuantizedScroll.subtractTouchSlop(
+                            scrollDeltaY, mScrollAxisSlop);
+                }
+                if (scrollDeltaY == 0f) {
                     return true;
                 }
                 // Claim the gesture: stop ViewPager2 from paging sessions while we scroll
@@ -795,10 +791,11 @@ public final class TerminalView extends View {
                 // either all of it (the finger is pushing past a boundary, or further out on
                 // an already-held pull → restY == 0) or just the part that pays a held pull
                 // back; the surplus is what actually becomes rows.
-                final float scrollY = distanceY + mScrollRemainder;
+                final float scrollY = scrollDeltaY + mScroll.remainderPx();
                 final float restY = ELASTIC_OVERDRAG_ENABLED ? applyOverdrag(scrollY) : scrollY;
                 int deltaRows = splitScrollPx(restY);
                 doScroll(e, deltaRows);
+                clampScrollRemainderAtBounds();
                 return true;
             }
 
@@ -838,6 +835,8 @@ public final class TerminalView extends View {
                 clearLongPressSelectionDrag();
                 scrolledWithFinger = false;
                 mOverdragEngaged = false;
+                mPendingScrollY = 0f;
+                mScrollSlopPending = true;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
                 mScrollDownX = x;
                 mScrollDownY = y;
@@ -907,6 +906,8 @@ public final class TerminalView extends View {
                 stopFlingAndClear();
                 releaseOverdrag();
                 scrolledWithFinger = false;
+                mPendingScrollY = 0f;
+                mScrollSlopPending = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
                 clearLongPressArrowGesture();
                 clearLongPressSelectionDrag();
@@ -914,7 +915,7 @@ public final class TerminalView extends View {
             }
         });
         mScroller = new OverScroller(context);
-        // No overscroll "bounce"/edge-glow: scrolling decelerates via spline and stops hard at the edges.
+        // Platform edge glow is disabled; our own elastic overdrag handles the boundary instead.
         setOverScrollMode(View.OVER_SCROLL_NEVER);
         AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
         mAccessibilityEnabled = am.isEnabled();
@@ -1252,7 +1253,7 @@ public final class TerminalView extends View {
         }
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) {
-            mTopRow = -rowsInHistory;
+            reanchorTopRow(-rowsInHistory);
         }
 
         skipScrolling = updateScrollAnchor(rowsInHistory, skipScrolling);
@@ -1304,16 +1305,16 @@ public final class TerminalView extends View {
             // finger (drift). Keep mTopRow locked to the finger position so the thumb
             // stays put and new lines simply scroll under it.
             mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
+            mScroll.clear();
             mEmulator.setAutoScrollDisabled(mTopRow != 0);
             return true;
         }
         if (isFlingActive()) {
-            // During a fling the OverScroller owns mTopRow exclusively (runFlingFrame applies
-            // absolute row targets), so the follow-text branch below must not move it on its own —
-            // that would fight the scroller and jitter. The compensation is still applied, but to
-            // BOTH sides at once (anchorFlingToContent), so the fling does not fly over buffer
-            // addresses that the output renumbered underneath it and land `rowShift` rows short
-            // of the end it was heading for.
+            // During a fling runFlingFrame applies the scroller's quantized row deltas, so the
+            // follow-text branch below must not move mTopRow on its own — that would fight the
+            // fling and jitter. The compensation is still applied for a fling into history
+            // (anchorFlingToContent), so it keeps flying over the content instead of over buffer
+            // addresses that the output renumbered underneath it.
             final int rowShift = mEmulator.getScrollCounter();
             if (rowShift != 0 && !mFlingDeltaMode) {
                 anchorFlingToContent(rowShift);
@@ -1335,12 +1336,14 @@ public final class TerminalView extends View {
                 stopTextSelectionMode();
             }
             if (mEmulator.isAutoScrollDisabled()) {
-                mTopRow = -rowsInHistory;
+                reanchorTopRow(-rowsInHistory);
                 return true;
             }
             return skipScrolling;
         }
-        mTopRow -= rowShift;
+        if (rowShift != 0) {
+            reanchorTopRow(mTopRow - rowShift);
+        }
         decrementYTextSelectionCursors(rowShift);
         return true;
     }
@@ -1355,7 +1358,7 @@ public final class TerminalView extends View {
             // of one row at a time.
             awakenScrollBars();
         }
-        mTopRow = 0;
+        setTopRowDirect(0);
     }
 
     private boolean shouldResetOverdrag() {
@@ -2226,7 +2229,8 @@ public final class TerminalView extends View {
     // ── Fling / impulse scroll helpers ──
 
     private boolean isFlingActive() {
-        return mFlingRunnable != null && !mScroller.isFinished();
+        return mFlingRunnable != null
+                && (!mScroller.isFinished() || (mFlingDeltaMode && mFlingPendingRows != 0));
     }
 
     private void stopFlingAnimation() {
@@ -2237,11 +2241,8 @@ public final class TerminalView extends View {
         mScroller.forceFinished(true);
         mFlingRawVelocity = 0f;
         mFlingDeltaMode = false;
-        mFlingLastRowPx = 0;
-        mFlingAnchorShiftPx = 0;
-        mFlingEndsAtEdge = false;
-        mFlingMinPx = 0;
-        mFlingAbsorbedAtEdge = false;
+        mFlingLastPx = 0;
+        mFlingPendingRows = 0;
         recycleFlingEvent();
     }
 
@@ -2253,32 +2254,15 @@ public final class TerminalView extends View {
      */
     private void stopFlingAndClear() {
         stopFlingAnimation();
-        mScrollRemainder = 0f;
+        mScroll.clear();
     }
 
     /**
-     * Hand the sub-row leftover of the fling's pixel axis over to the shared drag accumulator, so
-     * a finger that picks up where a fling stopped continues from the exact pixel the fling was
-     * on. System lists never lose sub-pixel position between gestures; we cannot render the
-     * leftover, but we do not have to throw it away either.
-     */
-    private void captureFlingRemainder() {
-        if (mFlingDeltaMode) {
-            return;
-        } // delta mode has no absolute position to derive it from
-        final float rowHeight = visualRowHeight();
-        if (rowHeight <= 0f) {
-            return;
-        }
-        // The remainder belongs to the content axis, not to the raw scroller axis.
-        final float currPx = mScroller.getCurrY() + mFlingAnchorShiftPx;
-        mScrollRemainder = currPx - pxToRows(currPx, rowHeight) * rowHeight;
-    }
-
-    /**
-     * Fold {@code rowShift} rows of new output into an in-flight fling: move the viewport and the
-     * fling's row target by the same amount, so the fling keeps flying over the <em>content</em>
-     * instead of over buffer addresses that the output just renumbered.
+     * Fold {@code rowShift} rows of new output into an in-flight fling: move the viewport by the
+     * same amount the content addresses moved, so the fling keeps flying over the <em>content</em>
+     * instead of over buffer addresses that the output just renumbered. The scroller keeps its
+     * displacement axis; subsequent frames apply their row delta to the already-shifted
+     * {@code mTopRow}, so the target follows the text automatically.
      *
      * <p>Only done while the fling heads INTO HISTORY. The two ends of the scroll range are
      * anchored differently and no single absolute axis can serve both: the top of the history is
@@ -2295,10 +2279,6 @@ public final class TerminalView extends View {
         if (mFlingRawVelocity <= 0f) {
             return;
         }
-        final float rowHeight = visualRowHeight();
-        if (rowHeight <= 0f) {
-            return;
-        }
         final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
         final int newTop = Math.max(-transcriptRows, mTopRow - rowShift);
         final int applied = mTopRow - newTop; // rows the viewport really moved (clamped)
@@ -2306,14 +2286,13 @@ public final class TerminalView extends View {
             return;
         }
         mTopRow = newTop;
-        mFlingAnchorShiftPx -= applied * rowHeight;
+        clampScrollRemainderAtBounds();
     }
 
     private void interruptFlingForNewTouch() {
         if (!isFlingActive()) {
             return;
         }
-        captureFlingRemainder();
         stopFlingAnimation();
     }
 
@@ -2371,43 +2350,44 @@ public final class TerminalView extends View {
             newFlingEvent.recycle();
             return true;
         }
-        // The fling runs on a PIXEL axis (0 = bottom, negative = into history) so that the
-        // OverScroller applies the exact system physics to real px/s velocities; rows are
-        // derived only when frames are applied in runFlingFrame(). Distances therefore match
-        // system scrolling and are independent of the font size.
-        boolean mouseTracking = mEmulator.isMouseTrackingActive();
-        // Mouse tracking AND the alternate buffer both mean the application owns the scroll
-        // position: there is no transcript row to map the fling onto, the view can only stream
-        // relative rows to it (wheel events with mouse tracking, arrow keys otherwise). Both
-        // therefore run on the delta axis; doScroll() picks the right channel per row.
-        final boolean appScrolled = mouseTracking || mEmulator.isAlternateBufferActive();
-        int startPx;
+        mScroll.sanitizeRemainder(rowHeight);
+        // The OverScroller is the original AOSP physics. It runs on a pixel displacement axis
+        // starting at 0: positive moves towards the live bottom, negative into history. The
+        // quantizer only maps those pixel steps to whole rows; it never supplies a continuous
+        // position to the renderer or changes the scroller trajectory.
+        final boolean appScrolled = mEmulator.isMouseTrackingActive()
+                || mEmulator.isAlternateBufferActive();
         int minPx;
         int maxPx;
         if (appScrolled) {
-            startPx = 0;
+            // The application owns the content offset, so there is no row edge to stop at.
             minPx = -FLING_DELTA_AXIS_LIMIT_PX;
             maxPx = FLING_DELTA_AXIS_LIMIT_PX;
         } else {
-            int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
+            final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
             if (transcriptRows <= 0) {
                 newFlingEvent.recycle();
                 return true;
             }
-            startPx = flingPxForRow(Math.min(0, Math.max(-transcriptRows, mTopRow)), rowHeight);
-            minPx = flingPxForRow(-transcriptRows, rowHeight);
-            maxPx = 0;
+            final int topRow = clampTopRow(mTopRow);
+            final int rowsToHistoryTop = topRow + transcriptRows;
+            final int rowsToLiveBottom = -topRow;
+            final float remainderPx = mScroll.remainderPx();
+            minPx = QuantizedScroll.flingMinPx(rowsToHistoryTop, rowHeight, remainderPx);
+            maxPx = QuantizedScroll.flingMaxPx(rowsToLiveBottom, rowHeight, remainderPx);
+            if (minPx > 0) {
+                minPx = 0;
+            }
+            if (maxPx < 0) {
+                maxPx = 0;
+            }
         }
         mFlingDeltaMode = appScrolled;
-        mFlingMinPx = minPx;
-        mFlingLastRowPx = pxToRows(startPx, rowHeight);
-        mFlingAnchorShiftPx = 0;
+        mFlingLastPx = 0;
+        mFlingPendingRows = 0;
         mFlingRawVelocity = rawVelocity;
         mFlingEvent = newFlingEvent;
-        mScroller.fling(0, startPx, 0, -Math.round(rawVelocity), 0, 0, minPx, maxPx);
-        int finalPx = mScroller.getFinalY();
-        mFlingEndsAtEdge = finalPx == minPx || finalPx == maxPx;
-        mFlingAbsorbedAtEdge = false;
+        mScroller.fling(0, 0, 0, -Math.round(rawVelocity), 0, 0, minPx, maxPx);
         mFlingRunnable = new Runnable() {
             @Override
             public void run() {
@@ -2423,103 +2403,97 @@ public final class TerminalView extends View {
             stopFlingAnimation();
             return;
         }
-        if (flingChannelChanged()) {
+        final boolean appScrolled = mEmulator.isMouseTrackingActive()
+                || mEmulator.isAlternateBufferActive();
+        if (appScrolled != mFlingDeltaMode) {
             stopFlingAnimation();
             return;
         }
-        boolean more = mScroller.computeScrollOffset();
         final float rowHeight = visualRowHeight();
-        final int currPx = mScroller.getCurrY();
-        // Content axis, not the raw scroller axis: every row of output that arrived since the
-        // gesture started is folded in here (and into mTopRow), so the row target follows the text.
-        final float posPx = currPx + mFlingAnchorShiftPx;
-        final int newRow = computeFlingRow(currPx, posPx, rowHeight);
-        final int diff = computeFlingDelta(newRow);
-        if (diff != 0) {
-            doScroll(mFlingEvent, diff);
-        }
-
-        if (shouldAbsorbFlingImpact()) {
-            absorbFlingImpact();
-        }
-
-        if (!more) {
-            captureFlingRemainder();
+        if (rowHeight <= 0f) {
             stopFlingAnimation();
             return;
         }
-        // Tail-cut: below ~FLING_TAIL_ROWS_PER_SEC rows/s the remaining travel is on the
-        // order of a row, but the quantized steps become individually visible ("staircase"
-        // tail). Skip the cut when the fling ends at an edge, so it lands exactly on the
-        // boundary (the spline edge deceleration is the desired finish there).
-        // getCurrVelocity() is a norm on current Android; take the magnitude anyway so the
-        // threshold can never silently become direction-dependent.
-        if (!mFlingEndsAtEdge
-                && Math.abs(mScroller.getCurrVelocity()) < FLING_TAIL_ROWS_PER_SEC * rowHeight) {
-            captureFlingRemainder();
+        final boolean more = mScroller.computeScrollOffset();
+        final int currPx = mScroller.getCurrY();
+        final int deltaPx = currPx - mFlingLastPx;
+        mFlingLastPx = currPx;
+        // AOSP list flings cap one frame's pixel delta to a screen height. A dropped frame
+        // must not skip several screens or throw a huge overshoot into the band at once.
+        final int maxFrameDeltaPx = Math.max(1, getHeight() - 1);
+        final int frameDeltaPx = Math.max(-maxFrameDeltaPx,
+                Math.min(maxFrameDeltaPx, deltaPx));
+        // One AOSP pixel-frame displacement -> quantized whole rows. The unfinished part stays
+        // in the shared accumulator, exactly like drag and wheel input.
+        final int rows = mScroll.step(frameDeltaPx, rowHeight);
+
+        if (mFlingDeltaMode) {
+            mFlingPendingRows = Math.max(-FLING_DELTA_MAX_PENDING_ROWS,
+                    Math.min(FLING_DELTA_MAX_PENDING_ROWS, mFlingPendingRows + rows));
+            final int emit = Math.max(-FLING_DELTA_MAX_ROWS_PER_FRAME,
+                    Math.min(FLING_DELTA_MAX_ROWS_PER_FRAME, mFlingPendingRows));
+            if (emit != 0) {
+                mFlingPendingRows -= emit;
+                doRoutedScroll(mFlingEvent, emit, true, 0);
+            }
+            if (more || mFlingPendingRows != 0) {
+                postOnAnimation(mFlingRunnable);
+            } else {
+                stopFlingAnimation();
+            }
+            return;
+        }
+
+        final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
+        final int targetUnclamped = mTopRow + rows;
+        final int targetRow = clampTopRow(targetUnclamped, transcriptRows);
+        final int appliedRows = targetRow - mTopRow;
+        final int overshootRows = targetUnclamped - targetRow;
+        if (appliedRows != 0) {
+            doRoutedScroll(mFlingEvent, appliedRows, false, transcriptRows);
+        }
+        clampScrollRemainderAtBounds(transcriptRows);
+
+        // AOSP list flings stop when trackMotionScroll hits the end and hand the remaining
+        // distance/velocity to the edge effect (AbsListView#FlingRunnable -> edgeReached).
+        // A real hit is an overshoot past the row bound, or a still-running scroller pushing
+        // outward while the edge row is already shown. A fling that naturally finishes on the
+        // edge (!more, no overshoot) must not absorb its stale last velocity.
+        final boolean atEdge = isFlingAtEdge(transcriptRows);
+        final boolean reachedEdge = overshootRows != 0
+                || (atEdge && more && frameDeltaPx != 0);
+        if (reachedEdge) {
+            if (ELASTIC_OVERDRAG_ENABLED) {
+                absorbFlingImpact(overshootRows, rowHeight, more);
+            }
+            stopFlingAnimation();
+            return;
+        }
+        if (!more) {
             stopFlingAnimation();
             return;
         }
         postOnAnimation(mFlingRunnable);
     }
 
-    private boolean flingChannelChanged() {
-        // The delivery channel must not change mid-flight: a fling that started streaming
-        // relative rows to the application cannot continue once the application turns mouse
-        // tracking off or leaves the alternate buffer, because its rows would suddenly start
-        // moving mTopRow instead of being forwarded to it.
-        boolean appScrolled = mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive();
-        return appScrolled != mFlingDeltaMode;
-    }
-
-    private int computeFlingRow(int currPx, float posPx, float rowHeight) {
+    private boolean isFlingAtEdge(int transcriptRows) {
         if (mFlingDeltaMode) {
-            return pxToRows(posPx, rowHeight);
+            return false;
         }
-        final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
-        return flingRowAt(currPx, posPx, rowHeight, mFlingMinPx, -transcriptRows);
+        if (mFlingRawVelocity > 0f) {
+            return mTopRow <= -transcriptRows;
+        }
+        return mTopRow >= 0;
     }
 
-    private int computeFlingDelta(int newRow) {
-        if (!mFlingDeltaMode) {
-            // Absolute mapping: the fractional remainder lives inside the scroller,
-            // so no quantization error accumulates across frames.
-            return newRow - mTopRow;
-        }
-        int diff = newRow - mFlingLastRowPx;
-        mFlingLastRowPx = newRow;
-        // Rate-limit synthetic wheel events: one frame must not burst a huge batch
-        // into the terminal application (tracking stays absolute, events are capped).
-        return Math.max(-FLING_DELTA_MAX_ROWS_PER_FRAME, Math.min(FLING_DELTA_MAX_ROWS_PER_FRAME, diff));
-    }
-
-    private boolean shouldAbsorbFlingImpact() {
-        return ELASTIC_OVERDRAG_ENABLED && !mFlingDeltaMode && !mFlingAbsorbedAtEdge;
-    }
-
-    private void absorbFlingImpact() {
-        // The fling ran into a boundary with velocity left over. Turn that impact into an
-        // over-drag proportional to it and spring straight back, so a hard flick visibly
-        // slams the screen against its limit instead of being swallowed by a hard stop.
-        // getCurrVelocity() is a NORM (always >= 0), so the direction comes from the gesture
-        // velocity the fling was launched with. mTopRow is the truth for "are we actually on
-        // the boundary".
-        float v = mScroller.getCurrVelocity();
-        if (v <= mMinFlingVelocity) {
-            return;
-        }
-        final int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
-        // Only the edge the fling is pushing AGAINST may absorb it: a fling leaving the
-        // bottom towards history is still sitting on mTopRow == 0 for its first frame
-        // (the sub-row delta rounds to 0), and must not read as an impact on the bottom.
+    private void absorbFlingImpact(int overshootRows, float rowHeight, boolean more) {
+        // The fling ran into a boundary with displacement and/or velocity left over. Feed both
+        // into the over-drag band, then let it spring straight back like the list edge effect.
         final boolean intoHistory = mFlingRawVelocity >= 0f;
-        final boolean atEdge = intoHistory
-                ? mTopRow <= -transcriptRows
-                : mTopRow >= 0;
-        if (atEdge) {
-            absorbIntoOverdrag(intoHistory ? 1 : -1, v);
-            mFlingAbsorbedAtEdge = true;
-        }
+        final int edgeSign = intoHistory ? 1 : -1;
+        final float overshootRaw = -overshootRows * rowHeight;
+        final float velocity = more ? mScroller.getCurrVelocity() : 0f;
+        absorbIntoOverdrag(edgeSign, velocity, overshootRaw);
     }
 
     /**
@@ -2540,51 +2514,6 @@ public final class TerminalView extends View {
             default:
                 return control + 96;
         }
-    }
-
-    /**
-     * Quantize a pixel position on the fling axis to whole rows. Truncation toward zero
-     * matches the drag path's {@code (int) (distanceY / visualRowHeight())}: the fractional
-     * part stays inside the scroller and never accumulates error.
-     */
-    private static int pxToRows(float px, float rowHeight) {
-        return rowHeight > 0f ? (int) (px / rowHeight) : 0;
-    }
-
-    /**
-     * Pixel position of a row address on the fling axis.
-     *
-     * <p>Floor, not round. With the stretched grid the row pitch is fractional, so rounding can
-     * put the position up to half a pixel above the row it belongs to; truncation toward zero in
-     * {@link #pxToRows} would then report the next row towards the live bottom. At the top of
-     * history the same rounding also makes the bound shallower than the real edge.</p>
-     */
-    static int flingPxForRow(int row, float rowHeight) {
-        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)) {
-            return 0;
-        }
-        return (int) Math.floor((double) row * rowHeight);
-    }
-
-    /**
-     * Row address for one fling frame.
-     *
-     * <p>The scroller runs on integer pixels while the stretched grid's pitch is fractional, so
-     * its bound can sit a fraction of a row above the mathematical edge. Dividing that integer by
-     * the pitch then lands just short of an integer row and truncation reports the row before the
-     * top. The fling stops there and the elastic over-drag never sees an impact. When the
-     * scroller is exactly on the top bound the content is on that edge by definition, so return
-     * the edge row instead of trusting the quotient.</p>
-     *
-     * <p>The live bottom needs no equivalent branch: its bound is exactly 0, and
-     * {@link #pxToRows} maps 0 to row 0.</p>
-     */
-    static int flingRowAt(int scrollerPx, float contentPx, float rowHeight,
-                          int minScrollerPx, int minRow) {
-        if (scrollerPx <= minScrollerPx) {
-            return minRow;
-        }
-        return pxToRows(contentPx, rowHeight);
     }
 
     private boolean isMouseScrollEvent(MotionEvent event) {
@@ -2609,8 +2538,23 @@ public final class TerminalView extends View {
         if (mEmulator == null) {
             return topRow;
         }
-        int transcriptRows = mEmulator.getScreen().getActiveTranscriptRows();
+        return clampTopRow(topRow, mEmulator.getScreen().getActiveTranscriptRows());
+    }
+
+    private static int clampTopRow(int topRow, int transcriptRows) {
         return Math.min(0, Math.max(-transcriptRows, topRow));
+    }
+
+    /** Move the viewport outside a scroll step: clear any fling and sub-row remainder. */
+    private void setTopRowDirect(int topRow) {
+        stopFlingAndClear();
+        mTopRow = topRow;
+    }
+
+    /** Re-anchor the viewport after output/geometry changes, dropping only outward remainder. */
+    private void reanchorTopRow(int topRow) {
+        mTopRow = topRow;
+        clampScrollRemainderAtBounds();
     }
 
     private void cancelPendingWorkerScroll() {
@@ -2673,6 +2617,7 @@ public final class TerminalView extends View {
             // viewport, so the selected text must stay under the handles; transcript growth is
             // compensated separately by adjustSelectionScroll().
             mTopRow = resolvedTopRow;
+            clampScrollRemainderAtBounds();
         }
         mEmulator.setAutoScrollDisabled(mTopRow != 0);
         updateScrollbarThumbView();
@@ -2694,20 +2639,23 @@ public final class TerminalView extends View {
         if (rowsDown == 0 || mEmulator == null) {
             return;
         }
-        doRoutedScroll(event, rowsDown);
+        final boolean appScrolled = mEmulator.isMouseTrackingActive()
+                || mEmulator.isAlternateBufferActive();
+        final int transcriptRows = appScrolled ? 0
+                : mEmulator.getScreen().getActiveTranscriptRows();
+        doRoutedScroll(event, rowsDown, appScrolled, transcriptRows);
     }
 
-    private void doRoutedScroll(MotionEvent event, int rowsDown) {
+    private void doRoutedScroll(MotionEvent event, int rowsDown,
+                                boolean appScrolled, int transcriptRows) {
         notifyUserInteraction();
         // Keep the transcript responsive for the common case, then let the worker make the
         // authoritative mouse / alternate-buffer / transcript decision. The route result tells
         // this path whether the optimistic move has to be kept, applied, or undone.
-        final boolean appScrolled = mEmulator.isMouseTrackingActive()
-            || mEmulator.isAlternateBufferActive();
         final int previousTopRow = mTopRow;
         boolean scrolled = false;
         if (!appScrolled) {
-            mTopRow = clampTopRow(mTopRow + rowsDown);
+            mTopRow = clampTopRow(mTopRow + rowsDown, transcriptRows);
             scrolled = mTopRow != previousTopRow;
             // While the user is scrolled up, follow the text instead of the buffer:
             // onScreenUpdated() compensates mTopRow for the rows shifted out of the transcript
@@ -2724,17 +2672,27 @@ public final class TerminalView extends View {
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (this.mEmulator != null && event.isFromSource(InputDevice.SOURCE_MOUSE) && event.getAction() == MotionEvent.ACTION_SCROLL) {
-            float axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        // Wheel input is applied directly to the scroll offset, as in AOSP lists
+        // (AbsListView/ScrollView/RecyclerView onGenericMotionEvent); it never starts a fling.
+        if (this.mEmulator != null && event.isFromSource(InputDevice.SOURCE_MOUSE)
+                && event.getAction() == MotionEvent.ACTION_SCROLL) {
+            final float axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
             if (axis == 0.0f) {
                 return true;
             }
-            float px = ((-axis) * this.mWheelScrollFactorPx) + this.mScrollRemainder;
-            int deltaRows = splitScrollPx(px);
+            // AOSP lists run their scroller against an absolute offset, so the next scroller
+            // frame replaces the wheel's shift. Here frames are relative deltas that would add
+            // up with the wheel; stopping the fling gives the wheel the same single-owner result.
+            if (mFlingRunnable != null) {
+                stopFlingAnimation();
+            }
+            // The quantizer consumes the same pixel displacement AOSP would put into scrollY.
+            final float px = (-axis * this.mWheelScrollFactorPx) + mScroll.remainderPx();
+            final int deltaRows = splitScrollPx(px);
             if (deltaRows != 0) {
                 doScroll(event, deltaRows);
-                return true;
             }
+            clampScrollRemainderAtBounds();
             return true;
         }
         return false;
@@ -2849,15 +2807,23 @@ public final class TerminalView extends View {
         return Float.NaN;
     }
 
-    private void absorbIntoOverdrag(int edgeSign, float velocity) {
-        if (canOverdrag() && FiniteMath.isFinite(velocity)) {
-            if (ElasticOverdrag.absorbVelocity(velocity, this.mDensity) <= 0.0f) {
-                releaseOverdrag();
-            } else {
-                ElasticOverdrag.Impact impact = ElasticOverdrag.impact(velocity, getHeight(), overdragUnitPx(), this.mDensity);
-                startOverdragImpact(this.mOverdragRawPx, edgeSign, impact);
-            }
+    private void absorbIntoOverdrag(int edgeSign, float velocity, float extraRaw) {
+        if (!canOverdrag() || !FiniteMath.isFinite(velocity) || !FiniteMath.isFinite(extraRaw)) {
+            return;
         }
+        final float unitPx = overdragUnitPx();
+        final float baseRaw = ElasticOverdrag.clampRaw(
+                this.mOverdragRawPx + extraRaw, getHeight(), unitPx);
+        if (ElasticOverdrag.absorbVelocity(velocity, this.mDensity) <= 0.0f) {
+            if (baseRaw != this.mOverdragRawPx) {
+                setOverdragRaw(baseRaw);
+            }
+            releaseOverdrag();
+            return;
+        }
+        ElasticOverdrag.Impact impact = ElasticOverdrag.impact(
+                velocity, getHeight(), unitPx, this.mDensity);
+        startOverdragImpact(baseRaw, edgeSign, impact);
     }
 
     private void startOverdragImpact(float baseRaw, int edgeSign, ElasticOverdrag.Impact impact) {
@@ -2937,13 +2903,22 @@ public final class TerminalView extends View {
     }
 
     public int splitScrollPx(float px) {
-        float rowHeight = visualRowHeight();
-        if (rowHeight <= 0.0f) {
-            return 0;
+        return mScroll.quantizeTotal(px, visualRowHeight());
+    }
+
+    /** Drop a remainder that points outward at a transcript edge, like AOSP clamping offset. */
+    private void clampScrollRemainderAtBounds() {
+        if (mEmulator == null) {
+            return;
         }
-        int deltaRows = (int) (px / rowHeight);
-        this.mScrollRemainder = px - (deltaRows * rowHeight);
-        return deltaRows;
+        if (mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive()) {
+            return;
+        }
+        clampScrollRemainderAtBounds(mEmulator.getScreen().getActiveTranscriptRows());
+    }
+
+    private void clampScrollRemainderAtBounds(int transcriptRows) {
+        mScroll.clampAtBoundaries(mTopRow, -transcriptRows, 0);
     }
 
     /** Ask the parent (if any) to allow or disallow intercepting this touch gesture. */
@@ -3125,6 +3100,7 @@ public final class TerminalView extends View {
         float previousCenterY = mScrollbarDragCenterY;
         mScrollbarDragCenterY = fingerY;
         mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
+        mScroll.clear();
         performScrollbarMarkFeedback(previousCenterY, mScrollbarDragCenterY);
         // Ask the worker for this viewport before the invalidate below, so the drag can draw the
         // matching frame in the same vsync when the worker is keeping up.
@@ -4406,8 +4382,11 @@ public final class TerminalView extends View {
             return;
         }
         cancelPendingWorkerScroll();
-        if (this.mFlingRawVelocity > 0.0f || !this.mScroller.isFinished()) {
+        if (isFlingActive()) {
             stopFlingAndClear();
+        } else {
+            stopFlingAnimation();
+            mScroll.clear();
         }
         if (this.mOverdragRawPx != 0.0f || this.mOverdragPx != 0) {
             resetOverdrag();
@@ -4454,7 +4433,7 @@ public final class TerminalView extends View {
         boolean needUncoveredRecovery = needsUncoveredRecovery(isFullClip);
         int minTopRow = -this.mEmulator.getScreen().getActiveTranscriptRows();
         if (this.mTopRow < minTopRow) {
-            this.mTopRow = minTopRow;
+            reanchorTopRow(minTopRow);
         }
         if (mWorkerScrollRequests.isEmpty()) {
             this.mEmulator.ensureViewportTopRow(this.mTopRow);
@@ -4921,7 +4900,7 @@ public final class TerminalView extends View {
 
     public void setTopRow(int mTopRow) {
         cancelPendingWorkerScroll();
-        this.mTopRow = mTopRow;
+        setTopRowDirect(mTopRow);
         updateScrollbarThumbView();
     }
 
@@ -4954,7 +4933,8 @@ public final class TerminalView extends View {
                 }
                 // Selection rows are content coordinates. Moving the viewport changes where they
                 // are painted, not which cells they cover, so do not shift the handles here.
-                mTopRow = resolvedTopRow;
+                cancelPendingWorkerScroll();
+                setTopRowDirect(resolvedTopRow);
                 mEmulator.setAutoScrollDisabled(mTopRow != 0);
                 updateScrollbarThumbView();
                 awakenScrollBars();
@@ -5012,6 +4992,7 @@ public final class TerminalView extends View {
 
     private void applyScrollRestore(int topRow, int savedTranscriptRows) {
         cancelPendingWorkerScroll();
+        stopFlingAndClear();
         if (this.mEmulator == null) {
             return;
         }

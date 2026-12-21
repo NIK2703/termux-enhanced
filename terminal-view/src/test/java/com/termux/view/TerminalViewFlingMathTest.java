@@ -1,111 +1,114 @@
 package com.termux.view;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import com.termux.view.support.QuantizedScroll;
 
 import org.junit.Test;
 
 /**
- * Regression tests for the fling's row/pixel mapping on a stretched glyph grid.
+ * Fling-bound arithmetic in the quantized scroll adapter on a stretched glyph grid.
  *
- * <p>The stretched grid has a fractional row pitch. The scroller still works in whole pixels, so
- * its start position and top bound must be floored rather than rounded. Without that, an inertial
- * scroll into history stops one row short of the top and never reaches the elastic over-drag.</p>
+ * <p>The reference is the AOSP {@code OverScroller} contract used by the lists: the integer
+ * scroller must be able to reach the clamped final position at both ends of the range
+ * ({@code SplineOverScroller.fling} sets {@code mFinal} to {@code min}/{@code max} and adjusts the
+ * duration). Here the scroller axis is a displacement from 0, so the bounds are the pixel
+ * displacements that make the AOSP final clamp land on the terminal's edge rows even when the row
+ * pitch is fractional and a drag already left a sub-row remainder.</p>
  */
 public class TerminalViewFlingMathTest {
 
     private static final float STRETCHED_ROW_HEIGHT = 38.4f; // 1920 px / 50 rows
 
-    @Test
-    public void topBoundMapsToTopRow() {
-        final int transcriptRows = 100;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
-
-        assertEquals(-transcriptRows, TerminalView.flingRowAt(
-                minPx, minPx, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
-    }
+    private static final float[] PITCHES = {21.3f, 37.5f, 38.4f, 44.0f, 50.0f, 63.7f};
+    private static final float[] REMAINDER_FRACTIONS = {
+            -0.99f, -0.75f, -0.5f, -0.25f, -0.01f, 0f, 0.01f, 0.25f, 0.5f, 0.75f, 0.99f};
 
     @Test
-    public void thousandRowHistoryTopBoundMapsToTopRow() {
-        final int transcriptRows = 1000;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
+    public void minBoundIsAospFloorThatStillReachesTheHistoryTop() {
+        final int rowsToTop = 100;
+        for (float pitch : PITCHES) {
+            for (float fraction : REMAINDER_FRACTIONS) {
+                final float remainder = fraction * pitch;
+                final float exact = -rowsToTop * pitch - remainder;
+                final int bound = QuantizedScroll.flingMinPx(rowsToTop, pitch, remainder);
 
-        assertEquals(-transcriptRows, TerminalView.flingRowAt(
-                minPx, minPx, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
-    }
+                // AOSP clamps the integer scroller final to min. The largest integer displacement
+                // that still reaches the edge is floor(exact); one pixel less no longer reaches.
+                assertEquals((long) Math.floor(exact), bound);
+                assertTrue(bound <= exact);
+                assertTrue(bound + 1 > exact);
 
-    @Test
-    public void singleHistoryRowTopBoundMapsToThatRow() {
-        final int transcriptRows = 1;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
-
-        assertEquals(-1, TerminalView.flingRowAt(
-                minPx, minPx, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
-    }
-
-    @Test
-    public void startRowMapsToItselfOnFractionalPitch() {
-        final int transcriptRows = 100;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
-
-        for (int topRow = -1; topRow >= -transcriptRows; topRow--) {
-            final int startPx = TerminalView.flingPxForRow(topRow, STRETCHED_ROW_HEIGHT);
-            assertEquals(topRow, TerminalView.flingRowAt(
-                    startPx, startPx, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
+                final QuantizedScroll scroll = new QuantizedScroll();
+                scroll.quantizeTotal(remainder, pitch);
+                assertEquals(-rowsToTop, scroll.step(bound, pitch));
+                // At the edge the residual overshoot is dropped like an AOSP clamped offset.
+                scroll.clampAtBoundaries(-rowsToTop, -rowsToTop, 0);
+                assertEquals(0f, scroll.remainderPx(), 0f);
+            }
         }
     }
 
     @Test
-    public void bottomBoundMapsToLiveBottom() {
+    public void maxBoundIsAospCeilThatStillReachesTheLiveBottom() {
+        final int rowsToBottom = 100;
+        for (float pitch : PITCHES) {
+            for (float fraction : REMAINDER_FRACTIONS) {
+                final float remainder = fraction * pitch;
+                final float exact = rowsToBottom * pitch - remainder;
+                final int bound = QuantizedScroll.flingMaxPx(rowsToBottom, pitch, remainder);
+
+                assertEquals((long) Math.ceil(exact), bound);
+                assertTrue(bound >= exact);
+                assertTrue(bound - 1 < exact);
+
+                final QuantizedScroll scroll = new QuantizedScroll();
+                scroll.quantizeTotal(remainder, pitch);
+                assertEquals(rowsToBottom, scroll.step(bound, pitch));
+                scroll.clampAtBoundaries(0, -rowsToBottom, 0);
+                assertEquals(0f, scroll.remainderPx(), 0f);
+            }
+        }
+    }
+
+    @Test
+    public void stretchedPitchEdgeReachesExactTopRow() {
         final int transcriptRows = 100;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
-
-        assertEquals(0, TerminalView.flingRowAt(
-                0, 0, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
+        final int minPx = QuantizedScroll.flingMinPx(
+                transcriptRows, STRETCHED_ROW_HEIGHT, 0f);
+        final QuantizedScroll scroll = new QuantizedScroll();
+        assertEquals(-transcriptRows, scroll.step(minPx, STRETCHED_ROW_HEIGHT));
     }
 
     @Test
-    public void topBoundUsesCurrentTranscriptAfterOutputShift() {
-        final int transcriptRowsAtStart = 100;
-        final int outputRows = 3;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRowsAtStart, STRETCHED_ROW_HEIGHT);
-        final float shiftedContentPx = minPx - outputRows * STRETCHED_ROW_HEIGHT;
-
-        assertEquals(-(transcriptRowsAtStart + outputRows), TerminalView.flingRowAt(
-                minPx, shiftedContentPx, STRETCHED_ROW_HEIGHT, minPx,
-                -(transcriptRowsAtStart + outputRows)));
+    public void singleHistoryRowReachesThatRow() {
+        final QuantizedScroll scroll = new QuantizedScroll();
+        final int minPx = QuantizedScroll.flingMinPx(1, STRETCHED_ROW_HEIGHT, 0f);
+        assertEquals(-1, scroll.step(minPx, STRETCHED_ROW_HEIGHT));
     }
 
     @Test
-    public void midAxisStillUsesTruncatedContentPosition() {
-        final int transcriptRows = 100;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, STRETCHED_ROW_HEIGHT);
-        final int scrollerPx = -1000;
-        final float contentPx = scrollerPx - 2 * STRETCHED_ROW_HEIGHT;
-
-        assertEquals((int) (contentPx / STRETCHED_ROW_HEIGHT), TerminalView.flingRowAt(
-                scrollerPx, contentPx, STRETCHED_ROW_HEIGHT, minPx, -transcriptRows));
-    }
-
-    /**
-     * At this offset the integer pixel axis is beyond float's exact-integer range (2^24), so the
-     * quotient is a fraction of a row above the top. The boundary branch must still land on the
-     * top row; floor alone corrects the bound's sub-pixel error, not this float conversion error.
-     */
-    @Test
-    public void topBoundBeyondFloatExactIntegersMapsToTopRow() {
+    public void topBoundBeyondFloatExactIntegersStillReachesTopRow() {
         final int transcriptRows = 49999;
         final float rowHeight = 339f;
-        final int minPx = TerminalView.flingPxForRow(-transcriptRows, rowHeight);
-
-        assertEquals(-transcriptRows, TerminalView.flingRowAt(
-                minPx, minPx, rowHeight, minPx, -transcriptRows));
+        final int minPx = QuantizedScroll.flingMinPx(transcriptRows, rowHeight, 0f);
+        final QuantizedScroll scroll = new QuantizedScroll();
+        assertEquals(-transcriptRows, scroll.step(minPx, rowHeight));
     }
 
     @Test
-    public void degeneratePitchProducesZero() {
-        assertEquals(0, TerminalView.flingPxForRow(-10, 0f));
-        assertEquals(0, TerminalView.flingPxForRow(-10, -1f));
-        assertEquals(0, TerminalView.flingPxForRow(-10, Float.NaN));
-        assertEquals(0, TerminalView.flingPxForRow(-10, Float.POSITIVE_INFINITY));
+    public void degenerateInputsProduceZero() {
+        assertEquals(0, QuantizedScroll.flingMinPx(10, 0f, 0f));
+        assertEquals(0, QuantizedScroll.flingMinPx(10, -1f, 0f));
+        assertEquals(0, QuantizedScroll.flingMinPx(10, Float.NaN, 0f));
+        assertEquals(0, QuantizedScroll.flingMinPx(10, Float.POSITIVE_INFINITY, 0f));
+        assertEquals(0, QuantizedScroll.flingMaxPx(10, 0f, 0f));
+        assertEquals(0, QuantizedScroll.flingMaxPx(10, -1f, 0f));
+        assertEquals(0, QuantizedScroll.flingMaxPx(10, Float.NaN, 0f));
+        assertEquals(0, QuantizedScroll.flingMaxPx(10, Float.POSITIVE_INFINITY, 0f));
+        // A remainder outside (-rowHeight, rowHeight) is not a valid accumulator state.
+        assertEquals(0, QuantizedScroll.flingMinPx(10, 20f, 20f));
+        assertEquals(0, QuantizedScroll.flingMaxPx(10, 20f, -20f));
     }
 }
