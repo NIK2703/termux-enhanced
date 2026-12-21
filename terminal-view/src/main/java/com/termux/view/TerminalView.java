@@ -1987,19 +1987,6 @@ public final class TerminalView extends View {
      *
      * @param percent 0 = opaque (wallpaper disabled), 50 = maximum transparency.
      */
-    /** Clear all collected Java emoji-render profiling samples and counters. */
-    public void resetEmojiRenderProfiling() {
-        if (mRenderer != null) {
-            mRenderer.resetEmojiRenderProfiling();
-        }
-    }
-
-    /** Human-readable snapshot of the Java emoji-render profiling statistics. */
-    public String emojiRenderProfileReport() {
-        return mRenderer == null ? "EmojiRenderProfiler: no renderer"
-            : mRenderer.emojiRenderProfileReport();
-    }
-
     public void setBackgroundTransparencyPercent(int percent) {
         if (percent < 0) {
             percent = 0;

@@ -116,8 +116,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         final ShapingProfile profile;
         /** Guarded by {@link #TABLE_LOCK}: a background shape request was accepted. */
         volatile boolean requested;
-        /** Profiler that requested the current queued job; immutable while queued. */
-        volatile EmojiRenderProfiler pendingProfiler;
         /** Set by the caller that evicts or clears the entry. */
         volatile boolean cancelled;
         /** Null until the background cache thread publishes a shaped result or rejection. */
@@ -160,33 +158,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         new ArrayBlockingQueue<>(WORKER_QUEUE_LIMIT);
     private static volatile boolean sWorkerStarted;
 
-    /** Reused by the worker loop to carry per-fragment timings to the profiler. */
-    private static final class ShapeTiming {
-        long shapeNanos;
-        long shapeMaxNanos;
-        int shapeCalls;
-        long extractNanos;
-        long extractMaxNanos;
-        int extractCalls;
-        long measureNanos;
-        long measureMaxNanos;
-        int measureCalls;
-        int fontChangesInside;
-
-        void reset() {
-            shapeNanos = 0L;
-            shapeMaxNanos = 0L;
-            shapeCalls = 0;
-            extractNanos = 0L;
-            extractMaxNanos = 0L;
-            extractCalls = 0;
-            measureNanos = 0L;
-            measureMaxNanos = 0L;
-            measureCalls = 0;
-            fontChangesInside = 0;
-        }
-    }
-
     @Override
     String debugStats() {
         return "seen=" + sSeen.get()
@@ -198,8 +169,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             + " glyphs=" + sGlyphCount.get();
     }
 
-    EmojiBatchShapedCacheV31(long configHash, EmojiRenderProfiler profiler, Paint shapingPaint) {
-        super(configHash, profiler);
+    EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint) {
+        super(configHash);
         mShapeProfile = new ShapingProfile(shapingPaint);
     }
 
@@ -230,7 +201,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         } catch (RuntimeException ignored) {
             // Priority is only a scheduling hint.
         }
-        final ShapeTiming timing = new ShapeTiming();
         for (;;) {
             final Entry entry;
             try {
@@ -238,22 +208,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             } catch (InterruptedException e) {
                 continue;
             }
-            final EmojiRenderProfiler profiler = entry.pendingProfiler;
-            if (entry.cancelled) {
-                if (profiler != null) {
-                    profiler.addAsyncCounter(
-                        EmojiRenderProfiler.COUNTER_VISUAL_SHAPE_RESULTS_STALE, 1);
-                }
+            if (entry.cancelled || entry.data != null) {
                 continue;
             }
-            if (entry.data != null || profiler == null) {
-                continue;
-            }
-            final long totalStart = System.nanoTime();
-            timing.reset();
-            final ShapedData data = shapeEntry(entry, timing);
-            final long totalNanos = Math.max(0L, System.nanoTime() - totalStart);
-            publishShapeResult(entry, data, timing, totalNanos, profiler);
+            final ShapedData data = shapeEntry(entry);
+            publishShapeResult(entry, data);
         }
     }
 
@@ -263,12 +222,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     }
 
     /** Shape one fragment into immutable glyph data. Never reads or mutates cache state. */
-    private static ShapedData shapeEntry(Entry entry, ShapeTiming timing) {
+    private static ShapedData shapeEntry(Entry entry) {
         final char[] text = entry.text;
         final int count = entry.textLength;
         final Paint paint = entry.profile.paint;
 
-        final long shapeStart = System.nanoTime();
         final PositionedGlyphs shaped;
         try {
             shaped = TextRunShaper.shapeTextRun(
@@ -276,19 +234,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         } catch (RuntimeException e) {
             return ShapedData.REJECTED;
         }
-        final long shapeElapsed = Math.max(0L, System.nanoTime() - shapeStart);
-        timing.shapeCalls++;
-        timing.shapeNanos += shapeElapsed;
-        if (shapeElapsed > timing.shapeMaxNanos) {
-            timing.shapeMaxNanos = shapeElapsed;
-        }
         final int glyphCount = shaped.glyphCount();
         if (glyphCount <= 0 || glyphCount > MAX_GLYPHS) {
             return ShapedData.REJECTED;
         }
 
-        final long extractStart = System.nanoTime();
-        timing.extractCalls++;
         final int[] glyphIds = new int[glyphCount];
         final float[] glyphPositions = new float[glyphCount * 2];
         final int segmentCapacity = Math.min(glyphCount, MAX_SEGMENTS);
@@ -306,9 +256,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     break;
                 }
                 if (runFont == null || (runFont != font && !runFont.equals(font))) {
-                    if (runFont != null) {
-                        timing.fontChangesInside++;
-                    }
                     if (segmentCount >= MAX_SEGMENTS) {
                         rejected = true;
                         break;
@@ -328,28 +275,16 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         } catch (RuntimeException e) {
             rejected = true;
         }
-        final long extractElapsed = Math.max(0L, System.nanoTime() - extractStart);
-        timing.extractNanos += extractElapsed;
-        if (extractElapsed > timing.extractMaxNanos) {
-            timing.extractMaxNanos = extractElapsed;
-        }
         if (rejected) {
             return ShapedData.REJECTED;
         }
 
-        final long measureStart = System.nanoTime();
-        timing.measureCalls++;
         final float advance;
         try {
             // Same value measureRunWidth() returns for a zero-spacing shaping paint.
             advance = paint.getRunAdvance(text, 0, count, 0, count, false, count);
         } catch (RuntimeException e) {
             return ShapedData.REJECTED;
-        }
-        final long measureElapsed = Math.max(0L, System.nanoTime() - measureStart);
-        timing.measureNanos += measureElapsed;
-        if (measureElapsed > timing.measureMaxNanos) {
-            timing.measureMaxNanos = measureElapsed;
         }
         if (!Float.isFinite(advance)) {
             return ShapedData.REJECTED;
@@ -358,45 +293,16 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             segmentStarts, segmentCounts, segmentFonts);
     }
 
-    /** Publish the shaped data into its entry and account for the off-thread work. */
-    private static void publishShapeResult(Entry entry, ShapedData data, ShapeTiming timing,
-                                           long totalNanos, EmojiRenderProfiler profiler) {
-        final long children = timing.shapeNanos + timing.extractNanos + timing.measureNanos;
-        final long selfNanos = Math.max(0L, totalNanos - children);
-        profiler.addAsync(EmojiRenderProfiler.CACHE_PROMOTE, 1, totalNanos, selfNanos,
-            totalNanos);
-        if (timing.shapeCalls > 0) {
-            profiler.addAsync(EmojiRenderProfiler.CACHE_SHAPE, timing.shapeCalls,
-                timing.shapeNanos, timing.shapeNanos, timing.shapeMaxNanos);
-        }
-        if (timing.extractCalls > 0) {
-            profiler.addAsync(EmojiRenderProfiler.CACHE_SHAPE_EXTRACT, timing.extractCalls,
-                timing.extractNanos, timing.extractNanos, timing.extractMaxNanos);
-        }
-        if (timing.measureCalls > 0) {
-            profiler.addAsync(EmojiRenderProfiler.CACHE_MEASURE, timing.measureCalls,
-                timing.measureNanos, timing.measureNanos, timing.measureMaxNanos);
-        }
+    /** Publish the shaped data into its entry. */
+    private static void publishShapeResult(Entry entry, ShapedData data) {
         if (entry.cancelled) {
             // Evicted or cleared while shaping: the work happened, but nothing should observe it.
-            profiler.addAsyncCounter(
-                EmojiRenderProfiler.COUNTER_VISUAL_SHAPE_RESULTS_STALE, 1);
             return;
         }
         if (data.rejected) {
             sRejected.incrementAndGet();
         } else {
             sPromoted.incrementAndGet();
-        }
-        profiler.addAsyncCounter(EmojiRenderProfiler.COUNTER_VISUAL_SHAPE_JOBS_COMPLETED, 1);
-        if (timing.fontChangesInside > 0) {
-            profiler.addAsyncCounter(EmojiRenderProfiler.COUNTER_FONT_CHANGES_INSIDE_FRAGMENT,
-                timing.fontChangesInside);
-        }
-        if (entry.mode == MODE_VISUAL && !data.rejected) {
-            profiler.addAsyncCounter(EmojiRenderProfiler.COUNTER_VISUAL_PROMOTIONS, 1);
-            profiler.addAsyncCounter(EmojiRenderProfiler.COUNTER_VISUAL_SEGMENTS,
-                data.segmentCount);
         }
         // Volatile publication: the next render-thread lookup observes the ready data.
         entry.data = data;
@@ -448,15 +354,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (existing != null) {
             return existing;
         }
-        final int token = profiler.begin(EmojiRenderProfiler.CACHE_RECORD);
-        try {
-            final Entry created =
-                new Entry(config, hash, mode, mShapeProfile, text, start, count);
-            insertLocked(bucket, created);
-            return created;
-        } finally {
-            profiler.end(token);
-        }
+        final Entry created = new Entry(config, hash, mode, mShapeProfile, text, start, count);
+        insertLocked(bucket, created);
+        return created;
     }
 
     /** Get a shared entry, creating it on the first sight of this fragment key. */
@@ -470,21 +370,15 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 return existing;
             }
         }
-        final int token = profiler.begin(EmojiRenderProfiler.CACHE_RECORD);
-        try {
-            final Entry created =
-                new Entry(config, hash, mode, mShapeProfile, text, start, count);
-            synchronized (TABLE_LOCK) {
-                final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
-                    count);
-                if (existing != null) {
-                    return existing;
-                }
-                insertLocked(bucket, created);
-                return created;
+        final Entry created = new Entry(config, hash, mode, mShapeProfile, text, start, count);
+        synchronized (TABLE_LOCK) {
+            final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
+                count);
+            if (existing != null) {
+                return existing;
             }
-        } finally {
-            profiler.end(token);
+            insertLocked(bucket, created);
+            return created;
         }
     }
 
@@ -494,24 +388,15 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      */
     private void requestShape(Entry entry) {
         ensureWorkerStarted();
-        final boolean queued;
         synchronized (TABLE_LOCK) {
             if (entry.cancelled || entry.data != null || entry.requested) {
                 return;
             }
             entry.requested = true;
-            entry.pendingProfiler = profiler;
-            queued = WORKER_QUEUE.offer(entry);
-            if (!queued) {
+            if (!WORKER_QUEUE.offer(entry)) {
                 // Queue is full: keep the entry unrequested so a later frame can retry.
                 entry.requested = false;
-                entry.pendingProfiler = null;
             }
-        }
-        if (queued) {
-            profiler.addCounter(EmojiRenderProfiler.COUNTER_VISUAL_SHAPE_JOBS_QUEUED, 1);
-        } else {
-            profiler.addCounter(EmojiRenderProfiler.COUNTER_VISUAL_SHAPE_JOBS_DROPPED, 1);
         }
     }
 
@@ -546,22 +431,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
 
     @Override
     int drawOrShape(Canvas canvas, Batch b) {
-        final int token = profiler.begin(EmojiRenderProfiler.CACHE_CALL);
-        try {
-            return drawOrShapeBatchInner(canvas, b);
-        } finally {
-            profiler.end(token);
-        }
+        return drawOrShapeBatchInner(canvas, b);
     }
 
     @Override
     int drawOrShape(Canvas canvas, PreparedBatch b) {
-        final int token = profiler.begin(EmojiRenderProfiler.CACHE_CALL);
-        try {
-            return drawOrShapePrepared(canvas, b);
-        } finally {
-            profiler.end(token);
-        }
+        return drawOrShapePrepared(canvas, b);
     }
 
     private int drawOrShapePrepared(Canvas canvas, PreparedBatch b) {
@@ -579,83 +454,65 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
             return RESULT_LEGACY;
         }
-        final int lookupToken = profiler.begin(EmojiRenderProfiler.CACHE_LOOKUP);
-        try {
-            final int[] fragments = b.fragments;
-            final int fragmentOffset = b.fragmentOffset;
-            final int fragmentBase = fragmentOffset / FRAGMENT_STRIDE;
-            final Entry[] pendingEntries = mLookupEntries;
-            int pendingCount = 0;
-            boolean anyRejected = false;
-            // One table lock covers the whole batch instead of one lock acquisition per
-            // fragment; creating a missing entry happens under the same lock, without the
-            // old unlock/allocate/relock double lookup. Reading the published result in
-            // the same pass avoids a second walk over every hit fragment.
-            synchronized (TABLE_LOCK) {
-                for (int f = 0; f < fragmentCount; f++) {
-                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-                    final int relativeStart = fragments[offset + FRAGMENT_START];
-                    final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
-                    final int start = b.textStart + relativeStart;
-                    final long hash = b.fragmentHashes[fragmentBase + f];
-                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
-                        MODE_VISUAL, b.text, start, count);
-                    final ShapedData data = entry.data;
-                    if (data == null) {
-                        pendingEntries[pendingCount++] = entry;
-                        mLookupShapes[f] = null;
-                    } else {
-                        if (data.rejected) {
-                            anyRejected = true;
-                        }
-                        mLookupShapes[f] = data;
+        final int[] fragments = b.fragments;
+        final int fragmentOffset = b.fragmentOffset;
+        final int fragmentBase = fragmentOffset / FRAGMENT_STRIDE;
+        final Entry[] pendingEntries = mLookupEntries;
+        int pendingCount = 0;
+        boolean anyRejected = false;
+        // One table lock covers the whole batch instead of one lock acquisition per
+        // fragment; creating a missing entry happens under the same lock, without the
+        // old unlock/allocate/relock double lookup. Reading the published result in
+        // the same pass avoids a second walk over every hit fragment.
+        synchronized (TABLE_LOCK) {
+            for (int f = 0; f < fragmentCount; f++) {
+                final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+                final int relativeStart = fragments[offset + FRAGMENT_START];
+                final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
+                final int start = b.textStart + relativeStart;
+                final long hash = b.fragmentHashes[fragmentBase + f];
+                final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
+                    MODE_VISUAL, b.text, start, count);
+                final ShapedData data = entry.data;
+                if (data == null) {
+                    pendingEntries[pendingCount++] = entry;
+                    mLookupShapes[f] = null;
+                } else {
+                    if (data.rejected) {
+                        anyRejected = true;
                     }
+                    mLookupShapes[f] = data;
                 }
             }
-            for (int p = 0; p < pendingCount; p++) {
-                final Entry entry = pendingEntries[p];
-                if (!entry.requested) {
-                    requestShape(entry);
-                }
-            }
-            if (anyRejected) {
-                return RESULT_REJECTED;
-            }
-            if (pendingCount != 0) {
-                sSeen.incrementAndGet();
-                return RESULT_SEEN;
-            }
-        } finally {
-            profiler.end(lookupToken);
         }
-        final int replayToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY);
-        final boolean drawn;
-        try {
-            final float[] origins = mScratchOrigins;
-            int totalGlyphs = 0;
-            int totalSegments = 0;
-            final int prepToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY_PREP);
-            try {
-                final int[] fragments = b.fragments;
-                final int fragmentOffset = b.fragmentOffset;
-                for (int f = 0; f < fragmentCount; f++) {
-                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-                    final ShapedData data = mLookupShapes[f];
-                    totalGlyphs += data.glyphCount;
-                    totalSegments += data.segmentCount;
-                    origins[f] = visualFragmentOriginX(b.batchOriginX,
-                        fragments[offset + FRAGMENT_COLUMN],
-                        fragments[offset + FRAGMENT_SPAN_COLUMNS],
-                        b.cellWidth, data.advance);
-                }
-            } finally {
-                profiler.end(prepToken);
+        for (int p = 0; p < pendingCount; p++) {
+            final Entry entry = pendingEntries[p];
+            if (!entry.requested) {
+                requestShape(entry);
             }
-            drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
-                totalGlyphs, totalSegments);
-        } finally {
-            profiler.end(replayToken);
         }
+        if (anyRejected) {
+            return RESULT_REJECTED;
+        }
+        if (pendingCount != 0) {
+            sSeen.incrementAndGet();
+            return RESULT_SEEN;
+        }
+        final float[] origins = mScratchOrigins;
+        int totalGlyphs = 0;
+        int totalSegments = 0;
+        for (int f = 0; f < fragmentCount; f++) {
+            final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+            final ShapedData data = mLookupShapes[f];
+            totalGlyphs += data.glyphCount;
+            totalSegments += data.segmentCount;
+            origins[f] = visualFragmentOriginX(b.batchOriginX,
+                fragments[offset + FRAGMENT_COLUMN],
+                fragments[offset + FRAGMENT_SPAN_COLUMNS],
+                b.cellWidth, data.advance);
+        }
+        final boolean drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
+            totalGlyphs, totalSegments);
         if (!drawn) {
             return RESULT_REJECTED;
         }
@@ -675,67 +532,52 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             return RESULT_LEGACY;
         }
         final int mode = b.mode;
-        final int lookupToken = profiler.begin(EmojiRenderProfiler.CACHE_LOOKUP);
-        try {
-            boolean allReady = true;
-            boolean anyRejected = false;
-            for (int f = 0; f < fragmentCount; f++) {
-                final int start = b.fragmentStarts[f];
-                final int count = b.fragmentCharCounts[f];
-                final long hash = hashFragment(mode, b.skewBits, b.scaleXBits, b.textSizeBits,
-                    b.fakeBold, configHash, b.text, start, count);
-                Entry entry = getOrCreateEntry(hash, mode, b.text, start, count);
-                final ShapedData data = entry.data;
-                if (data == null) {
-                    if (!entry.requested) {
-                        requestShape(entry);
-                    }
-                    allReady = false;
-                    mLookupShapes[f] = null;
-                    continue;
+        boolean allReady = true;
+        boolean anyRejected = false;
+        for (int f = 0; f < fragmentCount; f++) {
+            final int start = b.fragmentStarts[f];
+            final int count = b.fragmentCharCounts[f];
+            final long hash = hashFragment(mode, b.skewBits, b.scaleXBits, b.textSizeBits,
+                b.fakeBold, configHash, b.text, start, count);
+            Entry entry = getOrCreateEntry(hash, mode, b.text, start, count);
+            final ShapedData data = entry.data;
+            if (data == null) {
+                if (!entry.requested) {
+                    requestShape(entry);
                 }
-                if (data.rejected) {
-                    anyRejected = true;
-                }
-                mLookupShapes[f] = data;
+                allReady = false;
+                mLookupShapes[f] = null;
+                continue;
             }
-            if (anyRejected) {
-                return RESULT_REJECTED;
+            if (data.rejected) {
+                anyRejected = true;
             }
-            if (!allReady) {
-                sSeen.incrementAndGet();
-                return RESULT_SEEN;
-            }
-        } finally {
-            profiler.end(lookupToken);
+            mLookupShapes[f] = data;
         }
-        final int replayToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY);
+        if (anyRejected) {
+            return RESULT_REJECTED;
+        }
+        if (!allReady) {
+            sSeen.incrementAndGet();
+            return RESULT_SEEN;
+        }
         final boolean drawn;
-        try {
-            if (mode == MODE_VISUAL) {
-                final float[] origins = mScratchOrigins;
-                int totalGlyphs = 0;
-                int totalSegments = 0;
-                final int prepToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY_PREP);
-                try {
-                    for (int f = 0; f < fragmentCount; f++) {
-                        final ShapedData data = mLookupShapes[f];
-                        totalGlyphs += data.glyphCount;
-                        totalSegments += data.segmentCount;
-                        origins[f] = visualFragmentOriginX(b.batchOriginX,
-                            b.fragmentColumns[f], b.fragmentSpanColumns[f], b.cellWidth,
-                            data.advance);
-                    }
-                } finally {
-                    profiler.end(prepToken);
-                }
-                drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
-                    totalGlyphs, totalSegments);
-            } else {
-                drawn = replayNatural(canvas, b, fragmentCount);
+        if (mode == MODE_VISUAL) {
+            final float[] origins = mScratchOrigins;
+            int totalGlyphs = 0;
+            int totalSegments = 0;
+            for (int f = 0; f < fragmentCount; f++) {
+                final ShapedData data = mLookupShapes[f];
+                totalGlyphs += data.glyphCount;
+                totalSegments += data.segmentCount;
+                origins[f] = visualFragmentOriginX(b.batchOriginX,
+                    b.fragmentColumns[f], b.fragmentSpanColumns[f], b.cellWidth,
+                    data.advance);
             }
-        } finally {
-            profiler.end(replayToken);
+            drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
+                totalGlyphs, totalSegments);
+        } else {
+            drawn = replayNatural(canvas, b, fragmentCount);
         }
         if (!drawn) {
             return RESULT_REJECTED;
@@ -822,17 +664,10 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private void drawVisualGlyphs(Canvas canvas, Paint paint, int[] glyphIds,
                                   float[] positions, int glyphOffset, int positionOffset,
                                   int glyphCount, Font font) {
-        final int token = profiler.begin(EmojiRenderProfiler.CACHE_DRAW_GLYPHS);
-        try {
-            canvas.drawGlyphs(glyphIds, glyphOffset, positions, positionOffset, glyphCount,
-                font, paint);
-        } finally {
-            profiler.end(token);
-        }
+        canvas.drawGlyphs(glyphIds, glyphOffset, positions, positionOffset, glyphCount,
+            font, paint);
         sGlyphDrawCalls.incrementAndGet();
         sGlyphCount.addAndGet(glyphCount);
-        profiler.increment(EmojiRenderProfiler.COUNTER_VISUAL_DRAW_CALLS);
-        profiler.addCounter(EmojiRenderProfiler.COUNTER_VISUAL_DRAW_GLYPHS, glyphCount);
     }
 
     private boolean replayNatural(Canvas canvas, Batch b, int fragmentCount) {
@@ -849,29 +684,16 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         final float[] scratch = mScratchPositions;
         for (int f = 0; f < fragmentCount; f++) {
             final ShapedData data = mLookupShapes[f];
-            final int prepToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY_PREP);
-            final float originX;
-            final float fitScale;
-            try {
-                originX = naturalFragmentLeft(b.batchOriginX, b.fragmentColumns[f],
-                    b.cellWidth);
-                fitScale = TerminalRenderer.runTextScale(b.cellWidth,
-                    b.fragmentSpanColumns[f], b.fragmentTextColumns[f], 0f, data.advance,
-                    false, true, b.cellFitted);
-            } finally {
-                profiler.end(prepToken);
-            }
+            final float originX = naturalFragmentLeft(b.batchOriginX, b.fragmentColumns[f],
+                b.cellWidth);
+            final float fitScale = TerminalRenderer.runTextScale(b.cellWidth,
+                b.fragmentSpanColumns[f], b.fragmentTextColumns[f], 0f, data.advance,
+                false, true, b.cellFitted);
             final boolean scaled = fitScale != 1f;
             if (scaled) {
-                final int transformToken =
-                    profiler.begin(EmojiRenderProfiler.CACHE_CANVAS_TRANSFORM);
-                try {
-                    canvas.save();
-                    canvas.translate(originX, 0f);
-                    canvas.scale(fitScale, 1f);
-                } finally {
-                    profiler.end(transformToken);
-                }
+                canvas.save();
+                canvas.translate(originX, 0f);
+                canvas.scale(fitScale, 1f);
             }
             final float baseX = scaled ? 0f : originX;
             for (int s = 0; s < data.segmentCount; s++) {
@@ -883,24 +705,13 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     scratch[p + 1] = b.baselineY + data.glyphPositions[glyph * 2 + 1];
                     p += 2;
                 }
-                final int drawToken = profiler.begin(EmojiRenderProfiler.CACHE_DRAW_GLYPHS);
-                try {
-                    canvas.drawGlyphs(data.glyphIds, segmentStart, scratch, 0, segmentCount,
-                        data.segmentFonts[s], b.paint);
-                } finally {
-                    profiler.end(drawToken);
-                }
+                canvas.drawGlyphs(data.glyphIds, segmentStart, scratch, 0, segmentCount,
+                    data.segmentFonts[s], b.paint);
                 sGlyphDrawCalls.incrementAndGet();
                 sGlyphCount.addAndGet(segmentCount);
             }
             if (scaled) {
-                final int transformToken =
-                    profiler.begin(EmojiRenderProfiler.CACHE_CANVAS_TRANSFORM);
-                try {
-                    canvas.restore();
-                } finally {
-                    profiler.end(transformToken);
-                }
+                canvas.restore();
             }
         }
         return true;

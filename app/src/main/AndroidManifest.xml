@@ -293,16 +293,6 @@
         <!-- Reports the activation of a terminal-requested notification (kitty OSC 99 "report"
              action) back to the program. Only ever sent as an explicit intent from the app itself,
              so it stays unexported and needs no intent-filter. -->
-        <!-- Root-only diagnostic hook for the always-on Java emoji render profiler. -->
-        <receiver
-            android:name=".app.EmojiProfileReceiver"
-            android:exported="true"
-            android:permission="android.permission.DUMP">
-            <intent-filter>
-                <action android:name="${TERMUX_PACKAGE_NAME}.EMOJI_PROFILE" />
-            </intent-filter>
-        </receiver>
-
         <receiver
             android:name=".app.notification.TermuxTerminalNotificationReceiver"
             android:exported="false" />

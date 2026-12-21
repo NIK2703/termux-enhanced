@@ -122,12 +122,9 @@ abstract class EmojiBatchShapedCache {
 
     /** Immutable shaping configuration shared by every draw of this renderer. */
     final long configHash;
-    /** Optional opt-in profiler shared with the renderer; never null. */
-    final EmojiRenderProfiler profiler;
 
-    EmojiBatchShapedCache(long configHash, EmojiRenderProfiler profiler) {
+    EmojiBatchShapedCache(long configHash) {
         this.configHash = configHash;
-        this.profiler = profiler != null ? profiler : new EmojiRenderProfiler();
     }
 
     abstract int drawOrShape(Canvas canvas, Batch batch);
@@ -146,8 +143,7 @@ abstract class EmojiBatchShapedCache {
      * {@link VisualShapedGlyphCache#createIfSupported}.
      */
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
-                                                   Paint textPaint,
-                                                   EmojiRenderProfiler profiler) {
+                                                   Paint textPaint) {
         if (customPaint || textPaint == null || typeface == null) {
             return null;
         }
@@ -166,7 +162,7 @@ abstract class EmojiBatchShapedCache {
         final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
         final Paint shapingPaint = new Paint(textPaint);
         shapingPaint.setLetterSpacing(0f);
-        return new EmojiBatchShapedCacheV31(configHash, profiler, shapingPaint);
+        return new EmojiBatchShapedCacheV31(configHash, shapingPaint);
     }
 
     /**
