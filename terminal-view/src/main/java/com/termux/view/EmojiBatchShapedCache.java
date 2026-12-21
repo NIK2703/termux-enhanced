@@ -39,6 +39,8 @@ abstract class EmojiBatchShapedCache {
     static final int RESULT_SEEN = 2;
     /** The batch was shaped and stored on this frame and replayed through drawGlyphs. */
     static final int RESULT_PROMOTED = 3;
+    /** The cache is disabled or the batch inputs are not eligible; keep the legacy path. */
+    static final int RESULT_LEGACY = 4;
 
     static final int MAX_FRAGMENTS = 48;
     static final int MAX_CHARS = 1024;
@@ -80,9 +82,12 @@ abstract class EmojiBatchShapedCache {
 
     /** Immutable shaping configuration shared by every draw of this renderer. */
     final long configHash;
+    /** Optional opt-in profiler shared with the renderer; never null. */
+    final EmojiRenderProfiler profiler;
 
-    EmojiBatchShapedCache(long configHash) {
+    EmojiBatchShapedCache(long configHash, EmojiRenderProfiler profiler) {
         this.configHash = configHash;
+        this.profiler = profiler != null ? profiler : new EmojiRenderProfiler();
     }
 
     abstract int drawOrShape(Canvas canvas, Batch batch);
@@ -99,7 +104,8 @@ abstract class EmojiBatchShapedCache {
      * {@link VisualShapedGlyphCache#createIfSupported}.
      */
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
-                                                   Paint textPaint) {
+                                                   Paint textPaint,
+                                                   EmojiRenderProfiler profiler) {
         if (customPaint || textPaint == null || typeface == null) {
             return null;
         }
@@ -116,7 +122,7 @@ abstract class EmojiBatchShapedCache {
             return null;
         }
         final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
-        return new EmojiBatchShapedCacheV31(configHash);
+        return new EmojiBatchShapedCacheV31(configHash, profiler);
     }
 
     /**
@@ -169,6 +175,6 @@ abstract class EmojiBatchShapedCache {
 
     static int bucket(long hash) {
         final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & 31;
+        return (int) mixed & 255;
     }
 }

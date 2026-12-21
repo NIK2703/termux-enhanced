@@ -74,6 +74,8 @@ import com.termux.terminal.TerminalSession;
  *   bubble exit  - send the notification's "Exit" action (a TermuxService intent, which cannot be
  *                  sent from adb because the service is exported="false"). Used to check that the
  *                  bubble is taken down with the sessions instead of being left floating, empty.
+ *   emoji reset  - clear the always-on Java emoji profiling samples and counters
+ *   emoji report - log the emoji profiling report (calls, inclusive/self/avg/max times, share)
  */
 public class TermuxDebugCommandReceiver extends BroadcastReceiver {
 
@@ -219,6 +221,25 @@ public class TermuxDebugCommandReceiver extends BroadcastReceiver {
                 case "uistate":
                     dumpUiState(activity);
                     break;
+                case "emoji reset":
+                case "emoji report": {
+                    final String emojiCmd = cmd;
+                    activity.runOnUiThread(() -> {
+                        com.termux.view.TerminalView tv = activity.getActiveTerminalView();
+                        if (tv == null) { log("emoji: no terminal view"); return; }
+                        if (emojiCmd.equals("emoji reset")) {
+                            tv.resetEmojiRenderProfiling();
+                            log("emoji profiling reset");
+                        } else {
+                            final String report = tv.emojiRenderProfileReport();
+                            final String[] lines = report.split("\n", -1);
+                            for (String line : lines) {
+                                log(line);
+                            }
+                        }
+                    });
+                    break;
+                }
                 case "ti text":
                     // "~" encodes a space: adb shell re-splits quoted args with spaces.
                     final String text = intent.getStringExtra("arg");
