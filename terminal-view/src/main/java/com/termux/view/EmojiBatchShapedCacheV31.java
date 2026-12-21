@@ -149,6 +149,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
 
     private final ShapingProfile mShapeProfile;
     /** Batch-sized scratch arrays, reused by one renderer across lookups and replays. */
+    private final Entry[] mLookupEntries = new Entry[MAX_FRAGMENTS];
     private final ShapedData[] mLookupShapes = new ShapedData[MAX_FRAGMENTS];
     private final float[] mScratchOrigins = new float[MAX_FRAGMENTS];
     private final float[] mScratchPositions = new float[MAX_GLYPHS * 2];
@@ -304,7 +305,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     rejected = true;
                     break;
                 }
-                if (runFont == null || !runFont.equals(font)) {
+                if (runFont == null || (runFont != font && !runFont.equals(font))) {
                     if (runFont != null) {
                         timing.fontChangesInside++;
                     }
@@ -416,10 +417,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return true;
     }
 
-    /** Search and touch the shared table. Caller must hold {@link #TABLE_LOCK}. */
-    private static Entry findEntry(long hash, long configHash, int mode, char[] text, int start,
-                                   int count) {
-        final int bucket = bucketIndex(hash);
+    /** Search and touch one bucket. Caller must hold {@link #TABLE_LOCK}. */
+    private static Entry findEntryLocked(int bucket, long hash, long configHash, int mode,
+                                         char[] text, int start, int count) {
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
@@ -437,11 +437,35 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return null;
     }
 
+    /**
+     * Find or create an entry under a table lock the caller already holds. The caller has
+     * already computed the bucket; the lookup is therefore never repeated for the same key.
+     */
+    private Entry getOrCreateEntryLocked(int bucket, long hash, int mode, char[] text,
+                                         int start, int count) {
+        final long config = configHash;
+        final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start, count);
+        if (existing != null) {
+            return existing;
+        }
+        final int token = profiler.begin(EmojiRenderProfiler.CACHE_RECORD);
+        try {
+            final Entry created =
+                new Entry(config, hash, mode, mShapeProfile, text, start, count);
+            insertLocked(bucket, created);
+            return created;
+        } finally {
+            profiler.end(token);
+        }
+    }
+
     /** Get a shared entry, creating it on the first sight of this fragment key. */
     private Entry getOrCreateEntry(long hash, int mode, char[] text, int start, int count) {
         final long config = configHash;
+        final int bucket = bucketIndex(hash);
         synchronized (TABLE_LOCK) {
-            final Entry existing = findEntry(hash, config, mode, text, start, count);
+            final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
+                count);
             if (existing != null) {
                 return existing;
             }
@@ -451,11 +475,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final Entry created =
                 new Entry(config, hash, mode, mShapeProfile, text, start, count);
             synchronized (TABLE_LOCK) {
-                final Entry existing = findEntry(hash, config, mode, text, start, count);
+                final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
+                    count);
                 if (existing != null) {
                     return existing;
                 }
-                insertLocked(bucketIndex(hash), created);
+                insertLocked(bucket, created);
                 return created;
             }
         } finally {
@@ -559,15 +584,25 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final int[] fragments = b.fragments;
             final int fragmentOffset = b.fragmentOffset;
             final int fragmentBase = fragmentOffset / FRAGMENT_STRIDE;
+            final Entry[] entries = mLookupEntries;
+            // One table lock covers the whole batch instead of one lock acquisition per
+            // fragment; creating a missing entry happens under the same lock, without the
+            // old unlock/allocate/relock double lookup.
+            synchronized (TABLE_LOCK) {
+                for (int f = 0; f < fragmentCount; f++) {
+                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+                    final int relativeStart = fragments[offset + FRAGMENT_START];
+                    final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
+                    final int start = b.textStart + relativeStart;
+                    final long hash = b.fragmentHashes[fragmentBase + f];
+                    entries[f] = getOrCreateEntryLocked(bucketIndex(hash), hash, MODE_VISUAL,
+                        b.text, start, count);
+                }
+            }
             boolean allReady = true;
             boolean anyRejected = false;
             for (int f = 0; f < fragmentCount; f++) {
-                final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-                final int relativeStart = fragments[offset + FRAGMENT_START];
-                final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
-                final int start = b.textStart + relativeStart;
-                final long hash = b.fragmentHashes[fragmentBase + f];
-                Entry entry = getOrCreateEntry(hash, MODE_VISUAL, b.text, start, count);
+                final Entry entry = entries[f];
                 final ShapedData data = entry.data;
                 if (data == null) {
                     if (!entry.requested) {
@@ -717,12 +752,40 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         for (int f = 0; f < fragmentCount; f++) {
             final ShapedData data = mLookupShapes[f];
             final float originX = origins[f];
+            final int[] glyphIds = data.glyphIds;
+            final float[] glyphPositions = data.glyphPositions;
+            if (data.segmentCount == 1) {
+                // A single-font fragment is the common case and needs no segment-index
+                // indirection; the glyph values and arithmetic stay exactly the same.
+                final Font font = data.segmentFonts[0];
+                if (flushFont == null) {
+                    flushFont = font;
+                    flushStart = glyphTotal;
+                } else if (flushFont != font && !flushFont.equals(font)) {
+                    if (glyphTotal > flushStart) {
+                        drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions,
+                            flushStart, flushStart * 2, glyphTotal - flushStart, flushFont);
+                    }
+                    flushFont = font;
+                    flushStart = glyphTotal;
+                }
+                final int glyphCount = data.glyphCount;
+                int glyph = glyphTotal;
+                int positionIndex = glyph * 2;
+                for (int g = 0; g < glyphCount; g++) {
+                    scratchGlyphIds[glyph++] = glyphIds[g];
+                    scratchPositions[positionIndex++] = originX + glyphPositions[g * 2];
+                    scratchPositions[positionIndex++] = baselineY + glyphPositions[g * 2 + 1];
+                }
+                glyphTotal = glyph;
+                continue;
+            }
             for (int s = 0; s < data.segmentCount; s++) {
                 final Font font = data.segmentFonts[s];
                 if (flushFont == null) {
                     flushFont = font;
                     flushStart = glyphTotal;
-                } else if (!flushFont.equals(font)) {
+                } else if (flushFont != font && !flushFont.equals(font)) {
                     if (glyphTotal > flushStart) {
                         drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions,
                             flushStart, flushStart * 2, glyphTotal - flushStart, flushFont);
@@ -732,15 +795,15 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 }
                 final int segmentStart = data.segmentGlyphStarts[s];
                 final int segmentCount = data.segmentGlyphCounts[s];
-                for (int g = 0; g < segmentCount; g++) {
-                    final int source = segmentStart + g;
-                    final int glyph = glyphTotal++;
-                    scratchGlyphIds[glyph] = data.glyphIds[source];
-                    scratchPositions[glyph * 2] =
-                        originX + data.glyphPositions[source * 2];
-                    scratchPositions[glyph * 2 + 1] =
-                        baselineY + data.glyphPositions[source * 2 + 1];
+                int glyph = glyphTotal;
+                int positionIndex = glyph * 2;
+                for (int g = 0, source = segmentStart; g < segmentCount; g++, source++) {
+                    scratchGlyphIds[glyph++] = glyphIds[source];
+                    scratchPositions[positionIndex++] = originX + glyphPositions[source * 2];
+                    scratchPositions[positionIndex++] =
+                        baselineY + glyphPositions[source * 2 + 1];
                 }
+                glyphTotal = glyph;
             }
         }
         if (flushFont != null && glyphTotal > flushStart) {
@@ -851,7 +914,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 sLengths[i] = 0;
             }
         }
-        for (int i = 0; i < mLookupShapes.length; i++) {
+        for (int i = 0; i < mLookupEntries.length; i++) {
+            mLookupEntries[i] = null;
             mLookupShapes[i] = null;
         }
     }

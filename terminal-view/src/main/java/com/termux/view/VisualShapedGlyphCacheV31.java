@@ -116,11 +116,11 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         return (int) mixed & BUCKET_MASK;
     }
 
-    /** Search and touch the shared table. Caller must hold {@link #TABLE_LOCK}. */
-    private static Entry findLocked(long hash, long configHash, char[] text, int start,
-                                    int count, int skewBits, int scaleXBits, int textSizeBits,
-                                    int spacingBits, boolean fakeBold, boolean drawText) {
-        final int bucket = bucketIndex(hash);
+    /** Search and touch one shared bucket. Caller must hold {@link #TABLE_LOCK}. */
+    private static Entry findLocked(int bucket, long hash, long configHash, char[] text,
+                                    int start, int count, int skewBits, int scaleXBits,
+                                    int textSizeBits, int spacingBits, boolean fakeBold,
+                                    boolean drawText) {
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
@@ -142,8 +142,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     }
 
     /** Insert one immutable entry into the LRU head. Caller must hold {@link #TABLE_LOCK}. */
-    private static void insertLocked(Entry entry) {
-        final int bucket = bucketIndex(entry.hash);
+    private static void insertLocked(int bucket, Entry entry) {
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         if (length < BUCKET_SIZE) {
@@ -164,10 +163,11 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         }
         final long hash = VisualShapedGlyphCache.hash(text, start, count, configHash,
             skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
+        final int bucket = bucketIndex(hash);
         final Entry hit;
         synchronized (TABLE_LOCK) {
-            hit = findLocked(hash, configHash, text, start, count, skewBits, scaleXBits,
-                textSizeBits, spacingBits, fakeBold, drawText);
+            hit = findLocked(bucket, hash, configHash, text, start, count, skewBits,
+                scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
         }
         if (hit != null) {
             drawEntry(canvas, hit, x, y, paint);
@@ -208,13 +208,13 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         final Entry entry;
         final boolean stored;
         synchronized (TABLE_LOCK) {
-            final Entry existing = findLocked(hash, configHash, text, start, count,
+            final Entry existing = findLocked(bucket, hash, configHash, text, start, count,
                 skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
             if (existing != null) {
                 entry = existing;
                 stored = false;
             } else {
-                insertLocked(candidate);
+                insertLocked(bucket, candidate);
                 entry = candidate;
                 stored = true;
             }
