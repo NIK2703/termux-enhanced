@@ -89,8 +89,10 @@ const termux_default_background: u32 = 257;
 const termux_default_cursor: u32 = 258;
 const termux_palette_len: usize = 259;
 
-const snapshot_magic: u32 = 0x54475835;
+const snapshot_magic: u32 = 0x54475836;
 const snapshot_flag_full_rebuild: u32 = 1 << 0;
+const snapshot_row_flag_line_wrap: u32 = 1 << 0;
+const snapshot_row_flag_cell_layout: u32 = 1 << 1;
 const snapshot_metadata_palette: u32 = 1 << 0;
 const snapshot_metadata_render: u32 = 1 << 1;
 const snapshot_metadata_mode_bits: u32 = 1 << 2;
@@ -304,7 +306,6 @@ pub const Session = struct {
     pending_notification_title: std.ArrayListUnmanaged(u8) = .empty,
     pending_notification_body: std.ArrayListUnmanaged(u8) = .empty,
     scratch_utf16: std.ArrayListUnmanaged(u16) = .empty,
-    scratch_cell_starts: std.ArrayListUnmanaged(i32) = .empty,
     scratch_cell_lengths: std.ArrayListUnmanaged(u16) = .empty,
     scratch_cell_widths: std.ArrayListUnmanaged(u8) = .empty,
     scratch_cell_styles: std.ArrayListUnmanaged(u64) = .empty,
@@ -411,7 +412,6 @@ pub const Session = struct {
         self.last_command_line.deinit(self.alloc);
         self.last_command_error.deinit(self.alloc);
         self.scratch_utf16.deinit(self.alloc);
-        self.scratch_cell_starts.deinit(self.alloc);
         self.scratch_cell_lengths.deinit(self.alloc);
         self.scratch_cell_widths.deinit(self.alloc);
         self.scratch_cell_styles.deinit(self.alloc);
@@ -1066,9 +1066,13 @@ pub const Session = struct {
         const grapheme_cells = cells.items(.grapheme);
 
         var chars: usize = 0;
+        var has_cell_layout = false;
         for (0..cols) |column| {
             const raw_cell = raw_cells[column];
-            if (raw_cell.wide == .spacer_tail or raw_cell.wide == .spacer_head) {
+            const width = snapshotCellWidth(raw_cell);
+            if (width == 0) {
+                // Wide spacer tail/head: serialized with width 0 and length 0.
+                has_cell_layout = true;
                 continue;
             }
             if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
@@ -1076,21 +1080,26 @@ pub const Session = struct {
                 // cell, empty codepoint or Kitty unicode placeholder) is serialized as spaces.
                 // The packed row text must keep one grapheme cluster per displayed column;
                 // emitting no char here shifts every later cell left in the renderer.
-                chars += snapshotCellWidth(raw_cell);
+                chars += width;
+                if (width != 1) has_cell_layout = true;
                 continue;
             }
 
-            chars += utf16LengthForCodepoint(raw_cell.codepoint());
-            if (!raw_cell.hasGrapheme()) {
-                continue;
+            var length: usize = utf16LengthForCodepoint(raw_cell.codepoint());
+            if (raw_cell.hasGrapheme()) {
+                for (grapheme_cells[column]) |cp| {
+                    length += utf16LengthForCodepoint(cp);
+                }
             }
-
-            for (grapheme_cells[column]) |cp| {
-                chars += utf16LengthForCodepoint(cp);
-            }
+            chars += length;
+            if (width != 1 or length != 1) has_cell_layout = true;
         }
 
-        const base_size = snapshot_row_header_bytes + (cols * 4) + (cols * 2) + (cols * 1);
+        // Row header (charsUsed u32, flags u32, contentHash u64). Simple rows omit the
+        // cell-layout arrays entirely; complex rows carry lengths (u16*cols) and widths
+        // (u8*cols) before the 8-byte-aligned styles array.
+        const layout_bytes: usize = if (has_cell_layout) (cols * 2) + (cols * 1) else 0;
+        const base_size = snapshot_row_header_bytes + layout_bytes;
         const styles_padding = (8 - (base_size % 8)) % 8;
         return base_size + styles_padding + (cols * 8) + (cols * 4) + (chars * 2);
     }
@@ -1367,12 +1376,13 @@ pub const Session = struct {
     }
 
     fn writeSnapshotRow(self: *Session, writer: *BufferWriter, row_index: usize) !void {
+        const cols: usize = self.render_state.cols;
         self.scratch_utf16.clearRetainingCapacity();
-        self.scratch_cell_starts.clearRetainingCapacity();
-        self.scratch_cell_lengths.clearRetainingCapacity();
-        self.scratch_cell_widths.clearRetainingCapacity();
-        self.scratch_cell_styles.clearRetainingCapacity();
-        self.scratch_cell_underline_colors.clearRetainingCapacity();
+        try self.scratch_utf16.ensureTotalCapacity(self.alloc, cols);
+        try self.scratch_cell_lengths.resize(self.alloc, cols);
+        try self.scratch_cell_widths.resize(self.alloc, cols);
+        try self.scratch_cell_styles.resize(self.alloc, cols);
+        try self.scratch_cell_underline_colors.resize(self.alloc, cols);
 
         const row_data = self.render_state.row_data.slice();
         const row_rows = row_data.items(.raw);
@@ -1382,11 +1392,11 @@ pub const Session = struct {
         const cells = row_cells[row_index].slice();
         const raw_cells = cells.items(.raw);
         const grapheme_cells = cells.items(.grapheme);
-        if (raw_cells.len < self.render_state.cols or grapheme_cells.len < self.render_state.cols) {
+        if (raw_cells.len < cols or grapheme_cells.len < cols) {
             ghostty_log.err("core fillSnapshot cell data mismatch session=0x{x} row={} renderCols={} raw={} grapheme={}", .{
                 @intFromPtr(self),
                 row_index,
-                self.render_state.cols,
+                cols,
                 raw_cells.len,
                 grapheme_cells.len,
             });
@@ -1401,17 +1411,19 @@ pub const Session = struct {
             });
         }
 
-        for (0..self.render_state.cols) |column| {
+        var has_cell_layout = false;
+        for (0..cols) |column| {
             const raw_cell = raw_cells[column];
             const effective_style: ghostty.Style = if (raw_cell.hasStyling()) row_pin.style(&raw_cell) else .{};
             const width = snapshotCellWidth(raw_cell);
-            try self.scratch_cell_starts.append(self.alloc, std.math.cast(i32, self.scratch_utf16.items.len) orelse return error.InvalidSnapshotRow);
-            try self.scratch_cell_widths.append(self.alloc, width);
+            const cell_start = self.scratch_utf16.items.len;
+            self.scratch_cell_widths.items[column] = width;
+            self.scratch_cell_styles.items[column] = encodeTermuxStyle(raw_cell, effective_style);
+            self.scratch_cell_underline_colors.items[column] = encodeTermuxUnderlineColor(effective_style);
 
             if (width == 0) {
-                try self.scratch_cell_lengths.append(self.alloc, 0);
-                try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
-                try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
+                self.scratch_cell_lengths.items[column] = 0;
+                has_cell_layout = true;
                 continue;
             }
             if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
@@ -1421,9 +1433,8 @@ pub const Session = struct {
                 for (0..width) |_| {
                     try self.scratch_utf16.append(self.alloc, ' ');
                 }
-                try self.scratch_cell_lengths.append(self.alloc, @intCast(width));
-                try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
-                try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
+                self.scratch_cell_lengths.items[column] = @intCast(width);
+                if (width != 1) has_cell_layout = true;
                 continue;
             }
 
@@ -1434,20 +1445,19 @@ pub const Session = struct {
                 }
             }
 
-            const length = self.scratch_utf16.items.len - @as(usize, @intCast(self.scratch_cell_starts.items[self.scratch_cell_starts.items.len - 1]));
-            try self.scratch_cell_lengths.append(self.alloc, std.math.cast(u16, length) orelse return error.InvalidSnapshotRow);
-            try self.scratch_cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
-            try self.scratch_cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
+            const length = self.scratch_utf16.items.len - cell_start;
+            const length_u16 = std.math.cast(u16, length) orelse return error.InvalidSnapshotRow;
+            self.scratch_cell_lengths.items[column] = length_u16;
+            if (width != 1 or length_u16 != 1) has_cell_layout = true;
         }
 
-        if (self.scratch_cell_starts.items.len != self.render_state.cols or self.scratch_cell_lengths.items.len != self.render_state.cols or self.scratch_cell_widths.items.len != self.render_state.cols or self.scratch_cell_styles.items.len != self.render_state.cols or self.scratch_cell_underline_colors.items.len != self.render_state.cols) {
+        if (self.scratch_cell_lengths.items.len != cols or self.scratch_cell_widths.items.len != cols or self.scratch_cell_styles.items.len != cols or self.scratch_cell_underline_colors.items.len != cols) {
             ghostty_log.err(
-                "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} starts={} lengths={} widths={} styles={} underlineColors={}",
+                "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} lengths={} widths={} styles={} underlineColors={}",
                 .{
                     @intFromPtr(self),
                     row_index,
-                    self.render_state.cols,
-                    self.scratch_cell_starts.items.len,
+                    cols,
                     self.scratch_cell_lengths.items.len,
                     self.scratch_cell_widths.items.len,
                     self.scratch_cell_styles.items.len,
@@ -1457,11 +1467,14 @@ pub const Session = struct {
             return error.InvalidSnapshotRow;
         }
 
+        // Fixed hash field order: charsUsed, cols, wrap, hasCellLayout, UTF-16 text,
+        // styles, underline colours, then (for complex rows) cell lengths and widths.
+        // Cell text starts are derived from the sequential lengths and are not hashed.
         var hash: u64 = FNV_OFFSET_BASIS;
         hash = mixHash(hash, @as(u64, self.scratch_utf16.items.len));
-        hash = mixHash(hash, @as(u64, self.render_state.cols));
+        hash = mixHash(hash, @as(u64, cols));
         hash = mixHash(hash, @as(u64, @intFromBool(row_rows[row_index].wrap)));
-        hash = mixHash(hash, 1); // mHasCellLayout is always 1 (true) for serialized rows
+        hash = mixHash(hash, @as(u64, @intFromBool(has_cell_layout)));
 
         for (self.scratch_utf16.items) |char| {
             hash = mixHash(hash, @as(u64, char));
@@ -1472,33 +1485,37 @@ pub const Session = struct {
         for (self.scratch_cell_underline_colors.items) |color| {
             hash = mixHash(hash, color);
         }
-        for (0..self.render_state.cols) |i| {
-            // Safe sign-extension conversion from i32 to i64, then bitcast to u64
-            hash = mixHash(hash, @bitCast(@as(i64, self.scratch_cell_starts.items[i])));
-            hash = mixHash(hash, @as(u64, self.scratch_cell_lengths.items[i]));
-            hash = mixHash(hash, @as(u64, self.scratch_cell_widths.items[i]));
+        if (has_cell_layout) {
+            for (self.scratch_cell_lengths.items) |length| {
+                hash = mixHash(hash, @as(u64, length));
+            }
+            for (self.scratch_cell_widths.items) |width| {
+                hash = mixHash(hash, @as(u64, width));
+            }
         }
 
+        const row_flags: u32 =
+            (if (row_rows[row_index].wrap) snapshot_row_flag_line_wrap else 0)
+            | (if (has_cell_layout) snapshot_row_flag_cell_layout else 0);
         try writer.writeU32(std.math.cast(u32, self.scratch_utf16.items.len) orelse return error.InvalidSnapshotRow);
-        try writer.writeU32(@intFromBool(row_rows[row_index].wrap));
+        try writer.writeU32(row_flags);
         try writer.writeU64(hash);
-        for (0..self.render_state.cols) |column| {
-            try writer.writeI32(self.scratch_cell_starts.items[column]);
+        if (has_cell_layout) {
+            for (self.scratch_cell_lengths.items) |length| {
+                try writer.writeU16(length);
+            }
+            for (self.scratch_cell_widths.items) |width| {
+                try writer.writeU8(width);
+            }
+            while (writer.offset % 8 != 0) {
+                try writer.writeU8(0);
+            }
         }
-        for (0..self.render_state.cols) |column| {
-            try writer.writeU16(self.scratch_cell_lengths.items[column]);
+        for (self.scratch_cell_styles.items) |style| {
+            try writer.writeU64(style);
         }
-        for (0..self.render_state.cols) |column| {
-            try writer.writeU8(self.scratch_cell_widths.items[column]);
-        }
-        while (writer.offset % 8 != 0) {
-            try writer.writeU8(0);
-        }
-        for (0..self.render_state.cols) |column| {
-            try writer.writeU64(self.scratch_cell_styles.items[column]);
-        }
-        for (0..self.render_state.cols) |column| {
-            try writer.writeU32(self.scratch_cell_underline_colors.items[column]);
+        for (self.scratch_cell_underline_colors.items) |color| {
+            try writer.writeU32(color);
         }
         for (self.scratch_utf16.items) |unit| {
             try writer.writeU16(unit);
@@ -2819,7 +2836,6 @@ pub export fn termux_ghostty_session_create(
     session.pending_notification_title = .empty;
     session.pending_notification_body = .empty;
     session.scratch_utf16 = .empty;
-    session.scratch_cell_starts = .empty;
     session.scratch_cell_lengths = .empty;
     session.scratch_cell_widths = .empty;
     session.scratch_cell_styles = .empty;

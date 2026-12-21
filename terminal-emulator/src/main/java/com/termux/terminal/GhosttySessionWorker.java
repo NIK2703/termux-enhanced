@@ -264,9 +264,17 @@ final class GhosttySessionWorker extends Thread {
     @Override
     public void run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 2);
-        Looper.prepare();
         try {
+            // A worker shutdown before its thread got scheduled has already released its
+            // resources; never recreate a Handler or touch native content in that case.
+            if (mShutdownRequested || mResourcesReleased.get()) {
+                return;
+            }
             synchronized (this) {
+                if (mShutdownRequested || mResourcesReleased.get()) {
+                    return;
+                }
+                Looper.prepare();
                 mWorkerHandler = new WorkerHandler(Looper.myLooper());
                 try {
                     if (mShutdownRequested) {
@@ -307,19 +315,28 @@ final class GhosttySessionWorker extends Thread {
     }
 
     @Nullable
-    private synchronized Handler getWorkerHandler() {
-        while (mWorkerHandler == null) {
-            if (mShutdownRequested || mResourcesReleased.get()
-                    || getState() == State.TERMINATED) {
-                return null;
-            }
-            try {
-                wait();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+    private Handler getWorkerHandler() {
+        Handler handler = mWorkerHandler;
+        if (handler != null && !mShutdownRequested) {
+            return handler;
         }
-        return mShutdownRequested ? null : mWorkerHandler;
+        if (mShutdownRequested) {
+            return null;
+        }
+        synchronized (this) {
+            while (mWorkerHandler == null) {
+                if (mShutdownRequested || mResourcesReleased.get()
+                        || getState() == State.TERMINATED) {
+                    return null;
+                }
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return mShutdownRequested ? null : mWorkerHandler;
+        }
     }
 
     void onOutputAvailable() {

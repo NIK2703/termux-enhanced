@@ -10,8 +10,6 @@ public final class ViewportLinkSnapshot {
 
     private static final int NATIVE_SNAPSHOT_MAGIC = 0x54474c31;
     private static final Segment[] EMPTY_SEGMENTS = new Segment[0];
-    private static final ByteBuffer EMPTY_BUFFER =
-        ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
 
     private ByteBuffer mBuffer;
     private ByteBuffer mCachedBuffer;
@@ -36,7 +34,9 @@ public final class ViewportLinkSnapshot {
 
     /** Drops the native buffer and parsed segments for a resource being torn down. */
     void release() {
-        mBuffer = EMPTY_BUFFER;
+        // A private empty buffer: callers may still clear()/duplicate a released snapshot, so
+        // never share one static mutable ByteBuffer between instances.
+        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
         mCachedBuffer = null;
         mFrameSequence = 0;
         mTopRow = 0;

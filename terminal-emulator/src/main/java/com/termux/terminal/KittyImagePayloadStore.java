@@ -20,14 +20,20 @@ import java.util.Set;
  * <p>Entries are keyed by image id and validated by generation. A generation change replaces the
  * entry in place. Entries are <em>not</em> dropped just because an image left the viewport: that
  * used to force a request round-trip plus a fresh decode on the next scroll, which showed as a
- * blank frame. The store is bounded by bytes and evicts the least recently used payload instead.
- * The working set therefore follows scroll history, while one oversized payload is still kept so
- * it can be decoded and downscaled.</p>
+ * blank frame. The store is bounded by bytes and entry count and evicts the least recently used
+ * payload instead. The working set therefore follows scroll history, while one oversized payload
+ * is still kept so it can be decoded and downscaled.</p>
  */
 public final class KittyImagePayloadStore {
 
     /** Raw-payload budget for one session. Decoded bitmaps have their own budget. */
     public static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+
+    /**
+     * Raw-payload record bound for one session. Small payloads are bounded by count as well as
+     * bytes so a stream of tiny images cannot grow the map and object overhead without limit.
+     */
+    public static final int DEFAULT_MAX_ENTRIES = 128;
 
     /** Immutable decoded-byte payload for one image generation. */
     public static final class Payload {
@@ -51,19 +57,28 @@ public final class KittyImagePayloadStore {
 
     private final LinkedHashMap<Integer, Payload> mPayloads;
     private final int mMaxBytes;
+    private final int mMaxEntries;
     private long mPayloadBytes;
     private long mChangeGeneration;
     private long mInventoryGeneration = Long.MIN_VALUE;
 
     public KittyImagePayloadStore() {
-        this(DEFAULT_MAX_BYTES);
+        this(DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES);
     }
 
     public KittyImagePayloadStore(int maxBytes) {
+        this(maxBytes, DEFAULT_MAX_ENTRIES);
+    }
+
+    KittyImagePayloadStore(int maxBytes, int maxEntries) {
         if (maxBytes <= 0) {
             throw new IllegalArgumentException("maxBytes must be positive");
         }
+        if (maxEntries <= 0) {
+            throw new IllegalArgumentException("maxEntries must be positive");
+        }
         mMaxBytes = maxBytes;
+        mMaxEntries = maxEntries;
         // Access order makes the eldest entry the least recently decoded/requested payload.
         mPayloads = new LinkedHashMap<>(16, 0.75f, true);
     }
@@ -124,7 +139,7 @@ public final class KittyImagePayloadStore {
             changed = true;
         }
 
-        if (evictToBudget(fresh)) {
+        if (evictToLimits(fresh)) {
             changed = true;
         }
         if (changed) {
@@ -133,17 +148,22 @@ public final class KittyImagePayloadStore {
         return changed;
     }
 
+    private boolean overLimits() {
+        return mPayloadBytes > mMaxBytes || mPayloads.size() > mMaxEntries;
+    }
+
     /**
-     * Enforce the byte budget. Non-fresh payloads are evicted least-recently-used first; if the
-     * fresh frame alone still exceeds the budget, its oldest payloads are evicted too. One payload
-     * is always retained so a single oversized image can still be decoded and downscaled.
+     * Enforce the byte and entry budgets. Non-fresh payloads are evicted least-recently-used
+     * first; if the fresh frame alone still exceeds a budget, its oldest payloads are evicted
+     * too. One payload is always retained so a single oversized image can still be decoded and
+     * downscaled, and entries just delivered by the current frame are evicted last.
      */
-    private boolean evictToBudget(Set<Integer> fresh) {
+    private boolean evictToLimits(Set<Integer> fresh) {
         boolean changed = false;
         // First pass: drop non-fresh payloads in least-recently-used order. Iterating the
         // access-ordered map once avoids rescanning from the head after every removal.
         Iterator<Map.Entry<Integer, Payload>> iterator = mPayloads.entrySet().iterator();
-        while (iterator.hasNext() && mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+        while (iterator.hasNext() && overLimits() && mPayloads.size() > 1) {
             Map.Entry<Integer, Payload> entry = iterator.next();
             if (fresh.contains(entry.getKey())) {
                 continue;
@@ -152,11 +172,11 @@ public final class KittyImagePayloadStore {
             iterator.remove();
             changed = true;
         }
-        // Second pass: if the fresh frame alone still exceeds the budget, evict its oldest
+        // Second pass: if the fresh frame alone still exceeds a limit, evict its oldest
         // payloads too, always retaining one entry.
-        if (mPayloadBytes > mMaxBytes) {
+        if (overLimits()) {
             Iterator<Map.Entry<Integer, Payload>> oldest = mPayloads.entrySet().iterator();
-            while (oldest.hasNext() && mPayloadBytes > mMaxBytes && mPayloads.size() > 1) {
+            while (oldest.hasNext() && overLimits() && mPayloads.size() > 1) {
                 Payload payload = oldest.next().getValue();
                 mPayloadBytes -= payload.data.length;
                 oldest.remove();

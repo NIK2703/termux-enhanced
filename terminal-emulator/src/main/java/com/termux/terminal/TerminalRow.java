@@ -963,6 +963,13 @@ public final class TerminalRow {
             mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
             mBlankAndUniform = source.isBlankAndUniformSummary();
             mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
+        } else if (source.hasNativeRowSummaries()) {
+            // Simple native row: one char per column and all display widths 1. Use the
+            // precomputed summaries instead of rescanning the text and style arrays here.
+            mHasCellLayout = false;
+            mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
+            mBlankAndUniform = source.isBlankAndUniformSummary();
+            mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
         } else {
             mHasCellLayout = false;
             boolean complex = false;

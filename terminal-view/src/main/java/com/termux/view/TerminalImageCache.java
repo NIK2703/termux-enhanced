@@ -353,11 +353,11 @@ public final class TerminalImageCache {
     private final int mMaxBytes;
     /** Set when an entry was evicted/inserted, so the generation-only fast path cannot miss it. */
     private boolean mNeedsRescan = true;
-    private final Map<Long, Long> mPending = new LinkedHashMap<>();
-    private final Map<Long, Long> mFailed = new LinkedHashMap<>();
+    private final Map<Long, Long> mPending = new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<Long, Long> mFailed = new LinkedHashMap<>(16, 0.75f, true);
     private final BucketGenerations mReconciledPlacements = new BucketGenerations();
     private final BucketGenerations mReconciledPayloads = new BucketGenerations();
-    private final Map<Integer, Long> mRequestedPayloads = new LinkedHashMap<>();
+    private final Map<Integer, Long> mRequestedPayloads = new LinkedHashMap<>(16, 0.75f, true);
     private final List<Runnable> mListeners = new ArrayList<>();
     private final WeakReference<TerminalSession> mSessionRef;
     private long mEpoch;
@@ -587,7 +587,7 @@ public final class TerminalImageCache {
         // Everything larger gets a placeholder now and the full bitmap from the pool.
         ensurePreview(imageId, generation, payload);
 
-        putBounded(mPending, key, generation, MAX_PENDING_ENTRIES);
+        putBoundedLru(mPending, key, generation, MAX_PENDING_ENTRIES);
         final long epoch = mEpoch;
         final int maxPixels = Math.max(1, mMaxBytes / 4);
         KittyImageDecoder.submit(() -> {
@@ -634,7 +634,7 @@ public final class TerminalImageCache {
         if (session == null) {
             return;
         }
-        putBounded(mRequestedPayloads, imageId, generation, MAX_REQUESTED_PAYLOADS);
+        putBoundedLru(mRequestedPayloads, imageId, generation, MAX_REQUESTED_PAYLOADS);
         session.invalidateGhosttyImagePayload(imageId, generation);
     }
 
@@ -669,9 +669,9 @@ public final class TerminalImageCache {
         }
         mPending.remove(key);
         if (bitmap == null) {
-            // Malformed payloads are rare; bound the bookkeeping by evicting the oldest failed
-            // entry instead of dropping every remembered failure at once.
-            putBounded(mFailed, key, generation, MAX_FAILED_ENTRIES);
+            // Malformed payloads are rare; bound the bookkeeping by evicting the least recently
+            // used failed entry instead of dropping every remembered failure at once.
+            putBoundedLru(mFailed, key, generation, MAX_FAILED_ENTRIES);
             return;
         }
         // The caller's frame is already being drawn from this bitmap, so no extra repaint is
@@ -761,15 +761,20 @@ public final class TerminalImageCache {
         }
     }
 
-    /** Insert into a bookkeeping map, evicting only its oldest entry when the bound is reached. */
-    private static <K, V> void putBounded(@NonNull Map<K, V> map, K key, V value, int maxEntries) {
-        if (!map.containsKey(key) && map.size() >= maxEntries) {
+    /**
+     * Insert into an access-ordered bookkeeping map, evicting its least recently used entry
+     * when the bound is reached. Re-putting an existing key refreshes its position in one
+     * lookup; an existing key never changes the size.
+     */
+    private static <K, V> void putBoundedLru(@NonNull Map<K, V> map, K key, V value,
+                                             int maxEntries) {
+        map.put(key, value);
+        if (map.size() > maxEntries) {
             final Iterator<K> iterator = map.keySet().iterator();
             if (iterator.hasNext()) {
                 iterator.remove();
             }
         }
-        map.put(key, value);
     }
 
     private static void prunePendingByLiveInventory(Map<Long, Long> pending,
