@@ -584,10 +584,13 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final int[] fragments = b.fragments;
             final int fragmentOffset = b.fragmentOffset;
             final int fragmentBase = fragmentOffset / FRAGMENT_STRIDE;
-            final Entry[] entries = mLookupEntries;
+            final Entry[] pendingEntries = mLookupEntries;
+            int pendingCount = 0;
+            boolean anyRejected = false;
             // One table lock covers the whole batch instead of one lock acquisition per
             // fragment; creating a missing entry happens under the same lock, without the
-            // old unlock/allocate/relock double lookup.
+            // old unlock/allocate/relock double lookup. Reading the published result in
+            // the same pass avoids a second walk over every hit fragment.
             synchronized (TABLE_LOCK) {
                 for (int f = 0; f < fragmentCount; f++) {
                     final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
@@ -595,32 +598,30 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
                     final int start = b.textStart + relativeStart;
                     final long hash = b.fragmentHashes[fragmentBase + f];
-                    entries[f] = getOrCreateEntryLocked(bucketIndex(hash), hash, MODE_VISUAL,
-                        b.text, start, count);
+                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
+                        MODE_VISUAL, b.text, start, count);
+                    final ShapedData data = entry.data;
+                    if (data == null) {
+                        pendingEntries[pendingCount++] = entry;
+                        mLookupShapes[f] = null;
+                    } else {
+                        if (data.rejected) {
+                            anyRejected = true;
+                        }
+                        mLookupShapes[f] = data;
+                    }
                 }
             }
-            boolean allReady = true;
-            boolean anyRejected = false;
-            for (int f = 0; f < fragmentCount; f++) {
-                final Entry entry = entries[f];
-                final ShapedData data = entry.data;
-                if (data == null) {
-                    if (!entry.requested) {
-                        requestShape(entry);
-                    }
-                    allReady = false;
-                    mLookupShapes[f] = null;
-                    continue;
+            for (int p = 0; p < pendingCount; p++) {
+                final Entry entry = pendingEntries[p];
+                if (!entry.requested) {
+                    requestShape(entry);
                 }
-                if (data.rejected) {
-                    anyRejected = true;
-                }
-                mLookupShapes[f] = data;
             }
             if (anyRejected) {
                 return RESULT_REJECTED;
             }
-            if (!allReady) {
+            if (pendingCount != 0) {
                 sSeen.incrementAndGet();
                 return RESULT_SEEN;
             }
@@ -631,21 +632,27 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         final boolean drawn;
         try {
             final float[] origins = mScratchOrigins;
+            int totalGlyphs = 0;
+            int totalSegments = 0;
             final int prepToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY_PREP);
             try {
                 final int[] fragments = b.fragments;
                 final int fragmentOffset = b.fragmentOffset;
                 for (int f = 0; f < fragmentCount; f++) {
                     final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+                    final ShapedData data = mLookupShapes[f];
+                    totalGlyphs += data.glyphCount;
+                    totalSegments += data.segmentCount;
                     origins[f] = visualFragmentOriginX(b.batchOriginX,
                         fragments[offset + FRAGMENT_COLUMN],
                         fragments[offset + FRAGMENT_SPAN_COLUMNS],
-                        b.cellWidth, mLookupShapes[f].advance);
+                        b.cellWidth, data.advance);
                 }
             } finally {
                 profiler.end(prepToken);
             }
-            drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins);
+            drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
+                totalGlyphs, totalSegments);
         } finally {
             profiler.end(replayToken);
         }
@@ -707,17 +714,23 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         try {
             if (mode == MODE_VISUAL) {
                 final float[] origins = mScratchOrigins;
+                int totalGlyphs = 0;
+                int totalSegments = 0;
                 final int prepToken = profiler.begin(EmojiRenderProfiler.CACHE_REPLAY_PREP);
                 try {
                     for (int f = 0; f < fragmentCount; f++) {
+                        final ShapedData data = mLookupShapes[f];
+                        totalGlyphs += data.glyphCount;
+                        totalSegments += data.segmentCount;
                         origins[f] = visualFragmentOriginX(b.batchOriginX,
                             b.fragmentColumns[f], b.fragmentSpanColumns[f], b.cellWidth,
-                            mLookupShapes[f].advance);
+                            data.advance);
                     }
                 } finally {
                     profiler.end(prepToken);
                 }
-                drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins);
+                drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
+                    totalGlyphs, totalSegments);
             } else {
                 drawn = replayNatural(canvas, b, fragmentCount);
             }
@@ -732,14 +745,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     }
 
     private boolean replayVisual(Canvas canvas, Paint paint, float baselineY, int fragmentCount,
-                                 float[] origins) {
-        int totalGlyphs = 0;
-        int totalSegments = 0;
-        for (int f = 0; f < fragmentCount; f++) {
-            final ShapedData data = mLookupShapes[f];
-            totalGlyphs += data.glyphCount;
-            totalSegments += data.segmentCount;
-        }
+                                 float[] origins, int totalGlyphs, int totalSegments) {
         if (totalGlyphs <= 0 || totalGlyphs > MAX_GLYPHS
                 || totalSegments > MAX_SEGMENTS) {
             return false;
@@ -772,10 +778,10 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 final int glyphCount = data.glyphCount;
                 int glyph = glyphTotal;
                 int positionIndex = glyph * 2;
-                for (int g = 0; g < glyphCount; g++) {
+                for (int g = 0, source = 0; g < glyphCount; g++, source += 2) {
                     scratchGlyphIds[glyph++] = glyphIds[g];
-                    scratchPositions[positionIndex++] = originX + glyphPositions[g * 2];
-                    scratchPositions[positionIndex++] = baselineY + glyphPositions[g * 2 + 1];
+                    scratchPositions[positionIndex++] = originX + glyphPositions[source];
+                    scratchPositions[positionIndex++] = baselineY + glyphPositions[source + 1];
                 }
                 glyphTotal = glyph;
                 continue;
