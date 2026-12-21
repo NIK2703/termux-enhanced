@@ -573,6 +573,40 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = true;
 
         /**
+         * Whether dragging the finger after a long press sends arrow keys instead of selecting
+         * text. On by default, preserving the gesture's original behaviour.
+         */
+        public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE = "terminal-long-press-arrow-gesture";
+        public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = true;
+
+        /**
+         * Distance in dp the finger must travel along the locked axis for the long-press gesture
+         * to emit one arrow key. The same step is used for horizontal and vertical directions.
+         */
+        public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = "terminal-long-press-arrow-gesture-step";
+        public static final int DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 16;
+        public static final int MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 4;
+        public static final int MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 64;
+
+        /**
+         * Whether hovering over a terminal card in the overview plays a soft haptic tick.
+         */
+        public static final String KEY_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER = "terminal-haptic-overview-card-hover";
+        public static final boolean DEFAULT_VALUE_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER = true;
+
+        /**
+         * Whether crossing a scrollbar mark while dragging the thumb plays a soft haptic tick.
+         */
+        public static final String KEY_TERMINAL_HAPTIC_SCROLLBAR_MARK = "terminal-haptic-scrollbar-mark";
+        public static final boolean DEFAULT_VALUE_TERMINAL_HAPTIC_SCROLLBAR_MARK = true;
+
+        /**
+         * Whether each arrow step from the long-press drag gesture plays a soft haptic tick.
+         */
+        public static final String KEY_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP = "terminal-haptic-long-press-arrow-step";
+        public static final boolean DEFAULT_VALUE_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP = false;
+
+        /**
          * Where the OSC 9;4 progress bar is displayed outside the tab strip:
          * {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR} (status bar when visible, terminal
          * top in fullscreen), {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP} (always at

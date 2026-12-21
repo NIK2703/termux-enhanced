@@ -320,6 +320,14 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.isTerminalStretchGlyphGridEnabled(),
             prefs::setTerminalStretchGlyphGridEnabled);
 
+        configureSwitch(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE,
+            prefs.isTerminalLongPressArrowGestureEnabled(),
+            prefs::setTerminalLongPressArrowGestureEnabled);
+
+        configureSeekBarInt(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            prefs.getTerminalLongPressArrowGestureStepDp(),
+            prefs::setTerminalLongPressArrowGestureStepDp);
+
         configureSeekBarInt("terminal-margin-left", prefs.getTerminalMarginLeft(),
             value -> prefs.setTerminalMarginLeft(value));
 

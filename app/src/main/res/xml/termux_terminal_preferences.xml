@@ -38,6 +38,11 @@
             android:persistent="false"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            app:key="terminal-haptic-feedback"
+            app:title="@string/terminal_haptic_feedback_title"
+            app:iconSpaceReserved="false" />
+
         <!-- How a program's OSC 99 notification is delivered. The toast is drawn by the system
              (no overlay permission); the system path is the original notification card. Its
              vibration/sound follows the existing Bell behavior above. -->

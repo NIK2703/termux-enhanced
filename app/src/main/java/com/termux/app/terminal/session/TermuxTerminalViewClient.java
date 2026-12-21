@@ -27,6 +27,7 @@ import com.termux.shared.termux.extrakeys.SpecialButton;
 import com.termux.shared.android.AndroidUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
 import com.termux.app.models.UserAction;
@@ -747,6 +748,39 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @Override
     public boolean onLongPress(MotionEvent event) {
         return false;
+    }
+
+    @Override
+    public boolean shouldSendArrowsOnLongPressDrag() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs == null || prefs.isTerminalLongPressArrowGestureEnabled();
+    }
+
+    @Override
+    public boolean shouldHapticOnScrollbarMark() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs == null || prefs.isTerminalHapticScrollbarMarkEnabled();
+    }
+
+    @Override
+    public boolean shouldHapticOnLongPressArrowStep() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs != null && prefs.isTerminalHapticLongPressArrowStepEnabled();
+    }
+
+    @Override
+    public int getLongPressArrowDragStepDp() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP;
+        }
+        return prefs.getTerminalLongPressArrowGestureStepDp();
+    }
+
+    @Nullable
+    private TermuxAppSharedPreferences getPreferences() {
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        return prefs != null ? prefs : TermuxAppSharedPreferences.build(mActivity, true);
     }
 
     @Override

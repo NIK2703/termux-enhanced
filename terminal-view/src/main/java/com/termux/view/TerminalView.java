@@ -478,11 +478,11 @@ public final class TerminalView extends View {
 
     // ── Long-press arrow gestures ───────────────────────────────────────────────────────────
     //
-    // A long press alone still starts text selection, but only when the finger is lifted
-    // without moving by one terminal cell. Dragging after recognition sends arrow keys instead:
-    // one arrow per full glyph height vertically or per full glyph width horizontally. The
-    // first axis to reach a whole cell wins, so a slightly diagonal drag cannot alternate
-    // between two arrows.
+    // When the client enables the gesture, a long press alone still starts text selection, but
+    // only when the finger is lifted without moving by one step. Dragging after recognition
+    // sends arrow keys instead: one arrow per full step in dp, the same for both axes, so every
+    // direction reacts at the same distance. The first axis to reach a step wins, so a slightly
+    // diagonal drag cannot alternate between two arrows.
 
     private static final int LONG_PRESS_AXIS_NONE = 0;
     private static final int LONG_PRESS_AXIS_HORIZONTAL = 1;
@@ -492,9 +492,11 @@ public final class TerminalView extends View {
     /** Finger position captured when the long press was recognized. */
     private float mLongPressAnchorX;
     private float mLongPressAnchorY;
-    /** Direction family locked by the first whole-cell displacement. */
+    /** Distance in pixels the finger must travel per arrow, same on both axes. */
+    private float mLongPressArrowStepPx;
+    /** Direction family locked by the first full-step displacement. */
     private int mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
-    /** Last signed number of glyph steps emitted along the locked axis. */
+    /** Last signed number of steps emitted along the locked axis. */
     private int mLongPressArrowStep;
     /** True once at least one arrow was sent; release then keeps the drag instead of selecting. */
     private boolean mLongPressArrowSent;
@@ -511,17 +513,6 @@ public final class TerminalView extends View {
     private static final int SCROLLBAR_CORNER_RADIUS = 12;
     /** Extra touch tolerance (px) around the thumb on each side for finger targeting. */
     private final int mScrollbarThumbTouchSlop;
-    /**
-     * Softest tick available, identical to the overview card-hover feedback
-     * ({@code TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK}). API 34 has a dedicated very soft
-     * segment tick; API 27+ has the text-handle tick; older devices fall back to a virtual key.
-     */
-    private static final int SCROLLBAR_MARK_FEEDBACK =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-                    ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
-                    : Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
-                            ? HapticFeedbackConstants.TEXT_HANDLE_MOVE
-                            : HapticFeedbackConstants.VIRTUAL_KEY;
     /** Deadband that keeps finger jitter around one mark from repeating its tick. */
     private static final float SCROLLBAR_MARK_REARM_DP = 4f;
     /** Sentinel for "no scrollbar thumb was painted", used by {@link #mLastThumbTop}. */
@@ -869,7 +860,11 @@ public final class TerminalView extends View {
                 }
                 if (!isSelectingText()) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    beginLongPressArrowGesture(event);
+                    if (mClient.shouldSendArrowsOnLongPressDrag()) {
+                        beginLongPressArrowGesture(event);
+                    } else {
+                        startTextSelectionMode(event);
+                    }
                 }
             }
 
@@ -3179,8 +3174,8 @@ public final class TerminalView extends View {
                 tick = true;
             }
         }
-        if (tick) {
-            performHapticFeedback(SCROLLBAR_MARK_FEEDBACK);
+        if (tick && (mClient == null || mClient.shouldHapticOnScrollbarMark())) {
+            TerminalHapticFeedback.performTick(this);
         }
         // Arm only after the current move has been classified, so leaving a mark never
         // produces a second tick for the segment that starts on that mark.
@@ -5336,6 +5331,8 @@ public final class TerminalView extends View {
         mLongPressArrowGesture = true;
         mLongPressAnchorX = event.getX();
         mLongPressAnchorY = event.getY();
+        int stepDp = mClient != null ? mClient.getLongPressArrowDragStepDp() : 16;
+        mLongPressArrowStepPx = Math.max(1f, dpToPx(Math.max(1, stepDp), mDensity));
         mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
         mLongPressArrowStep = 0;
         mLongPressArrowSent = false;
@@ -5349,12 +5346,11 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Sends one arrow for every whole glyph cell the finger crossed in the locked direction.
+     * Sends one arrow for every step in dp the finger crossed in the locked direction.
      *
-     * <p>The grid metrics are the visual cell width and row height, so the step matches the
-     * glyphs actually painted on screen, including stretched terminal modes. The first axis to
-     * reach a cell locks the gesture; the other axis is ignored until the finger is lifted so a
-     * diagonal drag cannot produce two conflicting arrows.</p>
+     * <p>Both axes use the same step distance, so horizontal and vertical drags have identical
+     * sensitivity. The first axis to reach a step locks the gesture; the other axis is ignored
+     * until the finger is lifted so a diagonal drag cannot produce two conflicting arrows.</p>
      */
     private void handleLongPressArrowMove(MotionEvent event) {
         if (!mLongPressArrowGesture) {
@@ -5364,21 +5360,20 @@ public final class TerminalView extends View {
             clearLongPressArrowGesture();
             return;
         }
-        float cellWidth = visualCellWidth();
-        float rowHeight = visualRowHeight();
-        if (cellWidth <= 0f || rowHeight <= 0f) {
+        float stepSize = mLongPressArrowStepPx;
+        if (stepSize <= 0f) {
             return;
         }
         float dx = event.getX() - mLongPressAnchorX;
         float dy = event.getY() - mLongPressAnchorY;
         if (mLongPressArrowAxis == LONG_PRESS_AXIS_NONE) {
-            boolean horizontalReady = Math.abs(dx) >= cellWidth;
-            boolean verticalReady = Math.abs(dy) >= rowHeight;
+            boolean horizontalReady = Math.abs(dx) >= stepSize;
+            boolean verticalReady = Math.abs(dy) >= stepSize;
             if (!horizontalReady && !verticalReady) {
                 return;
             }
             if (horizontalReady && verticalReady) {
-                mLongPressArrowAxis = Math.abs(dx) / cellWidth >= Math.abs(dy) / rowHeight
+                mLongPressArrowAxis = Math.abs(dx) >= Math.abs(dy)
                     ? LONG_PRESS_AXIS_HORIZONTAL : LONG_PRESS_AXIS_VERTICAL;
             } else {
                 mLongPressArrowAxis = horizontalReady
@@ -5388,7 +5383,6 @@ public final class TerminalView extends View {
 
         boolean horizontal = mLongPressArrowAxis == LONG_PRESS_AXIS_HORIZONTAL;
         float offset = horizontal ? dx : dy;
-        float stepSize = horizontal ? cellWidth : rowHeight;
         int step = (int) (offset / stepSize);
         int delta = step - mLongPressArrowStep;
         if (delta == 0) {
@@ -5403,6 +5397,9 @@ public final class TerminalView extends View {
         int count = Math.abs(delta);
         for (int index = 0; index < count; index++) {
             handleKeyCode(keyCode, 0, TerminalInputItem.ACTION_PRESS, true);
+        }
+        if (mClient == null || mClient.shouldHapticOnLongPressArrowStep()) {
+            TerminalHapticFeedback.performTick(this);
         }
         mLongPressArrowStep = step;
         mLongPressArrowSent = true;

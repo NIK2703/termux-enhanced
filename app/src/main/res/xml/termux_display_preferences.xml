@@ -234,6 +234,22 @@
             app:defaultValue="true"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            app:key="terminal-long-press-arrow-gesture"
+            app:title="@string/terminal_long_press_arrow_gesture_title"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false" />
+
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-long-press-arrow-gesture-step"
+            app:title="@string/terminal_long_press_arrow_gesture_step_title"
+            app:min="4"
+            android:max="64"
+            app:defaultValue="16"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:iconSpaceReserved="false" />
+
         <com.termux.app.fragments.settings.UnitSeekBarPreference
             app:key="terminal-margin-left"
             app:title="@string/terminal_margin_left_title"

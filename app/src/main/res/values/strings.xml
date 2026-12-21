@@ -545,6 +545,12 @@
 
     <string name="terminal_stretch_glyph_grid_title">Stretch terminal glyph grid</string>
     <string name="terminal_stretch_glyph_grid_summary">Fills the drawing area with the cell grid while keeping text at its natural proportions.</string>
+    <string name="terminal_long_press_arrow_gesture_title">Send arrow keys on drag after long press</string>
+    <string name="terminal_long_press_arrow_gesture_step_title">Arrow gesture step</string>
+    <string name="terminal_haptic_feedback_title">Haptic feedback</string>
+    <string name="terminal_haptic_overview_card_hover_title">Hovering over a terminal card in overview</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Crossing a mark while dragging the scrollbar thumb</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Arrow gesture step in the terminal</string>
 
     <string name="bell_character_title">Bell behavior</string>
 

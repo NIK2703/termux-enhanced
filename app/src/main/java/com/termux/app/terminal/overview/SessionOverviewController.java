@@ -60,6 +60,7 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.view.ScrollbarMarksView;
+import com.termux.view.TerminalHapticFeedback;
 import com.termux.view.TerminalPreviewRenderer;
 import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.view.TerminalPreviewRenderer.ViewportGrid;
@@ -218,9 +219,6 @@ public final class SessionOverviewController {
      */
     private static final int OVERVIEW_BACKDROP_TRANSPARENCY_OFFSET = 20;
     /** Short hand-off ramp at each end of a flight, so the cut-out tint meets the decor smoothly. */
-
-    /** Same tick as the overview-opening gesture, defined once in {@link TabPanelLayout}. */
-    private static final int HOVER_FEEDBACK = TabPanelLayout.OVERVIEW_GESTURE_FEEDBACK;
 
     private boolean mShowing;
     /**
@@ -538,7 +536,7 @@ public final class SessionOverviewController {
                     @Override
                     public void performHoverFeedback() {
                         if (mViews.addButton != null) {
-                            mViews.addButton.performHapticFeedback(HOVER_FEEDBACK);
+                            TerminalHapticFeedback.performTick(mViews.addButton);
                         }
                     }
                 });
@@ -6640,8 +6638,8 @@ public final class SessionOverviewController {
             card.views.root.setHoverHighlight(true);
             // Only the armed gesture produces feedback: one tick when the finger lands on a new
             // card, not one per hover frame and nothing during the initial recognition delay.
-            if (mGestureSelectionArmed) {
-                card.views.root.performHapticFeedback(HOVER_FEEDBACK);
+            if (mGestureSelectionArmed && hapticOverviewCardHoverEnabled()) {
+                TerminalHapticFeedback.performTick(card.views.root);
             }
         }
     }
@@ -7436,6 +7434,12 @@ public final class SessionOverviewController {
             transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
             transition.frame.setStretchToFill(transition.stretchGlyphGrid);
         }
+    }
+
+    /** Whether hovering over a terminal card in overview plays a soft haptic tick. */
+    private boolean hapticOverviewCardHoverEnabled() {
+        final TermuxAppSharedPreferences prefs = mHost.getPreferences();
+        return prefs == null || prefs.isTerminalHapticOverviewCardHoverEnabled();
     }
 
     /** Whether the live terminal fills its whole view with the glyph grid. */

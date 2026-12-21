@@ -68,6 +68,37 @@ public interface TerminalViewClient {
 
     boolean onLongPress(MotionEvent event);
 
+    /**
+     * Whether dragging the finger after a recognized long press sends arrow keys instead of
+     * starting text selection on release. When {@code false}, the long press selects text right
+     * away, as it does without this gesture.
+     */
+    default boolean shouldSendArrowsOnLongPressDrag() {
+        return true;
+    }
+
+    /**
+     * Distance in dp the finger must travel along the locked axis after a long press to emit one
+     * arrow key. The same step applies to horizontal and vertical movement.
+     */
+    default int getLongPressArrowDragStepDp() {
+        return 16;
+    }
+
+    /**
+     * Whether crossing a scrollbar mark should play a soft haptic tick.
+     */
+    default boolean shouldHapticOnScrollbarMark() {
+        return true;
+    }
+
+    /**
+     * Whether emitting an arrow from the long-press drag gesture should play a soft haptic tick.
+     */
+    default boolean shouldHapticOnLongPressArrowStep() {
+        return false;
+    }
+
 
 
     boolean readControlKey();

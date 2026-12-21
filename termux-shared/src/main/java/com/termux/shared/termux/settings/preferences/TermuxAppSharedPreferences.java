@@ -1148,6 +1148,66 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
+     * Whether dragging after a long press in the terminal sends arrow keys instead of starting
+     * text selection. On by default.
+     */
+    public boolean isTerminalLongPressArrowGestureEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE);
+    }
+
+    public void setTerminalLongPressArrowGestureEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE, value);
+    }
+
+    /**
+     * Step in dp the finger must travel in the locked direction to emit one arrow key from the
+     * long-press gesture. Same step for every direction.
+     */
+    public int getTerminalLongPressArrowGestureStepDp() {
+        int value = getInt(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP);
+        return Math.max(TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            Math.min(TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value));
+    }
+
+    public void setTerminalLongPressArrowGestureStepDp(int value) {
+        setIntClamped(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value,
+            TERMUX_APP.MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP,
+            TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP);
+    }
+
+    /** Whether hovering over a terminal card in the overview plays a soft haptic tick. */
+    public boolean isTerminalHapticOverviewCardHoverEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER);
+    }
+
+    public void setTerminalHapticOverviewCardHoverEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER, value);
+    }
+
+    /** Whether crossing a scrollbar mark while dragging the thumb plays a soft haptic tick. */
+    public boolean isTerminalHapticScrollbarMarkEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_SCROLLBAR_MARK,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_HAPTIC_SCROLLBAR_MARK);
+    }
+
+    public void setTerminalHapticScrollbarMarkEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_HAPTIC_SCROLLBAR_MARK, value);
+    }
+
+    /** Whether each arrow step from the long-press drag gesture plays a soft haptic tick. */
+    public boolean isTerminalHapticLongPressArrowStepEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP);
+    }
+
+    public void setTerminalHapticLongPressArrowStepEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP, value);
+    }
+
+    /**
      * Where the OSC 9;4 progress bar is displayed outside the tab strip. An unknown value falls
      * back to the default status-bar mode.
      */

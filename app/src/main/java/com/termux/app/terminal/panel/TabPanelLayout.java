@@ -24,10 +24,9 @@ import androidx.annotation.Nullable;
 public class TabPanelLayout extends LinearLayout {
 
     /**
-     * Softest tick available on this device, shared by the opening gesture and the card-hover
-     * feedback so both feel identical. API 34 has a dedicated very soft segment tick; API 27+ has
-     * the text-handle tick, which is much lighter than a clock/key click; older devices fall back
-     * to a virtual key tap.
+     * Softest tick available on this device for the overview-opening gesture. API 34 has a
+     * dedicated very soft segment tick; API 27+ has the text-handle tick, which is much lighter
+     * than a clock/key click; older devices fall back to a virtual key tap.
      */
     public static final int OVERVIEW_GESTURE_FEEDBACK =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
