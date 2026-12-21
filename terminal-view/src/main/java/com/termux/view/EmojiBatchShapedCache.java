@@ -40,8 +40,6 @@ abstract class EmojiBatchShapedCache {
     static final int RESULT_HIT = 1;
     /** The batch was recorded on this frame; the caller must draw it with the legacy path. */
     static final int RESULT_SEEN = 2;
-    /** The batch was shaped and stored on this frame and replayed through drawGlyphs. */
-    static final int RESULT_PROMOTED = 3;
     /** The cache is disabled or the batch inputs are not eligible; keep the legacy path. */
     static final int RESULT_LEGACY = 4;
 
@@ -58,11 +56,6 @@ abstract class EmojiBatchShapedCache {
     static final int FRAGMENT_COLUMN = 2;
     static final int FRAGMENT_SPAN_COLUMNS = 3;
     static final int FRAGMENT_TEXT_COLUMNS = 4;
-
-    /** Measures the shaped advance of one fragment exactly like the legacy path would. */
-    interface AdvanceMeasurer {
-        float measureAdvance(char[] text, int start, int count, Paint paint, int mode);
-    }
 
     /**
      * Reusable request passed to {@link #drawOrShape}. The renderer owns one instance and
@@ -83,13 +76,11 @@ abstract class EmojiBatchShapedCache {
         float baselineY;
         Paint paint;
         int mode;
-        int frameId;
         boolean cellFitted;
         int skewBits;
         int scaleXBits;
         int textSizeBits;
         boolean fakeBold;
-        AdvanceMeasurer measurer;
     }
 
 
@@ -111,13 +102,11 @@ abstract class EmojiBatchShapedCache {
         float cellWidth;
         float baselineY;
         Paint paint;
-        int frameId;
         boolean cellFitted;
         int skewBits;
         int scaleXBits;
         int textSizeBits;
         boolean fakeBold;
-        AdvanceMeasurer measurer;
     }
 
     /** Immutable shaping configuration shared by every draw of this renderer. */
@@ -130,8 +119,6 @@ abstract class EmojiBatchShapedCache {
     abstract int drawOrShape(Canvas canvas, Batch batch);
 
     abstract int drawOrShape(Canvas canvas, PreparedBatch batch);
-
-    abstract void clear();
 
     /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous, mirroring

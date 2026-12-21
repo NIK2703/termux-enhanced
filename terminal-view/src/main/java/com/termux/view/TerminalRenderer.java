@@ -1160,15 +1160,6 @@ public final class TerminalRenderer {
     private final EmojiBatchShapedCache.Batch mEmojiBatch = new EmojiBatchShapedCache.Batch();
     private final EmojiBatchShapedCache.PreparedBatch mEmojiPreparedBatch =
         new EmojiBatchShapedCache.PreparedBatch();
-    /** Measures one fragment's shaped advance exactly like the legacy path. */
-    private final EmojiBatchShapedCache.AdvanceMeasurer mEmojiBatchAdvanceMeasurer =
-        this::measureEmojiBatchAdvance;
-    /**
-     * Frame identity for the two-phase batch rule: a batch recorded on frame N is promoted no
-     * earlier than frame N+1, even when the same row is rendered twice within one frame (row
-     * picture recording followed by a direct draw).
-     */
-    private int mEmojiBatchFrame;
     /** Set when a batch was recorded on this row during this frame; blocks row-picture caching. */
     private boolean mEmojiBatchSeenInRow;
     private boolean mEmojiBatchShaping = true;
@@ -1692,7 +1683,6 @@ public final class TerminalRenderer {
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
                              KittyImageLayer images) {
-        mEmojiBatchFrame++;
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -3142,20 +3132,17 @@ public final class TerminalRenderer {
         batch.baselineY = heightOffset - mRenderLineSpacingAndAscent;
         batch.paint = paint;
         batch.mode = EmojiBatchShapedCache.MODE_NATURAL;
-        batch.frameId = mEmojiBatchFrame;
         batch.cellFitted = mCellFitted;
         batch.skewBits = cachedPaint.skewBits;
         batch.scaleXBits = cachedPaint.scaleXBits;
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
-        batch.measurer = mEmojiBatchAdvanceMeasurer;
         setPaintLetterSpacing(paint, 0f);
         final int result = cache.drawOrShape(canvas, batch);
         if (result == EmojiBatchShapedCache.RESULT_SEEN) {
             mEmojiBatchSeenInRow = true;
         }
-        return result == EmojiBatchShapedCache.RESULT_HIT
-            || result == EmojiBatchShapedCache.RESULT_PROMOTED;
+        return result == EmojiBatchShapedCache.RESULT_HIT;
     }
 
     /**
@@ -4411,17 +4398,14 @@ public final class TerminalRenderer {
         batch.cellWidth = mVisualTextCellWidth;
         batch.baselineY = mVisualTextBaseline;
         batch.paint = paint;
-        batch.frameId = mEmojiBatchFrame;
         batch.cellFitted = mCellFitted;
         batch.skewBits = cachedPaint.skewBits;
         batch.scaleXBits = cachedPaint.scaleXBits;
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
-        batch.measurer = mEmojiBatchAdvanceMeasurer;
         setPaintLetterSpacing(paint, 0f);
         final int result = cache.drawOrShape(canvas, batch);
-        if (result == EmojiBatchShapedCache.RESULT_HIT
-                || result == EmojiBatchShapedCache.RESULT_PROMOTED) {
+        if (result == EmojiBatchShapedCache.RESULT_HIT) {
             return;
         }
         if (result == EmojiBatchShapedCache.RESULT_REJECTED) {
@@ -4429,8 +4413,7 @@ public final class TerminalRenderer {
                 final int offset = k * VISUAL_SPAN_STRIDE;
                 if ((spans[offset + VISUAL_SPAN_FLAGS] & VISUAL_SPAN_BATCHABLE) != 0) {
                     final int single = drawVisualEmojiBatch(canvas, text, spans, k, k + 1);
-                    if (single == EmojiBatchShapedCache.RESULT_HIT
-                            || single == EmojiBatchShapedCache.RESULT_PROMOTED) {
+                    if (single == EmojiBatchShapedCache.RESULT_HIT) {
                         continue;
                     }
                 }
@@ -4464,9 +4447,9 @@ public final class TerminalRenderer {
 
     /**
      * Replay a run of adjacent emoji spans as one shaped batch. Returns
-     * {@link EmojiBatchShapedCache#RESULT_HIT} or {@link EmojiBatchShapedCache#RESULT_PROMOTED}
-     * when the range was already drawn, otherwise the cache result so the caller can decide
-     * between the legacy path and splitting a rejected batch.
+     * {@link EmojiBatchShapedCache#RESULT_HIT} when the range was already drawn, otherwise the
+     * cache result so the caller can decide between the legacy path and splitting a rejected
+     * batch.
      */
     private int drawVisualEmojiBatch(Canvas canvas, char[] text, int[] spans,
                                      int firstSpan, int spanEnd) {
@@ -4515,26 +4498,16 @@ public final class TerminalRenderer {
         batch.baselineY = mVisualTextBaseline;
         batch.paint = paint;
         batch.mode = EmojiBatchShapedCache.MODE_VISUAL;
-        batch.frameId = mEmojiBatchFrame;
         batch.cellFitted = mCellFitted;
         batch.skewBits = cachedPaint.skewBits;
         batch.scaleXBits = cachedPaint.scaleXBits;
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
-        batch.measurer = mEmojiBatchAdvanceMeasurer;
         // The legacy cluster draw forces zero letter spacing on the shared cached paint; a hit
         // must draw with the same paint state.
         setPaintLetterSpacing(paint, 0f);
         final int result = cache.drawOrShape(canvas, batch);
         return result;
-    }
-
-    private float measureEmojiBatchAdvance(char[] text, int start, int count, Paint paint,
-                                           int mode) {
-        if (mode == EmojiBatchShapedCache.MODE_VISUAL) {
-            return measureRunWidth(paint, text, start, count, false);
-        }
-        return measureShapedRunWidth(text, start, count);
     }
 
     /**

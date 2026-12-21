@@ -141,6 +141,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     /** Batch-sized scratch arrays, reused by one renderer across lookups and replays. */
     private final Entry[] mLookupEntries = new Entry[MAX_FRAGMENTS];
     private final ShapedData[] mLookupShapes = new ShapedData[MAX_FRAGMENTS];
+    private final long[] mLookupHashes = new long[MAX_FRAGMENTS];
     private final float[] mScratchOrigins = new float[MAX_FRAGMENTS];
     private final float[] mScratchPositions = new float[MAX_GLYPHS * 2];
     private final int[] mScratchGlyphIds = new int[MAX_GLYPHS];
@@ -335,44 +336,57 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return created;
     }
 
-    /** Get a shared entry, creating it on the first sight of this fragment key. */
-    private Entry getOrCreateEntry(long hash, int mode, char[] text, int start, int count) {
-        final long config = configHash;
-        final int bucket = bucketIndex(hash);
-        synchronized (TABLE_LOCK) {
-            final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
-                count);
-            if (existing != null) {
-                return existing;
-            }
-        }
-        final Entry created = new Entry(config, hash, mode, mShapeProfile, text, start, count);
-        synchronized (TABLE_LOCK) {
-            final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start,
-                count);
-            if (existing != null) {
-                return existing;
-            }
-            insertLocked(bucket, created);
-            return created;
-        }
-    }
-
     /**
-     * Hand one missing fragment to the shared background cache thread immediately. The entry
-     * stays in the table as its pending marker, so the next lookup knows not to request it again.
+     * Mark and enqueue pending entries for background shaping. The table lock is held only to
+     * reserve each entry; the bounded queue offer happens outside it, so the queue's own lock can
+     * never be acquired while the global table lock is held. A full queue leaves the entry
+     * unrequested so a later frame can retry.
      */
-    private void requestShape(Entry entry) {
+    private static void requestPendingShapes(Entry[] pending, int count) {
+        if (count == 0) {
+            return;
+        }
+        // Fast path for a batch that is still waiting on an earlier request: skip the table lock
+        // entirely when every pending entry is already requested or already shaped.
+        boolean anyToRequest = false;
+        for (int i = 0; i < count; i++) {
+            final Entry entry = pending[i];
+            if (!entry.cancelled && entry.data == null && !entry.requested) {
+                anyToRequest = true;
+                break;
+            }
+        }
+        if (!anyToRequest) {
+            for (int i = 0; i < count; i++) {
+                pending[i] = null;
+            }
+            return;
+        }
         ensureWorkerStarted();
+        int accepted = 0;
         synchronized (TABLE_LOCK) {
-            if (entry.cancelled || entry.data != null || entry.requested) {
-                return;
+            for (int i = 0; i < count; i++) {
+                final Entry entry = pending[i];
+                if (!entry.cancelled && entry.data == null && !entry.requested) {
+                    entry.requested = true;
+                    pending[accepted++] = entry;
+                }
             }
-            entry.requested = true;
+        }
+        for (int i = 0; i < accepted; i++) {
+            final Entry entry = pending[i];
+            pending[i] = null;
+            if (entry.cancelled) {
+                continue;
+            }
             if (!WORKER_QUEUE.offer(entry)) {
-                // Queue is full: keep the entry unrequested so a later frame can retry.
-                entry.requested = false;
+                synchronized (TABLE_LOCK) {
+                    entry.requested = false;
+                }
             }
+        }
+        for (int i = accepted; i < count; i++) {
+            pending[i] = null;
         }
     }
 
@@ -423,7 +437,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 || b.fragments.length < b.fragmentOffset + fragmentCount * FRAGMENT_STRIDE
                 || b.fragmentHashes.length < b.fragmentOffset / FRAGMENT_STRIDE + fragmentCount
                 || textCount > MAX_CHARS || fragmentCount > MAX_FRAGMENTS
-                || b.paint == null || b.measurer == null) {
+                || b.paint == null) {
             return RESULT_REJECTED;
         }
         if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
@@ -460,12 +474,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 }
             }
         }
-        for (int p = 0; p < pendingCount; p++) {
-            final Entry entry = pendingEntries[p];
-            if (!entry.requested) {
-                requestShape(entry);
-            }
-        }
+        requestPendingShapes(pendingEntries, pendingCount);
         if (anyRejected) {
             return RESULT_REJECTED;
         }
@@ -498,39 +507,48 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         final int fragmentCount = b.fragmentCount;
         if (b.text == null || textCount <= 0 || fragmentCount <= 0
                 || textCount > MAX_CHARS || fragmentCount > MAX_FRAGMENTS
-                || b.paint == null || b.measurer == null) {
+                || b.paint == null) {
             return RESULT_REJECTED;
         }
         if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
             return RESULT_LEGACY;
         }
         final int mode = b.mode;
-        boolean allReady = true;
-        boolean anyRejected = false;
+        // Hash outside the table lock so only lookup, LRU touch and insertion are serialized.
+        final long[] hashes = mLookupHashes;
         for (int f = 0; f < fragmentCount; f++) {
-            final int start = b.fragmentStarts[f];
-            final int count = b.fragmentCharCounts[f];
-            final long hash = hashFragment(mode, b.skewBits, b.scaleXBits, b.textSizeBits,
-                b.fakeBold, configHash, b.text, start, count);
-            Entry entry = getOrCreateEntry(hash, mode, b.text, start, count);
-            final ShapedData data = entry.data;
-            if (data == null) {
-                if (!entry.requested) {
-                    requestShape(entry);
-                }
-                allReady = false;
-                mLookupShapes[f] = null;
-                continue;
-            }
-            if (data.rejected) {
-                anyRejected = true;
-            }
-            mLookupShapes[f] = data;
+            hashes[f] = hashFragment(mode, b.skewBits, b.scaleXBits, b.textSizeBits,
+                b.fakeBold, configHash, b.text, b.fragmentStarts[f],
+                b.fragmentCharCounts[f]);
         }
+        final Entry[] pendingEntries = mLookupEntries;
+        int pendingCount = 0;
+        boolean anyRejected = false;
+        // One table lock covers the whole batch instead of one lock acquisition per fragment.
+        synchronized (TABLE_LOCK) {
+            for (int f = 0; f < fragmentCount; f++) {
+                final int start = b.fragmentStarts[f];
+                final int count = b.fragmentCharCounts[f];
+                final long hash = hashes[f];
+                final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
+                    b.text, start, count);
+                final ShapedData data = entry.data;
+                if (data == null) {
+                    pendingEntries[pendingCount++] = entry;
+                    mLookupShapes[f] = null;
+                } else {
+                    if (data.rejected) {
+                        anyRejected = true;
+                    }
+                    mLookupShapes[f] = data;
+                }
+            }
+        }
+        requestPendingShapes(pendingEntries, pendingCount);
         if (anyRejected) {
             return RESULT_REJECTED;
         }
-        if (!allReady) {
+        if (pendingCount != 0) {
             return RESULT_SEEN;
         }
         final boolean drawn;
@@ -684,23 +702,4 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return true;
     }
 
-    @Override
-    void clear() {
-        synchronized (TABLE_LOCK) {
-            for (int i = 0; i < SLOT_COUNT; i++) {
-                final Entry entry = sBuckets[i];
-                if (entry != null) {
-                    entry.cancelled = true;
-                }
-                sBuckets[i] = null;
-            }
-            for (int i = 0; i < BUCKET_COUNT; i++) {
-                sLengths[i] = 0;
-            }
-        }
-        for (int i = 0; i < mLookupEntries.length; i++) {
-            mLookupEntries[i] = null;
-            mLookupShapes[i] = null;
-        }
-    }
 }

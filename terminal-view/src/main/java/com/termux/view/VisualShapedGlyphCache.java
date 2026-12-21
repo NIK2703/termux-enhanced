@@ -36,8 +36,6 @@ abstract class VisualShapedGlyphCache {
                              Paint paint, int skewBits, int scaleXBits, int textSizeBits,
                              boolean fakeBold, int spacingBits, boolean drawText);
 
-    abstract void clear();
-
     /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous. The
      * caller passes the renderer's immutable measuring paint; custom test paints and typefaces

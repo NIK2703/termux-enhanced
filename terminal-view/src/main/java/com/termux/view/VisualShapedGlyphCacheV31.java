@@ -237,16 +237,4 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         }
         canvas.drawGlyphs(entry.glyphIds, 0, absolute, 0, glyphCount, entry.font, paint);
     }
-
-    @Override
-    void clear() {
-        synchronized (TABLE_LOCK) {
-            for (int i = 0; i < SLOT_COUNT; i++) {
-                sBuckets[i] = null;
-            }
-            for (int i = 0; i < BUCKET_COUNT; i++) {
-                sLengths[i] = 0;
-            }
-        }
-    }
 }
