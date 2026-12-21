@@ -48,7 +48,10 @@ final class EmojiRenderProfiler {
     static final int CACHE_REPLAY_PREP = 24;
     static final int CACHE_CANVAS_TRANSFORM = 25;
     static final int CACHE_DRAW_GLYPHS = 26;
-    static final int CATEGORY_COUNT = 27;
+    static final int ROW_RESOLVE_MERGE = 27;
+    static final int VISUAL_BATCH_PLAN = 28;
+    static final int ROW_SCAN_DECODE = 29;
+    static final int CATEGORY_COUNT = 30;
 
     private static final String[] NAMES = {
         "row_build",
@@ -78,6 +81,9 @@ final class EmojiRenderProfiler {
         "cache_replay_prep",
         "cache_canvas_transform",
         "cache_draw_glyphs",
+        "row_resolve_merge",
+        "visual_batch_plan",
+        "row_scan_decode",
     };
 
     static final int COUNTER_FRAMES = 0;
@@ -91,7 +97,30 @@ final class EmojiRenderProfiler {
     static final int COUNTER_VISUAL_BATCHES = 8;
     static final int COUNTER_VISUAL_BATCH_REJECTS = 9;
     static final int COUNTER_EMOJI_MEASURE_SKIPS = 10;
-    static final int COUNTER_COUNT = 11;
+    static final int COUNTER_VISUAL_ROW_CACHE_HITS = 11;
+    static final int COUNTER_VISUAL_ROW_CACHE_MISSES = 12;
+    static final int COUNTER_VISUAL_GAP_SPANS = 13;
+    static final int COUNTER_VISUAL_DRAW_CALLS = 14;
+    static final int COUNTER_VISUAL_DRAW_GLYPHS = 15;
+    static final int COUNTER_VISUAL_SEGMENTS = 16;
+    static final int COUNTER_VISUAL_ROW_BUILDS = 17;
+    static final int COUNTER_VISUAL_DRAW_ROWS = 18;
+    static final int COUNTER_VISUAL_PROMOTIONS = 19;
+    static final int COUNTER_BREAK_STYLE = 20;
+    static final int COUNTER_BREAK_EFFECT = 21;
+    static final int COUNTER_BREAK_COLOR = 22;
+    static final int COUNTER_BREAK_GAP = 23;
+    static final int COUNTER_BREAK_NONBATCHABLE = 24;
+    static final int COUNTER_BREAK_CHAR_LIMIT = 25;
+    static final int COUNTER_BREAK_FRAGMENT_LIMIT = 26;
+    static final int COUNTER_FONT_CHANGES_INSIDE_FRAGMENT = 27;
+    static final int COUNTER_FONT_CHANGES_BETWEEN_FRAGMENTS = 28;
+    static final int COUNTER_VISUAL_SHAPE_JOBS_QUEUED = 29;
+    static final int COUNTER_VISUAL_SHAPE_JOBS_DEFERRED = 30;
+    static final int COUNTER_VISUAL_SHAPE_JOBS_DROPPED = 31;
+    static final int COUNTER_VISUAL_SHAPE_JOBS_COMPLETED = 32;
+    static final int COUNTER_VISUAL_SHAPE_RESULTS_STALE = 33;
+    static final int COUNTER_COUNT = 34;
 
     private static final String[] COUNTER_NAMES = {
         "frames",
@@ -105,6 +134,29 @@ final class EmojiRenderProfiler {
         "visual_batches",
         "visual_batch_rejects",
         "emoji_measure_skips",
+        "visual_row_cache_hits",
+        "visual_row_cache_misses",
+        "visual_gap_spans",
+        "visual_draw_calls",
+        "visual_draw_glyphs",
+        "visual_segments",
+        "visual_row_builds",
+        "visual_draw_rows",
+        "visual_promotions",
+        "break_style",
+        "break_effect",
+        "break_color",
+        "break_gap",
+        "break_nonbatchable",
+        "break_char_limit",
+        "break_fragment_limit",
+        "font_changes_inside_fragment",
+        "font_changes_between_fragments",
+        "visual_shape_jobs_queued",
+        "visual_shape_jobs_deferred",
+        "visual_shape_jobs_dropped",
+        "visual_shape_jobs_completed",
+        "visual_shape_results_stale",
     };
 
     private static final int MAX_DEPTH = 32;
@@ -119,14 +171,18 @@ final class EmojiRenderProfiler {
     private final long[] mStackStart = new long[MAX_DEPTH];
     private final long[] mStackChildNanos = new long[MAX_DEPTH];
     private int mDepth;
+    /** Guards the counters/categories that the background cache thread updates directly. */
+    private final Object mAsyncLock = new Object();
 
     void reset() {
-        Arrays.fill(mCount, 0L);
-        Arrays.fill(mInclusive, 0L);
-        Arrays.fill(mSelf, 0L);
-        Arrays.fill(mMax, 0L);
-        Arrays.fill(mCounters, 0L);
-        mDepth = 0;
+        synchronized (mAsyncLock) {
+            Arrays.fill(mCount, 0L);
+            Arrays.fill(mInclusive, 0L);
+            Arrays.fill(mSelf, 0L);
+            Arrays.fill(mMax, 0L);
+            Arrays.fill(mCounters, 0L);
+            mDepth = 0;
+        }
     }
 
     /**
@@ -182,6 +238,35 @@ final class EmojiRenderProfiler {
         return false;
     }
 
+    /**
+     * Record a scope that finished on the background cache thread. The render-thread timed
+     * scopes use separate categories, so they need no lock; the async categories, async
+     * counters and reset/report synchronize on {@code mAsyncLock}.
+     */
+    void addAsync(int category, long calls, long inclusiveNanos, long selfNanos, long maxNanos) {
+        if (calls <= 0L) {
+            return;
+        }
+        synchronized (mAsyncLock) {
+            mCount[category] += calls;
+            mInclusive[category] += inclusiveNanos;
+            mSelf[category] += selfNanos;
+            if (maxNanos > mMax[category]) {
+                mMax[category] = maxNanos;
+            }
+        }
+    }
+
+    /** Update a counter owned by the background cache thread. */
+    void addAsyncCounter(int counter, long amount) {
+        if (amount == 0L) {
+            return;
+        }
+        synchronized (mAsyncLock) {
+            mCounters[counter] += amount;
+        }
+    }
+
     void addCounter(int counter, long amount) {
         mCounters[counter] += amount;
     }
@@ -196,6 +281,12 @@ final class EmojiRenderProfiler {
      * burns CPU rather than at its enclosing path.
      */
     String report(String cacheStats) {
+        synchronized (mAsyncLock) {
+            return reportLocked(cacheStats);
+        }
+    }
+
+    private String reportLocked(String cacheStats) {
         final int[] order = new int[CATEGORY_COUNT];
         int used = 0;
         long selfTotal = 0L;
@@ -205,7 +296,7 @@ final class EmojiRenderProfiler {
                 selfTotal += mSelf[i];
             }
         }
-        // Insertion sort: at most 27 entries, no allocation.
+        // Insertion sort: at most 30 entries, no allocation.
         for (int i = 1; i < used; i++) {
             final int key = order[i];
             long keySelf = mSelf[key];

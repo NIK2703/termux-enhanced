@@ -6,21 +6,24 @@ import android.graphics.Typeface;
 import android.os.Build;
 
 /**
- * Bounded cache of shaped emoji-cluster batches replayed through {@link Canvas#drawGlyphs}.
+ * Bounded cache of shaped emoji-cluster fragments replayed through {@link Canvas#drawGlyphs}.
  *
- * <p>Unlike {@link VisualShapedGlyphCache}, which caches a single run, this cache keys a whole
- * contiguous sequence of emoji fragments. Every fragment is still shaped in its own context, so
- * ligatures, regional-indicator pairs and ZWJ sequences keep the exact output of the legacy
- * per-cluster {@code drawTextRun} path. The key contains only shaping inputs and fragment
- * metadata (relative columns, span/text columns and text), never row, absolute column, frame
- * position or colour; output colour is applied through the live paint at replay time.</p>
+ * <p>Unlike {@link VisualShapedGlyphCache}, which caches a single run, this cache keys each
+ * individual emoji fragment and replays a whole contiguous batch when every fragment is ready.
+ * Every fragment is shaped in its own context, so ligatures, regional-indicator pairs and ZWJ
+ * sequences keep the exact output of the legacy per-cluster {@code drawTextRun} path. The key
+ * contains only shaping inputs (fragment text plus paint/configuration state), never row,
+ * column, batch layout, frame position or colour; output colour is applied through the live
+ * paint at replay time. Because shaping is position-independent, identical emoji share entries
+ * across rows and scroll positions.</p>
  *
- * <p>The cache follows the two-phase rule of the renderer: the first frame that sees a batch
- * records it and returns {@link #RESULT_SEEN} so the caller keeps drawing the legacy path; a
- * later frame shapes each fragment once, stores the glyphs and replays them through
- * {@link Canvas#drawGlyphs}. A batch that cannot be represented (too many fragments, glyphs,
- * characters or font segments, empty output or a shaping failure) is marked rejected and keeps
- * the legacy path.</p>
+ * <p>The cache follows the two-phase rule of the renderer: the main render thread performs every
+ * cache-presence check. A missing or not-yet-shaped fragment returns {@link #RESULT_SEEN} so the
+ * caller keeps drawing the legacy path in that frame, while a background cache thread shapes the
+ * fragment and stores its immutable glyph data into the entry. On a later frame the render thread
+ * observes the stored entry and replays it through {@link Canvas#drawGlyphs}. A fragment that
+ * cannot be represented (empty output, shaping failure or over the limits) is marked rejected
+ * and keeps the legacy path.</p>
  *
  * <p>The Android 31+ implementation lives in {@link EmojiBatchShapedCacheV31}; this class
  * contains no API 31 type references so older devices load and verify it unchanged and simply
@@ -46,6 +49,15 @@ abstract class EmojiBatchShapedCache {
     static final int MAX_CHARS = 1024;
     static final int MAX_GLYPHS = 256;
     static final int MAX_SEGMENTS = 96;
+
+    /** Flat visual batch fragment layout: relative start, char count, relative column, span
+     * columns and text columns. */
+    static final int FRAGMENT_STRIDE = 5;
+    static final int FRAGMENT_START = 0;
+    static final int FRAGMENT_CHAR_COUNT = 1;
+    static final int FRAGMENT_COLUMN = 2;
+    static final int FRAGMENT_SPAN_COLUMNS = 3;
+    static final int FRAGMENT_TEXT_COLUMNS = 4;
 
     /** Measures the shaped advance of one fragment exactly like the legacy path would. */
     interface AdvanceMeasurer {
@@ -80,6 +92,34 @@ abstract class EmojiBatchShapedCache {
         AdvanceMeasurer measurer;
     }
 
+
+    /**
+     * Reusable request for a visual-grid batch whose fragment metadata and per-fragment hashes
+     * were computed once when the row's visual plan was built. A frame hit only fills the scalar
+     * draw state, never copies the fragment arrays or hashes the text again.
+     */
+    static final class PreparedBatch {
+        char[] text;
+        int textStart;
+        int textCount;
+        int fragmentCount;
+        int[] fragments;
+        /** Hash per fragment, indexed by {@code fragmentOffset / FRAGMENT_STRIDE} plus fragment. */
+        long[] fragmentHashes;
+        int fragmentOffset;
+        float batchOriginX;
+        float cellWidth;
+        float baselineY;
+        Paint paint;
+        int frameId;
+        boolean cellFitted;
+        int skewBits;
+        int scaleXBits;
+        int textSizeBits;
+        boolean fakeBold;
+        AdvanceMeasurer measurer;
+    }
+
     /** Immutable shaping configuration shared by every draw of this renderer. */
     final long configHash;
     /** Optional opt-in profiler shared with the renderer; never null. */
@@ -91,6 +131,8 @@ abstract class EmojiBatchShapedCache {
     }
 
     abstract int drawOrShape(Canvas canvas, Batch batch);
+
+    abstract int drawOrShape(Canvas canvas, PreparedBatch batch);
 
     abstract void clear();
 
@@ -122,7 +164,9 @@ abstract class EmojiBatchShapedCache {
             return null;
         }
         final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
-        return new EmojiBatchShapedCacheV31(configHash, profiler);
+        final Paint shapingPaint = new Paint(textPaint);
+        shapingPaint.setLetterSpacing(0f);
+        return new EmojiBatchShapedCacheV31(configHash, profiler, shapingPaint);
     }
 
     /**
@@ -147,34 +191,25 @@ abstract class EmojiBatchShapedCache {
         return (hash ^ value) * FNV_PRIME;
     }
 
-    static long hash(Batch b, long configHash) {
+    /**
+     * Position-independent hash of one shaped fragment: shaping configuration, mode, paint shape
+     * and the fragment characters. Row, column, colour and batch grouping are excluded so
+     * identical emoji share one cache entry.
+     */
+    static long hashFragment(int mode, int skewBits, int scaleXBits, int textSizeBits,
+                             boolean fakeBold, long configHash, char[] text, int start,
+                             int count) {
         long hash = FNV_OFFSET;
         hash = mix(hash, configHash);
-        hash = mix(hash, b.mode);
-        hash = mix(hash, b.skewBits);
-        hash = mix(hash, b.scaleXBits);
-        hash = mix(hash, b.textSizeBits);
-        hash = mix(hash, b.fakeBold ? 1 : 0);
-        hash = mix(hash, b.fragmentCount);
-        hash = mix(hash, b.textCount);
-        final int fragmentCount = b.fragmentCount;
-        final int textStart = b.textStart;
-        for (int i = 0; i < fragmentCount; i++) {
-            hash = mix(hash, b.fragmentStarts[i] - textStart);
-            hash = mix(hash, b.fragmentCharCounts[i]);
-            hash = mix(hash, b.fragmentColumns[i]);
-            hash = mix(hash, b.fragmentSpanColumns[i]);
-            hash = mix(hash, b.fragmentTextColumns[i]);
-        }
-        final char[] text = b.text;
-        for (int i = textStart, end = textStart + b.textCount; i < end; i++) {
+        hash = mix(hash, mode);
+        hash = mix(hash, skewBits);
+        hash = mix(hash, scaleXBits);
+        hash = mix(hash, textSizeBits);
+        hash = mix(hash, fakeBold ? 1 : 0);
+        hash = mix(hash, count);
+        for (int i = start, end = start + count; i < end; i++) {
             hash = mix(hash, text[i]);
         }
         return hash == 0 ? 1 : hash;
-    }
-
-    static int bucket(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & 255;
     }
 }
