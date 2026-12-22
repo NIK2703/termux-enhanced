@@ -2135,20 +2135,13 @@ public final class TerminalRenderer {
                             palette, rawBgColor, mRenderLineSpacing, mFontWidth,
                             mRowPictureRenderer);
                     if (mEmojiBatchSeenInRow) {
-                        // The row holds an emoji batch recorded on this frame. Caching its
-                        // picture now would freeze the legacy drawTextRun call forever and the
-                        // batch would never promote; draw directly and let the next frame
-                        // promote the batch before recording.
+                        // The row holds a pending emoji batch recorded on this frame. Replaying
+                        // its recorded picture once is pixel-equivalent to drawing the row
+                        // again, but the picture must not enter the cache: it froze the legacy
+                        // drawTextRun call and the batch would never promote. Draw it, drop the
+                        // entry, and let the next frame promote the batch before recording.
+                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
                         mRowCache.remove(lineObject, cached);
-                        if (dirtyRect != null) {
-                            canvas.save();
-                            canvas.clipRect(0f, gridTop, clipRight, gridBottom);
-                        }
-                        renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                                cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
-                        if (dirtyRect != null) {
-                            canvas.restore();
-                        }
                     } else {
                         mRowCache.put(lineObject, cached);
                         mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
