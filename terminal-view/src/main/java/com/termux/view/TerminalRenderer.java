@@ -201,12 +201,14 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Drop process-wide shaped visual-run and emoji-fragment caches under full memory pressure.
-     * Only for {@code TRIM_MEMORY_COMPLETE}: the next foreground frames re-shape cold runs.
+     * Drop process-wide glyph caches — shaped visual runs, emoji fragments and local-graphic
+     * masks — under full memory pressure. Only for {@code TRIM_MEMORY_COMPLETE}: the next
+     * foreground frames re-shape cold runs and rebuild masks lazily.
      */
     public static void trimSharedShapedCaches() {
         VisualShapedGlyphCache.trimSharedCache();
         EmojiBatchShapedCache.trimSharedCache();
+        Minifont.trimSharedCache();
     }
 
     /** B3 cache key — identity of the typeface plus the font size (both determine glyph metrics). */

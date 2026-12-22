@@ -63,6 +63,15 @@ public final class Minifont {
     }
 
     /**
+     * Drop process-wide rasterised glyph masks under full memory pressure. Masks are rebuilt
+     * lazily on the next draw; per-thread reference rings keep only their small recent working
+     * set. Safe to call from any thread: {@link LruCache} synchronizes its operations.
+     */
+    public static void trimSharedCache() {
+        MASK_CACHE.evictAll();
+    }
+
+    /**
      * Per-thread drawing state. A caller that draws several minifont glyphs of one run can call
      * {@link DrawState#begin(int, boolean)} once, draw every glyph with
      * {@link DrawState#drawGlyph(Canvas, int, int, int, int, int, int)}, then call
