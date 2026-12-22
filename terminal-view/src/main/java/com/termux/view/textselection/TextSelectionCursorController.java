@@ -4,6 +4,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.ActionMode;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -14,13 +16,19 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
-import com.termux.terminal.TerminalBuffer;
-import com.termux.terminal.TerminalRow;
-import com.termux.terminal.WcWidth;
+import com.termux.terminal.ScreenSnapshot;
+import com.termux.terminal.TerminalEmulator;
 import com.termux.view.R;
 import com.termux.view.TerminalView;
 
+import java.util.concurrent.CompletableFuture;
+
 public class TextSelectionCursorController implements CursorController {
+
+    private static final long AUTOSCROLL_TICK_MS = 50L;
+    private static final long PENDING_PRESS_TIMEOUT_MS = 700L;
+    private static final int SELECTION_FORMAT_FLAGS =
+        TerminalEmulator.SELECTION_FORMAT_TRIM | TerminalEmulator.SELECTION_FORMAT_UNWRAP;
 
     private final TerminalView terminalView;
     private final TextSelectionHandleView mStartHandle;
@@ -30,11 +38,8 @@ public class TextSelectionCursorController implements CursorController {
     private long mShowStartTime = System.currentTimeMillis();
 
     private final int mHandleHeight;
-    private final float mLongPressDragSlopSq;
-    private int mSelX1 = -1;
-    private int mSelX2 = -1;
-    private int mSelY1 = -1;
-    private int mSelY2 = -1;
+    private final long mDoubleTapTimeoutNanos;
+    private final int[] mScratch = new int[2];
 
     /**
      * B1 optimization: cache of the last selection geometry that {@link #render()} actually
@@ -45,11 +50,46 @@ public class TextSelectionCursorController implements CursorController {
      * full repaint, so this happened on every frame while output streamed under an active
      * selection). When nothing changed we skip all of that work.
      */
-    private int mLastRenderX1 = -2;
-    private int mLastRenderY1 = -2;
-    private int mLastRenderX2 = -2;
-    private int mLastRenderY2 = -2;
-    private int mLastRenderTopRow = -2;
+    private long mLastRenderRevision = Long.MIN_VALUE;
+    private int mLastRenderTopRow = Integer.MIN_VALUE;
+    private int mLastRenderColumns = -1;
+    private int mLastRenderRows = -1;
+
+    /** True between sending selectionPress and seeing the worker's selection revision. */
+    private boolean mPendingPress;
+    private long mPendingPressRevision;
+
+    /** Cell of the long press, used to anchor the context menu when nothing is selected. */
+    private int mPressColumn;
+    private int mPressRow;
+
+    /**
+     * True while the active gesture selected nothing (for example a long press on an empty
+     * cell). The CAB then offers only paste/more at the press point, with no highlight, handles
+     * or copy actions.
+     */
+    private boolean mEmptySelectionContext;
+
+    private static final int ACTION_MODE_KIND_NONE = 0;
+    private static final int ACTION_MODE_KIND_SELECTION = 1;
+    private static final int ACTION_MODE_KIND_EMPTY = 2;
+    /** Which action set the current ActionMode was created with. */
+    private int mActionModeKind = ACTION_MODE_KIND_NONE;
+
+    /** Long-press gesture drag (press/drag/release on the worker). */
+    private boolean mGestureActive;
+    private boolean mGestureDragActive;
+    private float mLastX;
+    private float mLastY;
+    private boolean mAutoscrollScheduled;
+
+    /** Handle endpoint drag (selectionSetEndpoint on the worker). */
+    private boolean mHandleDragActive;
+    private int mHandleDragWhich = -1;
+    private int mHandleDragColumn;
+    private int mHandleDragRow;
+    private int mHandleDragEdge;
+    private boolean mEndpointAutoscrollScheduled;
 
     // Scheme colours for the ActionMode (text-selection CAB) bar, pushed in from the host app
     // so this module stays decoupled from com.termux.app.
@@ -62,25 +102,157 @@ public class TextSelectionCursorController implements CursorController {
     public static final int ACTION_MORE = 3;
     public static final int ACTION_COPY_ONE_LINE = 4;
 
+    private interface SelectionTextCallback {
+        void onText(@Nullable String text);
+    }
+
+    private final Runnable mPendingPressTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!mPendingPress) {
+                return;
+            }
+            mPendingPress = false;
+            TerminalEmulator emulator = terminalView.mEmulator;
+            if (!mIsSelectingText) {
+                return;
+            }
+            if (emulator == null) {
+                closeSelection(false);
+                terminalView.onTextSelectionVisibilityChanged();
+                return;
+            }
+            mEmptySelectionContext = !emulator.hasSelection();
+            ensureActionMode();
+            terminalView.invalidate();
+        }
+    };
+
+    private final Runnable mAutoscrollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            mAutoscrollScheduled = false;
+            if (!mIsSelectingText || !mGestureDragActive) {
+                return;
+            }
+            TerminalEmulator emulator = terminalView.mEmulator;
+            if (emulator == null) {
+                return;
+            }
+            int direction = emulator.getSelectionAutoscroll();
+            if (direction == ScreenSnapshot.SELECTION_AUTOSCROLL_NONE) {
+                return;
+            }
+            int columns = emulator.mColumns;
+            int rows = emulator.mRows;
+            if (columns <= 0 || rows <= 0) {
+                return;
+            }
+            int column = clamp(terminalView.getColumnForX(mLastX), 0, columns - 1);
+            int viewportY = direction == ScreenSnapshot.SELECTION_AUTOSCROLL_DOWN
+                ? rows - 1 : 0;
+            emulator.selectionAutoscrollTick(column, viewportY, mLastX, mLastY, false,
+                columns, cellWidthPx(terminalView), gridOffsetXPx(terminalView),
+                screenHeightPx(terminalView));
+            scheduleAutoscrollTimer();
+        }
+    };
+
+    private final Runnable mEndpointAutoscrollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            mEndpointAutoscrollScheduled = false;
+            if (!mIsSelectingText || !mHandleDragActive) {
+                return;
+            }
+            TextSelectionHandleView handle = mHandleDragWhich == TerminalEmulator.SELECTION_ENDPOINT_START
+                ? mStartHandle : mEndHandle;
+            if (!handle.isDragging()) {
+                mHandleDragActive = false;
+                mHandleDragEdge = 0;
+                return;
+            }
+            if (mHandleDragEdge == 0) {
+                return;
+            }
+            TerminalEmulator emulator = terminalView.mEmulator;
+            if (emulator == null || !emulator.hasSelection()) {
+                mHandleDragEdge = 0;
+                mHandleDragActive = false;
+                return;
+            }
+            emulator.setSelectionEndpoint(mHandleDragWhich, mHandleDragColumn, mHandleDragRow,
+                mHandleDragEdge);
+            scheduleEndpointAutoscrollTimer();
+        }
+    };
+
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
         mStartHandle = new TextSelectionHandleView(terminalView, this, TextSelectionHandleView.LEFT);
         mEndHandle = new TextSelectionHandleView(terminalView, this, TextSelectionHandleView.RIGHT);
 
         mHandleHeight = Math.max(mStartHandle.getHandleHeight(), mEndHandle.getHandleHeight());
-        final int touchSlop = ViewConfiguration.get(terminalView.getContext()).getScaledTouchSlop();
-        mLongPressDragSlopSq = (float) touchSlop * touchSlop;
+        mDoubleTapTimeoutNanos =
+            (long) ViewConfiguration.get(terminalView.getContext()).getDoubleTapTimeout() * 1_000_000L;
     }
 
     @Override
     public void show(MotionEvent event) {
-        setInitialTextSelectionPosition(event);
-        mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
-        mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
+            return;
+        }
+        terminalView.getColumnAndRowForRenderedGrid(event, mScratch);
+        final int column = mScratch[0];
+        final int externalRow = mScratch[1];
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
+        final int history = emulator.getScreen().getActiveTranscriptRows();
+        if (column < 0 || column >= columns
+                || externalRow < -history || externalRow > rows - 1) {
+            return;
+        }
 
-        setActionModeCallBacks();
-        mShowStartTime = System.currentTimeMillis();
+        stopTimers();
+        cancelPendingPressTimeout();
+        mStartHandle.hide();
+        mEndHandle.hide();
+        mLastRenderRevision = Long.MIN_VALUE;
+        mLastRenderTopRow = Integer.MIN_VALUE;
+        mLastRenderColumns = -1;
+        mLastRenderRows = -1;
+        mHandleDragActive = false;
+        mHandleDragEdge = 0;
+        if (mActionMode != null) {
+            ActionMode mode = mActionMode;
+            mActionMode = null;
+            mode.finish();
+        }
+
         mIsSelectingText = true;
+        mShowStartTime = System.currentTimeMillis();
+        mGestureActive = true;
+        mGestureDragActive = true;
+        mLastX = event.getX();
+        mLastY = event.getY();
+        mPressColumn = column;
+        mPressRow = externalRow;
+        mEmptySelectionContext = false;
+        mActionModeKind = ACTION_MODE_KIND_NONE;
+        mPendingPress = true;
+        mPendingPressRevision = emulator.getSelectionRevision();
+
+        terminalView.postDelayed(mPendingPressTimeoutRunnable, PENDING_PRESS_TIMEOUT_MS);
+
+        final float cellWidth = terminalView.getVisualCellWidth();
+        final double maxDistance = Math.max(1.0, Math.round(cellWidth));
+        emulator.selectionPress(column, externalRow, event.getX(), event.getY(),
+            true, SystemClock.elapsedRealtimeNanos(), maxDistance, mDoubleTapTimeoutNanos,
+            TerminalEmulator.SELECTION_BEHAVIOR_WORD,
+            TerminalEmulator.SELECTION_BEHAVIOR_LINE,
+            TerminalEmulator.SELECTION_BEHAVIOR_OUTPUT);
+        terminalView.invalidate();
     }
 
     @Override
@@ -88,7 +260,6 @@ public class TextSelectionCursorController implements CursorController {
         if (!isActive()) {
             return false;
         }
-        endLongPressHandleDrag();
 
         // prevent hide calls right after a show call, like long pressing the down key
         // 300ms seems long enough that it wouldn't cause hide problems if action button
@@ -97,21 +268,162 @@ public class TextSelectionCursorController implements CursorController {
             return false;
         }
 
+        closeSelection(true);
+        return true;
+    }
+
+    /** Close the selection without the post-show guard (external state change). */
+    public boolean forceHide() {
+        if (!isActive()) {
+            return false;
+        }
+        closeSelection(true);
+        return true;
+    }
+
+    /**
+     * Close the selection UI, optionally clearing the worker selection. Does not notify the
+     * host client; callers report the visibility change.
+     */
+    private void closeSelection(boolean clearWorker) {
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (clearWorker && emulator != null) {
+            emulator.clearSelection();
+        }
+        stopTimers();
+        cancelPendingPressTimeout();
+        mGestureActive = false;
+        mGestureDragActive = false;
+        mPendingPress = false;
+        mEmptySelectionContext = false;
+        mActionModeKind = ACTION_MODE_KIND_NONE;
+        mHandleDragActive = false;
+        mHandleDragEdge = 0;
         mStartHandle.hide();
         mEndHandle.hide();
-
         if (mActionMode != null) {
-            // This will hide the TextSelectionCursorController
-            mActionMode.finish();
+            ActionMode mode = mActionMode;
+            mActionMode = null;
+            mode.finish();
         }
-
-        mSelX1 = -1;
-        mSelY1 = -1;
-        mSelX2 = -1;
-        mSelY2 = -1;
         mIsSelectingText = false;
+        mLastRenderRevision = Long.MIN_VALUE;
+        mLastRenderTopRow = Integer.MIN_VALUE;
+        mLastRenderColumns = -1;
+        mLastRenderRows = -1;
+    }
 
-        return true;
+    /**
+     * Called on the main thread whenever a new worker frame has been applied. Resolves a pending
+     * press, closes stale UI when the worker cleared the selection, and updates autoscroll timers.
+     *
+     * @return true when the active/inactive state changed.
+     */
+    public boolean onScreenUpdated() {
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
+            return false;
+        }
+        final long revision = emulator.getSelectionRevision();
+        final boolean hasSelection = emulator.hasSelection();
+        if (mPendingPress && revision != mPendingPressRevision) {
+            mPendingPress = false;
+            cancelPendingPressTimeout();
+            mEmptySelectionContext = !hasSelection;
+        }
+        if (!mIsSelectingText) {
+            return false;
+        }
+        if (!mPendingPress) {
+            if (hasSelection) {
+                mEmptySelectionContext = false;
+            } else if (!mEmptySelectionContext) {
+                closeSelection(false);
+                return true;
+            }
+            ensureActionMode();
+        }
+        if (mGestureDragActive && hasSelection
+                && emulator.getSelectionAutoscroll() != ScreenSnapshot.SELECTION_AUTOSCROLL_NONE) {
+            scheduleAutoscrollTimer();
+        } else {
+            cancelAutoscrollTimer();
+        }
+        return false;
+    }
+
+    /**
+     * Create the floating CAB only once the worker's press result is known. Showing it earlier
+     * makes ActionMode query an empty content rect and flash the window at the view's top-left
+     * corner. When a long press selects nothing, the CAB is still anchored at the press cell but
+     * omits the copy actions.
+     */
+    private void ensureActionMode() {
+        if (!mIsSelectingText || mPendingPress) {
+            return;
+        }
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
+            return;
+        }
+        final boolean selectionActions =
+            emulator.hasSelection() && emulator.hasSelectionEndpoints();
+        if (!selectionActions && !mEmptySelectionContext) {
+            return;
+        }
+        final int actionModeKind = selectionActions
+            ? ACTION_MODE_KIND_SELECTION : ACTION_MODE_KIND_EMPTY;
+        if (mActionMode != null) {
+            if (mActionModeKind == actionModeKind) {
+                return;
+            }
+            ActionMode oldMode = mActionMode;
+            mActionMode = null;
+            oldMode.finish();
+        }
+        mActionModeKind = actionModeKind;
+        setActionModeCallBacks(actionModeKind);
+    }
+
+    private void scheduleAutoscrollTimer() {
+        if (mAutoscrollScheduled) {
+            return;
+        }
+        mAutoscrollScheduled = true;
+        terminalView.postDelayed(mAutoscrollRunnable, AUTOSCROLL_TICK_MS);
+    }
+
+    private void cancelAutoscrollTimer() {
+        if (!mAutoscrollScheduled) {
+            return;
+        }
+        mAutoscrollScheduled = false;
+        terminalView.removeCallbacks(mAutoscrollRunnable);
+    }
+
+    private void scheduleEndpointAutoscrollTimer() {
+        if (mEndpointAutoscrollScheduled) {
+            return;
+        }
+        mEndpointAutoscrollScheduled = true;
+        terminalView.postDelayed(mEndpointAutoscrollRunnable, AUTOSCROLL_TICK_MS);
+    }
+
+    private void cancelEndpointAutoscrollTimer() {
+        if (!mEndpointAutoscrollScheduled) {
+            return;
+        }
+        mEndpointAutoscrollScheduled = false;
+        terminalView.removeCallbacks(mEndpointAutoscrollRunnable);
+    }
+
+    private void cancelPendingPressTimeout() {
+        terminalView.removeCallbacks(mPendingPressTimeoutRunnable);
+    }
+
+    private void stopTimers() {
+        cancelAutoscrollTimer();
+        cancelEndpointAutoscrollTimer();
     }
 
     @Override
@@ -119,44 +431,77 @@ public class TextSelectionCursorController implements CursorController {
         if (!isActive()) {
             return;
         }
-
-        // B1: short-circuit when neither the selection nor the scroll offset moved.
-        final int topRow = terminalView.getTopRow();
-        if (mSelX1 == mLastRenderX1 && mSelY1 == mLastRenderY1
-                && mSelX2 == mLastRenderX2 && mSelY2 == mLastRenderY2
-                && topRow == mLastRenderTopRow) {
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
             return;
         }
-        mLastRenderX1 = mSelX1;
-        mLastRenderY1 = mSelY1;
-        mLastRenderX2 = mSelX2;
-        mLastRenderY2 = mSelY2;
+        if (mPendingPress) {
+            return;
+        }
+        final int topRow = terminalView.getRenderedTopRow();
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
+        final long revision = emulator.getSelectionRevision();
+        if (mLastRenderRevision == revision && mLastRenderTopRow == topRow
+                && mLastRenderColumns == columns && mLastRenderRows == rows) {
+            return;
+        }
+        mLastRenderRevision = revision;
         mLastRenderTopRow = topRow;
+        mLastRenderColumns = columns;
+        mLastRenderRows = rows;
 
-        mStartHandle.positionAtCursor(mSelX1, mSelY1, false);
-        mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, false);
+        if (!emulator.hasSelection() || !emulator.hasSelectionEndpoints()
+                || columns <= 0 || rows <= 0) {
+            mStartHandle.hide();
+            mEndHandle.hide();
+            if (mActionMode != null) {
+                mActionMode.invalidate();
+            }
+            return;
+        }
+
+        final int anchorCol = emulator.getSelectionAnchorCol();
+        final int anchorRow = emulator.getSelectionAnchorRow();
+        final int focusCol = emulator.getSelectionFocusCol();
+        final int focusRow = emulator.getSelectionFocusRow();
+        int startCol;
+        int startRow;
+        int endCol;
+        int endRow;
+        if (emulator.isSelectionReversed()) {
+            startCol = focusCol;
+            startRow = focusRow;
+            endCol = anchorCol;
+            endRow = anchorRow;
+        } else {
+            startCol = anchorCol;
+            startRow = anchorRow;
+            endCol = focusCol;
+            endRow = focusRow;
+        }
+        if (emulator.isSelectionRectangle()) {
+            int top = Math.min(startRow, endRow);
+            int bottom = Math.max(startRow, endRow);
+            int left = Math.min(startCol, endCol);
+            int right = Math.max(startCol, endCol);
+            startRow = top;
+            endRow = bottom;
+            startCol = left;
+            endCol = right;
+        }
+
+        final int viewBottomRow = topRow + rows - 1;
+        final int clampedStartRow = clamp(startRow, topRow, viewBottomRow);
+        final int clampedEndRow = clamp(endRow, topRow, viewBottomRow);
+        final int clampedStartCol = clamp(startCol, 0, columns - 1);
+        final int clampedEndCol = clamp(endCol + 1, 0, columns);
+
+        mStartHandle.positionAtCursor(clampedStartCol, clampedStartRow, topRow, false);
+        mEndHandle.positionAtCursor(clampedEndCol, clampedEndRow, topRow, false);
 
         if (mActionMode != null) {
             mActionMode.invalidate();
-        }
-    }
-
-    public void setInitialTextSelectionPosition(MotionEvent event) {
-        int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = columnAndRow[0];
-        mSelX2 = columnAndRow[0];
-        mSelY1 = columnAndRow[1];
-        mSelY2 = columnAndRow[1];
-
-        TerminalBuffer screen = terminalView.mEmulator.getScreen();
-        if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
-            // Selecting something other than whitespace. Expand to word.
-            while (mSelX1 > 0 && !"".equals(screen.getSelectedText(mSelX1 - 1, mSelY1, mSelX1 - 1, mSelY1))) {
-                mSelX1--;
-            }
-            while (mSelX2 < terminalView.mEmulator.mColumns - 1 && !"".equals(screen.getSelectedText(mSelX2 + 1, mSelY1, mSelX2 + 1, mSelY1))) {
-                mSelX2++;
-            }
         }
     }
 
@@ -173,16 +518,27 @@ public class TextSelectionCursorController implements CursorController {
     }
 
     public void setActionModeCallBacks() {
+        setActionModeCallBacks(ACTION_MODE_KIND_SELECTION);
+    }
+
+    private void setActionModeCallBacks(final int actionModeKind) {
+        final boolean includeCopyActions =
+            actionModeKind == ACTION_MODE_KIND_SELECTION;
+        final boolean includeCopy = actionModeKind != ACTION_MODE_KIND_EMPTY;
         final ActionMode.Callback callback = new ActionMode.Callback() {
             @Override
             public boolean onCreateActionMode(ActionMode mode, Menu menu) {
                 int show = MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
 
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
+                if (includeCopy) {
+                    menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
+                }
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_COPY_ONE_LINE, Menu.NONE,
-                        R.string.copy_text_one_line).setShowAsAction(show);
+                if (includeCopyActions) {
+                    menu.add(Menu.NONE, ACTION_COPY_ONE_LINE, Menu.NONE,
+                            R.string.copy_text_one_line).setShowAsAction(show);
+                }
                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
 
                 // Tint the ActionMode CAB bar + title to follow the active Termux:Style scheme.
@@ -223,14 +579,14 @@ public class TextSelectionCursorController implements CursorController {
                         terminalView.mTermSession.onPasteTextFromClipboard();
                         break;
                     case ACTION_MORE:
-                        // We first store the selected text in case TerminalViewClient needs the
-                        // selected text before MORE button was pressed since we are going to
-                        // stop selection mode
-                        mStoredSelectedText = getSelectedText();
-                        // The text selection needs to be stopped before showing context menu,
-                        // otherwise handles will show above popup
-                        terminalView.stopTextSelectionMode();
-                        terminalView.showContextMenu();
+                        // Store the selected text before MORE was pressed since we are going to
+                        // stop selection mode. The worker formats and clears the selection, so
+                        // the context menu opens once the text is available.
+                        requestSelectionText(text -> {
+                            mStoredSelectedText = text;
+                            terminalView.stopTextSelectionMode();
+                            terminalView.showContextMenu();
+                        });
                         break;
                     default: break;
                 }
@@ -240,6 +596,7 @@ public class TextSelectionCursorController implements CursorController {
 
             @Override
             public void onDestroyActionMode(ActionMode mode) {
+                handleActionModeDestroyed(mode);
             }
 
         };
@@ -268,7 +625,7 @@ public class TextSelectionCursorController implements CursorController {
 
             @Override
             public void onDestroyActionMode(ActionMode mode) {
-                // Ignore.
+                handleActionModeDestroyed(mode);
             }
 
             @Override
@@ -276,10 +633,35 @@ public class TextSelectionCursorController implements CursorController {
                 // The view owns the visual grid mapping (natural centring or stretched fill), so
                 // the selection rectangle must use the same cell-to-pixel conversion as the
                 // renderer, including any elastic over-drag.
-                int x1 = terminalView.getPointX(mSelX1);
-                int x2 = terminalView.getPointX(mSelX2);
-                int y1 = terminalView.getPointY(mSelY1 - 1);
-                int y2 = terminalView.getPointY(mSelY2 + 1);
+                TerminalEmulator emulator = terminalView.mEmulator;
+                if (emulator == null) {
+                    outRect.setEmpty();
+                    return;
+                }
+                if (!emulator.hasSelection() || !emulator.hasSelectionEndpoints()) {
+                    if (!mEmptySelectionContext) {
+                        outRect.setEmpty();
+                        return;
+                    }
+                    fillCellContentRect(emulator, mPressColumn, mPressRow, outRect);
+                    return;
+                }
+                final int topRow = terminalView.getRenderedTopRow();
+                final int anchorCol = emulator.getSelectionAnchorCol();
+                final int anchorRow = emulator.getSelectionAnchorRow();
+                final int focusCol = emulator.getSelectionFocusCol();
+                final int focusRow = emulator.getSelectionFocusRow();
+                final boolean reversed = emulator.isSelectionReversed();
+                final int startCol = reversed ? focusCol : anchorCol;
+                final int startRow = reversed ? focusRow : anchorRow;
+                final int endCol = reversed ? anchorCol : focusCol;
+                final int endRow = reversed ? anchorRow : focusRow;
+                final int topSelRow = Math.min(startRow, endRow);
+                final int bottomSelRow = Math.max(startRow, endRow);
+                int x1 = terminalView.getPointX(startCol);
+                int x2 = terminalView.getPointX(endCol);
+                int y1 = terminalView.getPointYForTopRow(topSelRow, topRow);
+                int y2 = terminalView.getPointYForTopRow(bottomSelRow + 1, topRow);
 
                 if (x1 > x2) {
                     int tmp = x1;
@@ -302,288 +684,185 @@ public class TextSelectionCursorController implements CursorController {
         }, ActionMode.TYPE_FLOATING);
     }
 
-    private static final int LONG_PRESS_DRAG_TARGET_NONE = 0;
-    private static final int LONG_PRESS_DRAG_TARGET_START = 1;
-    private static final int LONG_PRESS_DRAG_TARGET_END = 2;
-    private boolean mLongPressDragActive;
-    private int mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
-    private float mLongPressDragAnchorX;
-    private float mLongPressDragAnchorY;
-    private int mLongPressInitX1;
-    private int mLongPressInitY1;
-    private int mLongPressInitX2;
-    private int mLongPressInitY2;
-
-    /**
-     * Arms a handle drag from the finger that began a long press on the terminal rather than
-     * from a touch on a handle. The handle is chosen on the first movement: left/up drags the
-     * start handle, right/down drags the end handle.
-     */
-    public void beginLongPressHandleDrag(MotionEvent event) {
-        endLongPressHandleDrag();
-        if (!isActive()) {
+    /** Clean up when the framework dismisses the CAB (for example back or a tap outside). */
+    private void handleActionModeDestroyed(ActionMode mode) {
+        if (mActionMode != mode) {
             return;
         }
-        mLongPressDragActive = true;
-        mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
-        mLongPressDragAnchorX = event.getX();
-        mLongPressDragAnchorY = event.getY();
-        mLongPressInitX1 = mSelX1;
-        mLongPressInitY1 = mSelY1;
-        mLongPressInitX2 = mSelX2;
-        mLongPressInitY2 = mSelY2;
+        mActionMode = null;
+        if (!mIsSelectingText) {
+            return;
+        }
+        closeSelection(true);
+        terminalView.onTextSelectionVisibilityChanged();
     }
 
-    /** Attach the selected handle directly to the finger and move the selection with it. */
+    /** Anchor a context-only CAB at a single terminal cell. */
+    private void fillCellContentRect(TerminalEmulator emulator, int column, int externalRow,
+                                     Rect outRect) {
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
+        if (columns <= 0 || rows <= 0) {
+            outRect.setEmpty();
+            return;
+        }
+        final int topRow = terminalView.getRenderedTopRow();
+        final int cellColumn = clamp(column, 0, columns - 1);
+        final int cellRow = clamp(externalRow, topRow, topRow + rows - 1);
+        final int x1 = terminalView.getPointX(cellColumn);
+        final int x2 = terminalView.getPointX(cellColumn + 1);
+        final int terminalBottom = terminalView.getBottom();
+        final int top = Math.min(
+            terminalView.getPointYForTopRow(cellRow, topRow), terminalBottom);
+        final int bottom = Math.min(
+            terminalView.getPointYForTopRow(cellRow + 1, topRow), terminalBottom);
+        outRect.set(x1, top, x2, bottom);
+    }
+
+    /**
+     * Attach the long-press drag to the finger. The press was already sent by {@link #show}.
+     */
     public void moveLongPressHandleDrag(MotionEvent event) {
-        if (!isActive() || !mLongPressDragActive) {
+        if (!mIsSelectingText || !mGestureDragActive) {
             return;
         }
-
-        int target = mLongPressDragTarget;
-        if (target == LONG_PRESS_DRAG_TARGET_NONE) {
-            final float dx = event.getX() - mLongPressDragAnchorX;
-            final float dy = event.getY() - mLongPressDragAnchorY;
-            // Keep the handles on the word selected by the long press until the finger really
-            // moves; sub-slop jitter must not pull a handle away from its initial position.
-            if (dx * dx + dy * dy <= mLongPressDragSlopSq) {
-                return;
-            }
-            target = dx < 0f || dy < 0f
-                ? LONG_PRESS_DRAG_TARGET_START : LONG_PRESS_DRAG_TARGET_END;
-        }
-
-        final TerminalBuffer screen = terminalView.mEmulator.getScreen();
-        final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
-        final int selX = clampSelectionColumn(terminalView.getCursorX(event.getX()));
-        final int selY = clampSelectionRow(terminalView.getCursorY(event.getY()), scrollRows);
-
-        // Crossing the initial selection's line or its outer edges hands the drag to the
-        // opposite handle: the old handle returns to where it started and the new one attaches
-        // under the finger. This mirrors normal text selection: rows above grow the start,
-        // rows below grow the end, and on the initial row the two outer edges split them.
-        if (target == LONG_PRESS_DRAG_TARGET_END
-                && (selY < mLongPressInitY1
-                    || (selY == mLongPressInitY1 && selX < mLongPressInitX1))) {
-            target = LONG_PRESS_DRAG_TARGET_START;
-        } else if (target == LONG_PRESS_DRAG_TARGET_START
-                && (selY > mLongPressInitY2
-                    || (selY == mLongPressInitY2 && selX > mLongPressInitX2))) {
-            target = LONG_PRESS_DRAG_TARGET_END;
-        }
-
-        if (target != mLongPressDragTarget) {
-            setLongPressDragTarget(target);
-        }
-        final TextSelectionHandleView handle =
-            target == LONG_PRESS_DRAG_TARGET_START ? mStartHandle : mEndHandle;
-        handle.dragExternalTo(event);
-    }
-
-    /**
-     * Selects the handle that follows the finger. The other handle is restored to the
-     * selection the long press started with, so switching sides does not leave stale bounds.
-     */
-    private void setLongPressDragTarget(int target) {
-        if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_START) {
-            mStartHandle.stopExternalDrag();
-        } else if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_END) {
-            mEndHandle.stopExternalDrag();
-        }
-        mLongPressDragTarget = target;
-        if (target == LONG_PRESS_DRAG_TARGET_START) {
-            mSelX2 = mLongPressInitX2;
-            mSelY2 = mLongPressInitY2;
-            mStartHandle.startExternalDrag();
-        } else if (target == LONG_PRESS_DRAG_TARGET_END) {
-            mSelX1 = mLongPressInitX1;
-            mSelY1 = mLongPressInitY1;
-            mEndHandle.startExternalDrag();
-        }
-    }
-
-    /** Finish the synthetic long-press handle drag. */
-    public void endLongPressHandleDrag() {
-        if (!mLongPressDragActive) {
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
             return;
         }
-        if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_START) {
-            mStartHandle.stopExternalDrag();
-        } else if (mLongPressDragTarget == LONG_PRESS_DRAG_TARGET_END) {
-            mEndHandle.stopExternalDrag();
+        mLastX = event.getX();
+        mLastY = event.getY();
+        if (!sendGestureDrag(emulator, mLastX, mLastY)) {
+            return;
         }
-        mLongPressDragActive = false;
-        mLongPressDragTarget = LONG_PRESS_DRAG_TARGET_NONE;
+        terminalView.invalidate();
+    }
+
+    private boolean sendGestureDrag(TerminalEmulator emulator, float xpos, float ypos) {
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
+        if (columns <= 0 || rows <= 0) {
+            return false;
+        }
+        final int topRow = terminalView.getRenderedTopRow();
+        final int rawColumn = terminalView.getColumnForX(xpos);
+        final int viewportRow = terminalView.getExternalRowForY(ypos) - topRow;
+        final int column = clamp(rawColumn, 0, columns - 1);
+        final int history = emulator.getScreen().getActiveTranscriptRows();
+        final int externalRow = clamp(topRow + clamp(viewportRow, 0, rows - 1),
+            -history, rows - 1);
+        emulator.selectionDrag(column, externalRow, xpos, ypos, false,
+            columns, cellWidthPx(terminalView), gridOffsetXPx(terminalView),
+            screenHeightPx(terminalView));
+        return true;
+    }
+
+    /** Finish the long-press drag on finger up: final drag, then release. */
+    public void endLongPressGesture(MotionEvent event) {
+        if (!mIsSelectingText) {
+            return;
+        }
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
+            return;
+        }
+        if (mGestureDragActive) {
+            mLastX = event.getX();
+            mLastY = event.getY();
+            sendGestureDrag(emulator, mLastX, mLastY);
+            final int columns = emulator.mColumns;
+            final int rows = emulator.mRows;
+            final int history = emulator.getScreen().getActiveTranscriptRows();
+            terminalView.getColumnAndRowForRenderedGrid(event, mScratch);
+            final int column = mScratch[0];
+            final int externalRow = mScratch[1];
+            final boolean hasPin = column >= 0 && column < columns
+                && externalRow >= -history && externalRow <= rows - 1;
+            emulator.selectionRelease(hasPin, column, externalRow);
+        }
+        mGestureDragActive = false;
+        mGestureActive = false;
+        cancelAutoscrollTimer();
+    }
+
+    /** Cancel an in-flight long-press gesture (parent intercept / multi-touch / detach). */
+    public void cancelLongPressDrag() {
+        cancelAutoscrollTimer();
+        TerminalEmulator emulator = terminalView.mEmulator;
+        boolean hadGesture = mGestureActive || mGestureDragActive;
+        if (emulator != null && hadGesture) {
+            emulator.clearSelection();
+        }
+        mGestureActive = false;
+        mGestureDragActive = false;
+        if (hadGesture && mIsSelectingText) {
+            closeSelection(false);
+            terminalView.onTextSelectionVisibilityChanged();
+        }
+    }
+
+    @Override
+    public void onHandleDragStarted(TextSelectionHandleView handle) {
+        if (!mIsSelectingText) {
+            return;
+        }
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null || !emulator.hasSelection()) {
+            return;
+        }
+        cancelEndpointAutoscrollTimer();
+        emulator.resetSelectionGesture();
+        mHandleDragActive = true;
+        mHandleDragWhich = handle == mStartHandle
+            ? TerminalEmulator.SELECTION_ENDPOINT_START
+            : TerminalEmulator.SELECTION_ENDPOINT_END;
+        mHandleDragEdge = 0;
     }
 
     @Override
     public void updatePosition(TextSelectionHandleView handle, int x, int y) {
-        TerminalBuffer screen = terminalView.mEmulator.getScreen();
-        final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
-        if (handle == mStartHandle) {
-            updateHandlePosition(screen, scrollRows, true, x, y);
-        } else {
-            updateHandlePosition(screen, scrollRows, false, x, y);
+        TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null || !emulator.hasSelection()) {
+            return;
         }
+        if (!mHandleDragActive) {
+            mHandleDragActive = true;
+            emulator.resetSelectionGesture();
+        }
+        final int which = handle == mStartHandle
+            ? TerminalEmulator.SELECTION_ENDPOINT_START
+            : TerminalEmulator.SELECTION_ENDPOINT_END;
+        final int column = terminalView.getColumnForX(x);
+        final int externalRow = terminalView.getExternalRowForY(y);
+        final int topRow = terminalView.getRenderedTopRow();
+        final int viewportRow = externalRow - topRow;
+        final int rows = emulator.mRows;
+        final int edge = viewportRow < 0 ? -1 : (viewportRow >= rows ? 1 : 0);
 
+        mHandleDragWhich = which;
+        mHandleDragColumn = column;
+        mHandleDragRow = externalRow;
+        mHandleDragEdge = edge;
+
+        emulator.setSelectionEndpoint(which, column, externalRow, edge);
+        if (edge != 0) {
+            scheduleEndpointAutoscrollTimer();
+        } else {
+            cancelEndpointAutoscrollTimer();
+        }
         terminalView.invalidate();
     }
 
-    private void updateStartHandle(int selX, int selY) {
-        if (selY > mSelY2) {
-            selY = mSelY2;
+    @Override
+    public void onHandleDragStopped(TextSelectionHandleView handle) {
+        if (mHandleDragActive) {
+            mHandleDragActive = false;
+            mHandleDragEdge = 0;
         }
-        if (selY == mSelY2 && selX > mSelX2) {
-            selX = mSelX2;
-        }
-        mSelX1 = selX;
-        mSelY1 = selY;
+        cancelEndpointAutoscrollTimer();
     }
 
-    private void updateEndHandle(int selX, int selY) {
-        if (selY < mSelY1) {
-            selY = mSelY1;
-        }
-        if (selY == mSelY1 && selX < mSelX1) {
-            selX = mSelX1;
-        }
-        mSelX2 = selX;
-        mSelY2 = selY;
-    }
-
-    private int clampSelectionColumn(int selX) {
-        return selX < 0 ? 0 : selX;
-    }
-
-    private int clampSelectionRow(int selY, int scrollRows) {
-        if (selY < -scrollRows) {
-            return -scrollRows;
-        }
-        if (selY > terminalView.mEmulator.mRows - 1) {
-            return terminalView.mEmulator.mRows - 1;
-        }
-        return selY;
-    }
-
-    private void updateHandlePosition(TerminalBuffer screen, int scrollRows, boolean isStart, int x, int y) {
-        int selX = clampSelectionColumn(terminalView.getCursorX(x));
-        int selY = clampSelectionRow(terminalView.getCursorY(y), scrollRows);
-
-        if (isStart) {
-            updateStartHandle(selX, selY);
-        } else {
-            updateEndHandle(selX, selY);
-        }
-
-        autoScrollForHandle(selY, scrollRows);
-
-        if (isStart) {
-            mSelX1 = getValidCurX(screen, mSelY1, mSelX1);
-        } else {
-            mSelX2 = getValidCurX(screen, mSelY2, mSelX2);
-        }
-    }
-
-    private void autoScrollForHandle(int selY, int scrollRows) {
-        if (terminalView.mEmulator.isAlternateBufferActive()) {
-            return;
-        }
-
-        int topRow = terminalView.getTopRow();
-
-        if (selY <= topRow) {
-            topRow--;
-            if (topRow < -scrollRows) {
-                topRow = -scrollRows;
-            }
-        } else if (selY >= topRow + terminalView.mEmulator.mRows) {
-            topRow++;
-            if (topRow > 0) {
-                topRow = 0;
-            }
-        }
-
-        terminalView.setTopRow(topRow);
-    }
-
-    private int getValidCurX(TerminalBuffer screen, int cy, int cx) {
-        // B5: walk the row's char[] directly instead of building a String via getSelectedText(),
-        // which allocated a StringBuilder plus a new String on every ACTION_MOVE during a drag.
-        // The column range and trailing-space trim mirror getSelectedText(0, cy, cx, cy) exactly,
-        // and the width loop below is the original snap logic (unchanged semantics, wide + combining).
-        final int columns = terminalView.mEmulator.mColumns;
-        final TerminalRow lineObject = screen.getLineOrBlank(cy);
-        final char[] line = lineObject.mText;
-        final int charsUsed = lineObject.getSpaceUsed();
-
-        final int x1Index = lineObject.findStartOfColumn(0);
-        final int x2Index = endIndexForColumn(lineObject, cx, columns, charsUsed);
-        final int lastPrinting = lastPrintingIndex(line, x1Index, x2Index);
-        if (lastPrinting == -1) {
-            return cx;
-        }
-        final int snapped = snappedColumn(line, x1Index, lastPrinting + 1, cx);
-        return snapped == -1 ? cx : snapped;
-    }
-
-    /** End char index of the column range that the selection may snap over. */
-    private static int endIndexForColumn(TerminalRow lineObject, int cx, int columns, int charsUsed) {
-        final int x2 = Math.min(cx + 1, columns);
-        int x2Index = (x2 < columns) ? lineObject.findStartOfColumn(x2) : charsUsed;
-        if (x2Index == lineObject.findStartOfColumn(0)) {
-            x2Index = lineObject.findStartOfColumn(x2 + 1);
-        }
-        return x2Index;
-    }
-
-    private static int lastPrintingIndex(char[] line, int from, int to) {
-        int lastPrinting = -1;
-        for (int i = from; i < to; i++) {
-            if (line[i] != ' ') {
-                lastPrinting = i;
-            }
-        }
-        return lastPrinting;
-    }
-
-    /** @return the column the x coordinate snaps to, or {@code -1} when nothing changed. */
-    private static int snappedColumn(char[] line, int from, int end, int cx) {
-        int col = 0;
-        for (int i = from; i < end; ) {
-            char ch1 = line[i];
-            if (ch1 == 0) {
-                return -1;
-            }
-
-            int wc;
-            int step;
-            if (Character.isHighSurrogate(ch1) && i + 1 < end) {
-                char ch2 = line[i + 1];
-                wc = WcWidth.width(Character.toCodePoint(ch1, ch2));
-                step = 2;
-            } else {
-                wc = WcWidth.width(ch1);
-                step = 1;
-            }
-
-            final int cend = col + wc;
-            if (cx > col && cx < cend) {
-                return cend;
-            }
-            if (cend == col) {
-                return col;
-            }
-            col = cend;
-            i += step;
-        }
-        return -1;
-    }
-
-    public void decrementYTextSelectionCursors(int decrement) {
-        mSelY1 -= decrement;
-        mSelY2 -= decrement;
-    }
-
+    @Override
     public void onTouchModeChanged(boolean isInTouchMode) {
         if (!isInTouchMode) {
             terminalView.stopTextSelectionMode();
@@ -592,6 +871,11 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void onDetached() {
+        stopTimers();
+        cancelPendingPressTimeout();
+        if (isActive()) {
+            closeSelection(true);
+        }
     }
 
     @Override
@@ -599,24 +883,39 @@ public class TextSelectionCursorController implements CursorController {
         return mIsSelectingText;
     }
 
-    public void getSelectors(int[] sel) {
-        if (sel == null || sel.length != 4) {
-            return;
-        }
-
-        sel[0] = mSelY1;
-        sel[1] = mSelY2;
-        sel[2] = mSelX1;
-        sel[3] = mSelX2;
+    private void copySelectedText(boolean oneLine) {
+        requestSelectionText(text -> {
+            if (text != null) {
+                String selectedText = oneLine ? joinLinesIntoOneLine(text) : text;
+                if (!selectedText.isEmpty()) {
+                    terminalView.mTermSession.onCopyTextToClipboard(selectedText);
+                }
+            }
+            terminalView.stopTextSelectionMode();
+        });
     }
 
-    private void copySelectedText(boolean oneLine) {
-        String selectedText = getSelectedText();
-        if (oneLine) {
-            selectedText = joinLinesIntoOneLine(selectedText);
+    private void requestSelectionText(SelectionTextCallback callback) {
+        final TerminalEmulator emulator = terminalView.mEmulator;
+        if (emulator == null) {
+            callback.onText(null);
+            return;
         }
-        terminalView.mTermSession.onCopyTextToClipboard(selectedText);
-        terminalView.stopTextSelectionMode();
+        CompletableFuture<String> future;
+        try {
+            future = emulator.requestSelectionText(SELECTION_FORMAT_FLAGS);
+        } catch (RuntimeException error) {
+            callback.onText(null);
+            return;
+        }
+        future.whenComplete((text, error) -> {
+            final String result = error != null ? null : text;
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                callback.onText(result);
+            } else {
+                terminalView.post(() -> callback.onText(result));
+            }
+        });
     }
 
     private static boolean isLineBreak(char c) {
@@ -673,11 +972,6 @@ public class TextSelectionCursorController implements CursorController {
         return out.toString().trim();
     }
 
-    /** Get the currently selected text. */
-    public String getSelectedText() {
-        return terminalView.mEmulator.getSelectedText(mSelX1, mSelY1, mSelX2, mSelY2);
-    }
-
     /** Get the selected text stored before "MORE" button was pressed on the context menu. */
     @Nullable
     public String getStoredSelectedText() {
@@ -691,5 +985,27 @@ public class TextSelectionCursorController implements CursorController {
 
     public ActionMode getActionMode() {
         return mActionMode;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+
+    private static int cellWidthPx(TerminalView view) {
+        return Math.max(1, Math.round(view.getVisualCellWidth()));
+    }
+
+    private static int gridOffsetXPx(TerminalView view) {
+        return Math.max(0, Math.round(view.getGridOffsetX()));
+    }
+
+    private static int screenHeightPx(TerminalView view) {
+        return Math.max(1, view.getHeight());
     }
 }

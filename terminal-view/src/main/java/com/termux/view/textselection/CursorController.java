@@ -26,6 +26,12 @@ public interface CursorController extends ViewTreeObserver.OnTouchModeChangeList
 
     void updatePosition(TextSelectionHandleView handle, int x, int y);
 
+    /** Called when a touch on {@code handle} begins a handle drag. */
+    void onHandleDragStarted(TextSelectionHandleView handle);
+
+    /** Called when a drag that started on {@code handle} ends (finger up/cancel). */
+    void onHandleDragStopped(TextSelectionHandleView handle);
+
     /**
      * Called when the view is detached from window. Perform house keeping task, such as
      * stopping Runnable thread that would otherwise keep a reference on the context, thus

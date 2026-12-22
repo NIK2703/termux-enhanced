@@ -160,6 +160,31 @@
             android:persistent="false"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            app:key="terminal-long-press-drag-action"
+            app:title="@string/terminal_long_press_drag_action_title"
+            app:iconSpaceReserved="false" />
+
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-long-press-arrow-gesture-horizontal-step"
+            app:title="@string/terminal_long_press_arrow_gesture_horizontal_step_title"
+            app:min="4"
+            android:max="32"
+            app:defaultValue="16"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:iconSpaceReserved="false" />
+
+        <com.termux.app.fragments.settings.UnitSeekBarPreference
+            app:key="terminal-long-press-arrow-gesture-vertical-step"
+            app:title="@string/terminal_long_press_arrow_gesture_vertical_step_title"
+            app:min="4"
+            android:max="32"
+            app:defaultValue="16"
+            app:showSeekBarValue="true"
+            app:valueUnit="dp"
+            app:iconSpaceReserved="false" />
+
         <ListPreference
             app:key="terminal-cursor-style"
             app:defaultValue="block"
@@ -232,32 +257,6 @@
             app:title="@string/terminal_stretch_glyph_grid_title"
             app:summary="@string/terminal_stretch_glyph_grid_summary"
             app:defaultValue="true"
-            app:iconSpaceReserved="false" />
-
-        <SwitchPreferenceCompat
-            app:key="terminal-long-press-arrow-gesture"
-            app:title="@string/terminal_long_press_arrow_gesture_title"
-            app:defaultValue="false"
-            app:iconSpaceReserved="false" />
-
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-long-press-arrow-gesture-horizontal-step"
-            app:title="@string/terminal_long_press_arrow_gesture_horizontal_step_title"
-            app:min="4"
-            android:max="32"
-            app:defaultValue="16"
-            app:showSeekBarValue="true"
-            app:valueUnit="dp"
-            app:iconSpaceReserved="false" />
-
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-long-press-arrow-gesture-vertical-step"
-            app:title="@string/terminal_long_press_arrow_gesture_vertical_step_title"
-            app:min="4"
-            android:max="32"
-            app:defaultValue="16"
-            app:showSeekBarValue="true"
-            app:valueUnit="dp"
             app:iconSpaceReserved="false" />
 
         <com.termux.app.fragments.settings.UnitSeekBarPreference

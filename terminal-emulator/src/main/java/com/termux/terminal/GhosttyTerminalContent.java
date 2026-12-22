@@ -90,6 +90,13 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeSetViewportTopRow(mNativeHandle, topRow);
     }
 
+    public synchronized int getViewportTopRow() {
+        if (mNativeHandle == 0) {
+            return 0;
+        }
+        return GhosttyNative.nativeGetViewportTopRow(mNativeHandle);
+    }
+
     /**
      * External row where the shell's current prompt begins, or
      * {@link GhosttyNative#NO_PROMPT_START_ROW} when the cursor is not at a prompt.
@@ -638,6 +645,130 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             return null;
         }
         return GhosttyNative.nativeGetWordAtLocation(mNativeHandle, column, row);
+    }
+
+    public synchronized long selectionRevision() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0L;
+        }
+        return GhosttyNative.nativeSelectionRevision(mNativeHandle);
+    }
+
+    public synchronized int selectionState() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionState(mNativeHandle);
+    }
+
+    public synchronized int selectionPress(int column, int externalRow, double xpos, double ypos,
+                                           boolean hasTime, long timeNanos, double maxDistance,
+                                           long repeatInterval, int behavior0, int behavior1,
+                                           int behavior2) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionPress(mNativeHandle, column, externalRow, xpos, ypos,
+            hasTime, timeNanos, maxDistance, repeatInterval, behavior0, behavior1, behavior2);
+    }
+
+    public synchronized int selectionDrag(int column, int externalRow, double xpos, double ypos,
+                                          boolean rectangle, int columns, int cellWidth,
+                                          int paddingLeft, int screenHeight) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionDrag(mNativeHandle, column, externalRow, xpos, ypos,
+            rectangle, columns, cellWidth, paddingLeft, screenHeight);
+    }
+
+    public synchronized int selectionAutoscrollTick(int viewportX, int viewportY, double xpos,
+                                                    double ypos, boolean rectangle, int columns,
+                                                    int cellWidth, int paddingLeft,
+                                                    int screenHeight) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionAutoscrollTick(mNativeHandle, viewportX, viewportY,
+            xpos, ypos, rectangle, columns, cellWidth, paddingLeft, screenHeight);
+    }
+
+    public synchronized void selectionRelease(boolean hasPin, int column, int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return;
+        }
+        GhosttyNative.nativeSelectionRelease(mNativeHandle, hasPin, column, externalRow);
+    }
+
+    public synchronized int selectionDeepPress() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionDeepPress(mNativeHandle);
+    }
+
+    public synchronized void selectionClear() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return;
+        }
+        GhosttyNative.nativeSelectionClear(mNativeHandle);
+    }
+
+    public synchronized void selectionResetGesture() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return;
+        }
+        GhosttyNative.nativeSelectionResetGesture(mNativeHandle);
+    }
+
+    public synchronized int selectionSelectWord(int column, int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionSelectWord(mNativeHandle, column, externalRow);
+    }
+
+    public synchronized int selectionSelectLine(int column, int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionSelectLine(mNativeHandle, column, externalRow);
+    }
+
+    public synchronized int selectionSelectAll() {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionSelectAll(mNativeHandle);
+    }
+
+    public synchronized int selectionSelectOutput(int column, int externalRow) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionSelectOutput(mNativeHandle, column, externalRow);
+    }
+
+    public synchronized int selectionSetEndpoint(int which, int column, int externalRow, int edge) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionSetEndpoint(mNativeHandle, which, column, externalRow, edge);
+    }
+
+    public synchronized int selectionAdjust(int adjustment) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return 0;
+        }
+        return GhosttyNative.nativeSelectionAdjust(mNativeHandle, adjustment);
+    }
+
+    @Nullable
+    public synchronized String formatSelection(int flags) {
+        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
+            return null;
+        }
+        return GhosttyNative.nativeSelectionFormat(mNativeHandle, flags);
     }
 
     @Nullable

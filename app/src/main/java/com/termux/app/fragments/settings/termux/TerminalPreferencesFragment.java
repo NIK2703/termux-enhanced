@@ -1,19 +1,15 @@
 package com.termux.app.fragments.settings.termux;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.os.Bundle;
-import android.widget.CheckBox;
-import android.widget.LinearLayout;
 
 import androidx.annotation.Keep;
-import androidx.core.content.ContextCompat;
 import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.SwitchPreferenceCompat;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
@@ -174,49 +170,30 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             if (ctx == null) {
                 return true;
             }
-            final ColorStateList checkboxTint =
-                ContextCompat.getColorStateList(ctx, R.color.preference_text_primary);
-            final CheckBox overviewHover = createHapticCheckBox(ctx,
-                R.string.terminal_haptic_overview_card_hover_title,
-                prefs.isTerminalHapticOverviewCardHoverEnabled(), checkboxTint);
-            final CheckBox scrollbarMark = createHapticCheckBox(ctx,
-                R.string.terminal_haptic_scrollbar_mark_title,
-                prefs.isTerminalHapticScrollbarMarkEnabled(), checkboxTint);
-            final CheckBox arrowStep = createHapticCheckBox(ctx,
-                R.string.terminal_haptic_long_press_arrow_step_title,
-                prefs.isTerminalHapticLongPressArrowStepEnabled(), checkboxTint);
+            final boolean[] checked = {
+                prefs.isTerminalHapticOverviewCardHoverEnabled(),
+                prefs.isTerminalHapticScrollbarMarkEnabled(),
+                prefs.isTerminalHapticLongPressArrowStepEnabled()
+            };
+            final CharSequence[] labels = {
+                ctx.getString(R.string.terminal_haptic_overview_card_hover_title),
+                ctx.getString(R.string.terminal_haptic_scrollbar_mark_title),
+                ctx.getString(R.string.terminal_haptic_long_press_arrow_step_title)
+            };
 
-            LinearLayout layout = new LinearLayout(ctx);
-            layout.setOrientation(LinearLayout.VERTICAL);
-            int horizontalPadding = (int) (ctx.getResources().getDisplayMetrics().density * 24);
-            layout.setPadding(horizontalPadding, 0, horizontalPadding, 0);
-            layout.addView(overviewHover);
-            layout.addView(scrollbarMark);
-            layout.addView(arrowStep);
-
-            new AlertDialog.Builder(ctx)
+            new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.terminal_haptic_feedback_title)
-                .setView(layout)
+                .setMultiChoiceItems(labels, checked,
+                    (dialog, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    prefs.setTerminalHapticOverviewCardHoverEnabled(overviewHover.isChecked());
-                    prefs.setTerminalHapticScrollbarMarkEnabled(scrollbarMark.isChecked());
-                    prefs.setTerminalHapticLongPressArrowStepEnabled(arrowStep.isChecked());
+                    prefs.setTerminalHapticOverviewCardHoverEnabled(checked[0]);
+                    prefs.setTerminalHapticScrollbarMarkEnabled(checked[1]);
+                    prefs.setTerminalHapticLongPressArrowStepEnabled(checked[2]);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
             return true;
         });
-    }
-
-    private CheckBox createHapticCheckBox(Context ctx, int titleRes, boolean checked,
-                                          ColorStateList tint) {
-        CheckBox checkBox = new CheckBox(ctx);
-        checkBox.setText(titleRes);
-        checkBox.setChecked(checked);
-        if (tint != null) {
-            checkBox.setButtonTintList(tint);
-        }
-        return checkBox;
     }
 
     private void configureSwitch(String key, boolean current,

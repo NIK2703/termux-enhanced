@@ -30,9 +30,10 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.theme.NightMode;
 
-import android.app.AlertDialog;
 import android.text.InputType;
 import android.widget.EditText;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -320,9 +321,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.isTerminalStretchGlyphGridEnabled(),
             prefs::setTerminalStretchGlyphGridEnabled);
 
-        configureSwitch(TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE,
-            prefs.isTerminalLongPressArrowGestureEnabled(),
-            prefs::setTerminalLongPressArrowGestureEnabled);
+        configureLongPressDragActionPreference(prefs);
 
         configureSeekBarInt(
             TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP,
@@ -334,7 +333,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.getTerminalLongPressArrowGestureVerticalStepDp(),
             prefs::setTerminalLongPressArrowGestureVerticalStepDp);
 
-        configureLongPressArrowStepDependencies();
+        configureLongPressArrowStepDependencies(prefs);
 
         configureSeekBarInt("terminal-margin-left", prefs.getTerminalMarginLeft(),
             value -> prefs.setTerminalMarginLeft(value));
@@ -456,44 +455,93 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     }
 
     /**
-     * Step sliders only matter while the long-press arrow gesture is enabled, so they are
-     * disabled together with the switch and follow it live.
+     * One dialog row replacing the old arrow-gesture and mouse-tracking-selection switches. The
+     * selected radio option is persisted on OK; the row summary and the arrow step sliders follow
+     * the current value.
      */
-    private void configureLongPressArrowStepDependencies() {
-        final SwitchPreferenceCompat arrowGesture = findPreference(
-            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE);
-        if (arrowGesture == null) {
+    private void configureLongPressDragActionPreference(@NonNull TermuxAppSharedPreferences prefs) {
+        final Preference pref = findPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION);
+        if (pref == null) {
             return;
         }
+        pref.setPersistent(false);
+        pref.setSummary(longPressDragActionLabelRes(prefs.getTerminalLongPressDragAction()));
+
+        pref.setOnPreferenceClickListener(preference -> {
+            final Context ctx = getContext();
+            if (ctx == null) {
+                return true;
+            }
+            final String[] values = {
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION,
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION,
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS
+            };
+            final CharSequence[] labels = {
+                ctx.getString(R.string.terminal_long_press_drag_action_text_selection),
+                ctx.getString(R.string.terminal_long_press_drag_action_mouse_tracking_selection),
+                ctx.getString(R.string.terminal_long_press_drag_action_arrow_keys)
+            };
+            final String currentAction = prefs.getTerminalLongPressDragAction();
+            int initialIndex = 0;
+            for (int i = 0; i < values.length; i++) {
+                if (values[i].equals(currentAction)) {
+                    initialIndex = i;
+                    break;
+                }
+            }
+            final int[] selected = { initialIndex };
+            new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_TermuxActivity_Dialog)
+                .setTitle(R.string.terminal_long_press_drag_action_title)
+                .setSingleChoiceItems(labels, initialIndex,
+                    (dialog, which) -> selected[0] = which)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    String action = values[selected[0]];
+                    prefs.setTerminalLongPressDragAction(action);
+                    pref.setSummary(longPressDragActionLabelRes(action));
+                    updateLongPressArrowStepDependencies(action);
+                    updateStyling();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+            return true;
+        });
+    }
+
+    private static int longPressDragActionLabelRes(String action) {
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION.equals(action)) {
+            return R.string.terminal_long_press_drag_action_text_selection;
+        }
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(action)) {
+            return R.string.terminal_long_press_drag_action_arrow_keys;
+        }
+        return R.string.terminal_long_press_drag_action_mouse_tracking_selection;
+    }
+
+    /**
+     * Step sliders only matter while the long-press drag action is the arrow gesture, so they are
+     * disabled for the other actions and follow the dialog selection live.
+     */
+    private void configureLongPressArrowStepDependencies(@NonNull TermuxAppSharedPreferences prefs) {
+        updateLongPressArrowStepDependencies(prefs.getTerminalLongPressDragAction());
+    }
+
+    private void updateLongPressArrowStepDependencies(String action) {
+        final boolean enabled = TermuxPreferenceConstants.TERMUX_APP
+            .VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(action);
         final SeekBarPreference horizontalStep = findPreference(
             TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP);
         final SeekBarPreference verticalStep = findPreference(
             TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_VERTICAL_STEP);
-
-        final boolean enabled = arrowGesture.isChecked();
         if (horizontalStep != null) {
             horizontalStep.setEnabled(enabled);
         }
         if (verticalStep != null) {
             verticalStep.setEnabled(enabled);
         }
-
-        final Preference.OnPreferenceChangeListener previousListener =
-            arrowGesture.getOnPreferenceChangeListener();
-        arrowGesture.setOnPreferenceChangeListener((preference, newValue) -> {
-            final boolean accepted = previousListener == null
-                || previousListener.onPreferenceChange(preference, newValue);
-            if (accepted) {
-                final boolean enabledNow = (Boolean) newValue;
-                if (horizontalStep != null) {
-                    horizontalStep.setEnabled(enabledNow);
-                }
-                if (verticalStep != null) {
-                    verticalStep.setEnabled(enabledNow);
-                }
-            }
-            return accepted;
-        });
     }
 
     private void configureSeekBarInt(String key, int current,
@@ -617,7 +665,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             input.setText(String.valueOf(currentRef.get()));
             input.setSelection(input.getText().length());
 
-            new AlertDialog.Builder(ctx)
+            new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(titleRes)
                 .setView(input)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {

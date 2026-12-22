@@ -77,4 +77,73 @@ public interface TerminalRenderSource {
     default int getCellHeightPixels() {
         return 0;
     }
+
+    /** Revision of the selection state; changes whenever the worker selection changes. */
+    default long getSelectionRevision() {
+        return 0L;
+    }
+
+    default boolean hasSelection() {
+        return false;
+    }
+
+    default boolean hasSelectionEndpoints() {
+        return false;
+    }
+
+    default boolean isSelectionRectangle() {
+        return false;
+    }
+
+    default boolean isSelectionReversed() {
+        return false;
+    }
+
+    /** External row of the selection anchor (start), or a negative/out-of-range value when none. */
+    default int getSelectionAnchorRow() {
+        return Integer.MIN_VALUE;
+    }
+
+    default int getSelectionAnchorCol() {
+        return -1;
+    }
+
+    /** External row of the selection focus (end), or a negative/out-of-range value when none. */
+    default int getSelectionFocusRow() {
+        return Integer.MIN_VALUE;
+    }
+
+    default int getSelectionFocusCol() {
+        return -1;
+    }
+
+    /**
+     * Inclusive start column of the selection on {@code externalRow}, or -1 when the row has
+     * no selection.
+     */
+    default int getSelectionStartCol(int externalRow) {
+        return -1;
+    }
+
+    /** Inclusive end column of the selection on {@code externalRow}, or -1 when none. */
+    default int getSelectionEndCol(int externalRow) {
+        return -1;
+    }
+
+    /** Gesture autoscroll direction: NONE/UP/DOWN from ScreenSnapshot.SELECTION_AUTOSCROLL_*. */
+    default int getSelectionAutoscroll() {
+        return ScreenSnapshot.SELECTION_AUTOSCROLL_NONE;
+    }
+
+    default boolean isSelectionDragged() {
+        return false;
+    }
+
+    default int getSelectionClickCount() {
+        return 0;
+    }
+
+    default int getSelectionBehavior() {
+        return 0;
+    }
 }

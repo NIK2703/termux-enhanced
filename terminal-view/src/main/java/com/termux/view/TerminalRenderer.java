@@ -960,6 +960,7 @@ public final class TerminalRenderer {
     private long mLastVisualTextPaintKey;
     private int mLastVisualTextEffect;
     private int mLastVisualTextForeColor;
+    private boolean mLastVisualTextAtop;
     private boolean mLastVisualTextPaintSet;
     /**
      * Last paint returned by {@link #vectorTextPaint}. The natural path repeats one style for
@@ -1640,11 +1641,10 @@ public final class TerminalRenderer {
      *                  there forever. See the per-row base fill.
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid) {
-        render(source, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
-                xOffset, yOffset, viewWidth, dirtyRect, pixelsValid, false);
+        render(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                false);
     }
 
     /**
@@ -1655,11 +1655,10 @@ public final class TerminalRenderer {
      * different snapshots, so a row picture from one snapshot must never be replayed for another.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache) {
-        render(source, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
-                xOffset, yOffset, viewWidth, dirtyRect, pixelsValid, allowRowCache, 1f, 1f, false);
+        render(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                allowRowCache, 1f, 1f, false);
     }
 
     /**
@@ -1674,13 +1673,11 @@ public final class TerminalRenderer {
      * visual cell boundaries.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid) {
-        render(source, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2,
-                xOffset, yOffset, viewWidth, dirtyRect, pixelsValid, allowRowCache,
-                contentScaleX, contentScaleY, visualGrid, null);
+        render(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                allowRowCache, contentScaleX, contentScaleY, visualGrid, null);
     }
 
     /**
@@ -1692,11 +1689,20 @@ public final class TerminalRenderer {
      * so the live view and the overview rasterizer share one placement pass and one geometry.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
                              KittyImageLayer images) {
+        render(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                allowRowCache, contentScaleX, contentScaleY, visualGrid, images, true);
+    }
+
+    /** Render with an optional selection switch for thumbnail/preview rasterizers. */
+    public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
+                             float xOffset, float yOffset, int viewWidth,
+                             Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
+                             float contentScaleX, float contentScaleY, boolean visualGrid,
+                             KittyImageLayer images, boolean drawSelection) {
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -1967,8 +1973,8 @@ public final class TerminalRenderer {
             mVisualLastTextRow = -1;
             renderVisualBackgrounds(source, canvas, topRow, endRow, renderStartRow,
                 renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
-                selectionY1, selectionY2, selectionX1, selectionX2,
-                reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid, forceDraw);
+                drawSelection, reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid,
+                forceDraw);
         } else if (splitNatural || bandedUnderlay) {
             // The natural grid normally interleaves background and glyphs per row. Split it so
             // negative-z images can sit between the two layers, matching the reference renderer.
@@ -1977,8 +1983,7 @@ public final class TerminalRenderer {
             final int bandLastRow = bandedUnderlay ? topRow + mUnderlayBand[1] : endRow;
             renderNaturalBackgrounds(source, canvas, topRow, endRow, bandFirstRow, bandLastRow,
                 renderStartRow, renderEndRow, columns, cursorRow, cursorVisible, cursorCol,
-                cursorShape, selectionY1, selectionY2, selectionX1, selectionX2,
-                reverseVideo, palette, rawBgColor);
+                cursorShape, drawSelection, reverseVideo, palette, rawBgColor);
         }
 
         if (hasBelowText) {
@@ -2085,13 +2090,11 @@ public final class TerminalRenderer {
                 }
 
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
-                int selx1 = -1;
-                int selx2 = -1;
-                if (row >= selectionY1 && row <= selectionY2) {
-                    if (row == selectionY1) {
-                        selx1 = selectionX1;
-                    }
-                    selx2 = (row == selectionY2) ? selectionX2 : columns;
+                int selx1 = drawSelection ? source.getSelectionStartCol(row) : -1;
+                int selx2 = drawSelection ? source.getSelectionEndCol(row) : -1;
+                if (selx1 < 0 || selx2 < 0) {
+                    selx1 = -1;
+                    selx2 = -1;
                 }
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
@@ -2230,8 +2233,7 @@ public final class TerminalRenderer {
                                           int endRow, int bandFirstRow, int bandLastRow,
                                           int renderStartRow, int renderEndRow,
                                           int columns, int cursorRow, boolean cursorVisible,
-                                          int cursorCol, int cursorShape, int selectionY1,
-                                          int selectionY2, int selectionX1, int selectionX2,
+                                          int cursorCol, int cursorShape, boolean drawSelection,
                                           boolean reverseVideo, int[] palette, int rawBgColor) {
         mDrawRowBackgrounds = true;
         // Only the intersection of the dirty render window and the underlay band is
@@ -2244,13 +2246,11 @@ public final class TerminalRenderer {
         for (int row = startRow; row < stopRow; row++) {
             heightOffset += mRenderLineSpacing;
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
-            int selx1 = -1;
-            int selx2 = -1;
-            if (row >= selectionY1 && row <= selectionY2) {
-                if (row == selectionY1) {
-                    selx1 = selectionX1;
-                }
-                selx2 = (row == selectionY2) ? selectionX2 : columns;
+            int selx1 = drawSelection ? source.getSelectionStartCol(row) : -1;
+            int selx2 = drawSelection ? source.getSelectionEndCol(row) : -1;
+            if (selx1 < 0 || selx2 < 0) {
+                selx1 = -1;
+                selx2 = -1;
             }
             final TerminalRow lineObject = source.getLineOrBlank(row);
             renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2, cursorShape,
@@ -2432,9 +2432,8 @@ public final class TerminalRenderer {
             final int candidate = (styleUniformFrom > tailStartCol)
                 ? styleUniformFrom : tailStartCol;
             // A cursor or a selection inside the tail would have to split it, so bail out
-            // instead — correctness before speed, and both are rare. For rows after the
-            // selection's first row selx1 is -1 (selection starts at column 0), so the
-            // selection's presence in the tail is decided by selx2 alone.
+            // instead — correctness before speed, and both are rare. selx2 is the inclusive
+            // end column of this row's selection, so selx2 < candidate means the tail is clear.
             if (candidate < columns && cursorX < candidate && selx2 < candidate) {
                 g3Start = candidate;
             }
@@ -2502,8 +2501,8 @@ public final class TerminalRenderer {
         // Ghostty's run iterator does so ordinary word ligatures never form inside the text.
         int previousCodePoint = 0;
         final boolean hasCursor = cursorX >= 0;
-        // Multi-row selections pass selx1 = -1 on every row after the first (the selection
-        // starts at column 0 there), so selx2 is the reliable "row is selected" marker.
+        // selx1/selx2 are the per-row inclusive selection range from the terminal snapshot;
+        // selx2 >= 0 is the reliable "row is selected" marker.
         final boolean hasSelection = selx2 >= 0;
 
         for (int column = 0; column < lastColumn; ) {
@@ -3365,8 +3364,7 @@ public final class TerminalRenderer {
                                          int topRow, int endRow, int renderStartRow,
                                          int renderEndRow, int columns, int cursorRow,
                                          boolean cursorVisible, int cursorCol, int cursorShape,
-                                         int selectionY1, int selectionY2, int selectionX1,
-                                         int selectionX2, boolean reverseVideo, int[] palette,
+                                         boolean drawSelection, boolean reverseVideo, int[] palette,
                                          int rawBgColor, Rect dirtyRect, boolean pixelsValid,
                                          boolean forceDraw) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
@@ -3383,7 +3381,6 @@ public final class TerminalRenderer {
             // frame dirtyRect is null, so every row reaches the short-circuit immediately.
             final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
             final boolean clearDirty = dirtyRect != null;
-            final boolean hasSelection = selectionY1 >= 0;
             // The frame arrays are sized before the pre-pass and cannot be reallocated inside
             // this loop; keep them in locals so each row does not reload the renderer fields.
             final int[] rowBoundaries = mVisualRowBoundaries;
@@ -3402,13 +3399,11 @@ public final class TerminalRenderer {
                 final int rowBottom = rowBoundaries[visualRowIndex + 1];
 
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
-                int selx1 = -1;
-                int selx2 = -1;
-                if (hasSelection && row >= selectionY1 && row <= selectionY2) {
-                    if (row == selectionY1) {
-                        selx1 = selectionX1;
-                    }
-                    selx2 = (row == selectionY2) ? selectionX2 : columns;
+                int selx1 = drawSelection ? source.getSelectionStartCol(row) : -1;
+                int selx2 = drawSelection ? source.getSelectionEndCol(row) : -1;
+                if (selx1 < 0 || selx2 < 0) {
+                    selx1 = -1;
+                    selx2 = -1;
                 }
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
@@ -3999,6 +3994,8 @@ public final class TerminalRenderer {
      * re-running the predicate and the native/Java cluster lookup for every fragment.
      */
     private static final int VISUAL_SPAN_BATCHABLE = 1 << 5;
+    /** Span is a block-fill run, drawn with SRC_ATOP on a translucent terminal. */
+    private static final int VISUAL_SPAN_BLOCK_FILL = 1 << 6;
     /** Batch descriptor layout in {@link VisualRunCacheEntry#emojiBatches}. */
     private static final int VISUAL_BATCH_FIRST_SPAN = 0;
     private static final int VISUAL_BATCH_SPAN_END = 1;
@@ -4187,6 +4184,9 @@ public final class TerminalRenderer {
             }
             if (runs[base + RUN_EMOJI_BATCHABLE] != 0) {
                 flags |= VISUAL_SPAN_BATCHABLE;
+            }
+            if (runs[base + RUN_BLOCK_FILL] != 0) {
+                flags |= VISUAL_SPAN_BLOCK_FILL;
             }
             spans[offset + VISUAL_SPAN_FLAGS] = flags;
             spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
@@ -4889,24 +4889,25 @@ public final class TerminalRenderer {
         final int foreColor = spans[offset + VISUAL_SPAN_FORE_COLOR];
         final int startColumn = spans[offset + VISUAL_SPAN_START_COLUMN];
         final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
+        final boolean blockFill = (flags & VISUAL_SPAN_BLOCK_FILL) != 0;
         if (charCount > 0) {
             if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0) {
                 drawVisualTextUniform(canvas, text, startColumn,
                     spans[offset + VISUAL_SPAN_START_CHAR], charCount, 1, mFontWidth,
                     effect, foreColor, (flags & VISUAL_SPAN_ASCII) != 0,
                     Float.intBitsToFloat(spans[offset + VISUAL_SPAN_STYLED_ADVANCE]),
-                    spans, offset + VISUAL_SPAN_SHAPED_HASH_LOW);
+                    spans, offset + VISUAL_SPAN_SHAPED_HASH_LOW, blockFill);
             } else {
                 final int slowOffset = spans[offset + VISUAL_SPAN_SLOW_OFFSET];
                 final int slowCount = spans[offset + VISUAL_SPAN_SLOW_COUNT];
                 if (slowCount > 0) {
                     drawVisualTextSlowOps(canvas, text, effect, foreColor, entry, slowOffset,
-                        slowCount);
+                        slowCount, blockFill);
                 } else {
                     drawVisualTextSlow(canvas, line, text, startColumn,
                         spans[offset + VISUAL_SPAN_START_CHAR], charCount, effect, foreColor,
                         (flags & VISUAL_SPAN_MISMATCH) != 0,
-                        (flags & VISUAL_SPAN_EMOJI) != 0);
+                        (flags & VISUAL_SPAN_EMOJI) != 0, blockFill);
                 }
             }
         }
@@ -4949,7 +4950,8 @@ public final class TerminalRenderer {
 
     /** Replay the compiled slow-path draw operations of one span. */
     private void drawVisualTextSlowOps(Canvas canvas, char[] text, int effect, int foreColor,
-                                       VisualRunCacheEntry entry, int opStart, int opCount) {
+                                       VisualRunCacheEntry entry, int opStart, int opCount,
+                                       boolean blockFill) {
         final int[] ops = entry.slowTextOps;
         final int end = (opStart + opCount) * VISUAL_OP_STRIDE;
         for (int base = opStart * VISUAL_OP_STRIDE; base < end; base += VISUAL_OP_STRIDE) {
@@ -4963,10 +4965,10 @@ public final class TerminalRenderer {
                 drawVisualTextUniform(canvas, text, startColumn, startChar, charCount,
                     spanColumns, value, effect, foreColor, (flags & VISUAL_OP_ASCII) != 0,
                     Float.intBitsToFloat(ops[base + VISUAL_OP_STYLED_ADVANCE]),
-                    ops, base + VISUAL_OP_SHAPED_HASH_LOW);
+                    ops, base + VISUAL_OP_SHAPED_HASH_LOW, blockFill);
             } else {
                 drawVisualTextCluster(canvas, text, startChar, startChar + charCount,
-                    startColumn, spanColumns, effect, foreColor, value);
+                    startColumn, spanColumns, effect, foreColor, value, blockFill);
             }
         }
     }
@@ -5947,23 +5949,26 @@ public final class TerminalRenderer {
                                        float naturalAdvance, int effect, int foreColor,
                                        boolean asciiOnly) {
         drawVisualTextUniform(canvas, text, startColumn, startCharIndex, charCount,
-            spanColumns, naturalAdvance, effect, foreColor, asciiOnly, Float.NaN);
-    }
-
-    private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
-                                       int startCharIndex, int charCount, int spanColumns,
-                                       float naturalAdvance, int effect, int foreColor,
-                                       boolean asciiOnly, float precomputedStyledAdvance) {
-        drawVisualTextUniform(canvas, text, startColumn, startCharIndex, charCount, spanColumns,
-            naturalAdvance, effect, foreColor, asciiOnly, precomputedStyledAdvance, null, 0);
+            spanColumns, naturalAdvance, effect, foreColor, asciiOnly, Float.NaN, null, 0,
+            false);
     }
 
     private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
                                        int startCharIndex, int charCount, int spanColumns,
                                        float naturalAdvance, int effect, int foreColor,
                                        boolean asciiOnly, float precomputedStyledAdvance,
-                                       int[] hashData, int hashOffset) {
-        final Paint paint = visualTextPaint(effect, foreColor);
+                                       boolean srcAtop) {
+        drawVisualTextUniform(canvas, text, startColumn, startCharIndex, charCount, spanColumns,
+            naturalAdvance, effect, foreColor, asciiOnly, precomputedStyledAdvance, null, 0,
+            srcAtop);
+    }
+
+    private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
+                                       int startCharIndex, int charCount, int spanColumns,
+                                       float naturalAdvance, int effect, int foreColor,
+                                       boolean asciiOnly, float precomputedStyledAdvance,
+                                       int[] hashData, int hashOffset, boolean srcAtop) {
+        final Paint paint = visualTextPaint(effect, foreColor, srcAtop);
         // Synthetic italic (and fake bold) changes the hinted advance: at the preview's fitted
         // 16 px the italic paint advances 9.65 px while the neutral monospace cell is 10 px.
         // Feeding the neutral advance back into letter spacing leaves that 0.35 px deficit in
@@ -6084,7 +6089,7 @@ public final class TerminalRenderer {
     private void drawVisualTextSlow(Canvas canvas, TerminalRow line, char[] text, int startColumn,
                                     int startCharIndex, int charCount, int effect,
                                     int foreColor, boolean fontWidthMismatch,
-                                    boolean emojiCluster) {
+                                    boolean emojiCluster, boolean srcAtop) {
         final int end = startCharIndex + charCount;
         final VisualRun run = mVisualRunScratch;
         run.reset(startColumn, startCharIndex);
@@ -6093,16 +6098,16 @@ public final class TerminalRenderer {
 
         while (run.index < end) {
             advanceVisualRun(canvas, line, nativeColumns, text, end, run, effect, foreColor,
-                fontWidthMismatch, emojiCluster);
+                fontWidthMismatch, emojiCluster, srcAtop);
         }
-        flushVisualSegment(canvas, text, run, effect, foreColor);
+        flushVisualSegment(canvas, text, run, effect, foreColor, srcAtop);
     }
 
     /** Consume one cluster, extending the pending uniform run or drawing the special cluster. */
     private void advanceVisualRun(Canvas canvas, TerminalRow line, int nativeColumns,
                                   char[] text, int end, VisualRun run, int effect,
                                   int foreColor, boolean fontWidthMismatch,
-                                  boolean emojiCluster) {
+                                  boolean emojiCluster, boolean srcAtop) {
         final long span = visualClusterSpan(line, nativeColumns, text, run.index, run.column,
             end);
         final int clusterEnd = (int) (span >>> 32);
@@ -6115,13 +6120,14 @@ public final class TerminalRenderer {
             return;
         }
 
-        flushVisualSegment(canvas, text, run, effect, foreColor);
+        flushVisualSegment(canvas, text, run, effect, foreColor, srcAtop);
 
         if (atomic && drawAtomicGroupIfPossible(canvas, line, nativeColumns, text, end, run,
-                clusterWidth, effect, foreColor)) {
+                clusterWidth, effect, foreColor, srcAtop)) {
             return;
         }
-        drawVisualClusterAt(canvas, text, clusterEnd, run, clusterWidth, effect, foreColor);
+        drawVisualClusterAt(canvas, text, clusterEnd, run, clusterWidth, effect, foreColor,
+            srcAtop);
     }
 
     private static boolean isAllSpaces(char[] text, int start, int count) {
@@ -6178,12 +6184,12 @@ public final class TerminalRenderer {
     }
 
     private void flushVisualSegment(Canvas canvas, char[] text, VisualRun run, int effect,
-                                    int foreColor) {
+                                    int foreColor, boolean srcAtop) {
         if (run.segmentStart < 0) {
             return;
         }
         drawVisualTextUniform(canvas, text, run.segmentColumn, run.segmentStart, run.segmentChars,
-            1, mFontWidth, effect, foreColor, run.segmentAscii);
+            1, mFontWidth, effect, foreColor, run.segmentAscii, Float.NaN, srcAtop);
         run.segmentStart = -1;
     }
 
@@ -6195,7 +6201,7 @@ public final class TerminalRenderer {
     private boolean drawAtomicGroupIfPossible(Canvas canvas, TerminalRow line,
                                               int nativeColumns, char[] text,
                                               int end, VisualRun run, int clusterWidth,
-                                              int effect, int foreColor) {
+                                              int effect, int foreColor, boolean srcAtop) {
         if (clusterWidth <= 0) {
             return false;
         }
@@ -6207,7 +6213,7 @@ public final class TerminalRenderer {
             end, clusterWidth, advance);
         drawVisualTextUniform(canvas, text, run.column, run.index, groupEnd - run.index,
             clusterWidth, advance, effect, foreColor,
-            segmentAsciiOf(text, run.index, groupEnd));
+            segmentAsciiOf(text, run.index, groupEnd), Float.NaN, srcAtop);
         run.column += (groupEnd - run.index) * clusterWidth;
         run.index = groupEnd;
         return true;
@@ -6250,10 +6256,11 @@ public final class TerminalRenderer {
 
     /** Combining marks are never split from their base: centre and draw the cluster once. */
     private void drawVisualClusterAt(Canvas canvas, char[] text, int clusterEnd, VisualRun run,
-                                     int clusterWidth, int effect, int foreColor) {
+                                     int clusterWidth, int effect, int foreColor,
+                                     boolean srcAtop) {
         final int spanColumns = clusterWidth > 0 ? clusterWidth : 1;
         drawVisualTextCluster(canvas, text, run.index, clusterEnd, run.column, spanColumns,
-            effect, foreColor);
+            effect, foreColor, srcAtop);
         if (clusterWidth > 0) {
             run.column += clusterWidth;
         }
@@ -6285,21 +6292,22 @@ public final class TerminalRenderer {
      * size before this pass.
      */
     private void drawVisualTextCluster(Canvas canvas, char[] text, int startChar, int endChar,
-                                       int column, int spanColumns, int effect, int foreColor) {
-        final Paint paint = visualTextPaint(effect, foreColor);
+                                       int column, int spanColumns, int effect, int foreColor,
+                                       boolean srcAtop) {
+        final Paint paint = visualTextPaint(effect, foreColor, srcAtop);
         // Centre the exact styled run: synthetic italic and fake bold change the hinted advance
         // just as they do for ordinary runs, so a neutral measurement would shift the cluster.
         final float naturalWidth = measureRunWidth(paint, text, startChar, endChar - startChar,
             false);
         drawVisualTextCluster(canvas, text, startChar, endChar, column, spanColumns, effect,
-            foreColor, naturalWidth);
+            foreColor, naturalWidth, srcAtop);
     }
 
     private void drawVisualTextCluster(Canvas canvas, char[] text, int startChar, int endChar,
                                        int column, int spanColumns, int effect, int foreColor,
-                                       float naturalWidth) {
+                                       float naturalWidth, boolean srcAtop) {
         final int chars = endChar - startChar;
-        final Paint paint = visualTextPaint(effect, foreColor);
+        final Paint paint = visualTextPaint(effect, foreColor, srcAtop);
         final float span = spanColumns * mVisualTextCellWidth;
         final float x = visualTextColumnX(column) + (span - naturalWidth) * 0.5f;
         // A measurement-cache hit leaves the paint's previous letter spacing in place, but a
@@ -6332,25 +6340,36 @@ public final class TerminalRenderer {
     }
 
     private Paint visualTextPaint(int effect, int foreColor) {
+        return visualTextPaint(effect, foreColor, false);
+    }
+
+    private Paint visualTextPaint(int effect, int foreColor, boolean srcAtop) {
+        final boolean atop = srcAtop && mBackgroundAlpha > 0 && mBackgroundAlpha < 255;
         if (mLastVisualTextPaintSet
                 && mLastVisualTextEffect == effect
-                && mLastVisualTextForeColor == foreColor) {
+                && mLastVisualTextForeColor == foreColor
+                && mLastVisualTextAtop == atop) {
             return mLastVisualTextPaint;
         }
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
             | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
-        final long key = vectorPaintKey(foreColor, bold, false, italic, false);
+        long key = vectorPaintKey(foreColor, bold, false, italic, false);
+        if (atop) {
+            key |= 1L << 36;
+        }
         if (mLastVisualTextPaintSet && mLastVisualTextPaintKey == key) {
             mLastVisualTextEffect = effect;
             mLastVisualTextForeColor = foreColor;
+            mLastVisualTextAtop = atop;
             return mLastVisualTextPaint;
         }
-        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor, false);
+        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor, atop);
         mLastVisualTextPaint = paint;
         mLastVisualTextPaintKey = key;
         mLastVisualTextEffect = effect;
         mLastVisualTextForeColor = foreColor;
+        mLastVisualTextAtop = atop;
         mLastVisualTextPaintSet = true;
         return paint;
     }

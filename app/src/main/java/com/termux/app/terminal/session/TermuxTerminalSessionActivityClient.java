@@ -4,7 +4,6 @@ import com.termux.app.TermuxAppConstants;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -17,7 +16,9 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
@@ -1230,7 +1231,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private void showMaxSessionsDialog() {
-        AlertDialog maxDialog = new AlertDialog.Builder(mActivity)
+        AlertDialog maxDialog = new MaterialAlertDialogBuilder(mActivity,
+            R.style.ThemeOverlay_TermuxActivity_Dialog)
             .setTitle(R.string.title_max_terminals_reached)
             .setMessage(R.string.msg_max_terminals_reached)
             .setPositiveButton(android.R.string.ok, null).create();

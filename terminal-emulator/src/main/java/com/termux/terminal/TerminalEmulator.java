@@ -31,11 +31,34 @@ public final class TerminalEmulator implements TerminalRenderSource {
         TERMINAL_CURSOR_STYLE_BLOCK, TERMINAL_CURSOR_STYLE_UNDERLINE, TERMINAL_CURSOR_STYLE_BAR
     };
 
+    public static final int SELECTION_BEHAVIOR_CELL = GhosttyNative.SELECTION_BEHAVIOR_CELL;
+    public static final int SELECTION_BEHAVIOR_WORD = GhosttyNative.SELECTION_BEHAVIOR_WORD;
+    public static final int SELECTION_BEHAVIOR_LINE = GhosttyNative.SELECTION_BEHAVIOR_LINE;
+    public static final int SELECTION_BEHAVIOR_OUTPUT = GhosttyNative.SELECTION_BEHAVIOR_OUTPUT;
+    public static final int SELECTION_ENDPOINT_START = GhosttyNative.SELECTION_ENDPOINT_START;
+    public static final int SELECTION_ENDPOINT_END = GhosttyNative.SELECTION_ENDPOINT_END;
+    public static final int SELECTION_ADJUSTMENT_LEFT = GhosttyNative.SELECTION_ADJUSTMENT_LEFT;
+    public static final int SELECTION_ADJUSTMENT_RIGHT = GhosttyNative.SELECTION_ADJUSTMENT_RIGHT;
+    public static final int SELECTION_ADJUSTMENT_UP = GhosttyNative.SELECTION_ADJUSTMENT_UP;
+    public static final int SELECTION_ADJUSTMENT_DOWN = GhosttyNative.SELECTION_ADJUSTMENT_DOWN;
+    public static final int SELECTION_ADJUSTMENT_HOME = GhosttyNative.SELECTION_ADJUSTMENT_HOME;
+    public static final int SELECTION_ADJUSTMENT_END = GhosttyNative.SELECTION_ADJUSTMENT_END;
+    public static final int SELECTION_ADJUSTMENT_PAGE_UP = GhosttyNative.SELECTION_ADJUSTMENT_PAGE_UP;
+    public static final int SELECTION_ADJUSTMENT_PAGE_DOWN = GhosttyNative.SELECTION_ADJUSTMENT_PAGE_DOWN;
+    public static final int SELECTION_ADJUSTMENT_BEGINNING_OF_LINE = GhosttyNative.SELECTION_ADJUSTMENT_BEGINNING_OF_LINE;
+    public static final int SELECTION_ADJUSTMENT_END_OF_LINE = GhosttyNative.SELECTION_ADJUSTMENT_END_OF_LINE;
+    public static final int SELECTION_FORMAT_TRIM = GhosttyNative.SELECTION_FORMAT_TRIM;
+    public static final int SELECTION_FORMAT_UNWRAP = GhosttyNative.SELECTION_FORMAT_UNWRAP;
+    public static final int SELECTION_FORMAT_EMIT_PLAIN = 0;
+    public static final int SELECTION_FORMAT_EMIT_VT = 1 << GhosttyNative.SELECTION_FORMAT_EMIT_SHIFT;
+    public static final int SELECTION_FORMAT_EMIT_HTML = 2 << GhosttyNative.SELECTION_FORMAT_EMIT_SHIFT;
+
     private static final int WHOLE_SURFACE_REASON_FLAGS = FrameDelta.REASON_VIEWPORT_SCROLL
         | FrameDelta.REASON_RESIZE
         | FrameDelta.REASON_RESET
         | FrameDelta.REASON_COLOR_SCHEME
-        | FrameDelta.REASON_STATE_RESTORE;
+        | FrameDelta.REASON_STATE_RESTORE
+        | FrameDelta.REASON_SELECTION;
 
     public final TerminalColors mColors = new TerminalColors();
 
@@ -357,6 +380,103 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
     }
 
+    @Override
+    public long getSelectionRevision() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? 0L : snapshot.getSelectionRevision();
+    }
+
+    @Override
+    public boolean hasSelection() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.hasSelection();
+    }
+
+    @Override
+    public boolean hasSelectionEndpoints() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.hasSelectionEndpoints();
+    }
+
+    @Override
+    public boolean isSelectionRectangle() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.isSelectionRectangle();
+    }
+
+    @Override
+    public boolean isSelectionReversed() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.isSelectionReversed();
+    }
+
+    @Override
+    public int getSelectionAnchorRow() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? Integer.MIN_VALUE : snapshot.getSelectionAnchorRow();
+    }
+
+    @Override
+    public int getSelectionAnchorCol() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? -1 : snapshot.getSelectionAnchorCol();
+    }
+
+    @Override
+    public int getSelectionFocusRow() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? Integer.MIN_VALUE : snapshot.getSelectionFocusRow();
+    }
+
+    @Override
+    public int getSelectionFocusCol() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? -1 : snapshot.getSelectionFocusCol();
+    }
+
+    @Override
+    public int getSelectionStartCol(int externalRow) {
+        ScreenSnapshot snapshot = mSnapshot;
+        if (snapshot == null || !snapshot.hasSelection()) {
+            return -1;
+        }
+        return snapshot.getSelectionRangeStart(externalRow - snapshot.getTopRow());
+    }
+
+    @Override
+    public int getSelectionEndCol(int externalRow) {
+        ScreenSnapshot snapshot = mSnapshot;
+        if (snapshot == null || !snapshot.hasSelection()) {
+            return -1;
+        }
+        return snapshot.getSelectionRangeEnd(externalRow - snapshot.getTopRow());
+    }
+
+    @Override
+    public int getSelectionAutoscroll() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? ScreenSnapshot.SELECTION_AUTOSCROLL_NONE
+            : snapshot.getSelectionAutoscroll();
+    }
+
+    @Override
+    public boolean isSelectionDragged() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot != null && snapshot.isSelectionDragged();
+    }
+
+    @Override
+    public int getSelectionClickCount() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? 0 : snapshot.getSelectionClickCount();
+    }
+
+    @Override
+    public int getSelectionBehavior() {
+        ScreenSnapshot snapshot = mSnapshot;
+        return snapshot == null ? 0 : snapshot.getSelectionBehavior();
+    }
+
     public void markRowDirty(int externalRow) {
         ScreenSnapshot snapshot = mSnapshot;
         if (snapshot == null) {
@@ -487,6 +607,76 @@ public final class TerminalEmulator implements TerminalRenderSource {
     @Nullable
     public String getSelectedText(int x1, int y1, int x2, int y2) {
         return mSession.getSelectedText(x1, y1, x2, y2);
+    }
+
+    public void selectionPress(int column, int externalRow, double xpos, double ypos,
+                               boolean hasTime, long timeNanos, double maxDistance,
+                               long repeatInterval, int behavior0, int behavior1,
+                               int behavior2) {
+        mSession.sendSelectionPress(column, externalRow, xpos, ypos, hasTime, timeNanos,
+            maxDistance, repeatInterval, behavior0, behavior1, behavior2);
+    }
+
+    public void selectionDrag(int column, int externalRow, double xpos, double ypos,
+                              boolean rectangle, int columns, int cellWidth,
+                              int paddingLeft, int screenHeight) {
+        mSession.sendSelectionDrag(column, externalRow, xpos, ypos, rectangle, columns,
+            cellWidth, paddingLeft, screenHeight);
+    }
+
+    public void selectionAutoscrollTick(int viewportX, int viewportY, double xpos,
+                                        double ypos, boolean rectangle, int columns,
+                                        int cellWidth, int paddingLeft, int screenHeight) {
+        mSession.sendSelectionAutoscrollTick(viewportX, viewportY, xpos, ypos, rectangle,
+            columns, cellWidth, paddingLeft, screenHeight);
+    }
+
+    public void selectionRelease(boolean hasPin, int column, int externalRow) {
+        mSession.sendSelectionRelease(hasPin, column, externalRow);
+    }
+
+    public void selectionDeepPress() {
+        mSession.sendSelectionDeepPress();
+    }
+
+    public void clearSelection() {
+        mSession.sendSelectionClear();
+    }
+
+    public void resetSelectionGesture() {
+        mSession.sendSelectionResetGesture();
+    }
+
+    public void selectWord(int column, int externalRow) {
+        mSession.sendSelectionSelectWord(column, externalRow);
+    }
+
+    public void selectLine(int column, int externalRow) {
+        mSession.sendSelectionSelectLine(column, externalRow);
+    }
+
+    public void selectAll() {
+        mSession.sendSelectionSelectAll();
+    }
+
+    public void selectOutput(int column, int externalRow) {
+        mSession.sendSelectionSelectOutput(column, externalRow);
+    }
+
+    public void setSelectionEndpoint(int which, int column, int externalRow, int edge) {
+        mSession.sendSelectionMoveEndpoint(which, column, externalRow, edge);
+    }
+
+    public void adjustSelection(int adjustment) {
+        mSession.sendSelectionAdjust(adjustment);
+    }
+
+    public java.util.concurrent.CompletableFuture<String> requestSelectionText(int flags) {
+        return mSession.requestSelectionText(flags);
+    }
+
+    public void clearSelectionOnTyping() {
+        mSession.clearSelectionOnTyping();
     }
 
     @Nullable

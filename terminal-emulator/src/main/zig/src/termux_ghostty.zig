@@ -97,6 +97,35 @@ const snapshot_metadata_palette: u32 = 1 << 0;
 const snapshot_metadata_render: u32 = 1 << 1;
 const snapshot_metadata_mode_bits: u32 = 1 << 2;
 const snapshot_metadata_images: u32 = 1 << 3;
+const snapshot_metadata_selection: u32 = 1 << 4;
+const snapshot_selection_header_bytes: usize = @sizeOf(u64) + @sizeOf(u32) + @sizeOf(u32) + (4 * @sizeOf(i32)) + @sizeOf(u32);
+const snapshot_selection_flags_present: u32 = 1 << 0;
+const snapshot_selection_flags_rectangle: u32 = 1 << 1;
+const snapshot_selection_flags_reversed: u32 = 1 << 2;
+const snapshot_selection_flags_has_endpoints: u32 = 1 << 3;
+const selection_default_word_boundaries = [_]u21{ 0, ' ', '\t', '\'', '"', '\u{2502}', '`', '|', ':', ';', ',', '(', ')', '[', ']', '{', '}', '<', '>', '$' };
+const selection_default_line_whitespace = [_]u21{ 0, ' ', '\t' };
+const selection_format_flag_trim: u32 = 1 << 0;
+const selection_format_flag_unwrap: u32 = 1 << 1;
+const selection_format_emit_shift: u5 = 2;
+
+const SelectionSignature = struct {
+    present: bool = false,
+    rectangle: bool = false,
+    start_col: i32 = -1,
+    start_row: i32 = -1,
+    end_col: i32 = -1,
+    end_row: i32 = -1,
+
+    fn eql(a: SelectionSignature, b: SelectionSignature) bool {
+        return a.present == b.present and
+            a.rectangle == b.rectangle and
+            a.start_col == b.start_col and
+            a.start_row == b.start_row and
+            a.end_col == b.end_col and
+            a.end_row == b.end_row;
+    }
+};
 const snapshot_header_bytes: usize = @sizeOf(u32) + @sizeOf(i32) + (5 * @sizeOf(u32));
 const snapshot_render_metadata_bytes: usize = (3 * @sizeOf(i32)) + (2 * @sizeOf(u32));
 const snapshot_mode_bits_bytes: usize = @sizeOf(u32);
@@ -234,6 +263,8 @@ const SnapshotMetadata = struct {
     },
     mode_bits: u32 = 0,
     palette: [termux_palette_len]u32 = @splat(0),
+    selection_revision: u64 = 0,
+    selection_state: u32 = 0,
 };
 
 const ViewportLinkRecord = struct {
@@ -397,8 +428,14 @@ pub const Session = struct {
     /// default flags pushed at startup intentionally do not set this: they
     /// only answer CSI ? u, while full Kitty key encoding is opt-in.
     kitty_keyboard_explicit: bool = false,
+    selection_gesture: ghostty.SelectionGesture = .init,
+    selection_revision: u64 = 0,
+    last_serialized_selection_revision: u64 = 0,
+    last_serialized_selection_state: u32 = 0,
+    last_serialized_selection_top_row: i32 = 0,
 
     fn deinit(self: *Session) void {
+        self.selection_gesture.deinit(&self.terminal);
         self.render_state.deinit(self.alloc);
         self.stream.deinit();
         self.terminal.deinit(self.alloc);
@@ -495,11 +532,14 @@ pub const Session = struct {
             },
         });
 
+        self.selection_gesture.reset(&self.terminal);
         self.render_state.deinit(self.alloc);
         self.stream.deinit();
         self.terminal.deinit(self.alloc);
 
         self.terminal = decoded.toOwned();
+        self.selection_gesture.reset(&self.terminal);
+        self.selection_revision +%= 1;
         self.terminal.flags.shell_redraws_prompt = .false;
         self.stream = ghostty.Stream(*Handler).init(.{
             .handler = &self.handler,
@@ -722,6 +762,355 @@ pub const Session = struct {
 
     fn markRenderStateDirty(self: *Session) void {
         self.render_state_needs_update = true;
+    }
+
+    fn noteSelectionChanged(self: *Session) void {
+        // Selection-only updates are rendered from the snapshot selection block,
+        // so do not force Ghostty's renderer into a full cell redraw.
+        self.terminal.screens.active.dirty.selection = false;
+        self.selection_revision +%= 1;
+        self.markRenderStateDirty();
+    }
+
+    fn selectionSignature(self: *const Session) SelectionSignature {
+        const screen = self.terminal.screens.active;
+        const sel = screen.selection orelse return .{};
+        var sig: SelectionSignature = .{
+            .present = true,
+            .rectangle = sel.rectangle,
+        };
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+        if (screen.pages.pointFromPin(.screen, sel.start())) |pt| {
+            const coord = pt.screen;
+            sig.start_col = @intCast(coord.x);
+            sig.start_row = (std.math.cast(i32, coord.y) orelse std.math.maxInt(i32)) - history;
+        }
+        if (screen.pages.pointFromPin(.screen, sel.end())) |pt| {
+            const coord = pt.screen;
+            sig.end_col = @intCast(coord.x);
+            sig.end_row = (std.math.cast(i32, coord.y) orelse std.math.maxInt(i32)) - history;
+        }
+        return sig;
+    }
+
+    fn strictScreenPin(self: *const Session, column: i32, external_row: i32) ?ghostty.Pin {
+        const cols = std.math.cast(i32, self.terminal.cols) orelse return null;
+        if (column < 0 or column >= cols) return null;
+        const history = std.math.cast(i32, self.activeTranscriptRows()) orelse return null;
+        const rows = std.math.cast(i32, self.terminal.rows) orelse return null;
+        if (external_row < -history or external_row >= rows) return null;
+        return self.terminal.screens.active.pages.pin(.{ .screen = .{
+            .x = @intCast(column),
+            .y = self.absoluteScreenRowForExternal(external_row),
+        } });
+    }
+
+    fn clampedScreenPin(self: *const Session, column: i32, external_row: i32) ?ghostty.Pin {
+        const cols = std.math.cast(i32, self.terminal.cols) orelse return null;
+        if (cols <= 0) return null;
+        const clamped_col = std.math.clamp(column, 0, cols - 1);
+        return self.terminal.screens.active.pages.pin(.{ .screen = .{
+            .x = @intCast(clamped_col),
+            .y = self.absoluteScreenRowForExternal(external_row),
+        } });
+    }
+
+    fn selectionGestureState(self: *const Session) u32 {
+        const gesture = &self.selection_gesture;
+        var state: u32 = 0;
+        const autoscroll: u32 = switch (gesture.left_drag_autoscroll) {
+            .none => 0,
+            .up => 1,
+            .down => 2,
+        };
+        state |= autoscroll & 0x3;
+        if (gesture.left_click_dragged) state |= 1 << 2;
+        const click_count: u32 = @intCast(@min(gesture.left_click_count, 3));
+        state |= click_count << 3;
+        const behavior_code: u32 = @intCast(selectionBehaviorCode(gesture.left_click_behavior));
+        state |= behavior_code << 5;
+        if (self.terminal.screens.active.selection != null) state |= 1 << 7;
+        return state;
+    }
+
+    fn bumpSelectionRevisionOnGestureState(self: *Session, before_revision: u64, before_state: u32) void {
+        if (self.selection_revision == before_revision and self.selectionGestureState() != before_state) {
+            self.selection_revision +%= 1;
+            self.markRenderStateDirty();
+        }
+    }
+
+    fn applySelection(self: *Session, selection: ?ghostty.Selection, clear_if_null: bool) i32 {
+        const screen = self.terminal.screens.active;
+        if (selection) |sel| {
+            screen.select(sel) catch return -1;
+        } else if (clear_if_null) {
+            if (screen.selection == null) return 0;
+            screen.clearSelection();
+        } else {
+            return 0;
+        }
+        self.noteSelectionChanged();
+        return if (selection != null) 1 else 0;
+    }
+
+    fn selectionPress(
+        self: *Session,
+        column: i32,
+        external_row: i32,
+        xpos: f64,
+        ypos: f64,
+        has_time: bool,
+        time_nanos: u64,
+        max_distance: f64,
+        repeat_interval: u64,
+        behaviors: [3]ghostty.SelectionGesture.Behavior,
+    ) i32 {
+        const pin = self.strictScreenPin(column, external_row) orelse return 0;
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        const press_time: ?std.Io.Timestamp = if (has_time)
+            std.Io.Timestamp.fromNanoseconds(@intCast(time_nanos))
+        else
+            null;
+        const result = self.selection_gesture.press(&self.terminal, .{
+            .time = press_time,
+            .pin = pin,
+            .xpos = xpos,
+            .ypos = ypos,
+            .max_distance = max_distance,
+            .repeat_interval = repeat_interval,
+            .word_boundary_codepoints = &selection_default_word_boundaries,
+            .behaviors = &behaviors,
+        }) catch return -1;
+        const rc = self.applySelection(result, true);
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+        if (result == null and self.selection_revision == before_revision) {
+            // Even a press that selects nothing has been consumed: advance the revision so
+            // the UI can replace its pending press with the empty context menu instead of
+            // waiting for its timeout, including repeated presses with identical gesture state.
+            self.selection_revision +%= 1;
+            self.markRenderStateDirty();
+        }
+        return rc;
+    }
+
+    fn selectionDrag(
+        self: *Session,
+        column: i32,
+        external_row: i32,
+        xpos: f64,
+        ypos: f64,
+        rectangle: bool,
+        geometry: ghostty.SelectionGesture.Drag.Geometry,
+    ) i32 {
+        const pin = self.strictScreenPin(column, external_row) orelse return 0;
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        const result = self.selection_gesture.drag(&self.terminal, .{
+            .pin = pin,
+            .xpos = xpos,
+            .ypos = ypos,
+            .rectangle = rectangle,
+            .word_boundary_codepoints = &selection_default_word_boundaries,
+            .geometry = geometry,
+        });
+        if (result) |sel| {
+            const rc = self.applySelection(sel, false);
+            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+            return rc;
+        }
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+        return 0;
+    }
+
+    fn selectionAutoscrollTick(
+        self: *Session,
+        viewport_x: u32,
+        viewport_y: u32,
+        xpos: f64,
+        ypos: f64,
+        rectangle: bool,
+        geometry: ghostty.SelectionGesture.Drag.Geometry,
+    ) i32 {
+        const cols = std.math.cast(u32, self.terminal.cols) orelse return 0;
+        if (viewport_x >= cols) return 0;
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        const viewport: ghostty.Coordinate = .{
+            .x = std.math.cast(ghostty.size.CellCountInt, viewport_x) orelse return 0,
+            .y = viewport_y,
+        };
+        const result = self.selection_gesture.autoscrollTick(&self.terminal, .{
+            .viewport = viewport,
+            .xpos = xpos,
+            .ypos = ypos,
+            .rectangle = rectangle,
+            .word_boundary_codepoints = &selection_default_word_boundaries,
+            .geometry = geometry,
+        });
+        self.syncViewportTopRowFromTerminal();
+        if (result) |sel| {
+            const rc = self.applySelection(sel, false);
+            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+            return rc;
+        }
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+        return 0;
+    }
+
+    fn syncViewportTopRowFromTerminal(self: *Session) void {
+        const screen = self.terminal.screens.active;
+        const top_pin = screen.pages.getTopLeft(.viewport);
+        if (screen.pages.pointFromPin(.screen, top_pin)) |pt| {
+            const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+            if (std.math.cast(i32, pt.screen.y)) |screen_row| {
+                self.viewport_top_row = self.clampExternalTopRow(screen_row - history);
+            }
+        }
+        self.markRenderStateDirty();
+    }
+
+    fn selectionRelease(self: *Session, has_pin: bool, column: i32, external_row: i32) void {
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        const pin: ?ghostty.Pin = if (has_pin) self.strictScreenPin(column, external_row) else null;
+        self.selection_gesture.release(&self.terminal, .{ .pin = pin });
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+    }
+
+    fn selectionDeepPress(self: *Session) i32 {
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        const had_anchor = self.selection_gesture.validatedLeftClickPin(&self.terminal.screens) != null;
+        const result = self.selection_gesture.deepPress(&self.terminal, .{
+            .word_boundary_codepoints = &selection_default_word_boundaries,
+        });
+        if (result) |sel| {
+            const rc = self.applySelection(sel, true);
+            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+            return rc;
+        }
+        // A valid anchor with no word under it consumes the gesture and
+        // clears any existing selection.
+        if (!had_anchor) {
+            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+            return 0;
+        }
+        const rc = self.applySelection(null, true);
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+        return rc;
+    }
+
+    fn selectionClear(self: *Session) void {
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        self.selection_gesture.reset(&self.terminal);
+        const screen = self.terminal.screens.active;
+        if (screen.selection != null) {
+            screen.clearSelection();
+            self.noteSelectionChanged();
+        }
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+    }
+
+    fn selectionResetGesture(self: *Session) void {
+        const before_revision = self.selection_revision;
+        const before_state = self.selectionGestureState();
+        self.selection_gesture.reset(&self.terminal);
+        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
+    }
+
+    fn selectionSelectWord(self: *Session, column: i32, external_row: i32) i32 {
+        const pin = self.strictScreenPin(column, external_row) orelse return 0;
+        const result = self.terminal.screens.active.selectWord(pin, &selection_default_word_boundaries);
+        return self.applySelection(result, true);
+    }
+
+    fn selectionSelectLine(self: *Session, column: i32, external_row: i32) i32 {
+        const pin = self.strictScreenPin(column, external_row) orelse return 0;
+        const result = self.terminal.screens.active.selectLine(.{
+            .pin = pin,
+            .whitespace = &selection_default_line_whitespace,
+            .semantic_prompt_boundary = true,
+        });
+        return self.applySelection(result, true);
+    }
+
+    fn selectionSelectAll(self: *Session) i32 {
+        const result = self.terminal.screens.active.selectAll();
+        return self.applySelection(result, true);
+    }
+
+    fn selectionSelectOutput(self: *Session, column: i32, external_row: i32) i32 {
+        const pin = self.strictScreenPin(column, external_row) orelse return 0;
+        const result = self.terminal.screens.active.selectOutput(pin);
+        return self.applySelection(result, true);
+    }
+
+    fn selectionSetEndpoint(self: *Session, which: i32, column: i32, external_row: i32, edge: i32) i32 {
+        if (which != 0 and which != 1) return 0;
+        if (self.terminal.screens.active.selection == null) return 0;
+        var target_row = external_row;
+        if (edge != 0) {
+            const delta: isize = if (edge < 0) -1 else 1;
+            self.terminal.scrollViewport(.{ .delta = delta });
+            self.syncViewportTopRowFromTerminal();
+            const rows = std.math.cast(i32, self.terminal.rows) orelse return 0;
+            target_row = if (edge < 0) self.viewport_top_row else self.viewport_top_row + rows - 1;
+        }
+        const screen = self.terminal.screens.active;
+        const current = screen.selection orelse return 0;
+        const ordered = current.ordered(screen, .forward);
+        const new_pin = self.clampedScreenPin(column, target_row) orelse return 0;
+        const updated = if (which == 0)
+            ghostty.Selection.init(new_pin, ordered.end(), ordered.rectangle)
+        else
+            ghostty.Selection.init(ordered.start(), new_pin, ordered.rectangle);
+        return self.applySelection(updated, false);
+    }
+
+    fn selectionAdjust(self: *Session, adjustment_code: i32) i32 {
+        const screen = self.terminal.screens.active;
+        const current = screen.selection orelse return 0;
+        const adjustment: ghostty.Selection.Adjustment = switch (adjustment_code) {
+            0 => .left,
+            1 => .right,
+            2 => .up,
+            3 => .down,
+            4 => .home,
+            5 => .end,
+            6 => .page_up,
+            7 => .page_down,
+            8 => .beginning_of_line,
+            9 => .end_of_line,
+            else => return 0,
+        };
+        var updated = current;
+        updated.adjust(screen, adjustment);
+        return self.applySelection(updated, false);
+    }
+
+    fn selectionFormat(self: *Session, flags: u32) ?[:0]u8 {
+        const screen = self.terminal.screens.active;
+        const sel = screen.selection orelse return null;
+        const emit_value: u32 = (flags >> selection_format_emit_shift) & 0x3;
+        const emit: ghostty.formatter.Format = switch (emit_value) {
+            0 => .plain,
+            1 => .vt,
+            2 => .html,
+            else => .plain,
+        };
+        var aw: std.Io.Writer.Allocating = .init(self.alloc);
+        defer aw.deinit();
+        var formatter = ghostty.formatter.ScreenFormatter.init(screen, .{
+            .emit = emit,
+            .unwrap = (flags & selection_format_flag_unwrap) != 0,
+            .trim = (flags & selection_format_flag_trim) != 0,
+        });
+        formatter.content = .{ .selection = sel };
+        formatter.format(&aw.writer) catch return null;
+        return aw.toOwnedSliceSentinel(0) catch null;
     }
 
     /// Signal that the set of OSC 133 prompt starts may have changed. The
@@ -983,6 +1372,15 @@ pub const Session = struct {
         if (full_rebuild or !self.serialized_metadata_valid or !std.mem.eql(u32, metadata.palette[0..], self.last_serialized_palette[0..])) {
             metadata.flags |= snapshot_metadata_palette;
         }
+        metadata.selection_revision = self.selection_revision;
+        metadata.selection_state = self.selectionGestureState();
+        if (full_rebuild or !self.serialized_metadata_valid or
+            metadata.selection_revision != self.last_serialized_selection_revision or
+            metadata.selection_state != self.last_serialized_selection_state or
+            self.viewport_top_row != self.last_serialized_selection_top_row)
+        {
+            metadata.flags |= snapshot_metadata_selection;
+        }
 
         return metadata;
     }
@@ -996,6 +1394,11 @@ pub const Session = struct {
         }
         if ((metadata.flags & snapshot_metadata_palette) != 0) {
             self.last_serialized_palette = metadata.palette;
+        }
+        if ((metadata.flags & snapshot_metadata_selection) != 0) {
+            self.last_serialized_selection_revision = metadata.selection_revision;
+            self.last_serialized_selection_state = metadata.selection_state;
+            self.last_serialized_selection_top_row = self.viewport_top_row;
         }
         if ((metadata.flags & snapshot_metadata_images) != 0) {
             // Update sent_images only for payload records that were actually written.
@@ -1048,6 +1451,10 @@ pub const Session = struct {
 
             total = (total + 7) & ~@as(usize, 7);
             total += try self.snapshotRowRequiredBytes(row_index);
+        }
+        if ((metadata.flags & snapshot_metadata_selection) != 0) {
+            total = (total + 7) & ~@as(usize, 7);
+            total += snapshot_selection_header_bytes + rows * (2 * @sizeOf(i32));
         }
         if ((metadata.flags & snapshot_metadata_images) != 0) {
             total = (total + 7) & ~@as(usize, 7);
@@ -1300,6 +1707,63 @@ pub const Session = struct {
             total += payload.length;
         }
         return total;
+    }
+
+    fn writeSnapshotSelection(self: *Session, writer: *BufferWriter) !void {
+        const screen = self.terminal.screens.active;
+        const rows: usize = self.render_state.rows;
+        try writer.writeU64(self.selection_revision);
+
+        var flags: u32 = 0;
+        var anchor_col: i32 = -1;
+        var anchor_row: i32 = -1;
+        var focus_col: i32 = -1;
+        var focus_row: i32 = -1;
+        if (screen.selection) |sel| {
+            flags |= snapshot_selection_flags_present;
+            if (sel.rectangle) flags |= snapshot_selection_flags_rectangle;
+            switch (sel.order(screen)) {
+                .forward, .mirrored_forward => {},
+                .reverse, .mirrored_reverse => flags |= snapshot_selection_flags_reversed,
+            }
+            const start_point = screen.pages.pointFromPin(.screen, sel.start());
+            const end_point = screen.pages.pointFromPin(.screen, sel.end());
+            if (start_point != null and end_point != null) {
+                flags |= snapshot_selection_flags_has_endpoints;
+                const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
+                const start_coord = start_point.?.screen;
+                const end_coord = end_point.?.screen;
+                anchor_col = @intCast(start_coord.x);
+                anchor_row = (std.math.cast(i32, start_coord.y) orelse std.math.maxInt(i32)) - history;
+                focus_col = @intCast(end_coord.x);
+                focus_row = (std.math.cast(i32, end_coord.y) orelse std.math.maxInt(i32)) - history;
+            }
+        }
+
+        try writer.writeU32(flags);
+        try writer.writeU32(self.selectionGestureState());
+        try writer.writeI32(anchor_col);
+        try writer.writeI32(anchor_row);
+        try writer.writeI32(focus_col);
+        try writer.writeI32(focus_row);
+        const row_count: u32 = std.math.cast(u32, rows) orelse return error.InvalidSnapshotRow;
+        try writer.writeU32(row_count);
+
+        const row_data = self.render_state.row_data.slice();
+        const row_selections = row_data.items(.selection);
+        const has_selection = screen.selection != null;
+        for (0..rows) |row_index| {
+            var start_col: i32 = -1;
+            var end_col: i32 = -1;
+            if (has_selection and row_index < row_selections.len) {
+                if (row_selections[row_index]) |range| {
+                    start_col = @intCast(range[0]);
+                    end_col = @intCast(range[1]);
+                }
+            }
+            try writer.writeI32(start_col);
+            try writer.writeI32(end_col);
+        }
     }
 
     fn writeKittyImages(self: *Session, writer: *BufferWriter) !void {
@@ -2131,7 +2595,7 @@ pub const Session = struct {
     fn wordAtLocation(self: *Session, column: i32, row: i32) ?[:0]u8 {
         const point = self.transcriptPoint(column, row) orelse return null;
         const pin = self.terminal.screens.active.pages.pin(point) orelse return null;
-        const selection = self.terminal.screens.active.selectWord(pin, &.{ ' ', '\t' }) orelse return null;
+        const selection = self.terminal.screens.active.selectWord(pin, &selection_default_word_boundaries) orelse return null;
         const text = self.terminal.screens.active.selectionString(self.alloc, .{
             .sel = selection,
             .trim = true,
@@ -2892,6 +3356,11 @@ pub export fn termux_ghostty_session_create(
     session.mouse_last_cell = .{ .x = 0, .y = 0 };
     session.mouse_last_cell_valid = false;
     session.kitty_keyboard_explicit = false;
+    session.selection_gesture = .init;
+    session.selection_revision = 0;
+    session.last_serialized_selection_revision = 0;
+    session.last_serialized_selection_state = 0;
+    session.last_serialized_selection_top_row = 0;
     session.terminal.width_px = @as(u32, parsed_columns) * parsed_cell_width_pixels;
     session.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     if (ghostty.sys.decode_png == null) {
@@ -2922,6 +3391,9 @@ pub export fn termux_ghostty_session_destroy(session: ?*Session) void {
 pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     const handle = session orelse return;
     ghostty_log.debug("core reset session=0x{x}", .{@intFromPtr(handle)});
+    handle.selection_gesture.reset(&handle.terminal);
+    handle.terminal.screens.active.clearSelection();
+    handle.selection_revision +%= 1;
     handle.terminal.fullReset();
     handle.terminal.flags.shell_redraws_prompt = .false;
     handle.resetCommandState();
@@ -3000,6 +3472,8 @@ pub export fn termux_ghostty_session_resize(
         return -1;
     };
 
+    const before_selection = handle.selectionSignature();
+    const before_selection_state = handle.selectionGestureState();
     handle.terminal.resize(handle.alloc, .{
         .cols = parsed_columns,
         .rows = parsed_rows,
@@ -3011,9 +3485,22 @@ pub export fn termux_ghostty_session_resize(
         ghostty_log.err("core resize failed session=0x{x} cols={} rows={} err={any}", .{ @intFromPtr(handle), columns, rows, err });
         return -1;
     };
+    handle.selection_gesture.reset(&handle.terminal);
     handle.terminal.width_px = @as(u32, parsed_columns) * parsed_cell_width_pixels;
     handle.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     handle.viewport_top_row = handle.clampExternalTopRow(handle.viewport_top_row);
+    const after_selection = handle.selectionSignature();
+    const after_selection_state = handle.selectionGestureState();
+    // A resize can clear or reflow the selection while leaving identical
+    // endpoints, so bump whenever a selection existed before or after the
+    // resize or when the gesture state changed.
+    if (before_selection.present
+        or after_selection.present
+        or !before_selection.eql(after_selection)
+        or before_selection_state != after_selection_state)
+    {
+        handle.selection_revision +%= 1;
+    }
     handle.markRenderStateDirty();
     handle.markPromptRowsChanged();
     ghostty_log.debug("core resize session=0x{x} cols={} rows={} cellWidth={} cellHeight={}", .{ @intFromPtr(handle), columns, rows, cell_width_pixels, cell_height_pixels });
@@ -3136,6 +3623,9 @@ pub export fn termux_ghostty_session_append(
     const old_mode_bits = handle.modeBits();
     const old_reverse = handle.reverseVideo();
     const old_alt = handle.alternateBufferActive();
+    const old_screen_key = handle.terminal.screens.active_key;
+    const old_selection = handle.selectionSignature();
+    const old_selection_state = handle.selectionGestureState();
     const old_transcript_rows = handle.activeTranscriptRows();
     // Automatic scrollback pruning removes whole pages from the front without
     // going through an OSC 133 or erase sequence. External prompt rows stay
@@ -3157,6 +3647,16 @@ pub export fn termux_ghostty_session_append(
 
     handle.stream.nextSlice(bytes[0..len]);
     handle.markRenderStateDirty();
+
+    const new_screen_key = handle.terminal.screens.active_key;
+    if (old_screen_key != new_screen_key) {
+        handle.selection_gesture.reset(&handle.terminal);
+    }
+    const new_selection = handle.selectionSignature();
+    if (!old_selection.eql(new_selection) or handle.selectionGestureState() != old_selection_state) {
+        handle.selection_revision +%= 1;
+        handle.markRenderStateDirty();
+    }
 
     const new_transcript_rows = handle.activeTranscriptRows();
     const new_first_page_serial = if (handle.terminal.screens.active.pages.pages.first) |first|
@@ -3315,6 +3815,11 @@ pub export fn termux_ghostty_session_set_viewport_top_row(
 ) i32 {
     const handle = session orelse return 0;
     return handle.setViewportTopRow(top_row);
+}
+
+pub export fn termux_ghostty_session_get_viewport_top_row(session: ?*const Session) i32 {
+    const handle = session orelse return 0;
+    return handle.viewport_top_row;
 }
 
 pub export fn termux_ghostty_session_request_full_snapshot_refresh(session: ?*Session) void {
@@ -3592,6 +4097,12 @@ fn fillSnapshotCurrentViewport(handle: *Session, out: []u8) i32 {
 
         handle.writeSnapshotRow(&writer, row_index) catch return -1;
     }
+    if ((snapshot_metadata.flags & snapshot_metadata_selection) != 0) {
+        while (writer.offset % 8 != 0) {
+            writer.writeU8(0) catch return -1;
+        }
+        handle.writeSnapshotSelection(&writer) catch return -1;
+    }
     if ((snapshot_metadata.flags & snapshot_metadata_images) != 0) {
         while (writer.offset % 8 != 0) {
             writer.writeU8(0) catch return -1;
@@ -3811,6 +4322,192 @@ pub fn termux_ghostty_session_consume_pwd(session: ?*Session) ?[:0]u8 {
         ghostty_log.debug("core consumePwd session=0x{x} bytes={}", .{ @intFromPtr(handle), owned.len });
     }
     return url;
+}
+
+fn selectionBehaviorCode(behavior: ghostty.SelectionGesture.Behavior) i32 {
+    return switch (behavior) {
+        .cell => 0,
+        .word => 1,
+        .line => 2,
+        .output => 3,
+    };
+}
+
+fn selectionBehaviorFromCode(code: i32) ?ghostty.SelectionGesture.Behavior {
+    return switch (code) {
+        0 => .cell,
+        1 => .word,
+        2 => .line,
+        3 => .output,
+        else => null,
+    };
+}
+
+pub export fn termux_ghostty_session_selection_revision(session: ?*const Session) u64 {
+    const handle = session orelse return 0;
+    return handle.selection_revision;
+}
+
+pub export fn termux_ghostty_session_selection_state(session: ?*const Session) u32 {
+    const handle = session orelse return 0;
+    return handle.selectionGestureState();
+}
+
+pub export fn termux_ghostty_session_selection_press(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+    xpos: f64,
+    ypos: f64,
+    has_time: bool,
+    time_nanos: u64,
+    max_distance: f64,
+    repeat_interval: u64,
+    behavior0: i32,
+    behavior1: i32,
+    behavior2: i32,
+) i32 {
+    const handle = session orelse return -1;
+    const b0 = selectionBehaviorFromCode(behavior0) orelse .cell;
+    const b1 = selectionBehaviorFromCode(behavior1) orelse .word;
+    const b2 = selectionBehaviorFromCode(behavior2) orelse .line;
+    return handle.selectionPress(
+        column,
+        external_row,
+        xpos,
+        ypos,
+        has_time,
+        time_nanos,
+        max_distance,
+        repeat_interval,
+        .{ b0, b1, b2 },
+    );
+}
+
+pub export fn termux_ghostty_session_selection_drag(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+    xpos: f64,
+    ypos: f64,
+    rectangle: bool,
+    columns: u32,
+    cell_width: u32,
+    padding_left: u32,
+    screen_height: u32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionDrag(column, external_row, xpos, ypos, rectangle, .{
+        .columns = columns,
+        .cell_width = cell_width,
+        .padding_left = padding_left,
+        .screen_height = screen_height,
+    });
+}
+
+pub export fn termux_ghostty_session_selection_autoscroll_tick(
+    session: ?*Session,
+    viewport_x: u32,
+    viewport_y: u32,
+    xpos: f64,
+    ypos: f64,
+    rectangle: bool,
+    columns: u32,
+    cell_width: u32,
+    padding_left: u32,
+    screen_height: u32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionAutoscrollTick(viewport_x, viewport_y, xpos, ypos, rectangle, .{
+        .columns = columns,
+        .cell_width = cell_width,
+        .padding_left = padding_left,
+        .screen_height = screen_height,
+    });
+}
+
+pub export fn termux_ghostty_session_selection_release(
+    session: ?*Session,
+    has_pin: bool,
+    column: i32,
+    external_row: i32,
+) void {
+    const handle = session orelse return;
+    handle.selectionRelease(has_pin, column, external_row);
+}
+
+pub export fn termux_ghostty_session_selection_deep_press(session: ?*Session) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionDeepPress();
+}
+
+pub export fn termux_ghostty_session_selection_clear(session: ?*Session) void {
+    const handle = session orelse return;
+    handle.selectionClear();
+}
+
+pub export fn termux_ghostty_session_selection_reset_gesture(session: ?*Session) void {
+    const handle = session orelse return;
+    handle.selectionResetGesture();
+}
+
+pub export fn termux_ghostty_session_selection_select_word(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionSelectWord(column, external_row);
+}
+
+pub export fn termux_ghostty_session_selection_select_line(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionSelectLine(column, external_row);
+}
+
+pub export fn termux_ghostty_session_selection_select_all(session: ?*Session) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionSelectAll();
+}
+
+pub export fn termux_ghostty_session_selection_select_output(
+    session: ?*Session,
+    column: i32,
+    external_row: i32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionSelectOutput(column, external_row);
+}
+
+pub export fn termux_ghostty_session_selection_set_endpoint(
+    session: ?*Session,
+    which: i32,
+    column: i32,
+    external_row: i32,
+    edge: i32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionSetEndpoint(which, column, external_row, edge);
+}
+
+pub export fn termux_ghostty_session_selection_adjust(
+    session: ?*Session,
+    adjustment: i32,
+) i32 {
+    const handle = session orelse return -1;
+    return handle.selectionAdjust(adjustment);
+}
+
+pub fn termux_ghostty_session_selection_format(
+    session: ?*Session,
+    flags: u32,
+) ?[:0]u8 {
+    const handle = session orelse return null;
+    return handle.selectionFormat(flags);
 }
 
 pub fn termux_ghostty_session_get_selected_text(

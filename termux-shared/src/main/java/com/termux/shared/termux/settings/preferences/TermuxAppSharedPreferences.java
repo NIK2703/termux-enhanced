@@ -1148,16 +1148,40 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
-     * Whether dragging after a long press in the terminal sends arrow keys instead of starting
-     * text selection. On by default.
+     * What dragging after a long press does: terminal text selection, mouse-tracking app
+     * selection, or arrow keys. Migrates the legacy pair of boolean switches when the new mode
+     * has not been written yet; an unknown value falls back to the default.
      */
-    public boolean isTerminalLongPressArrowGestureEnabled() {
-        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE,
-            TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE);
+    public String getTerminalLongPressDragAction() {
+        String value = getStringByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION);
+        if (TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION.equals(value)
+                || TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION.equals(value)
+                || TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(value))
+        {
+            return value;
+        }
+        if (!isKeyPresentByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION)) {
+            if (getBooleanByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE,
+                    TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE)) {
+                return TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS;
+            }
+            if (isKeyPresentByKey(TERMUX_APP.KEY_TERMINAL_MOUSE_TRACKING_SELECTION)
+                    && !getBooleanByKey(TERMUX_APP.KEY_TERMINAL_MOUSE_TRACKING_SELECTION,
+                        TERMUX_APP.DEFAULT_VALUE_TERMINAL_MOUSE_TRACKING_SELECTION)) {
+                return TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION;
+            }
+        }
+        return TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION;
     }
 
-    public void setTerminalLongPressArrowGestureEnabled(boolean value) {
-        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE, value);
+    public void setTerminalLongPressDragAction(String value) {
+        if (!TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION.equals(value)
+                && !TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION.equals(value)
+                && !TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(value))
+        {
+            value = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION;
+        }
+        setGenericString(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION, value);
     }
 
     /**

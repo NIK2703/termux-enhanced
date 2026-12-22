@@ -59,6 +59,22 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_RESET_IMAGE_PAYLOADS = 24;
     private static final int MSG_ANIMATION_TICK = 25;
     private static final int MSG_SET_IMAGE_ANIMATION_ENABLED = 26;
+    private static final int MSG_SELECTION_PRESS = 27;
+    private static final int MSG_SELECTION_DRAG = 28;
+    private static final int MSG_SELECTION_AUTOSCROLL_TICK = 29;
+    private static final int MSG_SELECTION_RELEASE = 30;
+    private static final int MSG_SELECTION_DEEP_PRESS = 31;
+    private static final int MSG_SELECTION_CLEAR = 32;
+    private static final int MSG_SELECTION_RESET_GESTURE = 33;
+    private static final int MSG_SELECTION_SELECT_WORD = 34;
+    private static final int MSG_SELECTION_SELECT_LINE = 35;
+    private static final int MSG_SELECTION_SELECT_ALL = 36;
+    private static final int MSG_SELECTION_SELECT_OUTPUT = 37;
+    private static final int MSG_SELECTION_MOVE_ENDPOINT = 38;
+    private static final int MSG_SELECTION_ADJUST = 39;
+    private static final int MSG_SELECTION_COPY = 40;
+    private static final int MSG_SELECTION_CLEAR_ON_TYPING = 41;
+    private static final int MSG_SELECTION_MOVE_ENDPOINT_END = 42;
     /** Lower bound between Kitty animation ticks; avoids a busy loop on a zero-delay result. */
     private static final long MIN_ANIMATION_TICK_DELAY_MILLIS = 8;
     /** Upper bound so a wrong native delay cannot park the timer for long. */
@@ -153,6 +169,12 @@ final class GhosttySessionWorker extends Thread {
     private boolean mImageAnimationEnabled = true;
     private boolean mAnimationTickScheduled;
 
+    /** Bumped whenever a resize/reset/restore/screen change invalidates touch geometry. */
+    private final java.util.concurrent.atomic.AtomicLong mSelectionGeneration =
+        new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.Set<CompletableFuture<String>> mPendingSelectionCopies =
+        java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
     // Tracing-only delta verification, see verifyPublishedFrame(). Worker thread only.
     private RenderFrameCache mVerifyShadow;
     private ScreenSnapshot mVerifyFull;
@@ -181,7 +203,7 @@ final class GhosttySessionWorker extends Thread {
                 () -> mSession.onTerminalProtocolNotification(notification)),
             reply -> {
                 byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
-                mSession.write(bytes, 0, bytes.length);
+                mSession.writeOutputFromWorker(bytes, 0, bytes.length);
             });
         mPendingColumns = content.getColumns();
         mPendingRows = content.getRows();
@@ -356,6 +378,10 @@ final class GhosttySessionWorker extends Thread {
             mPendingCellWidthPixels = cellWidthPixels;
             mPendingCellHeightPixels = cellHeightPixels;
         }
+        // Bump on the caller thread before the worker handles the resize, so
+        // selection events sent after updateSize() keep the new generation
+        // while events queued before it are rejected.
+        mSelectionGeneration.incrementAndGet();
 
         Handler handler = getWorkerHandler();
         if (handler == null) {
@@ -417,6 +443,146 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
+    // --- Selection requests (worker-thread state machine) ---
+
+    void selectionPress(int column, int externalRow, double xpos, double ypos,
+                        boolean hasTime, long timeNanos, double maxDistance, long repeatInterval,
+                        int behavior0, int behavior1, int behavior2) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        handler.obtainMessage(MSG_SELECTION_PRESS, new SelectionPressRequest(
+            mSelectionGeneration.get(), column, externalRow, xpos, ypos, hasTime, timeNanos,
+            maxDistance, repeatInterval, behavior0, behavior1, behavior2)).sendToTarget();
+    }
+
+    void selectionDrag(int column, int externalRow, double xpos, double ypos, boolean rectangle,
+                       int columns, int cellWidth, int paddingLeft, int screenHeight) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        handler.removeMessages(MSG_SELECTION_DRAG);
+        handler.obtainMessage(MSG_SELECTION_DRAG, new SelectionDragRequest(
+            mSelectionGeneration.get(), column, externalRow, xpos, ypos, rectangle,
+            columns, cellWidth, paddingLeft, screenHeight)).sendToTarget();
+    }
+
+    void selectionAutoscrollTick(int viewportX, int viewportY, double xpos, double ypos,
+                                 boolean rectangle, int columns, int cellWidth,
+                                 int paddingLeft, int screenHeight) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        handler.removeMessages(MSG_SELECTION_AUTOSCROLL_TICK);
+        handler.obtainMessage(MSG_SELECTION_AUTOSCROLL_TICK, new SelectionAutoscrollRequest(
+            mSelectionGeneration.get(), viewportX, viewportY, xpos, ypos, rectangle,
+            columns, cellWidth, paddingLeft, screenHeight)).sendToTarget();
+    }
+
+    void selectionRelease(boolean hasPin, int column, int externalRow) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        handler.obtainMessage(MSG_SELECTION_RELEASE, new SelectionReleaseRequest(
+            mSelectionGeneration.get(), hasPin, column, externalRow)).sendToTarget();
+    }
+
+    void selectionDeepPress() {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_DEEP_PRESS, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
+        }
+    }
+
+    void selectionClear() {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_CLEAR).sendToTarget();
+        }
+    }
+
+    void selectionResetGesture() {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_RESET_GESTURE).sendToTarget();
+        }
+    }
+
+    void selectionSelectWord(int column, int externalRow) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_SELECT_WORD, new SelectionPointRequest(
+            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
+        }
+    }
+
+    void selectionSelectLine(int column, int externalRow) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_SELECT_LINE, new SelectionPointRequest(
+            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
+        }
+    }
+
+    void selectionSelectAll() {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_SELECT_ALL, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
+        }
+    }
+
+    void selectionSelectOutput(int column, int externalRow) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_SELECT_OUTPUT, new SelectionPointRequest(
+            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
+        }
+    }
+
+    void selectionMoveEndpoint(int which, int column, int externalRow, int edge) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        final int what = which == GhosttyNative.SELECTION_ENDPOINT_END
+            ? MSG_SELECTION_MOVE_ENDPOINT_END : MSG_SELECTION_MOVE_ENDPOINT;
+        handler.removeMessages(what);
+        handler.obtainMessage(what, new SelectionEndpointRequest(
+            mSelectionGeneration.get(), which, column, externalRow, edge)).sendToTarget();
+    }
+
+    void selectionAdjust(int adjustment) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_ADJUST, adjustment, 0, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
+        }
+    }
+
+    CompletableFuture<String> requestSelectionText(int flags) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+            return future;
+        }
+        mPendingSelectionCopies.add(future);
+        future.whenComplete((result, error) -> mPendingSelectionCopies.remove(future));
+        handler.obtainMessage(MSG_SELECTION_COPY, flags, 0, future).sendToTarget();
+        return future;
+    }
+
+    void clearSelectionOnTyping() {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(MSG_SELECTION_CLEAR_ON_TYPING).sendToTarget();
+        }
+    }
+
+    /** Called from the UI thread when geometry changed synchronously in native content. */
     CompletableFuture<Integer> scrollToPrompt(int delta) {
         CompletableFuture<Integer> future = new CompletableFuture<>();
         Handler handler = getWorkerHandler();
@@ -551,6 +717,13 @@ final class GhosttySessionWorker extends Thread {
         }
         if (handler != null) {
             handler.removeCallbacksAndMessages(null);
+        }
+        if (!mPendingSelectionCopies.isEmpty()) {
+            IllegalStateException stopped = new IllegalStateException("Terminal worker is stopped");
+            for (CompletableFuture<String> future : mPendingSelectionCopies.toArray(new CompletableFuture[0])) {
+                future.completeExceptionally(stopped);
+            }
+            mPendingSelectionCopies.clear();
         }
     }
 
@@ -762,7 +935,11 @@ final class GhosttySessionWorker extends Thread {
     private void appendToNative(byte[] buffer, int offset, int length) {
         mOsc99Scanner.feed(buffer, offset, length);
         int previousTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        long previousSelectionRevision = mContent.selectionRevision();
         int appendResult = mContent.append(buffer, offset, length);
+        if (mContent.selectionRevision() != previousSelectionRevision) {
+            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+        }
         updateCachedState();
         if (mSession.mLastKnownGhosttyTranscriptRows > previousTranscriptRows) {
             int addedRows = mSession.mLastKnownGhosttyTranscriptRows - previousTranscriptRows;
@@ -817,6 +994,7 @@ final class GhosttySessionWorker extends Thread {
             // The marks list belongs to the primary screen. Refill on either edge:
             // entering yields an empty list, leaving restores the primary prompts.
             mPromptRowsDirty = true;
+            mSelectionGeneration.incrementAndGet();
             // Kitty image ids are screen-local and native resends active-screen payloads.
             mSession.invalidateGhosttyImageState();
         }
@@ -858,7 +1036,12 @@ final class GhosttySessionWorker extends Thread {
             }
 
             addPendingFrameReason(FrameDelta.REASON_RESIZE);
+            long previousSelectionRevision = mContent.selectionRevision();
             mContent.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+            if (mContent.selectionRevision() != previousSelectionRevision) {
+                addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            }
+            mCurrentTopRow = mContent.getViewportTopRow();
             mCurrentCellWidthPixels = cellWidthPixels;
             mCurrentCellHeightPixels = cellHeightPixels;
         }
@@ -872,8 +1055,14 @@ final class GhosttySessionWorker extends Thread {
 
     private void handleReset() {
         addPendingFrameReason(FrameDelta.REASON_RESET);
+        long previousSelectionRevision = mContent.selectionRevision();
         mOsc99Scanner.reset();
         mContent.reset();
+        if (mContent.selectionRevision() != previousSelectionRevision) {
+            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+        }
+        mSelectionGeneration.incrementAndGet();
+        mCurrentTopRow = 0;
         mSession.invalidateGhosttyImageState();
         cancelAnimationTick();
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
@@ -904,15 +1093,28 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void handleViewportScroll(int requestedTopRow) {
+        boolean selectionChanged = false;
+        if (requestedTopRow != mCurrentTopRow) {
+            long before = mContent.selectionRevision();
+            mContent.selectionResetGesture();
+            selectionChanged = mContent.selectionRevision() != before;
+        }
         int updatedTopRow = mContent.setViewportTopRow(requestedTopRow);
         if (updatedTopRow == mCurrentTopRow) {
+            if (selectionChanged) {
+                publishSelectionUpdate(true, false, false);
+            }
             return;
         }
 
         mCurrentTopRow = updatedTopRow;
         addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+        if (selectionChanged) {
+            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+        }
         mFramePublicationGate.markSnapshotDirty();
-        if (mPendingFrameReasonFlags.get() == FrameDelta.REASON_VIEWPORT_SCROLL) {
+        if ((mPendingFrameReasonFlags.get()
+                & ~(FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) == 0) {
             buildAndPublishSnapshot();
         } else {
             scheduleSnapshotBuild();
@@ -968,7 +1170,10 @@ final class GhosttySessionWorker extends Thread {
         for (int index = 0; index < Math.abs(rowsDown); index++) {
             input.append(sequence);
         }
-        mSession.write(input.toString());
+        {
+            byte[] scrollInput = input.toString().getBytes(StandardCharsets.UTF_8);
+            mSession.writeOutputFromWorker(scrollInput, 0, scrollInput.length);
+        }
     }
 
     static int resolveScrollRoute(int modeBits, boolean alternateBufferActive) {
@@ -1012,18 +1217,27 @@ final class GhosttySessionWorker extends Thread {
 
     private int handleScrollToPrompt(int delta) {
         boolean appendedOutput = appendQueuedOutputBeforeInput();
+        long before = mContent.selectionRevision();
+        mContent.selectionResetGesture();
+        boolean selectionChanged = mContent.selectionRevision() != before;
         int updatedTopRow = mContent.scrollToPrompt(delta);
         if (updatedTopRow != mCurrentTopRow) {
             mCurrentTopRow = updatedTopRow;
             addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
             mFramePublicationGate.markSnapshotDirty();
-            if (mPendingFrameReasonFlags.get() == FrameDelta.REASON_VIEWPORT_SCROLL) {
+        }
+        if (selectionChanged) {
+            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+        }
+        int pending = mPendingFrameReasonFlags.get();
+        if (pending != 0) {
+            if ((pending & ~(FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) == 0
+                    && (pending & (FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) != 0) {
                 buildAndPublishSnapshot();
             } else {
-                scheduleSnapshotBuild();
+                publishPredrainedOutput(appendedOutput);
             }
         }
-        publishPredrainedOutput(appendedOutput);
         return updatedTopRow;
     }
 
@@ -1034,6 +1248,7 @@ final class GhosttySessionWorker extends Thread {
      */
     private void handleInput(TerminalInputItem[] items) {
         boolean appendedOutput = appendQueuedOutputBeforeInput();
+        boolean selectionChanged = false;
         try {
             byte[] bytes = encodeInput(
                 items,
@@ -1041,14 +1256,21 @@ final class GhosttySessionWorker extends Thread {
                 mContent.isKeypadApplicationMode(),
                 mContent.getKittyKeyboardFlags(),
                 mContent.isKittyKeyboardExplicit());
-            if (bytes != null) {
-                mSession.write(bytes, 0, bytes.length);
+            if (bytes != null && bytes.length > 0) {
+                selectionChanged = clearSelectionForTyping();
+                mSession.writeInputFromWorker(bytes, 0, bytes.length);
             }
         } catch (IllegalArgumentException error) {
             GhosttyLog.error("Ghostty input sequence has a key with no encoding session="
                 + mSession.mHandle + " keyCode=" + error.getMessage());
         }
-        publishPredrainedOutput(appendedOutput);
+        publishSelectionUpdate(selectionChanged, false, appendedOutput);
+    }
+
+    private boolean clearSelectionForTyping() {
+        long before = mContent.selectionRevision();
+        mContent.selectionClear();
+        return mContent.selectionRevision() != before;
     }
 
     /**
@@ -1115,10 +1337,12 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void publishPredrainedOutput(boolean appendedOutput) {
-        if (!appendedOutput) {
+        if (appendedOutput) {
+            addPendingFrameReason(FrameDelta.REASON_APPEND);
+        }
+        if (mPendingFrameReasonFlags.get() == 0) {
             return;
         }
-        addPendingFrameReason(FrameDelta.REASON_APPEND);
         mFramePublicationGate.markSnapshotDirty();
         scheduleSnapshotBuild();
     }
@@ -1404,7 +1628,9 @@ final class GhosttySessionWorker extends Thread {
         try {
             appendQueuedOutputBeforeInput();
             mOsc99Scanner.reset();
+            long previousSelectionRevision = mContent.selectionRevision();
             mContent.restoreStateSnapshot(request.snapshot);
+            mSelectionGeneration.incrementAndGet();
             mSession.invalidateGhosttyImageState();
             mCurrentTopRow = 0;
             mSession.mScrollCounter.set(0);
@@ -1412,6 +1638,9 @@ final class GhosttySessionWorker extends Thread {
             invalidatePromptMarks(true);
             mPendingFrameReasonFlags.set(0);
             addPendingFrameReason(FrameDelta.REASON_STATE_RESTORE);
+            if (mContent.selectionRevision() != previousSelectionRevision) {
+                addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            }
             mContent.requestFullSnapshotRefresh();
             mFramePublicationGate.markSnapshotDirty();
             buildAndPublishSnapshot();
@@ -1427,7 +1656,7 @@ final class GhosttySessionWorker extends Thread {
             if (written <= 0) {
                 break;
             }
-            mSession.write(mDrainBuffer, 0, written);
+            mSession.writeOutputFromWorker(mDrainBuffer, 0, written);
         }
     }
 
@@ -1898,6 +2127,252 @@ final class GhosttySessionWorker extends Thread {
 
         GhosttyLog.debug(message);
     }
+    // --- Selection handlers (worker thread only) ---
+
+    private boolean selectionGenerationMatches(long generation) {
+        return generation == mSelectionGeneration.get();
+    }
+
+    private void publishSelectionUpdate(boolean selectionChanged, boolean viewportChanged,
+                                        boolean appendedOutput) {
+        if (appendedOutput) {
+            addPendingFrameReason(FrameDelta.REASON_APPEND);
+        }
+        if (viewportChanged) {
+            addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+        }
+        if (selectionChanged) {
+            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+        }
+        if (mPendingFrameReasonFlags.get() == 0) {
+            return;
+        }
+        mFramePublicationGate.markSnapshotDirty();
+        buildAndPublishSnapshot();
+    }
+
+    private void handleSelectionPress(SelectionPressRequest request) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(request.generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionPress(request.column, request.externalRow,
+                request.xpos, request.ypos, request.hasTime, request.timeNanos,
+                request.maxDistance, request.repeatInterval,
+                request.behavior0, request.behavior1, request.behavior2);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection press failed session=" + mSession.mHandle
+                    + " column=" + request.column + " row=" + request.externalRow + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionDrag(SelectionDragRequest request) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(request.generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionDrag(request.column, request.externalRow,
+                request.xpos, request.ypos, request.rectangle, request.columns,
+                request.cellWidth, request.paddingLeft, request.screenHeight);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection drag failed session=" + mSession.mHandle
+                    + " column=" + request.column + " row=" + request.externalRow + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionAutoscrollTick(SelectionAutoscrollRequest request) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        boolean viewportChanged = false;
+        if (selectionGenerationMatches(request.generation)) {
+            long before = mContent.selectionRevision();
+            int previousTopRow = mCurrentTopRow;
+            int result = mContent.selectionAutoscrollTick(request.viewportX, request.viewportY,
+                request.xpos, request.ypos, request.rectangle, request.columns,
+                request.cellWidth, request.paddingLeft, request.screenHeight);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection autoscroll failed session=" + mSession.mHandle
+                    + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+            int updatedTopRow = mContent.getViewportTopRow();
+            if (updatedTopRow != previousTopRow) {
+                mCurrentTopRow = updatedTopRow;
+                viewportChanged = true;
+            }
+        }
+        publishSelectionUpdate(changed, viewportChanged, appended);
+    }
+
+    private void handleSelectionRelease(SelectionReleaseRequest request) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(request.generation)) {
+            long before = mContent.selectionRevision();
+            mContent.selectionRelease(request.hasPin, request.column, request.externalRow);
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionDeepPress(long generation) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionDeepPress();
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection deep press failed session=" + mSession.mHandle
+                    + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionClear() {
+        boolean appended = appendQueuedOutputBeforeInput();
+        long before = mContent.selectionRevision();
+        mContent.selectionClear();
+        boolean changed = mContent.selectionRevision() != before;
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionResetGesture() {
+        boolean appended = appendQueuedOutputBeforeInput();
+        long before = mContent.selectionRevision();
+        mContent.selectionResetGesture();
+        boolean changed = mContent.selectionRevision() != before;
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionSelectWord(int column, int externalRow, long generation) {
+        handleSelectionPointOperation(generation, column, externalRow, false);
+    }
+
+    private void handleSelectionSelectLine(int column, int externalRow, long generation) {
+        handleSelectionPointOperation(generation, column, externalRow, true);
+    }
+
+    private void handleSelectionPointOperation(long generation, int column, int externalRow,
+                                              boolean line) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(generation)) {
+            long before = mContent.selectionRevision();
+            int result = line
+                ? mContent.selectionSelectLine(column, externalRow)
+                : mContent.selectionSelectWord(column, externalRow);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection point operation failed session=" + mSession.mHandle
+                    + " column=" + column + " row=" + externalRow + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionSelectAll(long generation) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionSelectAll();
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection select all failed session=" + mSession.mHandle
+                    + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionSelectOutput(long generation, int column, int externalRow) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionSelectOutput(column, externalRow);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection select output failed session=" + mSession.mHandle
+                    + " column=" + column + " row=" + externalRow + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionMoveEndpoint(SelectionEndpointRequest request) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        boolean viewportChanged = false;
+        if (selectionGenerationMatches(request.generation)) {
+            long before = mContent.selectionRevision();
+            int previousTopRow = mCurrentTopRow;
+            int result = mContent.selectionSetEndpoint(request.which, request.column, request.externalRow, request.edge);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection endpoint failed session=" + mSession.mHandle
+                    + " which=" + request.which + " column=" + request.column
+                    + " row=" + request.externalRow + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+            int updatedTopRow = mContent.getViewportTopRow();
+            if (updatedTopRow != previousTopRow) {
+                mCurrentTopRow = updatedTopRow;
+                viewportChanged = true;
+            }
+        }
+        publishSelectionUpdate(changed, viewportChanged, appended);
+    }
+
+    private void handleSelectionAdjust(long generation, int adjustment) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        if (selectionGenerationMatches(generation)) {
+            long before = mContent.selectionRevision();
+            int result = mContent.selectionAdjust(adjustment);
+            if (result < 0) {
+                GhosttyLog.error("Ghostty selection adjust failed session=" + mSession.mHandle
+                    + " adjustment=" + adjustment + " result=" + result);
+            }
+            changed = mContent.selectionRevision() != before;
+        }
+        publishSelectionUpdate(changed, false, appended);
+    }
+
+    private void handleSelectionCopy(int flags, CompletableFuture<String> future) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        String text = null;
+        boolean changed = false;
+        try {
+            long before = mContent.selectionRevision();
+            text = mContent.formatSelection(flags);
+            if (text != null) {
+                mContent.selectionClear();
+                changed = mContent.selectionRevision() != before;
+            }
+        } catch (RuntimeException error) {
+            publishSelectionUpdate(false, false, appended);
+            mMainThreadHandler.post(() -> future.completeExceptionally(error));
+            return;
+        }
+        publishSelectionUpdate(changed, false, appended);
+        final String result = text;
+        mMainThreadHandler.post(() -> future.complete(result));
+    }
+
+    private void handleSelectionClearOnTyping() {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = clearSelectionForTyping();
+        publishSelectionUpdate(changed, false, appended);
+    }
+
     private void publishCursorBlinkChange() {
         addPendingFrameReason(FrameDelta.REASON_CURSOR_BLINK);
         mFramePublicationGate.markSnapshotDirty();
@@ -1960,6 +2435,136 @@ final class GhosttySessionWorker extends Thread {
 
     private static String formatDurationMillis(long durationNanos) {
         return Double.toString(durationNanos / 1_000_000.0d);
+    }
+
+    private static final class SelectionPressRequest {
+        final long generation;
+        final int column;
+        final int externalRow;
+        final double xpos;
+        final double ypos;
+        final boolean hasTime;
+        final long timeNanos;
+        final double maxDistance;
+        final long repeatInterval;
+        final int behavior0;
+        final int behavior1;
+        final int behavior2;
+
+        SelectionPressRequest(long generation, int column, int externalRow, double xpos, double ypos,
+                              boolean hasTime, long timeNanos, double maxDistance, long repeatInterval,
+                              int behavior0, int behavior1, int behavior2) {
+            this.generation = generation;
+            this.column = column;
+            this.externalRow = externalRow;
+            this.xpos = xpos;
+            this.ypos = ypos;
+            this.hasTime = hasTime;
+            this.timeNanos = timeNanos;
+            this.maxDistance = maxDistance;
+            this.repeatInterval = repeatInterval;
+            this.behavior0 = behavior0;
+            this.behavior1 = behavior1;
+            this.behavior2 = behavior2;
+        }
+    }
+
+    private static final class SelectionDragRequest {
+        final long generation;
+        final int column;
+        final int externalRow;
+        final double xpos;
+        final double ypos;
+        final boolean rectangle;
+        final int columns;
+        final int cellWidth;
+        final int paddingLeft;
+        final int screenHeight;
+
+        SelectionDragRequest(long generation, int column, int externalRow, double xpos, double ypos,
+                             boolean rectangle, int columns, int cellWidth, int paddingLeft,
+                             int screenHeight) {
+            this.generation = generation;
+            this.column = column;
+            this.externalRow = externalRow;
+            this.xpos = xpos;
+            this.ypos = ypos;
+            this.rectangle = rectangle;
+            this.columns = columns;
+            this.cellWidth = cellWidth;
+            this.paddingLeft = paddingLeft;
+            this.screenHeight = screenHeight;
+        }
+    }
+
+    private static final class SelectionAutoscrollRequest {
+        final long generation;
+        final int viewportX;
+        final int viewportY;
+        final double xpos;
+        final double ypos;
+        final boolean rectangle;
+        final int columns;
+        final int cellWidth;
+        final int paddingLeft;
+        final int screenHeight;
+
+        SelectionAutoscrollRequest(long generation, int viewportX, int viewportY, double xpos,
+                                   double ypos, boolean rectangle, int columns, int cellWidth,
+                                   int paddingLeft, int screenHeight) {
+            this.generation = generation;
+            this.viewportX = viewportX;
+            this.viewportY = viewportY;
+            this.xpos = xpos;
+            this.ypos = ypos;
+            this.rectangle = rectangle;
+            this.columns = columns;
+            this.cellWidth = cellWidth;
+            this.paddingLeft = paddingLeft;
+            this.screenHeight = screenHeight;
+        }
+    }
+
+    private static final class SelectionReleaseRequest {
+        final long generation;
+        final boolean hasPin;
+        final int column;
+        final int externalRow;
+
+        SelectionReleaseRequest(long generation, boolean hasPin, int column, int externalRow) {
+            this.generation = generation;
+            this.hasPin = hasPin;
+            this.column = column;
+            this.externalRow = externalRow;
+        }
+    }
+
+    private static final class SelectionPointRequest {
+        final long generation;
+        final int column;
+        final int externalRow;
+
+        SelectionPointRequest(long generation, int column, int externalRow) {
+            this.generation = generation;
+            this.column = column;
+            this.externalRow = externalRow;
+        }
+    }
+
+    private static final class SelectionEndpointRequest {
+        final long generation;
+        final int which;
+        final int column;
+        final int externalRow;
+        final int edge;
+
+        SelectionEndpointRequest(long generation, int which, int column, int externalRow, int edge) {
+            this.generation = generation;
+            this.which = which;
+            this.column = column;
+            this.externalRow = externalRow;
+            this.edge = edge;
+        }
     }
 
     private static final class StateSnapshotRestore {
@@ -2058,6 +2663,58 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_PROGRAM_STATUS_PROCESS_ENDED:
                     mContent.onProgramStatusProcessEnded();
                     handleProgramStatusUpdate();
+                    break;
+                case MSG_SELECTION_PRESS:
+                    handleSelectionPress((SelectionPressRequest) msg.obj);
+                    break;
+                case MSG_SELECTION_DRAG:
+                    handleSelectionDrag((SelectionDragRequest) msg.obj);
+                    break;
+                case MSG_SELECTION_AUTOSCROLL_TICK:
+                    handleSelectionAutoscrollTick((SelectionAutoscrollRequest) msg.obj);
+                    break;
+                case MSG_SELECTION_RELEASE:
+                    handleSelectionRelease((SelectionReleaseRequest) msg.obj);
+                    break;
+                case MSG_SELECTION_DEEP_PRESS:
+                    handleSelectionDeepPress((Long) msg.obj);
+                    break;
+                case MSG_SELECTION_CLEAR:
+                    handleSelectionClear();
+                    break;
+                case MSG_SELECTION_RESET_GESTURE:
+                    handleSelectionResetGesture();
+                    break;
+                case MSG_SELECTION_SELECT_WORD: {
+                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
+                    handleSelectionSelectWord(request.column, request.externalRow, request.generation);
+                    break;
+                }
+                case MSG_SELECTION_SELECT_LINE: {
+                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
+                    handleSelectionSelectLine(request.column, request.externalRow, request.generation);
+                    break;
+                }
+                case MSG_SELECTION_SELECT_ALL:
+                    handleSelectionSelectAll((Long) msg.obj);
+                    break;
+                case MSG_SELECTION_SELECT_OUTPUT: {
+                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
+                    handleSelectionSelectOutput(request.generation, request.column, request.externalRow);
+                    break;
+                }
+                case MSG_SELECTION_MOVE_ENDPOINT:
+                case MSG_SELECTION_MOVE_ENDPOINT_END:
+                    handleSelectionMoveEndpoint((SelectionEndpointRequest) msg.obj);
+                    break;
+                case MSG_SELECTION_ADJUST:
+                    handleSelectionAdjust((Long) msg.obj, msg.arg1);
+                    break;
+                case MSG_SELECTION_COPY:
+                    handleSelectionCopy(msg.arg1, (CompletableFuture<String>) msg.obj);
+                    break;
+                case MSG_SELECTION_CLEAR_ON_TYPING:
+                    handleSelectionClearOnTyping();
                     break;
                 case MSG_SHUTDOWN:
                     cancelProgressTimeout();

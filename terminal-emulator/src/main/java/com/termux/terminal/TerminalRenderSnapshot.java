@@ -25,13 +25,36 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     private final TerminalRow[] lines;
     private final int cellWidthPixels;
     private final int cellHeightPixels;
+    private final long selectionRevision;
+    private final boolean selectionPresent;
+    private final boolean selectionEndpoints;
+    private final boolean selectionRectangle;
+    private final boolean selectionReversed;
+    private final int selectionAutoscroll;
+    private final boolean selectionDragged;
+    private final int selectionClickCount;
+    private final int selectionBehavior;
+    private final int selectionAnchorRow;
+    private final int selectionAnchorCol;
+    private final int selectionFocusRow;
+    private final int selectionFocusCol;
+    private final int[] selectionStartCols;
+    private final int[] selectionEndCols;
 
     private TerminalRenderSnapshot(int columns, int rows, int cursorCol, int cursorRow,
                                    int cursorStyle, int activeTranscriptRows,
                                    boolean cursorVisible, boolean cursorEnabled,
                                    boolean reverseVideo, int cursorOverrideColor,
                                    int[] palette, int firstExternalRow, TerminalRow[] lines,
-                                   int cellWidthPixels, int cellHeightPixels) {
+                                   int cellWidthPixels, int cellHeightPixels,
+                                   long selectionRevision, boolean selectionPresent,
+                                   boolean selectionEndpoints, boolean selectionRectangle,
+                                   boolean selectionReversed, int selectionAutoscroll,
+                                   boolean selectionDragged, int selectionClickCount,
+                                   int selectionBehavior, int selectionAnchorRow,
+                                   int selectionAnchorCol, int selectionFocusRow,
+                                   int selectionFocusCol, int[] selectionStartCols,
+                                   int[] selectionEndCols) {
         this.columns = columns;
         this.rows = rows;
         this.cursorCol = cursorCol;
@@ -48,6 +71,21 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         this.lines = lines;
         this.cellWidthPixels = cellWidthPixels;
         this.cellHeightPixels = cellHeightPixels;
+        this.selectionRevision = selectionRevision;
+        this.selectionPresent = selectionPresent;
+        this.selectionEndpoints = selectionEndpoints;
+        this.selectionRectangle = selectionRectangle;
+        this.selectionReversed = selectionReversed;
+        this.selectionAutoscroll = selectionAutoscroll;
+        this.selectionDragged = selectionDragged;
+        this.selectionClickCount = selectionClickCount;
+        this.selectionBehavior = selectionBehavior;
+        this.selectionAnchorRow = selectionAnchorRow;
+        this.selectionAnchorCol = selectionAnchorCol;
+        this.selectionFocusRow = selectionFocusRow;
+        this.selectionFocusCol = selectionFocusCol;
+        this.selectionStartCols = selectionStartCols;
+        this.selectionEndCols = selectionEndCols;
     }
 
     /**
@@ -65,14 +103,32 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         final int activeTranscriptRows = source.getActiveTranscriptRows();
         final int firstRow = Math.min(0, Math.max(topRow, -activeTranscriptRows));
         final TerminalRow[] lines = new TerminalRow[rows];
+        final boolean selectionPresent = source.hasSelection();
+        final int[] selectionStartCols = new int[rows];
+        final int[] selectionEndCols = new int[rows];
         for (int i = 0; i < rows; i++) {
-            lines[i] = new TerminalRow(source.getLineOrBlank(firstRow + i));
+            final int externalRow = firstRow + i;
+            lines[i] = new TerminalRow(source.getLineOrBlank(externalRow));
+            if (selectionPresent) {
+                selectionStartCols[i] = source.getSelectionStartCol(externalRow);
+                selectionEndCols[i] = source.getSelectionEndCol(externalRow);
+            } else {
+                selectionStartCols[i] = -1;
+                selectionEndCols[i] = -1;
+            }
         }
         return new TerminalRenderSnapshot(columns, rows, source.getCursorCol(), source.getCursorRow(),
                 source.getCursorStyle(), activeTranscriptRows, source.shouldCursorBeVisible(),
                 source.isCursorEnabled(), source.isReverseVideo(),
                 source.getCursorOverrideColor(), source.getPalette().clone(),
-                firstRow, lines, source.getCellWidthPixels(), source.getCellHeightPixels());
+                firstRow, lines, source.getCellWidthPixels(), source.getCellHeightPixels(),
+                source.getSelectionRevision(), selectionPresent, source.hasSelectionEndpoints(),
+                source.isSelectionRectangle(), source.isSelectionReversed(),
+                source.getSelectionAutoscroll(), source.isSelectionDragged(),
+                source.getSelectionClickCount(), source.getSelectionBehavior(),
+                source.getSelectionAnchorRow(), source.getSelectionAnchorCol(),
+                source.getSelectionFocusRow(), source.getSelectionFocusCol(),
+                selectionStartCols, selectionEndCols);
     }
 
     /** First external row captured by this snapshot; pass it to the renderer as {@code topRow}. */
@@ -169,5 +225,88 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     @Override
     public int getCellHeightPixels() {
         return cellHeightPixels;
+    }
+
+    @Override
+    public long getSelectionRevision() {
+        return selectionRevision;
+    }
+
+    @Override
+    public boolean hasSelection() {
+        return selectionPresent;
+    }
+
+    @Override
+    public boolean hasSelectionEndpoints() {
+        return selectionEndpoints;
+    }
+
+    @Override
+    public boolean isSelectionRectangle() {
+        return selectionRectangle;
+    }
+
+    @Override
+    public boolean isSelectionReversed() {
+        return selectionReversed;
+    }
+
+    @Override
+    public int getSelectionAnchorRow() {
+        return selectionAnchorRow;
+    }
+
+    @Override
+    public int getSelectionAnchorCol() {
+        return selectionAnchorCol;
+    }
+
+    @Override
+    public int getSelectionFocusRow() {
+        return selectionFocusRow;
+    }
+
+    @Override
+    public int getSelectionFocusCol() {
+        return selectionFocusCol;
+    }
+
+    @Override
+    public int getSelectionStartCol(int externalRow) {
+        if (!selectionPresent) {
+            return -1;
+        }
+        final int index = externalRow - firstExternalRow;
+        return index >= 0 && index < selectionStartCols.length ? selectionStartCols[index] : -1;
+    }
+
+    @Override
+    public int getSelectionEndCol(int externalRow) {
+        if (!selectionPresent) {
+            return -1;
+        }
+        final int index = externalRow - firstExternalRow;
+        return index >= 0 && index < selectionEndCols.length ? selectionEndCols[index] : -1;
+    }
+
+    @Override
+    public int getSelectionAutoscroll() {
+        return selectionAutoscroll;
+    }
+
+    @Override
+    public boolean isSelectionDragged() {
+        return selectionDragged;
+    }
+
+    @Override
+    public int getSelectionClickCount() {
+        return selectionClickCount;
+    }
+
+    @Override
+    public int getSelectionBehavior() {
+        return selectionBehavior;
     }
 }

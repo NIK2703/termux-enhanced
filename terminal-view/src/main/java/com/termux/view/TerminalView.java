@@ -215,6 +215,7 @@ public final class TerminalView extends View {
     /** Last rendered cursor position (external row / column) for cursor-move dirty expansion. */
     private int mLastCursorRow = Integer.MIN_VALUE;
     private int mLastCursorCol = -1;
+    private long mLastSelectionRevision = Long.MIN_VALUE;
 
     /**
      * E1a: internal (ring) row index of the top visible line as of the last repaint.
@@ -273,8 +274,6 @@ public final class TerminalView extends View {
      * construction can never be full, leaving the surface half-stale forever.</p>
      */
     private final Rect mUncoveredRecoveryClip = new Rect();
-
-    int[] mDefaultSelectors = new int[]{-1,-1,-1,-1};
 
     @Override
     public void invalidate() {
@@ -503,6 +502,28 @@ public final class TerminalView extends View {
     private boolean mLongPressArrowSent;
     /** True while a long press with the arrow gesture disabled drags the selection end handle. */
     private boolean mLongPressSelectionDrag;
+
+    // ── Long-press application mouse drag ────────────────────────────────────────────────────
+    //
+    // When the option is enabled and an application captures the mouse (for example opencode's
+    // TUI with 1003/1006), a long press plus drag past touch slop feeds a left-button mouse drag
+    // to the application: press at the long-press cell, motion while dragging, release on lift.
+    // Lifting without dragging keeps the terminal's own text selection. A plain touch drag
+    // scrolls the viewport via wheel events, so this is the gesture terminal UIs use for their
+    // own drag selection.
+
+    /** True after a long press while waiting to see whether the finger drags or lifts. */
+    private boolean mLongPressMouseDragPending;
+    /** True once the pending long press turned into an application mouse drag. */
+    private boolean mLongPressMouseDragActive;
+    private float mLongPressMouseAnchorX;
+    private float mLongPressMouseAnchorY;
+    /** Zero-based cell of the long press, used for the synthetic mouse press. */
+    private int mLongPressMouseAnchorColumn;
+    private int mLongPressMouseAnchorRow;
+    /** Zero-based cell of the latest drag/lift, used for a cancel release. */
+    private int mLongPressMouseLastColumn;
+    private int mLongPressMouseLastRow;
 
     // ── Interactive scrollbar (draggable thumb) ──
 
@@ -855,6 +876,7 @@ public final class TerminalView extends View {
                 interruptFlingForNewTouch();
                 clearLongPressArrowGesture();
                 clearLongPressSelectionDrag();
+                clearLongPressMouseDrag();
                 scrolledWithFinger = false;
                 mOverdragEngaged = false;
                 mPendingScrollY = 0f;
@@ -888,12 +910,16 @@ public final class TerminalView extends View {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     if (mClient.shouldSendArrowsOnLongPressDrag()) {
                         beginLongPressArrowGesture(event);
+                    } else if (mClient.shouldUseMouseTrackingSelection()
+                            && isMouseTrackingActiveForTouch()) {
+                        beginLongPressMouseDrag(event);
                     } else {
                         requestParentDisallowIntercept(true);
                         startTextSelectionMode(event);
                         if (isSelectingText()) {
                             mLongPressSelectionDrag = true;
-                            getTextSelectionCursorController().beginLongPressHandleDrag(event);
+                        } else {
+                            requestParentDisallowIntercept(false);
                         }
                     }
                 }
@@ -901,12 +927,18 @@ public final class TerminalView extends View {
 
             @Override
             public void onLongPressMove(MotionEvent event) {
+                if (mLongPressMouseDragPending || mLongPressMouseDragActive) {
+                    handleLongPressMouseDragMove(event);
+                    return;
+                }
                 if (mLongPressSelectionDrag) {
                     if (event.getPointerCount() != 1) {
                         clearLongPressSelectionDrag();
                         return;
                     }
-                    getTextSelectionCursorController().moveLongPressHandleDrag(event);
+                    if (mTextSelectionCursorController != null) {
+                        mTextSelectionCursorController.moveLongPressHandleDrag(event);
+                    }
                     return;
                 }
                 handleLongPressArrowMove(event);
@@ -914,9 +946,15 @@ public final class TerminalView extends View {
 
             @Override
             public void onLongPressUp(MotionEvent event) {
+                if (mLongPressMouseDragPending || mLongPressMouseDragActive) {
+                    finishLongPressMouseDrag(event);
+                    return;
+                }
                 if (mLongPressSelectionDrag) {
-                    getTextSelectionCursorController().moveLongPressHandleDrag(event);
-                    clearLongPressSelectionDrag();
+                    mLongPressSelectionDrag = false;
+                    if (mTextSelectionCursorController != null) {
+                        mTextSelectionCursorController.endLongPressGesture(event);
+                    }
                     requestParentDisallowIntercept(false);
                     return;
                 }
@@ -933,6 +971,7 @@ public final class TerminalView extends View {
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
                 clearLongPressArrowGesture();
                 clearLongPressSelectionDrag();
+                clearLongPressMouseDrag();
                 requestParentDisallowIntercept(false);
             }
         });
@@ -1109,6 +1148,7 @@ public final class TerminalView extends View {
         mScrollbarMarkProjectionHeight = -1;
         mLastCursorRow = Integer.MIN_VALUE;
         mLastCursorCol = -1;
+        mLastSelectionRevision = Long.MIN_VALUE;
         // E1a: the anchor belongs to a specific buffer — a value carried over from the previous
         // session would compare against a different ring and could mask a needed repaint.
         mLastAnchorRow = Integer.MIN_VALUE;
@@ -1280,6 +1320,7 @@ public final class TerminalView extends View {
 
         skipScrolling = updateScrollAnchor(rowsInHistory, skipScrolling);
         scrollToBottomIfFollowing(skipScrolling);
+        syncSelectionViewportFromWorker();
 
         mEmulator.clearScrollCounter();
 
@@ -1290,7 +1331,24 @@ public final class TerminalView extends View {
             resetOverdrag();
         }
 
+        boolean selectionVisibilityChanged = false;
+        if (mTextSelectionCursorController != null) {
+            boolean wasActive = mTextSelectionCursorController.isActive();
+            boolean changed = mTextSelectionCursorController.onScreenUpdated();
+            boolean nowActive = mTextSelectionCursorController.isActive();
+            if (changed || wasActive != nowActive) {
+                if (mClient != null) mClient.copyModeChanged(nowActive);
+                selectionVisibilityChanged = true;
+            }
+        }
+        final long selectionRevision = mEmulator.getSelectionRevision();
+        final boolean selectionRevisionChanged = selectionRevision != mLastSelectionRevision;
+        mLastSelectionRevision = selectionRevision;
+
         repaintAfterUpdate();
+        if (selectionVisibilityChanged || selectionRevisionChanged) {
+            invalidate();
+        }
         if (imageStorageChangedSinceLastRepaint()) {
             invalidate();
         }
@@ -1366,8 +1424,26 @@ public final class TerminalView extends View {
         if (rowShift != 0) {
             reanchorTopRow(mTopRow - rowShift);
         }
-        decrementYTextSelectionCursors(rowShift);
         return true;
+    }
+
+    /**
+     * While a selection is active the worker owns the viewport whenever it autoscrolls a
+     * gesture or a dragged handle. Adopt the viewport top row from the published snapshot so
+     * {@link #mTopRow} and the next renderer frame agree with the worker.
+     */
+    private void syncSelectionViewportFromWorker() {
+        if (mEmulator == null || !isSelectingText() || !mWorkerScrollRequests.isEmpty()) {
+            return;
+        }
+        int publishedTopRow = mEmulator.getPublishedTopRow();
+        if (publishedTopRow == Integer.MIN_VALUE || publishedTopRow == mTopRow) {
+            return;
+        }
+        cancelPendingWorkerScroll();
+        setTopRowDirect(publishedTopRow);
+        mEmulator.setAutoScrollDisabled(mTopRow != 0);
+        updateScrollbarThumbView();
     }
 
     private void scrollToBottomIfFollowing(boolean skipScrolling) {
@@ -4518,10 +4594,6 @@ public final class TerminalView extends View {
             canvas.drawColor(alpha >= 255 ? placeholderBg : (placeholderBg & 16777215) | (alpha << 24), PorterDuff.Mode.SRC);
             return;
         }
-        int[] sel = this.mDefaultSelectors;
-        if (this.mTextSelectionCursorController != null) {
-            this.mTextSelectionCursorController.getSelectors(sel);
-        }
         boolean hasClip = canvas.getClipBounds(this.mClipBounds);
         boolean isFullClip = isFullRepaintOrNoClip(hasClip);
         if (isClippedFullWidthDamage(isFullClip)) {
@@ -4562,7 +4634,7 @@ public final class TerminalView extends View {
             imageLayer = mKittyImageLayer;
         }
         try {
-            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, sel[0], sel[1], sel[2], sel[3], naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer);
+            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true);
         } finally {
             if (imageLayer != null) {
                 mKittyImageLayer.unbind();
@@ -4991,6 +5063,34 @@ public final class TerminalView extends View {
 
     public int getPointY(int cy) {
         return Math.round(((cy - this.mTopRow) * visualRowHeight()) + glyphYOffset());
+    }
+
+    /** View-y of the top edge of an external row when {@code topRow} is painted at the top. */
+    public int getPointYForTopRow(int cy, int topRow) {
+        return Math.round(((cy - topRow) * visualRowHeight()) + glyphYOffset());
+    }
+
+    /** Visual width of one glyph cell in view coordinates. */
+    public float getVisualCellWidth() {
+        return visualCellWidth();
+    }
+
+    /** Column of a horizontal view coordinate, without clamping. */
+    public int getColumnForX(float x) {
+        float cellWidth = visualCellWidth();
+        if (cellWidth <= 0f) {
+            return 0;
+        }
+        return (int) ((x - mGridOffsetX) / cellWidth);
+    }
+
+    /** External row of a vertical view coordinate, relative to the painted viewport top. */
+    public int getExternalRowForY(float y) {
+        float rowHeight = visualRowHeight();
+        if (rowHeight <= 0f) {
+            return getRenderedTopRow();
+        }
+        return getRenderedTopRow() + (int) ((y - glyphYOffset()) / rowHeight);
     }
 
     public int getTopRow() {
@@ -5463,7 +5563,81 @@ public final class TerminalView extends View {
         }
         mLongPressSelectionDrag = false;
         if (mTextSelectionCursorController != null) {
-            mTextSelectionCursorController.endLongPressHandleDrag();
+            mTextSelectionCursorController.cancelLongPressDrag();
+        }
+    }
+
+    private boolean isMouseTrackingActiveForTouch() {
+        return mEmulator != null && mEmulator.isMouseTrackingActive();
+    }
+
+    /** Arms the application mouse-drag alternative to native selection under mouse tracking. */
+    private void beginLongPressMouseDrag(MotionEvent event) {
+        requestParentDisallowIntercept(true);
+        mLongPressMouseDragPending = true;
+        mLongPressMouseDragActive = false;
+        mLongPressMouseAnchorX = event.getX();
+        mLongPressMouseAnchorY = event.getY();
+        getColumnAndRow(event, false, mScratchColumnAndRow);
+        mLongPressMouseAnchorColumn = mScratchColumnAndRow[0];
+        mLongPressMouseAnchorRow = mScratchColumnAndRow[1];
+        mLongPressMouseLastColumn = mLongPressMouseAnchorColumn;
+        mLongPressMouseLastRow = mLongPressMouseAnchorRow;
+    }
+
+    private void handleLongPressMouseDragMove(MotionEvent event) {
+        if (event.getPointerCount() != 1 || !isMouseTrackingActiveForTouch()) {
+            clearLongPressMouseDrag();
+            requestParentDisallowIntercept(false);
+            return;
+        }
+        if (mLongPressMouseDragPending) {
+            float dx = event.getX() - mLongPressMouseAnchorX;
+            float dy = event.getY() - mLongPressMouseAnchorY;
+            if (Math.max(Math.abs(dx), Math.abs(dy)) < mScrollAxisSlop) {
+                return;
+            }
+            mLongPressMouseDragPending = false;
+            mLongPressMouseDragActive = true;
+            // Ghostty encodes this press from the long-press cell; opencode's TUI starts its own
+            // drag selection on the following motion events with the left button held.
+            mEmulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON,
+                mLongPressMouseAnchorColumn + 1, mLongPressMouseAnchorRow + 1, true);
+        }
+        getColumnAndRow(event, false, mScratchColumnAndRow);
+        mLongPressMouseLastColumn = mScratchColumnAndRow[0];
+        mLongPressMouseLastRow = mScratchColumnAndRow[1];
+        sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
+    }
+
+    private void finishLongPressMouseDrag(MotionEvent event) {
+        if (mLongPressMouseDragPending) {
+            mLongPressMouseDragPending = false;
+            requestParentDisallowIntercept(false);
+            // Lifting without dragging keeps the terminal's own text selection gesture.
+            startTextSelectionMode(event);
+            if (isSelectingText() && mTextSelectionCursorController != null) {
+                mTextSelectionCursorController.endLongPressGesture(event);
+            }
+            return;
+        }
+        mLongPressMouseDragActive = false;
+        getColumnAndRow(event, false, mScratchColumnAndRow);
+        mLongPressMouseLastColumn = mScratchColumnAndRow[0];
+        mLongPressMouseLastRow = mScratchColumnAndRow[1];
+        sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
+        sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, false);
+        requestParentDisallowIntercept(false);
+    }
+
+    /** Drops a long-press mouse drag, releasing the button if the press already reached the app. */
+    private void clearLongPressMouseDrag() {
+        boolean wasActive = mLongPressMouseDragActive;
+        mLongPressMouseDragPending = false;
+        mLongPressMouseDragActive = false;
+        if (wasActive && mEmulator != null) {
+            mEmulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON,
+                mLongPressMouseLastColumn + 1, mLongPressMouseLastRow + 1, false);
         }
     }
 
@@ -5544,6 +5718,9 @@ public final class TerminalView extends View {
         requestParentDisallowIntercept(false);
         if (shouldSelectText) {
             startTextSelectionMode(event);
+            if (isSelectingText() && mTextSelectionCursorController != null) {
+                mTextSelectionCursorController.endLongPressGesture(event);
+            }
         }
     }
 
@@ -5555,22 +5732,25 @@ public final class TerminalView extends View {
         }
 
         showTextSelectionCursors(event);
-        mClient.copyModeChanged(isSelectingText());
-
-        invalidate();
-    }
-
-    public void stopTextSelectionMode() {
-        if (hideTextSelectionCursors()) {
-            mClient.copyModeChanged(isSelectingText());
+        if (isSelectingText()) {
+            if (mClient != null) mClient.copyModeChanged(true);
             invalidate();
         }
     }
 
-    private void decrementYTextSelectionCursors(int decrement) {
-        if (mTextSelectionCursorController != null) {
-            mTextSelectionCursorController.decrementYTextSelectionCursors(decrement);
+    public void stopTextSelectionMode() {
+        if (hideTextSelectionCursors()) {
+            if (mClient != null) mClient.copyModeChanged(isSelectingText());
+            invalidate();
         }
+    }
+
+    /** Notify the host and schedule a repaint after the controller closed itself. */
+    public void onTextSelectionVisibilityChanged() {
+        if (mClient != null) {
+            mClient.copyModeChanged(isSelectingText());
+        }
+        invalidate();
     }
 
     @Override
@@ -5649,6 +5829,7 @@ public final class TerminalView extends View {
         resetScrollbarMarkFeedback();
         clearLongPressArrowGesture();
         clearLongPressSelectionDrag();
+        clearLongPressMouseDrag();
         mGestureRecognizer.reset();
         mScrollAxis = SCROLL_AXIS_UNDECIDED;
         requestParentDisallowIntercept(false);

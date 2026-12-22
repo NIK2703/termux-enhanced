@@ -24,6 +24,7 @@ public final class FrameDelta {
     public static final int REASON_COLOR_SCHEME = 1 << 5;
     public static final int REASON_CURSOR_BLINK = 1 << 6;
     public static final int REASON_STATE_RESTORE = 1 << 7;
+    public static final int REASON_SELECTION = 1 << 8;
 
     private final long mFrameSequence;
     private final int mReasonFlags;

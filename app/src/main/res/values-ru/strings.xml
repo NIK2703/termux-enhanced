@@ -463,7 +463,13 @@
 
     <string name="terminal_stretch_glyph_grid_title">Растягивать сетку глифов терминала</string>
     <string name="terminal_stretch_glyph_grid_summary">Заполняет область отрисовки терминала сеткой ячеек, сохраняя естественные пропорции текста.</string>
+    <string name="terminal_long_press_drag_action_title">Действие по сдвигу пальца после долгого зажатия</string>
+    <string name="terminal_long_press_drag_action_text_selection">Выделение текста</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Перемещение курсора мыши с зажатой левой кнопкой</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Отправлять сигналы стрелок в направлении сдвига</string>
     <string name="terminal_long_press_arrow_gesture_title">Отправлять сигналы стрелок по сдвигу пальца после долгого зажатия</string>
+    <string name="terminal_mouse_tracking_selection_title">Выделение текста в приложениях с отслеживанием мыши</string>
+    <string name="terminal_mouse_tracking_selection_summary">Долгое нажатие с перетаскиванием выделяет текст в приложениях с отслеживанием мыши и показывает меню копирования в точке отпускания.</string>
     <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Горизонтальный шаг сдвига для стрелок</string>
     <string name="terminal_long_press_arrow_gesture_vertical_step_title">Вертикальный шаг сдвига для стрелок</string>
     <string name="terminal_haptic_feedback_title">Виброотклик</string>

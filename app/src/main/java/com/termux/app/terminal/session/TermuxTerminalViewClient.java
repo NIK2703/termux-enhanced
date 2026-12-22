@@ -1,7 +1,6 @@
 package com.termux.app.terminal.session;
 
 import android.annotation.SuppressLint;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Environment;
@@ -12,6 +11,9 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.ListView;
 
+import androidx.appcompat.app.AlertDialog;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.shared.file.FileUtils;
@@ -753,7 +755,19 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @Override
     public boolean shouldSendArrowsOnLongPressDrag() {
         TermuxAppSharedPreferences prefs = getPreferences();
-        return prefs != null && prefs.isTerminalLongPressArrowGestureEnabled();
+        return prefs != null
+            && TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS
+                .equals(prefs.getTerminalLongPressDragAction());
+    }
+
+    @Override
+    public boolean shouldUseMouseTrackingSelection() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        final String action = prefs == null
+            ? TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION
+            : prefs.getTerminalLongPressDragAction();
+        return TermuxPreferenceConstants.TERMUX_APP
+            .VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION.equals(action);
     }
 
     @Override
@@ -1619,7 +1633,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(text);
         if (urlSet.isEmpty()) {
-            AlertDialog noneDialog = new AlertDialog.Builder(mActivity).setMessage(R.string.title_select_url_none_found).create();
+            AlertDialog noneDialog = new MaterialAlertDialogBuilder(mActivity,
+                R.style.ThemeOverlay_TermuxActivity_Dialog)
+                .setMessage(R.string.title_select_url_none_found)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
             noneDialog.show();
             return;
         }
@@ -1628,10 +1646,12 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         Collections.reverse(Arrays.asList(urls)); // Latest first.
 
         // Click to copy url to clipboard:
-        final AlertDialog dialog = new AlertDialog.Builder(mActivity).setItems(urls, (di, which) -> {
-            String url = (String) urls[which];
-            ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
-        }).setTitle(R.string.title_select_url_dialog).create();
+        final AlertDialog dialog = new MaterialAlertDialogBuilder(mActivity,
+            R.style.ThemeOverlay_TermuxActivity_Dialog)
+            .setItems(urls, (di, which) -> {
+                String url = (String) urls[which];
+                ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
+            }).setTitle(R.string.title_select_url_dialog).create();
 
         // Long press to open URL:
         dialog.setOnShowListener(di -> {

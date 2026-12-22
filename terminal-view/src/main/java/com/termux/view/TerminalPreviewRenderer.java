@@ -916,9 +916,9 @@ public final class TerminalPreviewRenderer {
             imageLayer.bind(images);
         }
         try {
-            renderer.render(source, canvas, clampedTopRow, -1, -1, -1, -1,
+            renderer.render(source, canvas, clampedTopRow,
                     xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
-                    null, false, false, scaleX, scaleY, stretchToFill, imageLayer);
+                    null, false, false, scaleX, scaleY, stretchToFill, imageLayer, false);
         } finally {
             if (imageLayer != null) {
                 imageLayer.unbind();

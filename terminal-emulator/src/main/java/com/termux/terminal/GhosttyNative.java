@@ -47,6 +47,44 @@ public final class GhosttyNative {
     static final int COMPRESSION_RESULT_PENDING = 1;
     static final int COMPRESSION_RESULT_COMPLETE = 2;
 
+    // Selection gesture/state bit layout returned by nativeSelectionState.
+    static final int SELECTION_STATE_AUTOSCROLL_MASK = 0x3;
+    static final int SELECTION_STATE_AUTOSCROLL_NONE = 0;
+    static final int SELECTION_STATE_AUTOSCROLL_UP = 1;
+    static final int SELECTION_STATE_AUTOSCROLL_DOWN = 2;
+    static final int SELECTION_STATE_DRAGGED = 1 << 2;
+    static final int SELECTION_STATE_CLICK_COUNT_SHIFT = 3;
+    static final int SELECTION_STATE_CLICK_COUNT_MASK = 0x3;
+    static final int SELECTION_STATE_BEHAVIOR_SHIFT = 5;
+    static final int SELECTION_STATE_BEHAVIOR_MASK = 0x3;
+    static final int SELECTION_STATE_PRESENT = 1 << 7;
+
+    static final int SELECTION_BEHAVIOR_CELL = 0;
+    static final int SELECTION_BEHAVIOR_WORD = 1;
+    static final int SELECTION_BEHAVIOR_LINE = 2;
+    static final int SELECTION_BEHAVIOR_OUTPUT = 3;
+
+    static final int SELECTION_ENDPOINT_START = 0;
+    static final int SELECTION_ENDPOINT_END = 1;
+
+    static final int SELECTION_ADJUSTMENT_LEFT = 0;
+    static final int SELECTION_ADJUSTMENT_RIGHT = 1;
+    static final int SELECTION_ADJUSTMENT_UP = 2;
+    static final int SELECTION_ADJUSTMENT_DOWN = 3;
+    static final int SELECTION_ADJUSTMENT_HOME = 4;
+    static final int SELECTION_ADJUSTMENT_END = 5;
+    static final int SELECTION_ADJUSTMENT_PAGE_UP = 6;
+    static final int SELECTION_ADJUSTMENT_PAGE_DOWN = 7;
+    static final int SELECTION_ADJUSTMENT_BEGINNING_OF_LINE = 8;
+    static final int SELECTION_ADJUSTMENT_END_OF_LINE = 9;
+
+    static final int SELECTION_FORMAT_TRIM = 1;
+    static final int SELECTION_FORMAT_UNWRAP = 1 << 1;
+    static final int SELECTION_FORMAT_EMIT_SHIFT = 2;
+    static final int SELECTION_FORMAT_EMIT_PLAIN = 0;
+    static final int SELECTION_FORMAT_EMIT_VT = 1;
+    static final int SELECTION_FORMAT_EMIT_HTML = 2;
+
     private static final boolean LIBRARY_LOADED;
 
     /**
@@ -62,6 +100,9 @@ public final class GhosttyNative {
 
     /** Whether the loaded native library can extract a soft-wrapped prompt label line. */
     static final boolean PROMPT_LABEL_APIS_AVAILABLE;
+
+    /** Whether the loaded native library owns the selection state and gesture API. */
+    static final boolean SELECTION_APIS_AVAILABLE;
 
     static {
         boolean loaded;
@@ -132,6 +173,37 @@ public final class GhosttyNative {
         PROMPT_LABEL_APIS_AVAILABLE = available;
     }
 
+    static {
+        boolean available = false;
+        if (LIBRARY_LOADED) {
+            try {
+                nativeSelectionRevision(0L);
+                nativeSelectionState(0L);
+                nativeSelectionPress(0L, 0, 0, 0.0, 0.0, false, 0L, 0.0, 0L,
+                    SELECTION_BEHAVIOR_CELL, SELECTION_BEHAVIOR_WORD, SELECTION_BEHAVIOR_LINE);
+                nativeSelectionDrag(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
+                nativeSelectionAutoscrollTick(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
+                nativeSelectionRelease(0L, false, 0, 0);
+                nativeSelectionDeepPress(0L);
+                nativeSelectionClear(0L);
+                nativeSelectionResetGesture(0L);
+                nativeSelectionSelectWord(0L, 0, 0);
+                nativeSelectionSelectLine(0L, 0, 0);
+                nativeSelectionSelectAll(0L);
+                nativeSelectionSelectOutput(0L, 0, 0);
+                nativeSelectionSetEndpoint(0L, 0, 0, 0, 0);
+                nativeSelectionAdjust(0L, 0);
+                nativeSelectionFormat(0L, 0);
+                available = true;
+            } catch (UnsatisfiedLinkError error) {
+                GhosttyLog.warn(
+                    "Native library lacks selection APIs; text selection is disabled",
+                    error);
+            }
+        }
+        SELECTION_APIS_AVAILABLE = available;
+    }
+
     private GhosttyNative() {
     }
 
@@ -183,6 +255,8 @@ public final class GhosttyNative {
     static native int nativeDrainPendingOutput(long nativeHandle, byte[] buffer, int offset, int length);
 
     static native int nativeSetViewportTopRow(long nativeHandle, int topRow);
+
+    static native int nativeGetViewportTopRow(long nativeHandle);
 
     static native void nativeRequestFullSnapshotRefresh(long nativeHandle);
 
@@ -302,6 +376,56 @@ public final class GhosttyNative {
 
     @Nullable
     static native String nativeGetWordAtLocation(long nativeHandle, int column, int row);
+
+    static native long nativeSelectionRevision(long nativeHandle);
+
+    /** Packed gesture state: autoscroll+b3/count/behavior/present (see SELECTION_STATE_*). */
+    static native int nativeSelectionState(long nativeHandle);
+
+    /**
+     * Feeds a press into the selection gesture. Returns 1 when the selection was applied,
+     * 0 when nothing changed/selected, or a negative value on failure.
+     */
+    static native int nativeSelectionPress(long nativeHandle, int column, int externalRow,
+                                           double xpos, double ypos, boolean hasTime,
+                                           long timeNanos, double maxDistance, long repeatInterval,
+                                           int behavior0, int behavior1, int behavior2);
+
+    static native int nativeSelectionDrag(long nativeHandle, int column, int externalRow,
+                                          double xpos, double ypos, boolean rectangle,
+                                          int columns, int cellWidth, int paddingLeft,
+                                          int screenHeight);
+
+    static native int nativeSelectionAutoscrollTick(long nativeHandle, int viewportX, int viewportY,
+                                                     double xpos, double ypos, boolean rectangle,
+                                                     int columns, int cellWidth, int paddingLeft,
+                                                     int screenHeight);
+
+    static native void nativeSelectionRelease(long nativeHandle, boolean hasPin,
+                                              int column, int externalRow);
+
+    static native int nativeSelectionDeepPress(long nativeHandle);
+
+    static native void nativeSelectionClear(long nativeHandle);
+
+    static native void nativeSelectionResetGesture(long nativeHandle);
+
+    static native int nativeSelectionSelectWord(long nativeHandle, int column, int externalRow);
+
+    static native int nativeSelectionSelectLine(long nativeHandle, int column, int externalRow);
+
+    static native int nativeSelectionSelectAll(long nativeHandle);
+
+    static native int nativeSelectionSelectOutput(long nativeHandle, int column, int externalRow);
+
+    static native int nativeSelectionSetEndpoint(long nativeHandle, int which,
+                                                 int column, int externalRow, int edge);
+
+    static native int nativeSelectionAdjust(long nativeHandle, int adjustment);
+
+    /** Formats the active selection; flags are SELECTION_FORMAT_*; returns null without a selection. */
+    @Nullable
+    static native String nativeSelectionFormat(long nativeHandle, int flags);
 
     @Nullable
     static native String nativeGetTranscriptText(long nativeHandle, int flags);

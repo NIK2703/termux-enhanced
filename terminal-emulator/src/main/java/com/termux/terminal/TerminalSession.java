@@ -802,6 +802,39 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (mClosed || mProcessExited) {
             return;
         }
+        clearSelectionOnTyping();
+        writeRaw(data, offset, count);
+    }
+
+    /** Write terminal reply bytes produced by the worker without treating them as typing. */
+    void writeOutputFromWorker(byte[] data, int offset, int count) {
+        if (mClosed || mProcessExited) {
+            return;
+        }
+        writeRaw(data, offset, count);
+    }
+
+    /** Write encoded keyboard input after the worker already cleared the selection. */
+    void writeInputFromWorker(byte[] data, int offset, int count) {
+        if (mClosed || mProcessExited) {
+            return;
+        }
+        writeRaw(data, offset, count);
+    }
+
+    /** Write paste bytes after paste already requested clear-on-typing once. */
+    private void writePasteChunk(String data) {
+        if (data == null || data.isEmpty()) {
+            return;
+        }
+        byte[] bytes = data.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (mClosed || mProcessExited) {
+            return;
+        }
+        writeRaw(bytes, 0, bytes.length);
+    }
+
+    private void writeRaw(byte[] data, int offset, int count) {
         long sshHandle = mSshShellHandle;
         if (sshHandle != 0L) {
             GhosttyNative.nativeSshWrite(sshHandle, data, offset, count);
@@ -1078,6 +1111,125 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttySessionWorker.sendMouseEvent(event);
     }
 
+    public void sendSelectionPress(int column, int externalRow, double xpos, double ypos,
+                                   boolean hasTime, long timeNanos, double maxDistance,
+                                   long repeatInterval, int behavior0, int behavior1,
+                                   int behavior2) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionPress(column, externalRow, xpos, ypos, hasTime, timeNanos,
+                maxDistance, repeatInterval, behavior0, behavior1, behavior2);
+        }
+    }
+
+    public void sendSelectionDrag(int column, int externalRow, double xpos, double ypos,
+                                  boolean rectangle, int columns, int cellWidth,
+                                  int paddingLeft, int screenHeight) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionDrag(column, externalRow, xpos, ypos, rectangle, columns,
+                cellWidth, paddingLeft, screenHeight);
+        }
+    }
+
+    public void sendSelectionAutoscrollTick(int viewportX, int viewportY, double xpos,
+                                            double ypos, boolean rectangle, int columns,
+                                            int cellWidth, int paddingLeft,
+                                            int screenHeight) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionAutoscrollTick(viewportX, viewportY, xpos, ypos, rectangle,
+                columns, cellWidth, paddingLeft, screenHeight);
+        }
+    }
+
+    public void sendSelectionRelease(boolean hasPin, int column, int externalRow) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionRelease(hasPin, column, externalRow);
+        }
+    }
+
+    public void sendSelectionDeepPress() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionDeepPress();
+        }
+    }
+
+    public void sendSelectionClear() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionClear();
+        }
+    }
+
+    public void sendSelectionResetGesture() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionResetGesture();
+        }
+    }
+
+    public void sendSelectionSelectWord(int column, int externalRow) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionSelectWord(column, externalRow);
+        }
+    }
+
+    public void sendSelectionSelectLine(int column, int externalRow) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionSelectLine(column, externalRow);
+        }
+    }
+
+    public void sendSelectionSelectAll() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionSelectAll();
+        }
+    }
+
+    public void sendSelectionSelectOutput(int column, int externalRow) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionSelectOutput(column, externalRow);
+        }
+    }
+
+    public void sendSelectionMoveEndpoint(int which, int column, int externalRow, int edge) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionMoveEndpoint(which, column, externalRow, edge);
+        }
+    }
+
+    public void sendSelectionAdjust(int adjustment) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.selectionAdjust(adjustment);
+        }
+    }
+
+    public CompletableFuture<String> requestSelectionText(int flags) {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            return worker.requestSelectionText(flags);
+        }
+        CompletableFuture<String> future = new CompletableFuture<>();
+        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
+        return future;
+    }
+
+    public void clearSelectionOnTyping() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.clearSelectionOnTyping();
+        }
+    }
+
     /**
      * Routes a scroll through the worker and completes with the route it selected, so the view
      * can reconcile a scroll that was decided as mouse tracking or alternate-buffer keys instead
@@ -1107,6 +1259,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
 
         setGhosttyTopRow(0);
+        clearSelectionOnTyping();
 
         text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
         text = text.replaceAll("\r?\n", "\r");
@@ -1114,11 +1267,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         boolean bracketedPasteMode = isBracketedPasteMode();
         GhosttyLog.debug("paste textLength=" + text.length() + " bracketed=" + bracketedPasteMode);
         if (bracketedPasteMode) {
-            write("\033[200~");
+            writePasteChunk("\033[200~");
         }
-        write(text);
+        writePasteChunk(text);
         if (bracketedPasteMode) {
-            write("\033[201~");
+            writePasteChunk("\033[201~");
         }
     }
 

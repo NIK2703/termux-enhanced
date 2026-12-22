@@ -14,10 +14,10 @@ import android.os.ParcelFileDescriptor;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.Preference;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 
 import com.termux.R;
@@ -80,39 +80,21 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
                 return true;
             }
 
-            android.widget.CheckBox checkBox = new android.widget.CheckBox(activity);
-            checkBox.setText(R.string.backup_include_tmp_checkbox);
-            // The label asks whether to INCLUDE usr/tmp; keep it unchecked by default so
-            // backups skip the volatile tmp directory unless the user explicitly opts in.
-            checkBox.setChecked(false);
-
-            android.widget.LinearLayout layout = new android.widget.LinearLayout(activity);
-            layout.setOrientation(android.widget.LinearLayout.VERTICAL);
-            layout.setPadding(
-                (int) (activity.getResources().getDisplayMetrics().density * 24),
-                0,
-                (int) (activity.getResources().getDisplayMetrics().density * 24),
-                0);
-
-            android.widget.TextView msg = new android.widget.TextView(activity);
-            msg.setText(R.string.backup_restore_warning_backup);
-            msg.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
-            msg.setLineSpacing(0, 1.2f);
-
-            layout.addView(msg);
-            layout.addView(checkBox);
-
-            new AlertDialog.Builder(activity)
+            final boolean[] includeTmp = { false };
+            new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.backup_restore_dialog_title)
-                .setView(layout)
+                .setMessage(R.string.backup_restore_warning_backup)
+                .setMultiChoiceItems(
+                    new CharSequence[] { activity.getString(R.string.backup_include_tmp_checkbox) },
+                    includeTmp,
+                    (d, which, isChecked) -> includeTmp[which] = isChecked)
                 .setPositiveButton(android.R.string.ok, (d, which) -> {
                     // The checkbox is an "include" switch; the service/backup API takes the
                     // opposite flag.
-                    mExcludeTmpFromBackup = !checkBox.isChecked();
+                    mExcludeTmpFromBackup = !includeTmp[0];
                     startBackupFileChooser();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .create()
                 .show();
             return true;
         });
@@ -182,7 +164,7 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         if (activity == null) {
             return true;
         }
-        new AlertDialog.Builder(activity)
+        new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
             .setTitle(R.string.backup_restore_dialog_title)
             .setMessage(messageRes)
             .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run())

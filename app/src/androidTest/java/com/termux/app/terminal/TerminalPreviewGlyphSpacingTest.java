@@ -115,7 +115,7 @@ public class TerminalPreviewGlyphSpacingTest {
         final Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(Color.BLACK);
         renderer.render(emulator, new Canvas(bitmap), 0,
-                -1, -1, -1, -1, 0f, 0f, width, null, false);
+                0f, 0f, width, null, false);
         return bitmap;
     }
 

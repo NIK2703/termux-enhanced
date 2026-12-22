@@ -573,11 +573,33 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_TERMINAL_STRETCH_GLYPH_GRID = true;
 
         /**
-         * Whether dragging the finger after a long press sends arrow keys instead of selecting
-         * text. On by default, preserving the gesture's original behaviour.
+         * What dragging the finger after a long press does:
+         * {@link #VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION} selects terminal buffer
+         * text, {@link #VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION} moves the
+         * cursor with the left button held inside mouse-tracking applications (and falls back to
+         * terminal selection in normal terminal apps), and
+         * {@link #VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS} sends arrow keys. Defaults to
+         * terminal text selection.
+         */
+        public static final String KEY_TERMINAL_LONG_PRESS_DRAG_ACTION = "terminal-long-press-drag-action";
+        public static final String VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION = "text-selection";
+        public static final String VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION = "mouse-tracking-selection";
+        public static final String VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS = "arrow-keys";
+        public static final String DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION =
+            VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION;
+
+        /**
+         * Legacy boolean switches replaced by {@link #KEY_TERMINAL_LONG_PRESS_DRAG_ACTION}.
+         * Kept only so existing users' choices can be migrated when the new mode is unset.
          */
         public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE = "terminal-long-press-arrow-gesture";
         public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = false;
+
+        /**
+         * Legacy boolean switch replaced by {@link #KEY_TERMINAL_LONG_PRESS_DRAG_ACTION}.
+         */
+        public static final String KEY_TERMINAL_MOUSE_TRACKING_SELECTION = "terminal-mouse-tracking-selection";
+        public static final boolean DEFAULT_VALUE_TERMINAL_MOUSE_TRACKING_SELECTION = true;
 
         /**
          * Distance in dp the finger must travel along the horizontal axis for the long-press

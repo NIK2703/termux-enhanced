@@ -39,6 +39,22 @@ public final class ScreenSnapshot {
     static final int SNAPSHOT_METADATA_RENDER = 1 << 1;
     static final int SNAPSHOT_METADATA_MODE_BITS = 1 << 2;
     static final int SNAPSHOT_METADATA_IMAGES = 1 << 3;
+    public static final int SNAPSHOT_METADATA_SELECTION = 1 << 4;
+
+    public static final int SELECTION_FLAG_PRESENT = 1 << 0;
+    public static final int SELECTION_FLAG_RECTANGLE = 1 << 1;
+    public static final int SELECTION_FLAG_REVERSED = 1 << 2;
+    public static final int SELECTION_FLAG_HAS_ENDPOINTS = 1 << 3;
+
+    public static final int SELECTION_STATE_AUTOSCROLL_MASK = 0x3;
+    public static final int SELECTION_AUTOSCROLL_NONE = 0;
+    public static final int SELECTION_AUTOSCROLL_UP = 1;
+    public static final int SELECTION_AUTOSCROLL_DOWN = 2;
+    public static final int SELECTION_STATE_DRAGGED = 1 << 2;
+    public static final int SELECTION_STATE_CLICK_COUNT_SHIFT = 3;
+    public static final int SELECTION_STATE_CLICK_COUNT_MASK = 0x3;
+    public static final int SELECTION_STATE_BEHAVIOR_SHIFT = 5;
+    public static final int SELECTION_STATE_BEHAVIOR_MASK = 0x3;
 
     /** Placement record on the wire: 17 fixed u32/i32/u64 fields + layer byte + z + tail pad. */
     private static final int IMAGE_PLACEMENT_BYTES = 88;
@@ -70,6 +86,18 @@ public final class ScreenSnapshot {
     private int mCursorStyle;
     private boolean mReverseVideo;
     private int mModeBits;
+
+    // Selection state (last applied selection block; retained when a partial frame omits it).
+    private long mSelectionRevision;
+    private int mSelectionFlags;
+    private int mSelectionGestureState;
+    private int mSelectionAnchorCol = -1;
+    private int mSelectionAnchorRow = -1;
+    private int mSelectionFocusCol = -1;
+    private int mSelectionFocusRow = -1;
+    private int mSelectionRowCount;
+    private int[] mSelectionStartCols = EMPTY_INTS;
+    private int[] mSelectionEndCols = EMPTY_INTS;
 
     // Kitty image state.
     private int mImageCount;
@@ -121,6 +149,16 @@ public final class ScreenSnapshot {
         mDirtyRowCount = 0;
         mMetadataFlags = 0;
         mFrameSequence = 0;
+        mSelectionRevision = 0;
+        mSelectionFlags = 0;
+        mSelectionGestureState = 0;
+        mSelectionAnchorCol = -1;
+        mSelectionAnchorRow = -1;
+        mSelectionFocusCol = -1;
+        mSelectionFocusRow = -1;
+        mSelectionRowCount = 0;
+        mSelectionStartCols = EMPTY_INTS;
+        mSelectionEndCols = EMPTY_INTS;
         mImageCount = 0;
         mPlacementsGeneration = 0;
         mImageInventoryGeneration = 0;
@@ -168,6 +206,14 @@ public final class ScreenSnapshot {
         mDirtyRowCount = 0;
         mMetadataFlags = 0;
         mFrameSequence = 0;
+        mSelectionRevision = 0;
+        mSelectionFlags = 0;
+        mSelectionGestureState = 0;
+        mSelectionAnchorCol = -1;
+        mSelectionAnchorRow = -1;
+        mSelectionFocusCol = -1;
+        mSelectionFocusRow = -1;
+        mSelectionRowCount = 0;
     }
 
     void finishJavaSnapshot() {
@@ -284,6 +330,88 @@ public final class ScreenSnapshot {
 
     public boolean hasImageUpdate() {
         return (mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0;
+    }
+
+    public boolean hasSelectionMetadataUpdate() {
+        return (mMetadataFlags & SNAPSHOT_METADATA_SELECTION) != 0;
+    }
+
+    public long getSelectionRevision() {
+        return mSelectionRevision;
+    }
+
+    public boolean hasSelection() {
+        return (mSelectionFlags & SELECTION_FLAG_PRESENT) != 0;
+    }
+
+    public boolean hasSelectionEndpoints() {
+        return (mSelectionFlags & SELECTION_FLAG_HAS_ENDPOINTS) != 0;
+    }
+
+    public boolean isSelectionRectangle() {
+        return (mSelectionFlags & SELECTION_FLAG_RECTANGLE) != 0;
+    }
+
+    public boolean isSelectionReversed() {
+        return (mSelectionFlags & SELECTION_FLAG_REVERSED) != 0;
+    }
+
+    public int getSelectionAnchorCol() {
+        return mSelectionAnchorCol;
+    }
+
+    public int getSelectionAnchorRow() {
+        return mSelectionAnchorRow;
+    }
+
+    public int getSelectionFocusCol() {
+        return mSelectionFocusCol;
+    }
+
+    public int getSelectionFocusRow() {
+        return mSelectionFocusRow;
+    }
+
+    public int getSelectionRowCount() {
+        return mSelectionRowCount;
+    }
+
+    /** Inclusive start column of the selection on viewport row {@code viewportRow}, or -1. */
+    public int getSelectionGestureState() {
+        return mSelectionGestureState;
+    }
+
+    public int getSelectionAutoscroll() {
+        return mSelectionGestureState & SELECTION_STATE_AUTOSCROLL_MASK;
+    }
+
+    public boolean isSelectionDragged() {
+        return (mSelectionGestureState & SELECTION_STATE_DRAGGED) != 0;
+    }
+
+    public int getSelectionClickCount() {
+        return (mSelectionGestureState >> SELECTION_STATE_CLICK_COUNT_SHIFT)
+            & SELECTION_STATE_CLICK_COUNT_MASK;
+    }
+
+    public int getSelectionBehavior() {
+        return (mSelectionGestureState >> SELECTION_STATE_BEHAVIOR_SHIFT)
+            & SELECTION_STATE_BEHAVIOR_MASK;
+    }
+
+    public int getSelectionRangeStart(int viewportRow) {
+        if (viewportRow < 0 || viewportRow >= mSelectionRowCount || !hasSelection()) {
+            return -1;
+        }
+        return mSelectionStartCols[viewportRow];
+    }
+
+    /** Inclusive end column of the selection on viewport row {@code viewportRow}, or -1. */
+    public int getSelectionRangeEnd(int viewportRow) {
+        if (viewportRow < 0 || viewportRow >= mSelectionRowCount || !hasSelection()) {
+            return -1;
+        }
+        return mSelectionEndCols[viewportRow];
     }
 
     /**
@@ -522,6 +650,31 @@ public final class ScreenSnapshot {
         mCursorStyle = source.mCursorStyle;
         mReverseVideo = source.mReverseVideo;
         mModeBits = source.mModeBits;
+        copySelectionFrom(source);
+    }
+
+    private void copySelectionFrom(ScreenSnapshot source) {
+        mSelectionRevision = source.mSelectionRevision;
+        mSelectionFlags = source.mSelectionFlags;
+        mSelectionGestureState = source.mSelectionGestureState;
+        mSelectionAnchorCol = source.mSelectionAnchorCol;
+        mSelectionAnchorRow = source.mSelectionAnchorRow;
+        mSelectionFocusCol = source.mSelectionFocusCol;
+        mSelectionFocusRow = source.mSelectionFocusRow;
+        ensureSelectionRangeCapacity(source.mSelectionRowCount);
+        mSelectionRowCount = source.mSelectionRowCount;
+        if (mSelectionRowCount > 0) {
+            System.arraycopy(source.mSelectionStartCols, 0, mSelectionStartCols, 0, mSelectionRowCount);
+            System.arraycopy(source.mSelectionEndCols, 0, mSelectionEndCols, 0, mSelectionRowCount);
+        }
+    }
+
+    private void ensureSelectionRangeCapacity(int count) {
+        if (mSelectionStartCols.length >= count) {
+            return;
+        }
+        mSelectionStartCols = new int[count];
+        mSelectionEndCols = new int[count];
     }
 
     void copyFrameStateFrom(ScreenSnapshot source) {
@@ -552,6 +705,9 @@ public final class ScreenSnapshot {
         }
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_MODE_BITS) != 0) {
             mModeBits = source.mModeBits;
+        }
+        if ((source.mMetadataFlags & SNAPSHOT_METADATA_SELECTION) != 0) {
+            copySelectionFrom(source);
         }
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
             copyPlacementsFrom(source);
@@ -729,7 +885,7 @@ public final class ScreenSnapshot {
             throw new IllegalStateException("Unexpected dirty row count: " + dirtyRowCount + " rows=" + rows);
         }
 
-        int unknownMetadataFlags = metadataFlags & ~(SNAPSHOT_METADATA_PALETTE | SNAPSHOT_METADATA_RENDER | SNAPSHOT_METADATA_MODE_BITS | SNAPSHOT_METADATA_IMAGES);
+        int unknownMetadataFlags = metadataFlags & ~(SNAPSHOT_METADATA_PALETTE | SNAPSHOT_METADATA_RENDER | SNAPSHOT_METADATA_MODE_BITS | SNAPSHOT_METADATA_IMAGES | SNAPSHOT_METADATA_SELECTION);
         if (unknownMetadataFlags != 0) {
             throw new IllegalStateException("Unexpected native metadata flags: 0x" + Integer.toHexString(unknownMetadataFlags));
         }
@@ -850,10 +1006,47 @@ public final class ScreenSnapshot {
 
         mImagePayloadCount = 0;
         mImagePayloadSection = null;
+        if ((metadataFlags & SNAPSHOT_METADATA_SELECTION) != 0) {
+            parseSelectionSection(buffer);
+        }
         if ((metadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
             parseImageSection(buffer);
         }
         // Without an images section the previous placements and payloads are kept verbatim.
+    }
+
+    private void parseSelectionSection(ByteBuffer buffer) {
+        buffer.position((buffer.position() + 7) & ~7);
+        if (buffer.remaining() < 36) {
+            throw new IllegalStateException("Truncated selection section: remaining=" + buffer.remaining());
+        }
+        long revision = buffer.getLong();
+        int flags = buffer.getInt();
+        int gestureState = buffer.getInt();
+        int anchorCol = buffer.getInt();
+        int anchorRow = buffer.getInt();
+        int focusCol = buffer.getInt();
+        int focusRow = buffer.getInt();
+        int rowCount = buffer.getInt();
+        if (rowCount < 0 || rowCount > mRows) {
+            throw new IllegalStateException("Invalid selection row count: " + rowCount + " rows=" + mRows);
+        }
+        if ((long) rowCount * 8L > buffer.remaining()) {
+            throw new IllegalStateException("Selection ranges exceed snapshot bytes: rows=" + rowCount);
+        }
+        ensureSelectionRangeCapacity(rowCount);
+        for (int i = 0; i < rowCount; i++) {
+            mSelectionStartCols[i] = buffer.getInt();
+            mSelectionEndCols[i] = buffer.getInt();
+        }
+        mSelectionRevision = revision;
+        mSelectionFlags = flags;
+        mSelectionGestureState = gestureState;
+        mSelectionAnchorCol = anchorCol;
+        mSelectionAnchorRow = anchorRow;
+        mSelectionFocusCol = focusCol;
+        mSelectionFocusRow = focusRow;
+        mSelectionRowCount = rowCount;
     }
 
     private void parseImageSection(ByteBuffer buffer) {

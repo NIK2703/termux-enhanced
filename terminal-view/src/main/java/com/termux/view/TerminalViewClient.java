@@ -74,7 +74,15 @@ public interface TerminalViewClient {
      * away, as it does without this gesture.
      */
     default boolean shouldSendArrowsOnLongPressDrag() {
-        return true;
+        return false;
+    }
+
+    /**
+     * Whether a long press plus drag over a mouse-tracking application moves the cursor with the
+     * left button held via synthetic mouse events instead of selecting terminal buffer text.
+     */
+    default boolean shouldUseMouseTrackingSelection() {
+        return false;
     }
 
     /**

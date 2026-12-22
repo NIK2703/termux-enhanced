@@ -171,8 +171,12 @@ public class TextSelectionHandleView extends View {
     }
 
     public void positionAtCursor(final int cx, final int cy, boolean forceOrientationCheck) {
+        positionAtCursor(cx, cy, terminalView.getRenderedTopRow(), forceOrientationCheck);
+    }
+
+    public void positionAtCursor(final int cx, final int cy, final int topRow, boolean forceOrientationCheck) {
         int x = terminalView.getPointX(cx);
-        int y = terminalView.getPointY(cy + 1);
+        int y = terminalView.getPointYForTopRow(cy + 1, topRow);
         moveTo(x, y, forceOrientationCheck);
     }
 
@@ -349,6 +353,7 @@ public class TextSelectionHandleView extends View {
         mLastParentX = coords[0];
         mLastParentY = coords[1];
         mIsDragging = true;
+        mCursorController.onHandleDragStarted(this);
     }
 
     private void continueDrag(MotionEvent event) {
@@ -362,7 +367,11 @@ public class TextSelectionHandleView extends View {
     }
 
     private void stopDrag() {
+        boolean wasDragging = mIsDragging;
         mIsDragging = false;
+        if (wasDragging) {
+            mCursorController.onHandleDragStopped(this);
+        }
     }
 
     @Override

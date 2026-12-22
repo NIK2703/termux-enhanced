@@ -59,6 +59,27 @@
         <item name="android:colorBackground">@color/black</item>
     </style>
 
+    <style name="ThemeOverlay.TermuxActivity.Dialog" parent="ThemeOverlay.BaseDialog.DayNight">
+        <item name="android:buttonBarButtonStyle">@style/TermuxActivity.Dialog.Button</item>
+        <!-- Standard Material dialog in the app's day/night palette: pure black surface with
+             white text and controls in night mode. -->
+        <item name="colorSurface">@color/black</item>
+        <item name="colorOnSurface">@color/white</item>
+        <item name="colorPrimary">@color/white</item>
+        <item name="colorSecondary">@color/white</item>
+        <item name="colorOnSecondary">@color/black</item>
+        <item name="colorControlNormal">@color/white</item>
+        <item name="colorControlActivated">@color/white</item>
+        <item name="android:colorControlNormal">@color/white</item>
+        <item name="android:colorControlActivated">@color/white</item>
+        <item name="android:textColorPrimary">@color/white</item>
+        <item name="android:textColorSecondary">@color/white</item>
+        <item name="android:textColor">@color/white</item>
+        <!-- Keep the surface pure black: Material's dark elevation overlay would otherwise
+             tint the dialog grey. -->
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
+
     <style name="Theme.TermuxApp.BootstrapSelector" parent="Theme.TermuxApp.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/black</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
