@@ -358,49 +358,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         configureSwitch("scroll-on-new-output", prefs.isScrollOnNewOutputEnabled(),
             value -> prefs.setScrollOnNewOutputEnabled(value));
-
-        configureFlingScrollPreferences(prefs);
-    }
-
-    /**
-     * Fling speed and inertia-resistance sliders. Both are read by the terminal view when a
-     * fling starts, so saving a value is enough — no styling reload or activity recreate.
-     *
-     * <p>The speed slider counts 1000 dp/s steps (5..20) and is stored in dp/s (5000..20000),
-     * matching the user-facing unit. The friction slider counts thousandths (0..50) and is
-     * stored in thousandths, with {@code UnitSeekBarPreference} dividing by 1000 for display.</p>
-     */
-    private void configureFlingScrollPreferences(TermuxAppSharedPreferences prefs) {
-        final int velocityStep = TermuxPreferenceConstants.TERMUX_APP.STEP_TERMINAL_FLING_VELOCITY_DP;
-        configureFlingSeekBar(
-            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_FLING_VELOCITY_DP,
-            TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_FLING_VELOCITY_DP / velocityStep,
-            TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_FLING_VELOCITY_DP / velocityStep,
-            Math.round(prefs.getTerminalFlingVelocityDp() / (float) velocityStep),
-            value -> prefs.setTerminalFlingVelocityDp(value * velocityStep));
-
-        configureFlingSeekBar(
-            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_FLING_FRICTION_MILLI,
-            TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_FLING_FRICTION_MILLI,
-            TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_FLING_FRICTION_MILLI,
-            prefs.getTerminalFlingFrictionMilli(),
-            prefs::setTerminalFlingFrictionMilli);
-    }
-
-    private void configureFlingSeekBar(String key, int min, int max, int current,
-                                       PreferenceValueSetter<Integer> setter) {
-        final SeekBarPreference pref = findPreference(key);
-        if (pref == null) {
-            return;
-        }
-        pref.setPersistent(false);
-        pref.setMin(min);
-        pref.setMax(max);
-        pref.setValue(current);
-        pref.setOnPreferenceChangeListener((preference, newValue) -> {
-            setter.set((Integer) newValue);
-            return true;
-        });
     }
 
     /**

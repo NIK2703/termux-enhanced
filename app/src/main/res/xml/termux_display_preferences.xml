@@ -160,33 +160,6 @@
             android:persistent="false"
             app:iconSpaceReserved="false" />
 
-        <!-- Fling tuning. The speed slider counts 1000 dp/s steps (5..20, displayed as 5000..20000
-             dp/s); the friction slider counts thousandths (0..50, displayed as 0..0.05), where 0
-             means no resistance. Both defaults match Android's list scrolling, and both are read
-             on the next fling, so no activity reload is needed when the sliders change. -->
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-fling-velocity-dp"
-            app:title="@string/terminal_fling_velocity_title"
-            app:min="5"
-            android:max="20"
-            android:persistent="false"
-            app:defaultValue="8"
-            app:showSeekBarValue="true"
-            app:valueMultiplier="1000"
-            app:valueUnit="dp/s"
-            app:iconSpaceReserved="false" />
-
-        <com.termux.app.fragments.settings.UnitSeekBarPreference
-            app:key="terminal-fling-friction-milli"
-            app:title="@string/terminal_fling_friction_title"
-            app:min="0"
-            android:max="50"
-            android:persistent="false"
-            app:defaultValue="15"
-            app:showSeekBarValue="true"
-            app:valueDivisor="1000"
-            app:iconSpaceReserved="false" />
-
         <ListPreference
             app:key="terminal-cursor-style"
             app:defaultValue="block"
