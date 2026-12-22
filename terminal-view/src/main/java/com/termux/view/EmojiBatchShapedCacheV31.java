@@ -143,8 +143,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
 
     /** Guards every mutation and lookup of the process-wide shaped fragment table. */
     private static final Object TABLE_LOCK = new Object();
-    private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
-    private static final byte[] sLengths = new byte[BUCKET_COUNT];
+    /** Guarded by {@link #TABLE_LOCK}; null until the first insertion after a trim. */
+    private static Entry[] sBuckets;
+    private static byte[] sLengths;
 
     private final ShapingProfile mShapeProfile;
     /** Batch-sized scratch arrays, reused by one renderer across lookups and replays. */
@@ -346,6 +347,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     /** Search and touch one bucket. Caller must hold {@link #TABLE_LOCK}. */
     private static Entry findEntryLocked(int bucket, long hash, long configHash, int mode,
                                          char[] text, int start, int count) {
+        if (sBuckets == null) {
+            return null;
+        }
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
@@ -434,25 +438,33 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     }
 
     /**
-     * Drop every cached fragment under full memory pressure. Queued or in-progress entries are
-     * marked cancelled so the shaping worker skips them; the queue is intentionally left for the
-     * worker to drain, and the worker-owned canonical-font map is not touched from this thread.
+     * Drop every cached fragment and its bucket arrays under full memory pressure; the next
+     * insertion reallocates the table lazily. Queued or in-progress entries are marked cancelled
+     * so the shaping worker skips them; the queue is intentionally left for the worker to drain,
+     * and the worker-owned canonical-font map is not touched from this thread.
      */
     static void trimSharedCache() {
         synchronized (TABLE_LOCK) {
-            for (int i = 0; i < SLOT_COUNT; i++) {
-                final Entry entry = sBuckets[i];
-                if (entry != null) {
-                    entry.cancelled = true;
+            final Entry[] buckets = sBuckets;
+            if (buckets != null) {
+                for (int i = 0; i < SLOT_COUNT; i++) {
+                    final Entry entry = buckets[i];
+                    if (entry != null) {
+                        entry.cancelled = true;
+                    }
                 }
             }
-            java.util.Arrays.fill(sBuckets, null);
-            java.util.Arrays.fill(sLengths, (byte) 0);
+            sBuckets = null;
+            sLengths = null;
         }
     }
 
     /** Insert into one bucket of the shared table. Caller must hold {@link #TABLE_LOCK}. */
     private static void insertLocked(int bucket, Entry entry) {
+        if (sBuckets == null) {
+            sBuckets = new Entry[SLOT_COUNT];
+            sLengths = new byte[BUCKET_COUNT];
+        }
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         if (length < BUCKET_SIZE) {

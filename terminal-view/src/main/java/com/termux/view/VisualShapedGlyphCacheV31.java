@@ -100,20 +100,22 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     }
 
     /**
-     * Drop all cached entries under full memory pressure. Fixed bucket arrays stay allocated;
-     * active front caches may briefly replay their immutable entries until their owner trims.
+     * Drop all cached entries under full memory pressure, including the bucket arrays; the
+     * next inserted entry reallocates them lazily. Active front caches may briefly replay
+     * their immutable entries until their owner trims.
      */
     static void trimSharedCache() {
         synchronized (TABLE_LOCK) {
-            java.util.Arrays.fill(sBuckets, null);
-            java.util.Arrays.fill(sLengths, (byte) 0);
+            sBuckets = null;
+            sLengths = null;
         }
     }
 
     /** Guards every mutation and lookup of the process-wide shaped run table. */
     private static final Object TABLE_LOCK = new Object();
-    private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
-    private static final byte[] sLengths = new byte[BUCKET_COUNT];
+    /** Guarded by {@link #TABLE_LOCK}; null until the first insertion after a trim. */
+    private static Entry[] sBuckets;
+    private static byte[] sLengths;
 
     /** Replay scratch owned by one renderer; entries themselves are immutable. */
     private float[] mScratchPositions = new float[64];
@@ -142,6 +144,9 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     private static Entry findLocked(int bucket, long hash, long configHash, char[] text,
                                     int start, int count, long shapeKey, long sizeKey,
                                     int flags) {
+        if (sBuckets == null) {
+            return null;
+        }
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         for (int i = length - 1; i >= 0; i--) {
@@ -164,6 +169,10 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
 
     /** Insert one immutable entry into the LRU head. Caller must hold {@link #TABLE_LOCK}. */
     private static void insertLocked(int bucket, Entry entry) {
+        if (sBuckets == null) {
+            sBuckets = new Entry[SLOT_COUNT];
+            sLengths = new byte[BUCKET_COUNT];
+        }
         final int base = bucket * BUCKET_SIZE;
         final int length = sLengths[bucket];
         if (length < BUCKET_SIZE) {
