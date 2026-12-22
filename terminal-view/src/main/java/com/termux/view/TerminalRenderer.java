@@ -5959,18 +5959,25 @@ public final class TerminalRenderer {
                 mVisualTextBaseline, paint, asciiOnly, drawText);
             return;
         }
-        final int spacingBits = Float.floatToRawIntBits(spacing);
-        // The cached span hash assumes +0.0f spacing bits; a negative zero spacing still skips
-        // the shaper path but gets its own cache key, so leave the hash to the normal compute.
-        final long shapedHash = hashData != null && spacingBits == 0
-            ? cachedShapedRunHash(hashData, hashOffset, text, startCharIndex, charCount,
-                paint)
-            : 0L;
-        if (!tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
-                paint, spacingBits, drawText, shapedHash)) {
-            drawShapedRun(canvas, text, startCharIndex, charCount, x,
-                mVisualTextBaseline, paint, asciiOnly, drawText);
+        // Synthetic bold/blink and italic are encoded on the cached paint as fake-bold and
+        // nonzero skew, which tryDrawWithShapedGlyphCache rejects. Skip its admission probe
+        // and span-hash lookup for those styles; ordinary upright ASCII keeps the cache path.
+        if (!styled && mVisualShapedGlyphCache != null) {
+            final int spacingBits = Float.floatToRawIntBits(spacing);
+            // The cached span hash assumes +0.0f spacing bits; a negative zero spacing still
+            // skips the shaper path but gets its own cache key, so leave the hash to the normal
+            // compute.
+            final long shapedHash = hashData != null && spacingBits == 0
+                ? cachedShapedRunHash(hashData, hashOffset, text, startCharIndex, charCount,
+                    paint)
+                : 0L;
+            if (tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
+                    paint, spacingBits, drawText, shapedHash)) {
+                return;
+            }
         }
+        drawShapedRun(canvas, text, startCharIndex, charCount, x, mVisualTextBaseline, paint,
+            asciiOnly, drawText);
     }
 
     /**
