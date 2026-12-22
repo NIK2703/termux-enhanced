@@ -446,53 +446,93 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         final int[] fragments = b.fragments;
         final int fragmentOffset = b.fragmentOffset;
         final int fragmentBase = fragmentOffset / FRAGMENT_STRIDE;
+        final Object[] resolvedFragments = b.resolvedFragments;
+        final boolean hasResolved = resolvedFragments != null
+            && resolvedFragments.length >= fragmentBase + fragmentCount;
         final Entry[] pendingEntries = mLookupEntries;
+        final ShapedData[] shapes = mLookupShapes;
+        final float[] origins = mScratchOrigins;
         int pendingCount = 0;
+        int totalGlyphs = 0;
+        int totalSegments = 0;
         boolean anyRejected = false;
-        // One table lock covers the whole batch instead of one lock acquisition per
-        // fragment; creating a missing entry happens under the same lock, without the
-        // old unlock/allocate/relock double lookup. Reading the published result in
-        // the same pass avoids a second walk over every hit fragment.
-        synchronized (TABLE_LOCK) {
+        boolean anyUnresolved = false;
+        // Fast path: the row plan remembers the immutable shaped data of every fragment it has
+        // already resolved. A steady-state replay reads those references directly instead of
+        // probing the process-wide table and comparing every fragment's text under its lock.
+        // Glyph totals and fragment origins are accumulated in the same pass, so a hit needs no
+        // second walk over the fragments.
+        if (hasResolved) {
             for (int f = 0; f < fragmentCount; f++) {
-                final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-                final int relativeStart = fragments[offset + FRAGMENT_START];
-                final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
-                final int start = b.textStart + relativeStart;
-                final long hash = b.fragmentHashes[fragmentBase + f];
-                final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
-                    MODE_VISUAL, b.text, start, count);
-                final ShapedData data = entry.data;
-                if (data == null) {
-                    pendingEntries[pendingCount++] = entry;
-                    mLookupShapes[f] = null;
-                } else {
+                final Object token = resolvedFragments[fragmentBase + f];
+                if (token instanceof ShapedData) {
+                    final ShapedData data = (ShapedData) token;
                     if (data.rejected) {
                         anyRejected = true;
                     }
-                    mLookupShapes[f] = data;
+                    shapes[f] = data;
+                    totalGlyphs += data.glyphCount;
+                    totalSegments += data.segmentCount;
+                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+                    origins[f] = visualFragmentOriginX(b.batchOriginX,
+                        fragments[offset + FRAGMENT_COLUMN],
+                        fragments[offset + FRAGMENT_SPAN_COLUMNS],
+                        b.cellWidth, data.advance);
+                } else {
+                    shapes[f] = null;
+                    anyUnresolved = true;
                 }
             }
+        } else {
+            for (int f = 0; f < fragmentCount; f++) {
+                shapes[f] = null;
+            }
+            anyUnresolved = true;
         }
-        requestPendingShapes(pendingEntries, pendingCount);
+        if (anyUnresolved) {
+            // One table lock covers the whole batch instead of one lock acquisition per
+            // fragment; creating a missing entry happens under the same lock, without the
+            // old unlock/allocate/relock double lookup. Reading the published result in
+            // the same pass avoids a second walk over every hit fragment.
+            synchronized (TABLE_LOCK) {
+                for (int f = 0; f < fragmentCount; f++) {
+                    if (shapes[f] != null) {
+                        continue;
+                    }
+                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
+                    final int relativeStart = fragments[offset + FRAGMENT_START];
+                    final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
+                    final int start = b.textStart + relativeStart;
+                    final long hash = b.fragmentHashes[fragmentBase + f];
+                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
+                        MODE_VISUAL, b.text, start, count);
+                    final ShapedData data = entry.data;
+                    if (data == null) {
+                        pendingEntries[pendingCount++] = entry;
+                    } else {
+                        if (data.rejected) {
+                            anyRejected = true;
+                        }
+                        shapes[f] = data;
+                        totalGlyphs += data.glyphCount;
+                        totalSegments += data.segmentCount;
+                        origins[f] = visualFragmentOriginX(b.batchOriginX,
+                            fragments[offset + FRAGMENT_COLUMN],
+                            fragments[offset + FRAGMENT_SPAN_COLUMNS],
+                            b.cellWidth, data.advance);
+                        if (hasResolved) {
+                            resolvedFragments[fragmentBase + f] = data;
+                        }
+                    }
+                }
+            }
+            requestPendingShapes(pendingEntries, pendingCount);
+        }
         if (anyRejected) {
             return RESULT_REJECTED;
         }
         if (pendingCount != 0) {
             return RESULT_SEEN;
-        }
-        final float[] origins = mScratchOrigins;
-        int totalGlyphs = 0;
-        int totalSegments = 0;
-        for (int f = 0; f < fragmentCount; f++) {
-            final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-            final ShapedData data = mLookupShapes[f];
-            totalGlyphs += data.glyphCount;
-            totalSegments += data.segmentCount;
-            origins[f] = visualFragmentOriginX(b.batchOriginX,
-                fragments[offset + FRAGMENT_COLUMN],
-                fragments[offset + FRAGMENT_SPAN_COLUMNS],
-                b.cellWidth, data.advance);
         }
         final boolean drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount, origins,
             totalGlyphs, totalSegments);

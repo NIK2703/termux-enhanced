@@ -97,6 +97,12 @@ abstract class EmojiBatchShapedCache {
         int[] fragments;
         /** Hash per fragment, indexed by {@code fragmentOffset / FRAGMENT_STRIDE} plus fragment. */
         long[] fragmentHashes;
+        /**
+         * Optional cache-owned tokens for fragments whose shaped data was already resolved for
+         * this plan, indexed like {@link #fragmentHashes}. Implementations may fill this array so
+         * later frames replay the batch without probing their shared cache table again.
+         */
+        Object[] resolvedFragments;
         int fragmentOffset;
         float batchOriginX;
         float cellWidth;

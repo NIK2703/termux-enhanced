@@ -611,13 +611,21 @@ public final class TerminalRenderer {
         int minifontDecorationCount;
         /**
          * Pre-merged vector-text spans for the visual-grid text pass. Each span stores the
-         * fields {@link #drawVisualTextRun} needs, so a cache hit neither walks invisible or
+         * fields {@link #drawVisualSpan} needs, so a cache hit neither walks invisible or
          * background-only runs nor repeats the adjacent-run merge comparisons. Layout:
          * startColumn, widthColumns, startChar, charCount, effect, foreColor,
-         * underlineColor, flags (mismatch/emoji/ascii/all-single-column).
+         * underlineColor, flags (mismatch/emoji/ascii/all-single-column), styledAdvanceBits,
+         * slowOpOffset, slowOpCount.
          */
         int[] textSpans;
         int textSpanCount;
+        /**
+         * Precompiled draw operations for spans that take the visual cluster walk (wide,
+         * emoji, fallback or non-atomic clusters). Built once when the entry is stored so a
+         * frame replay does not repeat the cluster classification, advance measurement and
+         * shaped-run width probes for an unchanged row.
+         */
+        int[] slowTextOps = NO_VISUAL_GLYPHS;
         /**
          * Pre-coalesced background rectangles for the visual-grid background pass: triples of
          * {@code [startColumn, endColumn, color]}. Runs that share a painted background colour
@@ -633,6 +641,12 @@ public final class TerminalRenderer {
          */
         int[] emojiFragments = NO_VISUAL_GLYPHS;
         long[] emojiFragmentHashes = NO_VISUAL_FRAGMENT_HASHES;
+        /**
+         * Resolved shaped fragment tokens for the emoji batch plan, indexed by the flat fragment
+         * index. Filled on first replay and reused by later frames so an unchanged row replays
+         * its emoji batches without probing the shared shaped-fragment cache or taking its lock.
+         */
+        Object[] emojiFragmentData;
         int[] emojiBatches = NO_VISUAL_GLYPHS;
         int emojiBatchCount;
         /** Set while the current visual frame still references this entry from its row list. */
@@ -3795,7 +3809,42 @@ public final class TerminalRenderer {
     private static final int VISUAL_SPAN_FORE_COLOR = 5;
     private static final int VISUAL_SPAN_UNDERLINE_COLOR = 6;
     private static final int VISUAL_SPAN_FLAGS = 7;
-    private static final int VISUAL_SPAN_STRIDE = 8;
+    /**
+     * Precomputed average advance of a styled all-single-column span, stored as raw float bits.
+     * The natural advance depends only on the span text and style, which are fixed for the cache
+     * entry, so a frame hit avoids hashing the text and probing the run-advance cache again.
+     * NaN marks spans that still measure on demand (slow cluster walk or unstyled).
+     */
+    private static final int VISUAL_SPAN_STYLED_ADVANCE = 8;
+    /**
+     * Slice of {@link VisualRunCacheEntry#slowTextOps} for a span that takes the slow cluster
+     * walk. All-single-column spans store a zero count and never read the slice.
+     */
+    private static final int VISUAL_SPAN_SLOW_OFFSET = 9;
+    private static final int VISUAL_SPAN_SLOW_COUNT = 10;
+    private static final int VISUAL_SPAN_STRIDE = 11;
+
+    /**
+     * Draw-operation layout for {@link VisualRunCacheEntry#slowTextOps}. A uniform op maps to
+     * {@link #drawVisualTextUniform}; a cluster op maps to {@link #drawVisualTextCluster} with
+     * its natural width already measured. Flags hold {@link #VISUAL_OP_CLUSTER} and
+     * {@link #VISUAL_OP_ASCII}.
+     */
+    private static final int VISUAL_OP_FLAGS = 0;
+    private static final int VISUAL_OP_START_COLUMN = 1;
+    private static final int VISUAL_OP_START_CHAR = 2;
+    private static final int VISUAL_OP_CHAR_COUNT = 3;
+    private static final int VISUAL_OP_SPAN_COLUMNS = 4;
+    /** Uniform: natural advance bits. Cluster: measured shaped-run width bits. */
+    private static final int VISUAL_OP_VALUE = 5;
+    /** Uniform styled average advance bits; NaN when on-demand or unused. */
+    private static final int VISUAL_OP_STYLED_ADVANCE = 6;
+    private static final int VISUAL_OP_STRIDE = 7;
+    private static final int VISUAL_OP_CLUSTER = 1;
+    private static final int VISUAL_OP_ASCII = 1 << 1;
+    private static final int VISUAL_STYLED_MASK = TextStyle.CHARACTER_ATTRIBUTE_BOLD
+        | TextStyle.CHARACTER_ATTRIBUTE_BLINK
+        | TextStyle.CHARACTER_ATTRIBUTE_ITALIC;
     private static final int VISUAL_SPAN_MISMATCH = 1;
     private static final int VISUAL_SPAN_EMOJI = 1 << 1;
     private static final int VISUAL_SPAN_ASCII = 1 << 2;
@@ -3989,6 +4038,8 @@ public final class TerminalRenderer {
         }
         entry.backgroundRectCount = backgroundRectCount;
         entry.textSpanCount = spanCount;
+        buildVisualSpanStyledAdvances(spans, spanCount, text);
+        buildVisualSlowTextOps(entry, spans, spanCount, line, text);
         buildVisualEmojiBatchPlan(entry, spans, spanCount, text);
         entry.minifontGlyphCount = minifontGlyphCount;
         if (anyMinifontDecoration) {
@@ -3996,6 +4047,177 @@ public final class TerminalRenderer {
         } else {
             entry.minifontDecorationCount = 0;
         }
+    }
+
+    /**
+     * Precompute the styled advance for spans that will take the uniform visual draw path.
+     * {@link #drawVisualTextUniform} otherwise hashes the whole span and probes the run-advance
+     * cache on every frame just to recover a value fixed by the cached span's text and paint.
+     * Slow-path spans keep the on-demand measurement because their cluster walk can split them.
+     */
+    private void buildVisualSpanStyledAdvances(int[] spans, int spanCount, char[] text) {
+        for (int i = 0; i < spanCount; i++) {
+            final int offset = i * VISUAL_SPAN_STRIDE;
+            final int effect = spans[offset + VISUAL_SPAN_EFFECT];
+            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+            final int advanceOffset = offset + VISUAL_SPAN_STYLED_ADVANCE;
+            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0
+                    || (effect & VISUAL_STYLED_MASK) == 0) {
+                spans[advanceOffset] = Float.floatToRawIntBits(Float.NaN);
+                continue;
+            }
+            final Paint paint = visualTextPaint(effect, spans[offset + VISUAL_SPAN_FORE_COLOR]);
+            final float advance = measureVisualRunAdvance(paint, text,
+                spans[offset + VISUAL_SPAN_START_CHAR],
+                spans[offset + VISUAL_SPAN_CHAR_COUNT],
+                (flags & VISUAL_SPAN_ASCII) != 0);
+            spans[advanceOffset] = Float.floatToRawIntBits(advance);
+        }
+    }
+
+    /**
+     * Compile the cluster walk for every slow-path span into flat draw operations. The
+     * decomposition into uniform segments, atomic groups and centre-drawn clusters, together
+     * with their measured advances and shaped-run widths, depends only on the row text and the
+     * cached font inputs. Replaying the compiled slice avoids re-walking clusters, probing cell
+     * layout and hashing every cluster in the run-advance cache on each frame.
+     */
+    private void buildVisualSlowTextOps(VisualRunCacheEntry entry, int[] spans, int spanCount,
+                                        TerminalRow line, char[] text) {
+        final int nativeColumns =
+            line != null && line.hasCellLayout() ? line.getColumns() : 0;
+        int opCount = 0;
+        for (int i = 0; i < spanCount; i++) {
+            final int offset = i * VISUAL_SPAN_STRIDE;
+            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+            final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
+            // Batchable emoji spans are normally drawn from the precomputed emoji batch plan
+            // and never reach this slow path; compiling their cluster walk would measure every
+            // emoji during row build for a plan a batch hit skips entirely. On a batch miss or
+            // rejection they keep the original on-demand cluster walk.
+            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0 || charCount <= 0
+                    || ((flags & VISUAL_SPAN_BATCHABLE) != 0 && mEmojiBatchShaping
+                        && mEmojiBatchShapedCache != null)) {
+                spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
+                spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
+                continue;
+            }
+            final int effect = spans[offset + VISUAL_SPAN_EFFECT];
+            final int foreColor = spans[offset + VISUAL_SPAN_FORE_COLOR];
+            final boolean fontWidthMismatch = (flags & VISUAL_SPAN_MISMATCH) != 0;
+            final boolean emojiCluster = (flags & VISUAL_SPAN_EMOJI) != 0;
+            final boolean styled = (effect & VISUAL_STYLED_MASK) != 0;
+            final int startOp = opCount;
+            int index = spans[offset + VISUAL_SPAN_START_CHAR];
+            final int end = index + charCount;
+            int column = spans[offset + VISUAL_SPAN_START_COLUMN];
+            int segmentStart = -1;
+            int segmentColumn = 0;
+            int segmentChars = 0;
+            boolean segmentAscii = false;
+            while (index < end) {
+                final long cluster = visualClusterSpan(line, nativeColumns, text, index,
+                    column, end);
+                final int clusterEnd = (int) (cluster >>> 32);
+                final int clusterWidth = (int) (cluster & 0xFFFFFFFFL);
+                final boolean atomic = clusterEnd - index == 1;
+                if (!(fontWidthMismatch || emojiCluster || clusterWidth != 1 || !atomic)) {
+                    if (segmentStart < 0) {
+                        segmentStart = index;
+                        segmentColumn = column;
+                        segmentChars = 0;
+                        segmentAscii = true;
+                    }
+                    segmentChars++;
+                    segmentAscii &= text[index] >= 0x20 && text[index] < 0x7F;
+                    column++;
+                    index = clusterEnd;
+                    continue;
+                }
+                if (segmentStart >= 0) {
+                    opCount = appendVisualSlowOp(entry, opCount, 0, segmentColumn,
+                        segmentStart, segmentChars, 1,
+                        Float.floatToRawIntBits(mFontWidth),
+                        styledAdvanceBits(effect, foreColor, styled, text, segmentStart,
+                            segmentChars, segmentAscii));
+                    segmentStart = -1;
+                }
+                if (atomic && clusterWidth > 0) {
+                    final float advance = measureCodePoint(text[index], text, index, 1);
+                    if (advance > 0f) {
+                        final int groupEnd = scanAtomicGroupEnd(line, nativeColumns, text,
+                            index, column, end, clusterWidth, advance);
+                        final boolean ascii = segmentAsciiOf(text, index, groupEnd);
+                        opCount = appendVisualSlowOp(entry, opCount,
+                            ascii ? VISUAL_OP_ASCII : 0, column, index, groupEnd - index,
+                            clusterWidth, Float.floatToRawIntBits(advance),
+                            styledAdvanceBits(effect, foreColor, styled, text, index,
+                                groupEnd - index, ascii));
+                        column += (groupEnd - index) * clusterWidth;
+                        index = groupEnd;
+                        continue;
+                    }
+                }
+                final int spanColumns = clusterWidth > 0 ? clusterWidth : 1;
+                final Paint paint = visualTextPaint(effect, foreColor);
+                final float naturalWidth = measureRunWidth(paint, text, index,
+                    clusterEnd - index, false);
+                opCount = appendVisualSlowOp(entry, opCount, VISUAL_OP_CLUSTER, column,
+                    index, clusterEnd - index, spanColumns,
+                    Float.floatToRawIntBits(naturalWidth),
+                    Float.floatToRawIntBits(Float.NaN));
+                if (clusterWidth > 0) {
+                    column += clusterWidth;
+                }
+                index = clusterEnd;
+            }
+            if (segmentStart >= 0) {
+                opCount = appendVisualSlowOp(entry, opCount, 0, segmentColumn,
+                    segmentStart, segmentChars, 1,
+                    Float.floatToRawIntBits(mFontWidth),
+                    styledAdvanceBits(effect, foreColor, styled, text, segmentStart,
+                        segmentChars, segmentAscii));
+            }
+            spans[offset + VISUAL_SPAN_SLOW_OFFSET] = startOp;
+            spans[offset + VISUAL_SPAN_SLOW_COUNT] = opCount - startOp;
+        }
+    }
+
+    private int styledAdvanceBits(int effect, int foreColor, boolean styled, char[] text,
+                                  int startChar, int charCount, boolean asciiOnly) {
+        if (!styled) {
+            return Float.floatToRawIntBits(Float.NaN);
+        }
+        final Paint paint = visualTextPaint(effect, foreColor);
+        return Float.floatToRawIntBits(measureVisualRunAdvance(paint, text, startChar,
+            charCount, asciiOnly));
+    }
+
+    private static int appendVisualSlowOp(VisualRunCacheEntry entry, int count, int flags,
+                                          int startColumn, int startChar, int charCount,
+                                          int spanColumns, int valueBits,
+                                          int styledAdvanceBits) {
+        final int base = count * VISUAL_OP_STRIDE;
+        int[] ops = entry.slowTextOps;
+        if (ops == null || base + VISUAL_OP_STRIDE > ops.length) {
+            int capacity = ops == null ? 16 * VISUAL_OP_STRIDE : ops.length * 2;
+            if (capacity < base + VISUAL_OP_STRIDE) {
+                capacity = base + VISUAL_OP_STRIDE;
+            }
+            final int[] grown = new int[capacity];
+            if (ops != null && base > 0) {
+                System.arraycopy(ops, 0, grown, 0, base);
+            }
+            entry.slowTextOps = ops = grown;
+        }
+        ops[base + VISUAL_OP_FLAGS] = flags;
+        ops[base + VISUAL_OP_START_COLUMN] = startColumn;
+        ops[base + VISUAL_OP_START_CHAR] = startChar;
+        ops[base + VISUAL_OP_CHAR_COUNT] = charCount;
+        ops[base + VISUAL_OP_SPAN_COLUMNS] = spanColumns;
+        ops[base + VISUAL_OP_VALUE] = valueBits;
+        ops[base + VISUAL_OP_STYLED_ADVANCE] = styledAdvanceBits;
+        return count + 1;
     }
 
     private static final int VISUAL_DECORATION_START_COLUMN = 0;
@@ -4088,21 +4310,21 @@ public final class TerminalRenderer {
      */
     private void buildVisualEmojiBatchPlan(VisualRunCacheEntry entry, int[] spans, int spanCount,
                                            char[] text) {
+        final boolean hadEmojiBatches = entry.emojiBatchCount > 0;
         entry.emojiBatchCount = 0;
+        if (hadEmojiBatches && entry.emojiFragmentData != null) {
+            // The plan is rebuilt only when the row content or its cached inputs changed, so any
+            // resolved fragments from the previous plan are stale and must not stay reachable.
+            // A row that had no batches already left the array clear, so avoid refilling it on
+            // every rebuild of an ordinary text row.
+            Arrays.fill(entry.emojiFragmentData, null);
+        }
         if (spanCount <= 0 || !mEmojiBatchShaping || mEmojiBatchShapedCache == null) {
             return;
         }
         final int fragmentCapacity = spanCount * EmojiBatchShapedCache.FRAGMENT_STRIDE;
         int[] fragments = entry.emojiFragments;
-        if (fragments == null || fragments.length < fragmentCapacity) {
-            fragments = new int[fragmentCapacity];
-            entry.emojiFragments = fragments;
-        }
         long[] fragmentHashes = entry.emojiFragmentHashes;
-        if (fragmentHashes == null || fragmentHashes.length < spanCount) {
-            fragmentHashes = new long[spanCount];
-            entry.emojiFragmentHashes = fragmentHashes;
-        }
         int[] batches = entry.emojiBatches;
         final long configHash = mEmojiBatchShapedCache.configHash;
         int fragmentTotal = 0;
@@ -4112,6 +4334,18 @@ public final class TerminalRenderer {
             if ((spans[offset + VISUAL_SPAN_FLAGS] & VISUAL_SPAN_BATCHABLE) == 0) {
                 i++;
                 continue;
+            }
+            if (fragmentTotal == 0) {
+                // Allocate the batch scratch arrays only when the row actually has a
+                // batchable emoji fragment; ordinary text rows keep them empty.
+                if (fragments == null || fragments.length < fragmentCapacity) {
+                    fragments = new int[fragmentCapacity];
+                    entry.emojiFragments = fragments;
+                }
+                if (fragmentHashes == null || fragmentHashes.length < spanCount) {
+                    fragmentHashes = new long[spanCount];
+                    entry.emojiFragmentHashes = fragmentHashes;
+                }
             }
             final int firstSpan = i;
             final int effect = spans[offset + VISUAL_SPAN_EFFECT];
@@ -4272,6 +4506,14 @@ public final class TerminalRenderer {
         }
         entry.emojiBatches = batches;
         entry.emojiBatchCount = batchCount;
+        final int fragmentCount = fragmentTotal / EmojiBatchShapedCache.FRAGMENT_STRIDE;
+        if (fragmentCount > 0) {
+            Object[] fragmentData = entry.emojiFragmentData;
+            if (fragmentData == null || fragmentData.length < fragmentCount) {
+                fragmentData = new Object[fragmentCount];
+                entry.emojiFragmentData = fragmentData;
+            }
+        }
     }
 
     private static boolean isVisualSpaceGapSpan(int[] spans, int index, char[] text,
@@ -4344,7 +4586,7 @@ public final class TerminalRenderer {
                     continue;
                 }
             }
-            drawVisualSpan(canvas, line, text, spans, i);
+            drawVisualSpan(canvas, line, text, spans, i, entry);
             i++;
         }
     }
@@ -4364,7 +4606,7 @@ public final class TerminalRenderer {
         final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
         if (!mEmojiBatchShaping || cache == null) {
             for (int k = firstSpan; k < spanEnd; k++) {
-                drawVisualSpan(canvas, line, text, spans, k);
+                drawVisualSpan(canvas, line, text, spans, k, entry);
             }
             return;
         }
@@ -4373,14 +4615,14 @@ public final class TerminalRenderer {
             spans[firstOffset + VISUAL_SPAN_FORE_COLOR]);
         if (!(paint instanceof CachedVectorPaint)) {
             for (int k = firstSpan; k < spanEnd; k++) {
-                drawVisualSpan(canvas, line, text, spans, k);
+                drawVisualSpan(canvas, line, text, spans, k, entry);
             }
             return;
         }
         final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
         if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
             for (int k = firstSpan; k < spanEnd; k++) {
-                drawVisualSpan(canvas, line, text, spans, k);
+                drawVisualSpan(canvas, line, text, spans, k, entry);
             }
             return;
         }
@@ -4392,6 +4634,7 @@ public final class TerminalRenderer {
         batch.fragmentCount = batches[bbase + VISUAL_BATCH_FRAGMENT_COUNT];
         batch.fragments = entry.emojiFragments;
         batch.fragmentHashes = entry.emojiFragmentHashes;
+        batch.resolvedFragments = entry.emojiFragmentData;
         batch.fragmentOffset = batches[bbase + VISUAL_BATCH_FRAGMENT_OFFSET];
         batch.batchOriginX = visualTextColumnX(
             spans[firstOffset + VISUAL_SPAN_START_COLUMN]);
@@ -4417,32 +4660,71 @@ public final class TerminalRenderer {
                         continue;
                     }
                 }
-                drawVisualSpan(canvas, line, text, spans, k);
+                drawVisualSpan(canvas, line, text, spans, k, entry);
             }
             return;
         }
         for (int k = firstSpan; k < spanEnd; k++) {
-            drawVisualSpan(canvas, line, text, spans, k);
+            drawVisualSpan(canvas, line, text, spans, k, entry);
         }
     }
 
     private void drawVisualSpan(Canvas canvas, TerminalRow line, char[] text, int[] spans,
-                                int index) {
+                                int index, VisualRunCacheEntry entry) {
         final int offset = index * VISUAL_SPAN_STRIDE;
         final int flags = spans[offset + VISUAL_SPAN_FLAGS];
-        drawVisualTextRun(canvas, line, text,
-            spans[offset + VISUAL_SPAN_START_COLUMN],
-            spans[offset + VISUAL_SPAN_WIDTH_COLUMNS],
-            spans[offset + VISUAL_SPAN_START_CHAR],
-            spans[offset + VISUAL_SPAN_CHAR_COUNT],
-            spans[offset + VISUAL_SPAN_EFFECT],
-            spans[offset + VISUAL_SPAN_FORE_COLOR],
-            spans[offset + VISUAL_SPAN_UNDERLINE_COLOR],
-            (flags & VISUAL_SPAN_MISMATCH) != 0,
-            (flags & VISUAL_SPAN_EMOJI) != 0,
-            (flags & VISUAL_SPAN_ASCII) != 0,
-            (flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0,
-            (flags & VISUAL_SPAN_DECORATION) != 0);
+        final int effect = spans[offset + VISUAL_SPAN_EFFECT];
+        final int foreColor = spans[offset + VISUAL_SPAN_FORE_COLOR];
+        final int startColumn = spans[offset + VISUAL_SPAN_START_COLUMN];
+        final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
+        if (charCount > 0) {
+            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0) {
+                drawVisualTextUniform(canvas, text, startColumn,
+                    spans[offset + VISUAL_SPAN_START_CHAR], charCount, 1, mFontWidth,
+                    effect, foreColor, (flags & VISUAL_SPAN_ASCII) != 0,
+                    Float.intBitsToFloat(spans[offset + VISUAL_SPAN_STYLED_ADVANCE]));
+            } else {
+                final int slowOffset = spans[offset + VISUAL_SPAN_SLOW_OFFSET];
+                final int slowCount = spans[offset + VISUAL_SPAN_SLOW_COUNT];
+                if (slowCount > 0) {
+                    drawVisualTextSlowOps(canvas, text, effect, foreColor, entry, slowOffset,
+                        slowCount);
+                } else {
+                    drawVisualTextSlow(canvas, line, text, startColumn,
+                        spans[offset + VISUAL_SPAN_START_CHAR], charCount, effect, foreColor,
+                        (flags & VISUAL_SPAN_MISMATCH) != 0,
+                        (flags & VISUAL_SPAN_EMOJI) != 0);
+                }
+            }
+        }
+        if ((flags & VISUAL_SPAN_DECORATION) != 0) {
+            drawVisualTextDecorations(canvas, startColumn,
+                spans[offset + VISUAL_SPAN_WIDTH_COLUMNS], effect, foreColor,
+                spans[offset + VISUAL_SPAN_UNDERLINE_COLOR]);
+        }
+    }
+
+    /** Replay the compiled slow-path draw operations of one span. */
+    private void drawVisualTextSlowOps(Canvas canvas, char[] text, int effect, int foreColor,
+                                       VisualRunCacheEntry entry, int opStart, int opCount) {
+        final int[] ops = entry.slowTextOps;
+        final int end = (opStart + opCount) * VISUAL_OP_STRIDE;
+        for (int base = opStart * VISUAL_OP_STRIDE; base < end; base += VISUAL_OP_STRIDE) {
+            final int flags = ops[base + VISUAL_OP_FLAGS];
+            final int startColumn = ops[base + VISUAL_OP_START_COLUMN];
+            final int startChar = ops[base + VISUAL_OP_START_CHAR];
+            final int charCount = ops[base + VISUAL_OP_CHAR_COUNT];
+            final int spanColumns = ops[base + VISUAL_OP_SPAN_COLUMNS];
+            final float value = Float.intBitsToFloat(ops[base + VISUAL_OP_VALUE]);
+            if ((flags & VISUAL_OP_CLUSTER) == 0) {
+                drawVisualTextUniform(canvas, text, startColumn, startChar, charCount,
+                    spanColumns, value, effect, foreColor, (flags & VISUAL_OP_ASCII) != 0,
+                    Float.intBitsToFloat(ops[base + VISUAL_OP_STYLED_ADVANCE]));
+            } else {
+                drawVisualTextCluster(canvas, text, startChar, startChar + charCount,
+                    startColumn, spanColumns, effect, foreColor, value);
+            }
+        }
     }
 
     /**
@@ -5414,37 +5696,6 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Draw one visible vector run in the stretched-grid text pass.
-     *
-     * <p>Ordinary rows use one shaped draw with letter spacing: the glyph outlines stay natural
-     * and only the distance between their cell origins grows. A row with a wide, emoji,
-     * combining or fallback cluster goes through the cluster walk, which still batches adjacent
-     * one-character clusters with the same advance. Underline and strike-through are painted as
-     * rectangles over the full run span, so added letter spacing cannot leave gaps between
-     * cells.</p>
-     */
-    private void drawVisualTextRun(Canvas canvas, TerminalRow line, char[] text, int startColumn,
-                                   int runWidthColumns, int startCharIndex, int runWidthChars,
-                                   int effect, int foreColor, int underlineColor,
-                                   boolean fontWidthMismatch, boolean emojiCluster,
-                                   boolean asciiOnly, boolean allSingleColumn,
-                                   boolean hasDecoration) {
-        if (runWidthChars > 0) {
-            if (allSingleColumn) {
-                drawVisualTextUniform(canvas, text, startColumn, startCharIndex,
-                    runWidthChars, 1, mFontWidth, effect, foreColor, asciiOnly);
-            } else {
-                drawVisualTextSlow(canvas, line, text, startColumn, startCharIndex,
-                    runWidthChars, effect, foreColor, fontWidthMismatch, emojiCluster);
-            }
-        }
-        if (hasDecoration) {
-            drawVisualTextDecorations(canvas, startColumn, runWidthColumns, effect,
-                foreColor, underlineColor);
-        }
-    }
-
-    /**
      * One shaped draw for a run of one-character clusters with the same span and natural advance.
      * Letter spacing moves their cell origins apart; the glyph outlines keep their natural size.
      * The ordinary all-single-column path and batched wide/fallback runs both use this method.
@@ -5453,6 +5704,14 @@ public final class TerminalRenderer {
                                        int startCharIndex, int charCount, int spanColumns,
                                        float naturalAdvance, int effect, int foreColor,
                                        boolean asciiOnly) {
+        drawVisualTextUniform(canvas, text, startColumn, startCharIndex, charCount,
+            spanColumns, naturalAdvance, effect, foreColor, asciiOnly, Float.NaN);
+    }
+
+    private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
+                                       int startCharIndex, int charCount, int spanColumns,
+                                       float naturalAdvance, int effect, int foreColor,
+                                       boolean asciiOnly, float precomputedStyledAdvance) {
         final Paint paint = visualTextPaint(effect, foreColor);
         // Synthetic italic (and fake bold) changes the hinted advance: at the preview's fitted
         // 16 px the italic paint advances 9.65 px while the neutral monospace cell is 10 px.
@@ -5474,8 +5733,10 @@ public final class TerminalRenderer {
         } else {
             final float styledAdvance;
             if (styled) {
-                styledAdvance = measureVisualRunAdvance(paint, text, startCharIndex,
-                    charCount, asciiOnly);
+                styledAdvance = Float.isNaN(precomputedStyledAdvance)
+                    ? measureVisualRunAdvance(paint, text, startCharIndex,
+                        charCount, asciiOnly)
+                    : precomputedStyledAdvance;
             } else {
                 styledAdvance = naturalAdvance;
             }
@@ -5491,8 +5752,9 @@ public final class TerminalRenderer {
         final boolean drawText = usesDrawText(asciiOnly);
         final float x = visualTextColumnX(startColumn)
             + (drawText ? extra * 0.5f : 0f);
-        if (!tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x, paint,
-                spacing, asciiOnly)) {
+        if (spacing != 0f
+                || !tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
+                    paint, spacing, asciiOnly)) {
             drawShapedRun(canvas, text, startCharIndex, charCount, x,
                 mVisualTextBaseline, paint, asciiOnly, drawText);
         }
@@ -5759,11 +6021,20 @@ public final class TerminalRenderer {
      */
     private void drawVisualTextCluster(Canvas canvas, char[] text, int startChar, int endChar,
                                        int column, int spanColumns, int effect, int foreColor) {
-        final int chars = endChar - startChar;
         final Paint paint = visualTextPaint(effect, foreColor);
         // Centre the exact styled run: synthetic italic and fake bold change the hinted advance
         // just as they do for ordinary runs, so a neutral measurement would shift the cluster.
-        final float naturalWidth = measureRunWidth(paint, text, startChar, chars, false);
+        final float naturalWidth = measureRunWidth(paint, text, startChar, endChar - startChar,
+            false);
+        drawVisualTextCluster(canvas, text, startChar, endChar, column, spanColumns, effect,
+            foreColor, naturalWidth);
+    }
+
+    private void drawVisualTextCluster(Canvas canvas, char[] text, int startChar, int endChar,
+                                       int column, int spanColumns, int effect, int foreColor,
+                                       float naturalWidth) {
+        final int chars = endChar - startChar;
+        final Paint paint = visualTextPaint(effect, foreColor);
         final float span = spanColumns * mVisualTextCellWidth;
         final float x = visualTextColumnX(column) + (span - naturalWidth) * 0.5f;
         // A measurement-cache hit leaves the paint's previous letter spacing in place, but a
