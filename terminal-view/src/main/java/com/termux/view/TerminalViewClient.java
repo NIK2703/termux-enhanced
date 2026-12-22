@@ -107,6 +107,24 @@ public interface TerminalViewClient {
         return false;
     }
 
+    /**
+     * Maximum fling velocity for inertial scrolling in dp/s. The system default is the platform
+     * maximum from {@link android.view.ViewConfiguration#getScaledMaximumFlingVelocity()}
+     * converted to dp/s; returning a non-positive value selects that platform default.
+     */
+    default float getFlingVelocityDpPerSec() {
+        return 0f;
+    }
+
+    /**
+     * Fling friction coefficient (inertia resistance). A negative value selects the platform
+     * default from {@link android.view.ViewConfiguration#getScrollFriction()}; {@code 0} means no
+     * resistance at all, and higher positive values stop a fling sooner.
+     */
+    default float getFlingFriction() {
+        return -1f;
+    }
+
 
 
     boolean readControlKey();

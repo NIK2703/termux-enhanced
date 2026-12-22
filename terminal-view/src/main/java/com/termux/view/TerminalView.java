@@ -47,7 +47,6 @@ import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -67,6 +66,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.ViewportLinkSnapshot;
 
+import com.termux.view.support.AospFlingScroller;
 import com.termux.view.support.QuantizedScroll;
 import com.termux.view.textselection.TextSelectionCursorController;
 
@@ -304,15 +304,15 @@ public final class TerminalView extends View {
     /** Keep track of the time when a touch event leading to sending mouse scroll events started. */
     private long mMouseStartDownTime = -1;
 
-    final OverScroller mScroller;
+    final AospFlingScroller mScroller;
 
     /** Shared quantized scroll accumulator for finger drag, mouse wheel and fling frames. */
     final QuantizedScroll mScroll = new QuantizedScroll();
 
     // ── Fling physics in pixel space, rendered in whole glyph rows ──
     //
-    // The OverScroller axis is a displacement axis in PIXELS (positive = towards the live bottom),
-    // so the fling obeys the exact system physics (SplineOverScroller, SCROLL_FRICTION, real px/s
+    // The AOSP spline axis is a displacement axis in PIXELS (positive = towards the live bottom),
+    // so the fling obeys the exact AOSP physics (SplineOverScroller, SCROLL_FRICTION, real px/s
     // velocities). Each frame's displacement goes through the same quantized accumulator as drag
     // and wheel; mTopRow remains the only visible position.
 
@@ -333,17 +333,29 @@ public final class TerminalView extends View {
     /** Last scroller displacement (px) already fed into {@link #mScroll}. */
     private int mFlingLastPx;
 
+    /** True when friction is 0, i.e. the fling keeps constant velocity with no decay. */
+    private boolean mFlingFrictionless;
+
+    /** Start time of the last constant-velocity segment, in uptime milliseconds. */
+    private long mFlingFrictionlessLastTimeMs;
+
+    /** Fractional pixel displacement left over by a constant-velocity frame. */
+    private float mFlingFrictionlessPx;
+
     /** Whole rows owed to an app-scrolled (delta) fling after per-frame rate limiting. */
     private int mFlingPendingRows;
 
-    /** Raw gesture-space velocity of the current fling (px/s). */
+    /** Effective fling velocity of the current fling (px/s, after conversion from dp/s). */
     private float mFlingRawVelocity;
 
     /** Minimum fling velocity from ViewConfiguration. */
     private int mMinFlingVelocity;
 
-    /** Maximum fling velocity (gesture px/s): the system value, no boost factor. */
+    /** Platform maximum fling velocity from ViewConfiguration, px/s. */
     private float mMaxFlingVelocity;
+
+    /** Platform fling friction from ViewConfiguration, used when the client has no override. */
+    private float mScrollFriction;
 
     /** Pixels per mouse-wheel axis unit, system-calibrated (ViewConfiguration). */
     private float mWheelScrollFactorPx;
@@ -400,6 +412,16 @@ public final class TerminalView extends View {
 
     /** Max synthetic wheel/key rows emitted per animation frame in delta (mouse tracking) mode. */
     private static final int FLING_DELTA_MAX_ROWS_PER_FRAME = 8;
+
+    /**
+     * Supported range of the user-configured fling speed (dp/s) and friction. The preference
+     * layer clamps to the same range; these guards keep a non-conforming client from feeding a
+     * bad value to the platform scroller.
+     */
+    private static final float MIN_FLING_VELOCITY_DP_PER_SEC = 5000f;
+    private static final float MAX_FLING_VELOCITY_DP_PER_SEC = 20000f;
+    private static final float MIN_FLING_FRICTION = 0f;
+    private static final float MAX_FLING_FRICTION = 0.05f;
 
     /** Cap on the delta-mode backlog so a janked frame cannot turn into a long constant tail. */
     private static final int FLING_DELTA_MAX_PENDING_ROWS = FLING_DELTA_MAX_ROWS_PER_FRAME * 2;
@@ -914,7 +936,7 @@ public final class TerminalView extends View {
                 requestParentDisallowIntercept(false);
             }
         });
-        mScroller = new OverScroller(context);
+        mScroller = new AospFlingScroller(context);
         // Platform edge glow is disabled; our own elastic overdrag handles the boundary instead.
         setOverScrollMode(View.OVER_SCROLL_NEVER);
         AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
@@ -922,9 +944,9 @@ public final class TerminalView extends View {
         ViewConfiguration vc = ViewConfiguration.get(context);
         mScrollAxisSlop = vc.getScaledTouchSlop();
         mMinFlingVelocity = vc.getScaledMinimumFlingVelocity();
-        // System maximum: fling physics now runs in px/s, so no boost factor is needed.
-        // (GestureDetector already clamps to this value; this is just a belt-and-braces clamp.)
+        // Base system values: the client may configure the fling speed and friction.
         mMaxFlingVelocity = vc.getScaledMaximumFlingVelocity();
+        mScrollFriction = ViewConfiguration.getScrollFriction();
         // getScaledVerticalScrollFactor() only exists since API 26; calling it unguarded throws
         // NoSuchMethodError while inflating TerminalView on older devices.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -2230,7 +2252,8 @@ public final class TerminalView extends View {
 
     private boolean isFlingActive() {
         return mFlingRunnable != null
-                && (!mScroller.isFinished() || (mFlingDeltaMode && mFlingPendingRows != 0));
+                && (mFlingFrictionless || !mScroller.isFinished()
+                    || (mFlingDeltaMode && mFlingPendingRows != 0));
     }
 
     private void stopFlingAnimation() {
@@ -2242,6 +2265,9 @@ public final class TerminalView extends View {
         mFlingRawVelocity = 0f;
         mFlingDeltaMode = false;
         mFlingLastPx = 0;
+        mFlingFrictionless = false;
+        mFlingFrictionlessLastTimeMs = 0L;
+        mFlingFrictionlessPx = 0f;
         mFlingPendingRows = 0;
         recycleFlingEvent();
     }
@@ -2306,6 +2332,33 @@ public final class TerminalView extends View {
         return velocity;
     }
 
+    private float getFlingVelocityScale() {
+        final float dpPerSec = mClient != null ? mClient.getFlingVelocityDpPerSec() : 0f;
+        if (!FiniteMath.isFinite(dpPerSec) || dpPerSec <= 0f) {
+            return 1f;
+        }
+        if (!(mMaxFlingVelocity > 0f) || !(mDensity > 0f)) {
+            return 1f;
+        }
+        final float clampedDpPerSec = Math.max(MIN_FLING_VELOCITY_DP_PER_SEC,
+                Math.min(MAX_FLING_VELOCITY_DP_PER_SEC, dpPerSec));
+        final float targetPxPerSec = clampedDpPerSec * mDensity;
+        final float scale = targetPxPerSec / mMaxFlingVelocity;
+        return FiniteMath.isFinite(scale) && scale > 0f ? scale : 1f;
+    }
+
+    /**
+     * Effective friction coefficient: negative/invalid selects the platform default, 0 means no
+     * resistance, and positive values are clamped to the supported range.
+     */
+    private float getFlingFriction() {
+        final float friction = mClient != null ? mClient.getFlingFriction() : -1f;
+        if (!FiniteMath.isFinite(friction) || friction < 0f) {
+            return mScrollFriction;
+        }
+        return Math.max(MIN_FLING_FRICTION, Math.min(MAX_FLING_FRICTION, friction));
+    }
+
     private void decideScrollAxis(float velocityX, float velocityY) {
         if (mScrollAxis != SCROLL_AXIS_UNDECIDED) {
             return;
@@ -2334,7 +2387,10 @@ public final class TerminalView extends View {
         // velocity as-is and throw the interrupted fling's residual away. Any "carry-over"
         // is already physically in that number, because VelocityTracker measures the absolute
         // speed of the finger — a finger chasing the moving content reports its speed.
-        final float rawVelocity = clampFlingVelocity(velocityY);
+        final float rawVelocity = clampFlingVelocity(velocityY) * getFlingVelocityScale();
+        if (!FiniteMath.isFinite(rawVelocity)) {
+            return true;
+        }
         MotionEvent newFlingEvent = MotionEvent.obtain(e);
         stopFlingAnimation();
         // A fling owns mTopRow from here on. Drop a drag result that is still in flight and
@@ -2351,10 +2407,12 @@ public final class TerminalView extends View {
             return true;
         }
         mScroll.sanitizeRemainder(rowHeight);
-        // The OverScroller is the original AOSP physics. It runs on a pixel displacement axis
+        // The AOSP spline scroller runs on a pixel displacement axis
         // starting at 0: positive moves towards the live bottom, negative into history. The
         // quantizer only maps those pixel steps to whole rows; it never supplies a continuous
-        // position to the renderer or changes the scroller trajectory.
+        // position to the renderer or changes the scroller trajectory. The user speed setting
+        // (dp/s) is converted to a multiplier of the platform maximum, while the friction
+        // setting is passed directly to AospFlingScroller#setFriction.
         final boolean appScrolled = mEmulator.isMouseTrackingActive()
                 || mEmulator.isAlternateBufferActive();
         int minPx;
@@ -2384,10 +2442,22 @@ public final class TerminalView extends View {
         }
         mFlingDeltaMode = appScrolled;
         mFlingLastPx = 0;
+        mFlingFrictionless = false;
+        mFlingFrictionlessLastTimeMs = 0L;
+        mFlingFrictionlessPx = 0f;
         mFlingPendingRows = 0;
         mFlingRawVelocity = rawVelocity;
         mFlingEvent = newFlingEvent;
-        mScroller.fling(0, 0, 0, -Math.round(rawVelocity), 0, 0, minPx, maxPx);
+        // Friction 0 means no resistance at all: the spline formulas require a positive
+        // friction, so that case runs a constant-velocity frame loop instead.
+        final float friction = getFlingFriction();
+        if (friction <= 0f) {
+            mFlingFrictionless = true;
+            mFlingFrictionlessLastTimeMs = SystemClock.uptimeMillis();
+        } else {
+            mScroller.setFriction(friction);
+            mScroller.fling(0, -Math.round(rawVelocity), minPx, maxPx);
+        }
         mFlingRunnable = new Runnable() {
             @Override
             public void run() {
@@ -2414,15 +2484,37 @@ public final class TerminalView extends View {
             stopFlingAnimation();
             return;
         }
-        final boolean more = mScroller.computeScrollOffset();
-        final int currPx = mScroller.getCurrY();
-        final int deltaPx = currPx - mFlingLastPx;
-        mFlingLastPx = currPx;
+        final boolean more;
+        final int deltaPx;
+        if (mFlingFrictionless) {
+            // Friction 0: constant velocity, no decay. Only the fractional pixel remainder
+            // carries between frames; hitting an edge or a new touch still stops the fling.
+            final long now = SystemClock.uptimeMillis();
+            final long elapsedMs = Math.max(0L, now - mFlingFrictionlessLastTimeMs);
+            mFlingFrictionlessLastTimeMs = now;
+            final float exactDeltaPx = mFlingFrictionlessPx
+                    - mFlingRawVelocity * (elapsedMs / 1000f);
+            if (!FiniteMath.isFinite(exactDeltaPx)) {
+                stopFlingAnimation();
+                return;
+            }
+            deltaPx = (int) exactDeltaPx;
+            mFlingFrictionlessPx = exactDeltaPx - deltaPx;
+            more = true;
+        } else {
+            more = mScroller.computeScrollOffset();
+            final int currPx = mScroller.getCurrY();
+            deltaPx = currPx - mFlingLastPx;
+            mFlingLastPx = currPx;
+        }
         // AOSP list flings cap one frame's pixel delta to a screen height. A dropped frame
         // must not skip several screens or throw a huge overshoot into the band at once.
         final int maxFrameDeltaPx = Math.max(1, getHeight() - 1);
         final int frameDeltaPx = Math.max(-maxFrameDeltaPx,
                 Math.min(maxFrameDeltaPx, deltaPx));
+        if (mFlingFrictionless && frameDeltaPx != deltaPx) {
+            mFlingFrictionlessPx = 0f;
+        }
         // One AOSP pixel-frame displacement -> quantized whole rows. The unfinished part stays
         // in the shared accumulator, exactly like drag and wheel input.
         final int rows = mScroll.step(frameDeltaPx, rowHeight);
@@ -2492,7 +2584,14 @@ public final class TerminalView extends View {
         final boolean intoHistory = mFlingRawVelocity >= 0f;
         final int edgeSign = intoHistory ? 1 : -1;
         final float overshootRaw = -overshootRows * rowHeight;
-        final float velocity = more ? mScroller.getCurrVelocity() : 0f;
+        final float velocity;
+        if (!more) {
+            velocity = 0f;
+        } else if (mFlingFrictionless) {
+            velocity = Math.abs(mFlingRawVelocity);
+        } else {
+            velocity = mScroller.getCurrVelocity();
+        }
         absorbIntoOverdrag(edgeSign, velocity, overshootRaw);
     }
 

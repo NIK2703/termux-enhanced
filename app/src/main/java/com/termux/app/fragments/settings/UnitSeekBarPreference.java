@@ -59,6 +59,9 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     /** Divisor applied to the value before display, e.g. 10 for tenths of a dp. 1 = no scaling. */
     private final int mDivisor;
 
+    /** Multiplier applied to the value before display, e.g. 1000 for thousands of dp/s. */
+    private final int mMultiplier;
+
     /** Added to the value before display, e.g. 7 for a slider whose position 1 means 8 dp. */
     private int mValueOffset;
 
@@ -75,7 +78,20 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         super(context, attrs);
         mUnit = readUnit(context, attrs);
         mDivisor = readDivisor(context, attrs);
+        mMultiplier = readMultiplier(context, attrs);
         mZeroText = readZeroText(context, attrs);
+    }
+
+    private static int readMultiplier(Context context, AttributeSet attrs) {
+        if (attrs == null) {
+            return 1;
+        }
+        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueMultiplier});
+        try {
+            return Math.max(1, a.getInt(0, 1));
+        } finally {
+            a.recycle();
+        }
     }
 
     private static String readZeroText(Context context, AttributeSet attrs) {
@@ -221,12 +237,15 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
     }
 
     private boolean isPlainText(String text) {
-        return mUnit.isEmpty() && mDivisor <= 1 && mValueOffset == 0;
+        return mUnit.isEmpty() && mDivisor <= 1 && mMultiplier <= 1 && mValueOffset == 0;
     }
 
-    /** An offset is not idempotent: applying it to an already rewritten "15 dp" would show 22 dp. */
+    /**
+     * Rewriting an already formatted label with an offset/multiplier would apply it twice: "15 dp"
+     * would become "22 dp" and "5000 dp/s" would become "5000000 dp/s".
+     */
     private boolean needsOffsetButNotNumber(String text) {
-        return mValueOffset != 0 && !NUMBER.matcher(text.trim()).matches();
+        return (mValueOffset != 0 || mMultiplier > 1) && !NUMBER.matcher(text.trim()).matches();
     }
 
     private String formatNumber(String number) {
@@ -234,6 +253,7 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
             return mZeroText;
         }
         number = applyOffset(number);
+        number = applyMultiplier(number);
         number = applyDivisor(number);
         if (mUnit.isEmpty()) {
             return number;
@@ -254,6 +274,13 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
             return number;
         }
         return Integer.toString(Integer.parseInt(number) + mValueOffset);
+    }
+
+    private String applyMultiplier(String number) {
+        if (mMultiplier <= 1) {
+            return number;
+        }
+        return new BigDecimal(number).multiply(BigDecimal.valueOf(mMultiplier)).toPlainString();
     }
 
     private String applyDivisor(String number) {

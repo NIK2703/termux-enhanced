@@ -48,6 +48,11 @@ abstract class EmojiBatchShapedCache {
     static final int MAX_GLYPHS = 256;
     static final int MAX_SEGMENTS = 96;
 
+    /** PreparedBatch state before every fragment has resolved. */
+    static final int PREPARED_UNKNOWN = -1;
+    /** PreparedBatch state when at least one resolved fragment was rejected. */
+    static final int PREPARED_REJECTED = -2;
+
     /** Flat visual batch fragment layout: relative start, char count, relative column, span
      * columns and text columns. */
     static final int FRAGMENT_STRIDE = 5;
@@ -103,6 +108,14 @@ abstract class EmojiBatchShapedCache {
          * later frames replay the batch without probing their shared cache table again.
          */
         Object[] resolvedFragments;
+        /**
+         * Renderer-cached aggregate of the resolved fragments: {@link #PREPARED_UNKNOWN} until
+         * every fragment is ready, {@link #PREPARED_REJECTED} if any is rejected, or the exact
+         * glyph total when the whole batch is replayable. The draw implementation updates these
+         * fields as fragments resolve so the renderer can avoid rescanning resolved batches.
+         */
+        int resolvedGlyphTotal = PREPARED_UNKNOWN;
+        int resolvedSegmentTotal;
         int fragmentOffset;
         float batchOriginX;
         float cellWidth;
@@ -125,6 +138,18 @@ abstract class EmojiBatchShapedCache {
     abstract int drawOrShape(Canvas canvas, Batch batch);
 
     abstract int drawOrShape(Canvas canvas, PreparedBatch batch);
+
+    /**
+     * Replay a visual-grid batch whose fragments were already resolved and validated by an
+     * earlier {@link #drawOrShape(Canvas, PreparedBatch)} call. Skips rebuilding the request and
+     * re-running the admission checks; returns false when replay limits reject the batch.
+     */
+    abstract boolean replayPreparedVisual(Canvas canvas, Paint paint, float baselineY,
+                                          int fragmentCount, Object[] resolvedFragments,
+                                          int fragmentBase, float batchOriginX, float cellWidth,
+                                          int[] fragments, int columnOffset, int columnStride,
+                                          int[] spanColumns, int spanOffset, int spanStride,
+                                          int totalGlyphs, int totalSegments);
 
     /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous, mirroring
@@ -183,6 +208,17 @@ abstract class EmojiBatchShapedCache {
     static long hashFragment(int mode, int skewBits, int scaleXBits, int textSizeBits,
                              boolean fakeBold, long configHash, char[] text, int start,
                              int count) {
+        return hashFragmentFromBase(hashFragmentBase(configHash, mode, skewBits, scaleXBits,
+            textSizeBits, fakeBold), text, start, count);
+    }
+
+    /**
+     * Hash prefix shared by every fragment of one batch: configuration, mode and paint shape.
+     * Computing it once per batch or row plan avoids repeating the constant FNV mixes for each
+     * fragment while keeping the exact same hash value as {@link #hashFragment}.
+     */
+    static long hashFragmentBase(long configHash, int mode, int skewBits, int scaleXBits,
+                                 int textSizeBits, boolean fakeBold) {
         long hash = FNV_OFFSET;
         hash = mix(hash, configHash);
         hash = mix(hash, mode);
@@ -190,7 +226,12 @@ abstract class EmojiBatchShapedCache {
         hash = mix(hash, scaleXBits);
         hash = mix(hash, textSizeBits);
         hash = mix(hash, fakeBold ? 1 : 0);
-        hash = mix(hash, count);
+        return hash;
+    }
+
+    /** Complete a fragment hash started by {@link #hashFragmentBase}. */
+    static long hashFragmentFromBase(long baseHash, char[] text, int start, int count) {
+        long hash = mix(baseHash, count);
         for (int i = start, end = start + count; i < end; i++) {
             hash = mix(hash, text[i]);
         }

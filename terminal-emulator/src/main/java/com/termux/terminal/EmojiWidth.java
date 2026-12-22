@@ -101,6 +101,101 @@ public final class EmojiWidth {
     }
 
     /**
+     * End of a cluster (high 32 bits) and its display width (low 32 bits) in one scan.
+     *
+     * <p>Equivalent to calling {@link #clusterEnd} and then
+     * {@link #clusterWidthAtEnd} with that end, without decoding the base code point and
+     * probing its width twice or walking a complex sequence twice. Cluster boundaries come
+     * from the same rules as {@link #clusterEnd}.</p>
+     */
+    public static long clusterEndAndWidth(char[] chars, int start, int limit) {
+        final int from = Math.max(start, 0);
+        final int to = Math.min(limit, chars.length);
+        if (from >= to) {
+            return ((long) to) << 32;
+        }
+        final char first = chars[from];
+        final int base;
+        final int baseEnd;
+        final int baseWidth;
+        if (first >= ' ' && first < 0x7f) {
+            // Printable ASCII always has positive width, is never a regional indicator, and
+            // terminates the cluster right after the base unless a non-ASCII code point follows.
+            baseEnd = from + 1;
+            if (baseEnd < to) {
+                final char next = chars[baseEnd];
+                if (next >= ' ' && next < 0x7f) {
+                    return (((long) baseEnd) << 32) | 1L;
+                }
+            }
+            base = first;
+            baseWidth = 1;
+        } else {
+            base = codePointAt(chars, from, to);
+            baseEnd = from + Character.charCount(base);
+            baseWidth = WcWidth.width(base);
+            if (EmojiWidthData.isRegionalIndicator(base)) {
+                final int end = regionalPairEnd(chars, baseEnd, to);
+                final int width = baseWidth <= 0 ? 0
+                    : regionalWidth(chars, from, end, base, baseWidth);
+                return (((long) end) << 32) | (width & 0xFFFFFFFFL);
+            }
+            if (baseWidth <= 0) {
+                return ((long) baseEnd) << 32;
+            }
+            // A positive-width non-ASCII base followed by printable ASCII also ends the cluster
+            // at the base, without decoding the next code point or probing its width table.
+            if (baseEnd < to) {
+                final char next = chars[baseEnd];
+                if (next >= ' ' && next < 0x7f) {
+                    return (((long) baseEnd) << 32) | (baseWidth & 0xFFFFFFFFL);
+                }
+            }
+        }
+        // Most clusters are a single code point followed by a positive-width cell. Only
+        // read the base pictographic bit and evaluate the width rules once tail code points
+        // are actually consumed; with an empty tail the result is exactly baseWidth.
+        int index = baseEnd;
+        int flags = 0;
+        boolean baseFlagAdded = false;
+        while (index < to) {
+            final int codePoint = codePointAt(chars, index, to);
+            if (codePoint == ZWJ) {
+                if (!baseFlagAdded) {
+                    flags |= isJoinTarget(base) ? FLAG_PICTOGRAPHIC : 0;
+                    baseFlagAdded = true;
+                }
+                final int afterJoiner = index + Character.charCount(codePoint);
+                flags |= FLAG_JOINER;
+                if (afterJoiner < to) {
+                    final int joined = codePointAt(chars, afterJoiner, to);
+                    if (isJoinTarget(joined)) {
+                        flags |= flagForClusterCodePoint(joined);
+                        index = afterJoiner + Character.charCount(joined);
+                        continue;
+                    }
+                }
+                index = afterJoiner;
+                break;
+            }
+            if (WcWidth.width(codePoint) > 0) {
+                break;
+            }
+            if (!baseFlagAdded) {
+                flags |= isJoinTarget(base) ? FLAG_PICTOGRAPHIC : 0;
+                baseFlagAdded = true;
+            }
+            flags |= flagForClusterCodePoint(codePoint);
+            index += Character.charCount(codePoint);
+        }
+        if (index == baseEnd) {
+            return (((long) baseEnd) << 32) | (baseWidth & 0xFFFFFFFFL);
+        }
+        final int width = emojiClusterWidth(base, baseWidth, flags);
+        return (((long) index) << 32) | (width & 0xFFFFFFFFL);
+    }
+
+    /**
      * Width of the complete cluster starting at {@code start}: 0, 1 or 2.
      */
     public static int clusterWidth(char[] chars, int start, int limit) {

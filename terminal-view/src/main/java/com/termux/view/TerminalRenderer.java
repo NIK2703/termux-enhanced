@@ -2339,6 +2339,9 @@ public final class TerminalRenderer {
         // example a Devanagari base plus a spacing matra is one wide native cell), so complex
         // rows must render from that layout instead of re-segmenting the packed text.
         final boolean rowHasCellLayout = rowHasComplexChars && lineObject.hasCellLayout();
+        // Cached once so the per-run emoji geometry check below does not call into the row for
+        // every emoji cell of a dense emoji line.
+        final int rowNativeColumns = rowHasCellLayout ? lineObject.getColumns() : 0;
 
         // T8 ("tail-run"): for plain rows, find the first column of the blank tail before the
         // main column loop, so the loop can run in a cheaper "tail mode" from that column on.
@@ -2405,6 +2408,14 @@ public final class TerminalRenderer {
             }
         }
 
+        // G3's maintained uniform-suffix bound also gives the common fully uniform row a
+        // constant style and underline colour: read them once instead of per cell.
+        final int styleUniformFrom = lineObject.getStyleUniformFromColumn();
+        final boolean rowUniformStyle = columns > 0 && styleUniformFrom == 0;
+        final long rowUniformStyleValue = rowUniformStyle ? lineObject.getStyle(0) : 0L;
+        final int rowUniformUnderlineColor = rowUniformStyle
+            ? resolveUnderlineColor(lineObject, 0, rowUniformStyleValue, palette) : 0;
+
         // G3: everything from `g3Start` to the right edge is provably
         //   · a blank (' ') cell — the T8 pre-scan above,
         //   · one char wide — the row has no wide/surrogate/combining char,
@@ -2418,11 +2429,13 @@ public final class TerminalRenderer {
         // optimisation simply does not fire and the row is walked as before.
         int g3Start = columns;
         if (tailStartCol < columns) {
-            final int uniformFrom = lineObject.getStyleUniformFromColumn();
-            final int candidate = (uniformFrom > tailStartCol) ? uniformFrom : tailStartCol;
+            final int candidate = (styleUniformFrom > tailStartCol)
+                ? styleUniformFrom : tailStartCol;
             // A cursor or a selection inside the tail would have to split it, so bail out
-            // instead — correctness before speed, and both are rare.
-            if (candidate < columns && cursorX < candidate && (selx1 < 0 || selx2 < candidate)) {
+            // instead — correctness before speed, and both are rare. For rows after the
+            // selection's first row selx1 is -1 (selection starts at column 0), so the
+            // selection's presence in the tail is decided by selx2 alone.
+            if (candidate < columns && cursorX < candidate && selx2 < candidate) {
                 g3Start = candidate;
             }
         }
@@ -2488,6 +2501,10 @@ public final class TerminalRenderer {
         // Previous cell's code point, used to split the "bad" fl/fi/st pairs exactly like
         // Ghostty's run iterator does so ordinary word ligatures never form inside the text.
         int previousCodePoint = 0;
+        final boolean hasCursor = cursorX >= 0;
+        // Multi-row selections pass selx1 = -1 on every row after the first (the selection
+        // starts at column 0 there), so selx2 is the reliable "row is selected" marker.
+        final boolean hasSelection = selx2 >= 0;
 
         for (int column = 0; column < lastColumn; ) {
             final boolean inTail = column >= tailStartCol;
@@ -2509,6 +2526,9 @@ public final class TerminalRenderer {
             // ASCII, BMP non-surrogate and surrogate-pair cells are known to be exact here, so
             // the hot loop no longer calls Character.charCount() again after decoding.
             boolean clusterHasContinuation = false;
+            // For complex rows this is resolved once per cell below; the visual-grid width
+            // branch and the run builder both need it, so neither re-queries the emoji tables.
+            boolean emojiCluster = false;
             if (tailCell) {
                 charAtIndex = ' ';
                 charsForCodePoint = 1;
@@ -2518,8 +2538,9 @@ public final class TerminalRenderer {
             } else {
                 charAtIndex = line[currentCharIndex];
                 if (rowHasCellLayout) {
-                    final int cellLength = lineObject.getCellTextLength(column);
-                    final int cellWidth = lineObject.getCellDisplayWidth(column);
+                    final int cellLayout = lineObject.getCellLayout(column);
+                    final int cellLength = cellLayout >>> 16;
+                    final int cellWidth = cellLayout & 0xFF;
                     if (cellWidth <= 0 || cellLength <= 0) {
                         // Spacer cell with no packed text: paint one blank column without
                         // consuming the next cell's characters.
@@ -2529,7 +2550,9 @@ public final class TerminalRenderer {
                         codePointWcWidth = 1;
                         measuredCodePointWidth = fontWidth;
                     } else {
-                        final boolean wideBlankCell = cellLength > 1
+                        // Compare the already loaded first char first: wide CJK and emoji cells
+                        // have cellLength > 1 too, and only all-space cells need the full walk.
+                        final boolean wideBlankCell = cellLength > 1 && charAtIndex == ' '
                             && isAllSpaces(line, currentCharIndex, cellLength);
                         final boolean isHighSurrogate =
                             !wideBlankCell && Character.isHighSurrogate(charAtIndex);
@@ -2538,6 +2561,10 @@ public final class TerminalRenderer {
                             : charAtIndex;
                         charsForCodePoint = cellLength;
                         codePointWcWidth = cellWidth;
+                        // Wide blank cells carry only spaces, which are neither Emoji nor
+                        // Extended_Pictographic; skip the Unicode table probes for them.
+                        emojiCluster = !wideBlankCell
+                            && isEmojiCluster(codePoint, codePointWcWidth);
                         if (wideBlankCell) {
                             // A wide blank/placeholder cell carries one space per display
                             // column. It is trailing blank content, not a multi-char cluster:
@@ -2545,9 +2572,9 @@ public final class TerminalRenderer {
                             clusterHasContinuation = false;
                             measuredCodePointWidth = cellWidth * fontWidth;
                         } else {
-                            clusterHasContinuation = charsForCodePoint > Character.charCount(codePoint);
+                            clusterHasContinuation = charsForCodePoint > (isHighSurrogate ? 2 : 1);
                             if (clusterHasContinuation) {
-                                if (mVisualGrid && isEmojiCluster(codePoint, codePointWcWidth)) {
+                                if (mVisualGrid && emojiCluster) {
                                     // The visual cluster walk measures the exact shaped run only
                                     // when it draws; classification needs no native measurement.
                                     measuredCodePointWidth = fontWidth2;
@@ -2561,8 +2588,7 @@ public final class TerminalRenderer {
                                 localGraphic = Minifont.handles(codePoint);
                                 if (localGraphic) {
                                     measuredCodePointWidth = 0f;
-                                } else if (mVisualGrid
-                                        && isEmojiCluster(codePoint, codePointWcWidth)) {
+                                } else if (mVisualGrid && emojiCluster) {
                                     measuredCodePointWidth = fontWidth2;
                                 } else {
                                     measuredCodePointWidth = measureCodePoint(codePoint, line,
@@ -2576,16 +2602,32 @@ public final class TerminalRenderer {
                     // hold emoji sequences. Measure the whole grapheme cluster
                     // as one cell slot instead of walking its code points and
                     // letting the combining-char eater hide the mismatch.
-                    final boolean isHighSurrogate = Character.isHighSurrogate(charAtIndex);
-                    codePoint = isHighSurrogate
-                        ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1])
-                        : charAtIndex;
-                    final int clusterEnd = EmojiWidth.clusterEnd(line, currentCharIndex, charsUsedInLine);
-                    charsForCodePoint = clusterEnd - currentCharIndex;
-                    codePointWcWidth = EmojiWidth.clusterWidthAtEnd(line, currentCharIndex, clusterEnd);
-                    clusterHasContinuation = charsForCodePoint > Character.charCount(codePoint);
+                    // A printable ASCII cell followed by printable ASCII or the end of the text is
+                    // provably the exact one-char cluster clusterEndAndWidth() reports, without a
+                    // helper call or code-point/width table probe.
+                    if (charAtIndex >= ' ' && charAtIndex < 0x7f
+                            && (currentCharIndex + 1 >= charsUsedInLine
+                                || (line[currentCharIndex + 1] >= ' '
+                                    && line[currentCharIndex + 1] < 0x7f))) {
+                        codePoint = charAtIndex;
+                        charsForCodePoint = 1;
+                        codePointWcWidth = 1;
+                        clusterHasContinuation = false;
+                    } else {
+                        final boolean isHighSurrogate = Character.isHighSurrogate(charAtIndex);
+                        codePoint = isHighSurrogate
+                            ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1])
+                            : charAtIndex;
+                        final long cluster = EmojiWidth.clusterEndAndWidth(line,
+                            currentCharIndex, charsUsedInLine);
+                        final int clusterEnd = (int) (cluster >>> 32);
+                        charsForCodePoint = clusterEnd - currentCharIndex;
+                        codePointWcWidth = (int) cluster;
+                        clusterHasContinuation = charsForCodePoint > (isHighSurrogate ? 2 : 1);
+                        emojiCluster = isEmojiCluster(codePoint, codePointWcWidth);
+                    }
                     if (clusterHasContinuation) {
-                        if (mVisualGrid && isEmojiCluster(codePoint, codePointWcWidth)) {
+                        if (mVisualGrid && emojiCluster) {
                             measuredCodePointWidth = fontWidth2;
                         } else {
                             measuredCodePointWidth =
@@ -2600,8 +2642,7 @@ public final class TerminalRenderer {
                         // for every box-drawing or block cell in a full-screen bitmap.
                         if (localGraphic) {
                             measuredCodePointWidth = 0f;
-                        } else if (mVisualGrid
-                                && isEmojiCluster(codePoint, codePointWcWidth)) {
+                        } else if (mVisualGrid && emojiCluster) {
                             measuredCodePointWidth = fontWidth2;
                         } else {
                             measuredCodePointWidth = measureCodePoint(codePoint, line,
@@ -2627,16 +2668,11 @@ public final class TerminalRenderer {
                         : measureCodePoint(codePoint, line, currentCharIndex, charsForCodePoint);
                 }
             }
-            final boolean emojiCluster = !tailCell && rowHasComplexChars
-                && isEmojiCluster(codePoint, codePointWcWidth);
-            // G5: the width the cell is supposed to occupy — wcwidth is 0, 1 or 2, so
-            // the multiply is avoided for the (by far most common) single-width case.
-            final float expectedCodePointWidth = (codePointWcWidth == 1) ? fontWidth
-                : (codePointWcWidth == 2) ? fontWidth2 : codePointWcWidth * fontWidth;
-            final boolean insideCursor = cursorX == column || codePointWcWidth == 2 && cursorX == column + 1;
-            final boolean insideSelection = column >= selx1 && column <= selx2;
-            final long style = lineObject.getStyle(column);
-            final int underlineColor = resolveUnderlineColor(lineObject, column, style, palette);
+            final long style = rowUniformStyle
+                ? rowUniformStyleValue : lineObject.getStyle(column);
+            final int underlineColor = rowUniformStyle
+                ? rowUniformUnderlineColor
+                : resolveUnderlineColor(lineObject, column, style, palette);
 
             // Local graphics are drawn from integer cell geometry, never from the fallback font's
             // advance or ink box. Forcing the mismatch flag off here also keeps the old
@@ -2645,8 +2681,8 @@ public final class TerminalRenderer {
             // sequence) must stay on the fallback path: the minifont rasteriser can only draw the
             // base glyph, and advancing a continuation as a full cell would shift the rest of the
             // run. Keeping the whole cluster in drawTextRun() also preserves the combining mark.
-            final boolean minifont = !tailCell && !clusterHasContinuation
-                && localGraphic;
+            // localGraphic is only ever assigned in the non-tail, non-continuation branches above.
+            final boolean minifont = localGraphic;
             // A glyph whose measured width differs from what wcwidth() predicts — a font that is not
             // truly monospace, or an exotic character like a smiley that android's font
             // renders wide — is drawn scaled to the width wcwidth() expects.
@@ -2654,9 +2690,19 @@ public final class TerminalRenderer {
             // point of every frame removed from the hottest loop in the renderer.
             // T8: the tail's ' ' is already known to match (the row was disqualified above when
             // it didn't), so this collapses to false with no multiply.
-            final boolean fontWidthMismatch = minifont ? false : (tailCell ? false
-                : (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) ? asciiMismatch[charAtIndex]
-                : Math.abs(measuredCodePointWidth - expectedCodePointWidth) > fontWidthTolerance);
+            // G5: the expected cell width is only needed for a non-ASCII mismatch test or
+            // ratio; the ASCII table already answers the common case without the arithmetic.
+            final boolean fontWidthMismatch;
+            if (minifont || tailCell) {
+                fontWidthMismatch = false;
+            } else if (charAtIndex < TerminalConstants.Unicode.ASCII_LIMIT) {
+                fontWidthMismatch = asciiMismatch[charAtIndex];
+            } else {
+                final float expected = (codePointWcWidth == 1) ? fontWidth
+                    : (codePointWcWidth == 2) ? fontWidth2 : codePointWcWidth * fontWidth;
+                fontWidthMismatch =
+                    Math.abs(measuredCodePointWidth - expected) > fontWidthTolerance;
+            }
 
             // A3: how much this code point's measured width deviates from the cell width it is
             // supposed to occupy. A run is drawn with a single canvas scale derived from its
@@ -2670,8 +2716,14 @@ public final class TerminalRenderer {
             // each per glyph. The result is pixel-identical — every glyph in the run is scaled
             // by exactly the factor it would have had on its own. Anything less than exact
             // equality goes back to the old one-run-per-glyph behaviour.
-            final float mismatchRatio = (fontWidthMismatch && codePointWcWidth > 0)
-                ? measuredCodePointWidth / expectedCodePointWidth : -1.f;
+            final float mismatchRatio;
+            if (fontWidthMismatch && codePointWcWidth > 0) {
+                final float expected = (codePointWcWidth == 1) ? fontWidth
+                    : (codePointWcWidth == 2) ? fontWidth2 : codePointWcWidth * fontWidth;
+                mismatchRatio = measuredCodePointWidth / expected;
+            } else {
+                mismatchRatio = -1.f;
+            }
             final boolean scaleChanged = fontWidthMismatch && lastRunFontWidthMismatch
                 && (mismatchRatio < 0.f || lastRunMismatchRatio < 0.f || mismatchRatio != lastRunMismatchRatio);
 
@@ -2691,26 +2743,63 @@ public final class TerminalRenderer {
             // Run-level fast-path gate for the visual text pass. Local graphics are ignored
             // because they are painted by the minifont pass. Everything else must be an atomic
             // one-column cluster: wide, emoji, combining and fallback clusters go through the
-            // cluster walk, where their own span and advance determine the spacing.
-            final boolean nonAtomicCluster = clusterHasContinuation || codePointWcWidth != 1
-                    || emojiCluster || fontWidthMismatch || blockFill;
-            final boolean singleColumnCell = minifont
-                    || (!nonAtomicCluster && charsForCodePoint == 1);
+            // cluster walk, where their own span and advance determine the spacing. A plain row
+            // (no non-one-width/surrogate cells) guarantees one-column atomic cells, so the
+            // continuation/width/emoji checks collapse to the mismatch/block flags alone.
+            final boolean nonAtomicCluster;
+            final boolean singleColumnCell;
+            if (rowHasComplexChars) {
+                nonAtomicCluster = clusterHasContinuation || codePointWcWidth != 1
+                        || emojiCluster || fontWidthMismatch || blockFill;
+                singleColumnCell = minifont
+                        || (!nonAtomicCluster && charsForCodePoint == 1);
+            } else {
+                nonAtomicCluster = fontWidthMismatch || blockFill;
+                singleColumnCell = minifont || !nonAtomicCluster;
+            }
 
             // Ghostty breaks a run between f+l/f+i and s+t before shaping so fonts with
             // standard text ligatures do not merge ordinary words in terminal text.
-            final boolean badLigaturePair = !tailCell
-                    && codePointWcWidth == 1 && charsForCodePoint == 1
-                    && ((previousCodePoint == 'f' && (codePoint == 'l' || codePoint == 'i'))
-                        || (previousCodePoint == 's' && codePoint == 't'));
-            final boolean runStyleBoundary = emojiCluster || lastRunEmojiCluster
+            // previousCodePoint is only ever 0, 'f' or 's', so a single zero test rejects the
+            // common case before loading the tail/width/ligature conditions.
+            // On a plain row every cell is one char wide without continuations, and only ASCII
+            // f/s can start a split pair, so the width/count tests collapse away.
+            final boolean badLigaturePair = previousCodePoint != 0
+                    && (rowHasComplexChars
+                        ? codePointWcWidth == 1 && charsForCodePoint == 1
+                        : true)
+                    && (previousCodePoint == 'f'
+                        ? (codePoint == 'l' || codePoint == 'i')
+                        : codePoint == 't');
+            // The very first cell must open a run even on a uniform row, where style
+            // changes are impossible by construction and the comparison is skipped.
+            final boolean styleBoundary = lastRunStartColumn < 0
+                    || (!rowUniformStyle
+                        && (style != lastRunStyle || underlineColor != lastRunUnderlineColor));
+            final boolean emojiBoundary = rowHasComplexChars
+                    && (emojiCluster || lastRunEmojiCluster);
+            final boolean runStyleBoundary = emojiBoundary
                     || blockFill != lastRunBlockFill
                     || minifont != lastRunMinifont
-                    || style != lastRunStyle || underlineColor != lastRunUnderlineColor
+                    || styleBoundary
                     || badLigaturePair;
-            final boolean runRangeBoundary = insideCursor != lastRunInsideCursor
+            final boolean insideCursor;
+            final boolean insideSelection;
+            final boolean runRangeBoundary;
+            if (hasCursor || hasSelection) {
+                insideCursor = hasCursor && (cursorX == column
+                    || (rowHasComplexChars && codePointWcWidth == 2
+                        && cursorX == column + 1));
+                insideSelection = hasSelection && column >= selx1 && column <= selx2;
+                runRangeBoundary = insideCursor != lastRunInsideCursor
                     || insideSelection != lastRunInsideSelection
                     || fontWidthMismatch != lastRunFontWidthMismatch || scaleChanged;
+            } else {
+                insideCursor = false;
+                insideSelection = false;
+                runRangeBoundary = fontWidthMismatch != lastRunFontWidthMismatch
+                    || scaleChanged;
+            }
             final boolean minifontUniformBoundary = blockFill && minifont
                     && (uniformBlockFill || lastRunMinifontUniform != 0)
                     && codePoint != lastRunMinifontUniform;
@@ -2749,7 +2838,7 @@ public final class TerminalRenderer {
                 // use, exactly as the old markBatchableVisualEmojiSpans() verification did.
                 lastRunEmojiGeometry = emojiCluster
                     && (rowHasCellLayout
-                        ? column < lineObject.getColumns()
+                        ? column < rowNativeColumns
                         : true);
                 lastRunAsciiOnly = true;
                 lastRunAllSingleColumn = true;
@@ -2769,8 +2858,14 @@ public final class TerminalRenderer {
             }
             lastRunAsciiOnly &= asciiCell;
             lastRunAllSingleColumn &= singleColumnCell;
-            previousCodePoint = (!tailCell && !clusterHasContinuation
-                    && codePointWcWidth == 1 && charsForCodePoint == 1) ? codePoint : 0;
+            // Only f/s can start a split ligature pair, so no other code point needs to be
+            // carried to the next cell (0 behaves identically in badLigaturePair).
+            previousCodePoint = (codePoint == 'f' || codePoint == 's')
+                && (rowHasComplexChars
+                    ? !clusterHasContinuation && codePointWcWidth == 1
+                        && charsForCodePoint == 1
+                    : true)
+                ? codePoint : 0;
             measuredWidthForRun += measuredCodePointWidth;
             column += codePointWcWidth;
             currentCharIndex += charsForCodePoint;
@@ -2794,22 +2889,36 @@ public final class TerminalRenderer {
             // is not 1, or a surrogate pair": a zero-width (combining) char sets it, so a row
             // without it provably has no combining mark here and the loop can be skipped
             // wholesale. Measured on the render scan stand: 16.6 -> 14.3 µs/frame on its own.
+            //
+            // The cluster scan already consumed every trailing zero-width code point behind a
+            // positive-width base. Only a zero-width cluster (leading combining mark), a
+            // regional-indicator cluster (whose pair scan stops after the pair) or a cluster
+            // ending at a dangling ZWJ can still be followed by uneaten combining marks, so
+            // dense wide/surrogate rows skip the next-code-point width lookup. The test is
+            // evaluated only inside the complex non-layout branch so plain rows keep their
+            // single flag check per cell.
             if (rowHasComplexChars && !rowHasCellLayout) {
-                while (currentCharIndex < charsUsedInLine) {
-                    // A cluster's width is zero exactly when its base code point has
-                    // zero width, so the whole-cluster scan is unnecessary here.
-                    final int nextCodePoint =
-                        Character.codePointAt(line, currentCharIndex, charsUsedInLine);
-                    if (WcWidth.width(nextCodePoint) > 0) {
-                        break;
+                final boolean clusterEndedAtPositiveWidth = codePointWcWidth > 0
+                    && !EmojiWidthData.isRegionalIndicator(codePoint)
+                    && currentCharIndex > 0 && currentCharIndex <= charsUsedInLine
+                    && line[currentCharIndex - 1] != '\u200D';
+                if (!clusterEndedAtPositiveWidth) {
+                    while (currentCharIndex < charsUsedInLine) {
+                        // A cluster's width is zero exactly when its base code point has
+                        // zero width, so the whole-cluster scan is unnecessary here.
+                        final int nextCodePoint =
+                            Character.codePointAt(line, currentCharIndex, charsUsedInLine);
+                        if (WcWidth.width(nextCodePoint) > 0) {
+                            break;
+                        }
+                        // Eat combining chars so that they are treated as part of the last non-combining code point,
+                        // instead of e.g. being considered inside the cursor in the next run.
+                        currentCharIndex += Character.charCount(nextCodePoint);
+                        // F0: a combining mark over a *space* is visible, and a mark belongs to the
+                        // code point before it, so a run that swallowed any must keep its full text.
+                        runHasCombining = true;
+                        lastRunEmojiGeometry = false;
                     }
-                    // Eat combining chars so that they are treated as part of the last non-combining code point,
-                    // instead of e.g. being considered inside the cursor in the next run.
-                    currentCharIndex += Character.charCount(nextCodePoint);
-                    // F0: a combining mark over a *space* is visible, and a mark belongs to the
-                    // code point before it, so a run that swallowed any must keep its full text.
-                    runHasCombining = true;
-                    lastRunEmojiGeometry = false;
                 }
             }
         }
@@ -2851,10 +2960,12 @@ public final class TerminalRenderer {
             // decoration — underline and strike-through are painted by drawTextRun() across
             // blank cells too, so those runs keep their blanks (F0's `lastRunNoTrim` rule).
             final int tailColumns = columns - g3Start;
-            final long tailStyle = lineObject.getStyle(g3Start);
+            final long tailStyle = rowUniformStyle
+                ? rowUniformStyleValue : lineObject.getStyle(g3Start);
             final int tailEffect = TextStyle.decodeEffect(tailStyle);
-            final int tailUnderlineColor = resolveUnderlineColor(lineObject, g3Start,
-                tailStyle, palette);
+            final int tailUnderlineColor = rowUniformStyle
+                ? rowUniformUnderlineColor
+                : resolveUnderlineColor(lineObject, g3Start, tailStyle, palette);
             final boolean tailNoTrim = (tailEffect & PAINTED_DECORATION_MASK) != 0;
             addRun(source, g3Start, tailColumns, tailNoTrim ? tailColumns : 0, currentCharIndex, tailNoTrim ? tailColumns : 0,
                 tailColumns * fontWidth, tailStyle, tailEffect, tailUnderlineColor, false, cursorShape, reverseVideo, false,
@@ -2866,15 +2977,36 @@ public final class TerminalRenderer {
         // The merge decision only needs resolved colours and style bits, so compacting happens
         // in the same pass instead of walking the run array twice.
         int mergeWrite = 0;
+        // Adjacent runs split only by an emoji boundary or a non-mergeable flag usually share the
+        // exact same style, so reuse the previous palette resolution instead of decoding and
+        // looking up the same colours for every run.
+        long lastColorStyle = Long.MIN_VALUE;
+        int lastColorEffect = 0;
+        boolean lastColorReverse = false;
+        int lastForeground = 0;
+        int lastBackground = 0;
         for (int i = 0; i < mRunCount; i++) {
             final int base = i * RUN_STRIDE;
             final long style = ((long) mRunData[base + RUN_STYLE_HIGH] << 32)
                 | (mRunData[base + RUN_STYLE_LOW] & 0xFFFFFFFFL);
             final int effect = mRunData[base + RUN_EFFECT];
             final boolean reverse = mRunData[base + RUN_REVERSE_VIDEO] != 0;
-            resolveRunColors(style, effect, reverse, palette, mColorOut);
-            int foreground = mColorOut[0];
-            final int background = mColorOut[1];
+            int foreground;
+            final int background;
+            if (style == lastColorStyle && effect == lastColorEffect
+                    && reverse == lastColorReverse) {
+                foreground = lastForeground;
+                background = lastBackground;
+            } else {
+                resolveRunColors(style, effect, reverse, palette, mColorOut);
+                foreground = mColorOut[0];
+                background = mColorOut[1];
+                lastColorStyle = style;
+                lastColorEffect = effect;
+                lastColorReverse = reverse;
+                lastForeground = foreground;
+                lastBackground = background;
+            }
             final int backgroundMode = background == rawBgColor
                 ? RUN_BG_NONE : RUN_BG_TRANSLUCENT;
             int underlineColor = mRunData[base + RUN_UNDERLINE_COLOR];
@@ -3251,6 +3383,7 @@ public final class TerminalRenderer {
             // frame dirtyRect is null, so every row reaches the short-circuit immediately.
             final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
             final boolean clearDirty = dirtyRect != null;
+            final boolean hasSelection = selectionY1 >= 0;
             // The frame arrays are sized before the pre-pass and cannot be reallocated inside
             // this loop; keep them in locals so each row does not reload the renderer fields.
             final int[] rowBoundaries = mVisualRowBoundaries;
@@ -3271,7 +3404,7 @@ public final class TerminalRenderer {
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
                 int selx1 = -1;
                 int selx2 = -1;
-                if (row >= selectionY1 && row <= selectionY2) {
+                if (hasSelection && row >= selectionY1 && row <= selectionY2) {
                     if (row == selectionY1) {
                         selx1 = selectionX1;
                     }
@@ -3822,7 +3955,14 @@ public final class TerminalRenderer {
      */
     private static final int VISUAL_SPAN_SLOW_OFFSET = 9;
     private static final int VISUAL_SPAN_SLOW_COUNT = 10;
-    private static final int VISUAL_SPAN_STRIDE = 11;
+    /**
+     * Lazily computed shaped-run cache hash for an all-single-column ASCII span, stored as two
+     * 32-bit halves. Zero means not computed yet; the hash only depends on the span text and the
+     * renderer shaping configuration, so a frame hit avoids hashing every character again.
+     */
+    private static final int VISUAL_SPAN_SHAPED_HASH_LOW = 11;
+    private static final int VISUAL_SPAN_SHAPED_HASH_HIGH = 12;
+    private static final int VISUAL_SPAN_STRIDE = 13;
 
     /**
      * Draw-operation layout for {@link VisualRunCacheEntry#slowTextOps}. A uniform op maps to
@@ -3839,7 +3979,10 @@ public final class TerminalRenderer {
     private static final int VISUAL_OP_VALUE = 5;
     /** Uniform styled average advance bits; NaN when on-demand or unused. */
     private static final int VISUAL_OP_STYLED_ADVANCE = 6;
-    private static final int VISUAL_OP_STRIDE = 7;
+    /** Lazily computed shaped-run cache hash for an ASCII uniform op (two 32-bit halves). */
+    private static final int VISUAL_OP_SHAPED_HASH_LOW = 7;
+    private static final int VISUAL_OP_SHAPED_HASH_HIGH = 8;
+    private static final int VISUAL_OP_STRIDE = 9;
     private static final int VISUAL_OP_CLUSTER = 1;
     private static final int VISUAL_OP_ASCII = 1 << 1;
     private static final int VISUAL_STYLED_MASK = TextStyle.CHARACTER_ATTRIBUTE_BOLD
@@ -3863,7 +4006,14 @@ public final class TerminalRenderer {
     private static final int VISUAL_BATCH_FRAGMENT_COUNT = 3;
     private static final int VISUAL_BATCH_TEXT_START = 4;
     private static final int VISUAL_BATCH_TEXT_COUNT = 5;
-    private static final int VISUAL_BATCH_STRIDE = 6;
+    /**
+     * Per-batch aggregate of the resolved fragment shapes: glyph total (negative for unknown or
+     * permanently rejected) and segment total. Persisted in the row cache entry so steady frames
+     * replay a ready batch without rescanning every fragment token.
+     */
+    private static final int VISUAL_BATCH_RESOLVED_GLYPHS = 6;
+    private static final int VISUAL_BATCH_RESOLVED_SEGMENTS = 7;
+    private static final int VISUAL_BATCH_STRIDE = 8;
 
     /**
      * Precompute the decoded local-graphic spans and the merged vector-text spans once per
@@ -3900,6 +4050,11 @@ public final class TerminalRenderer {
         int activeEndColumn = 0;
         boolean activeCanExtend = false;
         boolean anyMinifontDecoration = false;
+        boolean anyStyledUniformSpan = false;
+        boolean anyCompiledSlowSpan = false;
+        boolean anyBatchableSpan = false;
+        final boolean emojiBatchActive =
+            mEmojiBatchShaping && mEmojiBatchShapedCache != null;
         for (int i = 0; i < runCount; i++) {
             final int base = i * RUN_STRIDE;
             // Coalesce painted backgrounds in the same run pass that builds the text and
@@ -3986,6 +4141,22 @@ public final class TerminalRenderer {
                     flags &= ~VISUAL_SPAN_ALL_SINGLE_COLUMN;
                 }
                 spans[offset + VISUAL_SPAN_FLAGS] = flags;
+                // The merged span covers more text; drop any hash cached for the old range.
+                spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
+                spans[offset + VISUAL_SPAN_SHAPED_HASH_HIGH] = 0;
+                if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0) {
+                    if ((flags & VISUAL_SPAN_BATCHABLE) != 0 && emojiBatchActive) {
+                        spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
+                        spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
+                    } else {
+                        anyCompiledSlowSpan = true;
+                    }
+                } else if ((effect & VISUAL_STYLED_MASK) != 0) {
+                    anyStyledUniformSpan = true;
+                }
+                if ((flags & VISUAL_SPAN_BATCHABLE) != 0) {
+                    anyBatchableSpan = true;
+                }
                 activeEndChar = endChar;
                 activeEndColumn = endColumn;
                 continue;
@@ -4018,6 +4189,21 @@ public final class TerminalRenderer {
                 flags |= VISUAL_SPAN_BATCHABLE;
             }
             spans[offset + VISUAL_SPAN_FLAGS] = flags;
+            spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
+            spans[offset + VISUAL_SPAN_SHAPED_HASH_HIGH] = 0;
+            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0) {
+                if ((flags & VISUAL_SPAN_BATCHABLE) != 0 && emojiBatchActive) {
+                    spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
+                    spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
+                } else {
+                    anyCompiledSlowSpan = true;
+                }
+            } else if ((effect & VISUAL_STYLED_MASK) != 0) {
+                anyStyledUniformSpan = true;
+            }
+            if ((flags & VISUAL_SPAN_BATCHABLE) != 0) {
+                anyBatchableSpan = true;
+            }
             spanCount++;
             activeSpan = offset;
             activeFirstBase = base;
@@ -4038,9 +4224,13 @@ public final class TerminalRenderer {
         }
         entry.backgroundRectCount = backgroundRectCount;
         entry.textSpanCount = spanCount;
-        buildVisualSpanStyledAdvances(spans, spanCount, text);
-        buildVisualSlowTextOps(entry, spans, spanCount, line, text);
-        buildVisualEmojiBatchPlan(entry, spans, spanCount, text);
+        if (anyStyledUniformSpan) {
+            buildVisualSpanStyledAdvances(spans, spanCount, text);
+        }
+        if (anyCompiledSlowSpan) {
+            buildVisualSlowTextOps(entry, spans, spanCount, line, text);
+        }
+        buildVisualEmojiBatchPlan(entry, spans, spanCount, text, anyBatchableSpan);
         entry.minifontGlyphCount = minifontGlyphCount;
         if (anyMinifontDecoration) {
             buildMinifontDecorations(entry);
@@ -4217,6 +4407,8 @@ public final class TerminalRenderer {
         ops[base + VISUAL_OP_SPAN_COLUMNS] = spanColumns;
         ops[base + VISUAL_OP_VALUE] = valueBits;
         ops[base + VISUAL_OP_STYLED_ADVANCE] = styledAdvanceBits;
+        ops[base + VISUAL_OP_SHAPED_HASH_LOW] = 0;
+        ops[base + VISUAL_OP_SHAPED_HASH_HIGH] = 0;
         return count + 1;
     }
 
@@ -4309,7 +4501,7 @@ public final class TerminalRenderer {
      * shaped, measured or placed.
      */
     private void buildVisualEmojiBatchPlan(VisualRunCacheEntry entry, int[] spans, int spanCount,
-                                           char[] text) {
+                                           char[] text, boolean anyBatchableSpan) {
         final boolean hadEmojiBatches = entry.emojiBatchCount > 0;
         entry.emojiBatchCount = 0;
         if (hadEmojiBatches && entry.emojiFragmentData != null) {
@@ -4319,7 +4511,8 @@ public final class TerminalRenderer {
             // every rebuild of an ordinary text row.
             Arrays.fill(entry.emojiFragmentData, null);
         }
-        if (spanCount <= 0 || !mEmojiBatchShaping || mEmojiBatchShapedCache == null) {
+        if (!anyBatchableSpan || spanCount <= 0 || !mEmojiBatchShaping
+                || mEmojiBatchShapedCache == null) {
             return;
         }
         final int fragmentCapacity = spanCount * EmojiBatchShapedCache.FRAGMENT_STRIDE;
@@ -4327,6 +4520,9 @@ public final class TerminalRenderer {
         long[] fragmentHashes = entry.emojiFragmentHashes;
         int[] batches = entry.emojiBatches;
         final long configHash = mEmojiBatchShapedCache.configHash;
+        final long fragmentHashBase = EmojiBatchShapedCache.hashFragmentBase(configHash,
+            EmojiBatchShapedCache.MODE_VISUAL, 0, mTextPaintScaleXBits, mTextPaintSizeBits,
+            false);
         int fragmentTotal = 0;
         int batchCount = 0;
         for (int i = 0; i < spanCount; ) {
@@ -4348,9 +4544,7 @@ public final class TerminalRenderer {
                 }
             }
             final int firstSpan = i;
-            final int effect = spans[offset + VISUAL_SPAN_EFFECT];
             final int foreColor = spans[offset + VISUAL_SPAN_FORE_COLOR];
-            final int underlineColor = spans[offset + VISUAL_SPAN_UNDERLINE_COLOR];
             final int batchColumn = spans[offset + VISUAL_SPAN_START_COLUMN];
             final int batchStartChar = spans[offset + VISUAL_SPAN_START_CHAR];
             final int firstSpanColumns = spans[offset + VISUAL_SPAN_WIDTH_COLUMNS];
@@ -4366,8 +4560,7 @@ public final class TerminalRenderer {
             fragments[f + EmojiBatchShapedCache.FRAGMENT_SPAN_COLUMNS] = firstSpanColumns;
             fragments[f + EmojiBatchShapedCache.FRAGMENT_TEXT_COLUMNS] = firstSpanColumns;
             fragmentHashes[fragmentOffset / EmojiBatchShapedCache.FRAGMENT_STRIDE] =
-                EmojiBatchShapedCache.hashFragment(EmojiBatchShapedCache.MODE_VISUAL, 0,
-                    mTextPaintScaleXBits, mTextPaintSizeBits, false, configHash, text,
+                EmojiBatchShapedCache.hashFragmentFromBase(fragmentHashBase, text,
                     batchStartChar, firstCharCount);
             fragmentTotal += EmojiBatchShapedCache.FRAGMENT_STRIDE;
             int lastSpan = i;
@@ -4376,12 +4569,10 @@ public final class TerminalRenderer {
                 final int nextOffset = j * VISUAL_SPAN_STRIDE;
                 final int nextFlags = spans[nextOffset + VISUAL_SPAN_FLAGS];
                 if ((nextFlags & VISUAL_SPAN_BATCHABLE) != 0) {
-                    if (spans[nextOffset + VISUAL_SPAN_EFFECT] != effect) {
-                        break;
-                    }
-                    if (spans[nextOffset + VISUAL_SPAN_FORE_COLOR] != foreColor
-                            || spans[nextOffset + VISUAL_SPAN_UNDERLINE_COLOR]
-                                != underlineColor) {
+                    // Batchable spans exclude styled, invisible and decorated effects, so the
+                    // only per-span paint input that changes their ink is the resolved foreground
+                    // colour; effect/underline metadata must not split a replay batch.
+                    if (spans[nextOffset + VISUAL_SPAN_FORE_COLOR] != foreColor) {
                         break;
                     }
                     if (spans[nextOffset + VISUAL_SPAN_START_COLUMN] != curColumn
@@ -4408,9 +4599,8 @@ public final class TerminalRenderer {
                     fragments[f + EmojiBatchShapedCache.FRAGMENT_TEXT_COLUMNS] =
                         nextSpanColumns;
                     fragmentHashes[fragmentTotal / EmojiBatchShapedCache.FRAGMENT_STRIDE] =
-                        EmojiBatchShapedCache.hashFragment(EmojiBatchShapedCache.MODE_VISUAL,
-                            0, mTextPaintScaleXBits, mTextPaintSizeBits, false, configHash,
-                            text, curChar, nextCharCount);
+                        EmojiBatchShapedCache.hashFragmentFromBase(fragmentHashBase, text,
+                            curChar, nextCharCount);
                     fragmentTotal += EmojiBatchShapedCache.FRAGMENT_STRIDE;
                     fragmentCount++;
                     curColumn += nextSpanColumns;
@@ -4421,14 +4611,9 @@ public final class TerminalRenderer {
                 }
                 // Between adjacent emoji fragments a painted span that is only ASCII spaces
                 // draws no ink and has no decoration; it can be crossed without changing
-                // z-order, so the next matching emoji fragment stays in the same batch.
-                if (!isVisualSpaceGapSpan(spans, j, text, effect, foreColor, underlineColor)) {
-                    break;
-                }
-                if (spans[nextOffset + VISUAL_SPAN_START_COLUMN] != curColumn
-                        || spans[nextOffset + VISUAL_SPAN_START_CHAR] != curChar) {
-                    break;
-                }
+                // z-order, so the next matching emoji fragment stays in the same batch. The
+                // gap walk below validates the first span too, so no separate pre-check is
+                // needed here.
                 int gapSpan = j;
                 int gapColumn = curColumn;
                 int gapChar = curChar;
@@ -4439,13 +4624,12 @@ public final class TerminalRenderer {
                     if ((gapFlags & VISUAL_SPAN_BATCHABLE) != 0) {
                         break;
                     }
-                    if (!isVisualSpaceGapSpan(spans, gapSpan, text, effect,
-                            foreColor, underlineColor)) {
+                    if (spans[gapOffset + VISUAL_SPAN_START_COLUMN] != gapColumn
+                            || spans[gapOffset + VISUAL_SPAN_START_CHAR] != gapChar) {
                         gapStopped = true;
                         break;
                     }
-                    if (spans[gapOffset + VISUAL_SPAN_START_COLUMN] != gapColumn
-                            || spans[gapOffset + VISUAL_SPAN_START_CHAR] != gapChar) {
+                    if (!isVisualSpaceGapSpan(spans, gapSpan, text)) {
                         gapStopped = true;
                         break;
                     }
@@ -4461,12 +4645,7 @@ public final class TerminalRenderer {
                 if ((nextFlags2 & VISUAL_SPAN_BATCHABLE) == 0) {
                     break;
                 }
-                if (spans[nextOffset2 + VISUAL_SPAN_EFFECT] != effect) {
-                    break;
-                }
-                if (spans[nextOffset2 + VISUAL_SPAN_FORE_COLOR] != foreColor
-                        || spans[nextOffset2 + VISUAL_SPAN_UNDERLINE_COLOR]
-                            != underlineColor) {
+                if (spans[nextOffset2 + VISUAL_SPAN_FORE_COLOR] != foreColor) {
                     break;
                 }
                 if (spans[nextOffset2 + VISUAL_SPAN_START_COLUMN] != gapColumn
@@ -4500,6 +4679,9 @@ public final class TerminalRenderer {
                 batches[b + VISUAL_BATCH_FRAGMENT_COUNT] = fragmentCount;
                 batches[b + VISUAL_BATCH_TEXT_START] = batchStartChar;
                 batches[b + VISUAL_BATCH_TEXT_COUNT] = textCount;
+                batches[b + VISUAL_BATCH_RESOLVED_GLYPHS] =
+                    EmojiBatchShapedCache.PREPARED_UNKNOWN;
+                batches[b + VISUAL_BATCH_RESOLVED_SEGMENTS] = 0;
                 batchCount++;
             }
             i = lastSpan + 1;
@@ -4516,15 +4698,13 @@ public final class TerminalRenderer {
         }
     }
 
-    private static boolean isVisualSpaceGapSpan(int[] spans, int index, char[] text,
-                                                int effect, int foreColor, int underlineColor) {
+    private static boolean isVisualSpaceGapSpan(int[] spans, int index, char[] text) {
         final int offset = index * VISUAL_SPAN_STRIDE;
         final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+        // A plain all-space span with no transform, emoji or decoration paints no ink at any
+        // colour or effect, so its style metadata cannot affect the surrounding emoji replay.
         if ((flags & (VISUAL_SPAN_MISMATCH | VISUAL_SPAN_EMOJI | VISUAL_SPAN_DECORATION
-                | VISUAL_SPAN_BATCHABLE)) != 0
-                || spans[offset + VISUAL_SPAN_EFFECT] != effect
-                || spans[offset + VISUAL_SPAN_FORE_COLOR] != foreColor
-                || spans[offset + VISUAL_SPAN_UNDERLINE_COLOR] != underlineColor) {
+                | VISUAL_SPAN_BATCHABLE)) != 0) {
             return false;
         }
         final int startChar = spans[offset + VISUAL_SPAN_START_CHAR];
@@ -4574,20 +4754,26 @@ public final class TerminalRenderer {
         final int[] spans = entry.textSpans;
         final int[] batches = entry.emojiBatches;
         final int batchCount = entry.emojiBatchCount;
-        int batchIndex = 0;
-        int i = 0;
-        while (i < count) {
-            if (batchIndex < batchCount) {
-                final int base = batchIndex * VISUAL_BATCH_STRIDE;
-                if (batches[base + VISUAL_BATCH_FIRST_SPAN] == i) {
-                    drawVisualEmojiBatchPlan(canvas, line, text, spans, entry, batchIndex);
-                    i = batches[base + VISUAL_BATCH_SPAN_END];
-                    batchIndex++;
-                    continue;
-                }
+        if (batchCount == 0) {
+            // Ordinary text rows have no emoji batch plan; skip the per-span batch-index
+            // check and keep the loop to the single span call.
+            for (int k = 0; k < count; k++) {
+                drawVisualSpan(canvas, line, text, spans, k, entry);
             }
-            drawVisualSpan(canvas, line, text, spans, i, entry);
-            i++;
+            return;
+        }
+        int i = 0;
+        for (int batchIndex = 0; batchIndex < batchCount; batchIndex++) {
+            final int base = batchIndex * VISUAL_BATCH_STRIDE;
+            final int firstSpan = batches[base + VISUAL_BATCH_FIRST_SPAN];
+            while (i < firstSpan) {
+                drawVisualSpan(canvas, line, text, spans, i++, entry);
+            }
+            drawVisualEmojiBatchPlan(canvas, line, text, spans, entry, batchIndex);
+            i = batches[base + VISUAL_BATCH_SPAN_END];
+        }
+        while (i < count) {
+            drawVisualSpan(canvas, line, text, spans, i++, entry);
         }
     }
 
@@ -4611,34 +4797,51 @@ public final class TerminalRenderer {
             return;
         }
         final int firstOffset = firstSpan * VISUAL_SPAN_STRIDE;
+        // Batchable spans are never bold/italic/styled, and visualTextPaint always returns a
+        // cache-owned CachedVectorPaint, so the replay paint needs no redundant admission probe.
         final Paint paint = visualTextPaint(spans[firstOffset + VISUAL_SPAN_EFFECT],
             spans[firstOffset + VISUAL_SPAN_FORE_COLOR]);
-        if (!(paint instanceof CachedVectorPaint)) {
-            for (int k = firstSpan; k < spanEnd; k++) {
-                drawVisualSpan(canvas, line, text, spans, k, entry);
-            }
-            return;
-        }
         final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
-        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
-            for (int k = firstSpan; k < spanEnd; k++) {
-                drawVisualSpan(canvas, line, text, spans, k, entry);
+        final int[] batches = entry.emojiBatches;
+        final int resolvedGlyphTotal = batches[bbase + VISUAL_BATCH_RESOLVED_GLYPHS];
+        final int fragmentOffset = batches[bbase + VISUAL_BATCH_FRAGMENT_OFFSET];
+        final int fragmentCount = batches[bbase + VISUAL_BATCH_FRAGMENT_COUNT];
+        final float batchOriginX = visualTextColumnX(
+            spans[firstOffset + VISUAL_SPAN_START_COLUMN]);
+        final float cellWidth = mVisualTextCellWidth;
+        // The legacy cluster draw forces zero letter spacing on the shared cached paint; a hit
+        // must draw with the same paint state.
+        setPaintLetterSpacing(paint, 0f);
+        if (resolvedGlyphTotal >= 0) {
+            // Steady-state plan: every fragment is already resolved and validated, so replay
+            // directly without rebuilding the request or repeating admission checks.
+            if (cache.replayPreparedVisual(canvas, paint, mVisualTextBaseline, fragmentCount,
+                    entry.emojiFragmentData, fragmentOffset / EmojiBatchShapedCache.FRAGMENT_STRIDE,
+                    batchOriginX, cellWidth, entry.emojiFragments,
+                    fragmentOffset + EmojiBatchShapedCache.FRAGMENT_COLUMN,
+                    EmojiBatchShapedCache.FRAGMENT_STRIDE, entry.emojiFragments,
+                    fragmentOffset + EmojiBatchShapedCache.FRAGMENT_SPAN_COLUMNS,
+                    EmojiBatchShapedCache.FRAGMENT_STRIDE, resolvedGlyphTotal,
+                    batches[bbase + VISUAL_BATCH_RESOLVED_SEGMENTS])) {
+                return;
             }
+            batches[bbase + VISUAL_BATCH_RESOLVED_GLYPHS] = EmojiBatchShapedCache.PREPARED_REJECTED;
+            drawRejectedVisualEmojiBatch(canvas, line, text, spans, entry, firstSpan, spanEnd);
             return;
         }
         final EmojiBatchShapedCache.PreparedBatch batch = mEmojiPreparedBatch;
-        final int[] batches = entry.emojiBatches;
         batch.text = text;
         batch.textStart = batches[bbase + VISUAL_BATCH_TEXT_START];
         batch.textCount = batches[bbase + VISUAL_BATCH_TEXT_COUNT];
-        batch.fragmentCount = batches[bbase + VISUAL_BATCH_FRAGMENT_COUNT];
+        batch.fragmentCount = fragmentCount;
         batch.fragments = entry.emojiFragments;
         batch.fragmentHashes = entry.emojiFragmentHashes;
         batch.resolvedFragments = entry.emojiFragmentData;
-        batch.fragmentOffset = batches[bbase + VISUAL_BATCH_FRAGMENT_OFFSET];
-        batch.batchOriginX = visualTextColumnX(
-            spans[firstOffset + VISUAL_SPAN_START_COLUMN]);
-        batch.cellWidth = mVisualTextCellWidth;
+        batch.fragmentOffset = fragmentOffset;
+        batch.resolvedGlyphTotal = resolvedGlyphTotal;
+        batch.resolvedSegmentTotal = batches[bbase + VISUAL_BATCH_RESOLVED_SEGMENTS];
+        batch.batchOriginX = batchOriginX;
+        batch.cellWidth = cellWidth;
         batch.baselineY = mVisualTextBaseline;
         batch.paint = paint;
         batch.cellFitted = mCellFitted;
@@ -4646,25 +4849,34 @@ public final class TerminalRenderer {
         batch.scaleXBits = cachedPaint.scaleXBits;
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
-        setPaintLetterSpacing(paint, 0f);
         final int result = cache.drawOrShape(canvas, batch);
+        if (batch.resolvedGlyphTotal != resolvedGlyphTotal) {
+            batches[bbase + VISUAL_BATCH_RESOLVED_GLYPHS] = batch.resolvedGlyphTotal;
+            batches[bbase + VISUAL_BATCH_RESOLVED_SEGMENTS] = batch.resolvedSegmentTotal;
+        }
         if (result == EmojiBatchShapedCache.RESULT_HIT) {
             return;
         }
         if (result == EmojiBatchShapedCache.RESULT_REJECTED) {
-            for (int k = firstSpan; k < spanEnd; k++) {
-                final int offset = k * VISUAL_SPAN_STRIDE;
-                if ((spans[offset + VISUAL_SPAN_FLAGS] & VISUAL_SPAN_BATCHABLE) != 0) {
-                    final int single = drawVisualEmojiBatch(canvas, text, spans, k, k + 1);
-                    if (single == EmojiBatchShapedCache.RESULT_HIT) {
-                        continue;
-                    }
-                }
-                drawVisualSpan(canvas, line, text, spans, k, entry);
-            }
+            drawRejectedVisualEmojiBatch(canvas, line, text, spans, entry, firstSpan, spanEnd);
             return;
         }
         for (int k = firstSpan; k < spanEnd; k++) {
+            drawVisualSpan(canvas, line, text, spans, k, entry);
+        }
+    }
+
+    private void drawRejectedVisualEmojiBatch(Canvas canvas, TerminalRow line, char[] text,
+                                              int[] spans, VisualRunCacheEntry entry,
+                                              int firstSpan, int spanEnd) {
+        for (int k = firstSpan; k < spanEnd; k++) {
+            final int offset = k * VISUAL_SPAN_STRIDE;
+            if ((spans[offset + VISUAL_SPAN_FLAGS] & VISUAL_SPAN_BATCHABLE) != 0) {
+                final int single = drawVisualEmojiBatch(canvas, text, spans, k, k + 1);
+                if (single == EmojiBatchShapedCache.RESULT_HIT) {
+                    continue;
+                }
+            }
             drawVisualSpan(canvas, line, text, spans, k, entry);
         }
     }
@@ -4682,7 +4894,8 @@ public final class TerminalRenderer {
                 drawVisualTextUniform(canvas, text, startColumn,
                     spans[offset + VISUAL_SPAN_START_CHAR], charCount, 1, mFontWidth,
                     effect, foreColor, (flags & VISUAL_SPAN_ASCII) != 0,
-                    Float.intBitsToFloat(spans[offset + VISUAL_SPAN_STYLED_ADVANCE]));
+                    Float.intBitsToFloat(spans[offset + VISUAL_SPAN_STYLED_ADVANCE]),
+                    spans, offset + VISUAL_SPAN_SHAPED_HASH_LOW);
             } else {
                 final int slowOffset = spans[offset + VISUAL_SPAN_SLOW_OFFSET];
                 final int slowCount = spans[offset + VISUAL_SPAN_SLOW_COUNT];
@@ -4704,6 +4917,36 @@ public final class TerminalRenderer {
         }
     }
 
+    /**
+     * Return the shaped-run cache hash cached in a visual span, computing it on first use. The
+     * span array is owned by the renderer's row cache and only read/written on the render thread,
+     * so filling the idle pair in place is safe and survives later frames.
+     */
+    private long cachedShapedRunHash(int[] data, int hashOffset, char[] text, int startChar,
+                                     int charCount, Paint paint) {
+        if (mVisualShapedGlyphCache == null) {
+            return 0L;
+        }
+        final int low = data[hashOffset];
+        final int high = data[hashOffset + 1];
+        if (low != 0 || high != 0) {
+            return (((long) high) << 32) | (low & 0xFFFFFFFFL);
+        }
+        if (!(paint instanceof CachedVectorPaint)) {
+            return 0L;
+        }
+        final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
+        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
+            return 0L;
+        }
+        final long hash = VisualShapedGlyphCache.hash(text, startChar, charCount,
+            mVisualShapedGlyphCache.configHash, 0, cachedPaint.scaleXBits,
+            cachedPaint.textSizeBits, 0, false, usesDrawText(true));
+        data[hashOffset] = (int) hash;
+        data[hashOffset + 1] = (int) (hash >>> 32);
+        return hash;
+    }
+
     /** Replay the compiled slow-path draw operations of one span. */
     private void drawVisualTextSlowOps(Canvas canvas, char[] text, int effect, int foreColor,
                                        VisualRunCacheEntry entry, int opStart, int opCount) {
@@ -4719,7 +4962,8 @@ public final class TerminalRenderer {
             if ((flags & VISUAL_OP_CLUSTER) == 0) {
                 drawVisualTextUniform(canvas, text, startColumn, startChar, charCount,
                     spanColumns, value, effect, foreColor, (flags & VISUAL_OP_ASCII) != 0,
-                    Float.intBitsToFloat(ops[base + VISUAL_OP_STYLED_ADVANCE]));
+                    Float.intBitsToFloat(ops[base + VISUAL_OP_STYLED_ADVANCE]),
+                    ops, base + VISUAL_OP_SHAPED_HASH_LOW);
             } else {
                 drawVisualTextCluster(canvas, text, startChar, startChar + charCount,
                     startColumn, spanColumns, effect, foreColor, value);
@@ -4743,13 +4987,7 @@ public final class TerminalRenderer {
         final int batchColumn = spans[firstOffset + VISUAL_SPAN_START_COLUMN];
         final Paint paint = visualTextPaint(spans[firstOffset + VISUAL_SPAN_EFFECT],
             spans[firstOffset + VISUAL_SPAN_FORE_COLOR]);
-        if (!(paint instanceof CachedVectorPaint)) {
-            return EmojiBatchShapedCache.RESULT_LEGACY;
-        }
         final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
-        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
-            return EmojiBatchShapedCache.RESULT_LEGACY;
-        }
         final EmojiBatchShapedCache.Batch batch = mEmojiBatch;
         final int batchStartChar = spans[firstOffset + VISUAL_SPAN_START_CHAR];
         int fragmentCount = 0;
@@ -4813,6 +5051,9 @@ public final class TerminalRenderer {
      */
     private static boolean canMergeVisualTextInto(int[] runs, int firstBase, int nextBase,
                                                   int endChar, int endColumn) {
+        if (!isPlainVisualRun(runs, nextBase)) {
+            return false;
+        }
         final boolean jointMatches = runs[nextBase + RUN_START_CHAR] == endChar
             && runs[nextBase + RUN_START_COLUMN] == endColumn
             && runs[nextBase + RUN_CHAR_COUNT] > 0
@@ -4822,8 +5063,7 @@ public final class TerminalRenderer {
         final boolean colorsMatch = runs[nextBase + RUN_FORE_COLOR] == runs[firstBase + RUN_FORE_COLOR]
             && runs[nextBase + RUN_UNDERLINE_COLOR] == runs[firstBase + RUN_UNDERLINE_COLOR]
             && runs[nextBase + RUN_CURSOR_COLOR] == runs[firstBase + RUN_CURSOR_COLOR];
-        return jointMatches && effectMatches && colorsMatch
-            && isPlainVisualRun(runs, nextBase);
+        return jointMatches && effectMatches && colorsMatch;
     }
 
     /** True when a run carries no per-cell drawing mode that would block a text merge. */
@@ -4861,7 +5101,9 @@ public final class TerminalRenderer {
     private boolean runsMerge(int a, int b) {
         final int ab = a * RUN_STRIDE;
         final int bb = b * RUN_STRIDE;
-        return colorsMatch(ab, bb) && styleMatches(ab, bb) && plainCells(ab, bb)
+        // Reject emoji/mismatch runs before reading the colour/style words: a visual emoji row
+        // splits every emoji into its own run, and those never merge.
+        return plainCells(ab, bb) && colorsMatch(ab, bb) && styleMatches(ab, bb)
             && mRunData[ab + RUN_EFFECT] == mRunData[bb + RUN_EFFECT];
     }
 
@@ -5712,6 +5954,15 @@ public final class TerminalRenderer {
                                        int startCharIndex, int charCount, int spanColumns,
                                        float naturalAdvance, int effect, int foreColor,
                                        boolean asciiOnly, float precomputedStyledAdvance) {
+        drawVisualTextUniform(canvas, text, startColumn, startCharIndex, charCount, spanColumns,
+            naturalAdvance, effect, foreColor, asciiOnly, precomputedStyledAdvance, null, 0);
+    }
+
+    private void drawVisualTextUniform(Canvas canvas, char[] text, int startColumn,
+                                       int startCharIndex, int charCount, int spanColumns,
+                                       float naturalAdvance, int effect, int foreColor,
+                                       boolean asciiOnly, float precomputedStyledAdvance,
+                                       int[] hashData, int hashOffset) {
         final Paint paint = visualTextPaint(effect, foreColor);
         // Synthetic italic (and fake bold) changes the hinted advance: at the preview's fitted
         // 16 px the italic paint advances 9.65 px while the neutral monospace cell is 10 px.
@@ -5752,9 +6003,22 @@ public final class TerminalRenderer {
         final boolean drawText = usesDrawText(asciiOnly);
         final float x = visualTextColumnX(startColumn)
             + (drawText ? extra * 0.5f : 0f);
-        if (spacing != 0f
-                || !tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
-                    paint, spacing, asciiOnly)) {
+        if (spacing != 0f || !asciiOnly) {
+            // Stretched grids with letter spacing and non-ASCII runs never reach the shaped
+            // glyph cache; skip the hash traffic and go straight to the proven shaper path.
+            drawShapedRun(canvas, text, startCharIndex, charCount, x,
+                mVisualTextBaseline, paint, asciiOnly, drawText);
+            return;
+        }
+        final int spacingBits = Float.floatToRawIntBits(spacing);
+        // The cached span hash assumes +0.0f spacing bits; a negative zero spacing still skips
+        // the shaper path but gets its own cache key, so leave the hash to the normal compute.
+        final long shapedHash = hashData != null && spacingBits == 0
+            ? cachedShapedRunHash(hashData, hashOffset, text, startCharIndex, charCount,
+                paint)
+            : 0L;
+        if (!tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
+                paint, spacingBits, drawText, shapedHash)) {
             drawShapedRun(canvas, text, startCharIndex, charCount, x,
                 mVisualTextBaseline, paint, asciiOnly, drawText);
         }
@@ -5767,32 +6031,32 @@ public final class TerminalRenderer {
      * the original drawText/drawTextRun path.
      */
     private boolean tryDrawWithShapedGlyphCache(Canvas canvas, char[] text, int start, int count,
-                                                float x, Paint paint, float spacing,
-                                                boolean asciiOnly) {
-        if (mVisualShapedGlyphCache == null) {
-            return false;
+                                                float x, Paint paint, int spacingBits,
+                                                boolean drawText, long precomputedShapedHash) {
+        // The caller admits only printable-ASCII runs at zero spacing: nonzero spacing depends
+        // on Android's RunFlag edge corrections (drawText WHOLE_LINE versus shapeTextRun NONE),
+        // so those stay on the proven path until a device parity matrix covers them.
+        final CachedVectorPaint cachedPaint;
+        if (precomputedShapedHash != 0L) {
+            // cachedShapedRunHash() only returns a stored hash for a CachedVectorPaint without
+            // synthetic bold or skew, so the hot span replay needs no repeated admission test.
+            cachedPaint = (CachedVectorPaint) paint;
+        } else {
+            if (mVisualShapedGlyphCache == null) {
+                return false;
+            }
+            if (!(paint instanceof CachedVectorPaint)) {
+                return false;
+            }
+            cachedPaint = (CachedVectorPaint) paint;
+            if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
+                return false;
+            }
         }
-        if (!asciiOnly) {
-            return false;
-        }
-        // Nonzero spacing depends on Android's RunFlag edge corrections (drawText WHOLE_LINE
-        // versus shapeTextRun NONE). Keep those runs on the proven path until a device parity
-        // matrix covers them.
-        if (spacing != 0f) {
-            return false;
-        }
-        if (!(paint instanceof CachedVectorPaint)) {
-            return false;
-        }
-        final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
-        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
-            return false;
-        }
-        final boolean drawText = usesDrawText(asciiOnly);
-        final int result = mVisualShapedGlyphCache.drawOrShape(canvas, text, start, count,
-            x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,
-            cachedPaint.textSizeBits, cachedPaint.fakeBold,
-            Float.floatToRawIntBits(spacing), drawText);
+        final int result = mVisualShapedGlyphCache.drawOrShapeWithHash(canvas, text, start,
+            count, x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,
+            cachedPaint.textSizeBits, cachedPaint.fakeBold, spacingBits, drawText,
+            precomputedShapedHash);
         return result == VisualShapedGlyphCache.RESULT_HIT
             || result == VisualShapedGlyphCache.RESULT_STORED;
     }
@@ -5860,11 +6124,6 @@ public final class TerminalRenderer {
         drawVisualClusterAt(canvas, text, clusterEnd, run, clusterWidth, effect, foreColor);
     }
 
-    private static int clusterEndAt(char[] text, int index, int end) {
-        final int clusterEnd = EmojiWidth.clusterEnd(text, index, end);
-        return clusterEnd <= index ? index + 1 : clusterEnd;
-    }
-
     private static boolean isAllSpaces(char[] text, int start, int count) {
         if (count <= 0 || start < 0 || start > text.length - count) {
             return false;
@@ -5885,18 +6144,24 @@ public final class TerminalRenderer {
     private long visualClusterSpan(TerminalRow line, int nativeColumns, char[] text,
                                    int charIndex, int column, int end) {
         if (column >= 0 && column < nativeColumns) {
-            final int length = line.getCellTextLength(column);
+            final int layout = line.getCellLayout(column);
+            final int length = layout >>> 16;
             if (length > 0 && charIndex + length <= end) {
                 final int clusterEnd = charIndex + length;
-                final int cellWidth = line.getCellDisplayWidth(column);
+                final int cellWidth = layout & 0xFF;
                 final int width = cellWidth > 0
                     ? cellWidth : EmojiWidth.clusterWidthAtEnd(text, charIndex, clusterEnd);
                 return ((long) clusterEnd << 32) | (width & 0xFFFFFFFFL);
             }
         }
-        final int clusterEnd = clusterEndAt(text, charIndex, end);
-        final int width = EmojiWidth.clusterWidthAtEnd(text, charIndex, clusterEnd);
-        return ((long) clusterEnd << 32) | (width & 0xFFFFFFFFL);
+        final long combined = EmojiWidth.clusterEndAndWidth(text, charIndex, end);
+        int clusterEnd = (int) (combined >>> 32);
+        int width = (int) combined;
+        if (clusterEnd <= charIndex) {
+            clusterEnd = charIndex + 1;
+            width = EmojiWidth.clusterWidthAtEnd(text, charIndex, clusterEnd);
+        }
+        return (((long) clusterEnd) << 32) | (width & 0xFFFFFFFFL);
     }
 
     private static void appendVisualSegment(char[] text, VisualRun run, int clusterEnd) {

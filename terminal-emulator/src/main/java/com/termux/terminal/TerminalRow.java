@@ -359,8 +359,9 @@ public final class TerminalRow {
         }
 
         while (currentCharIndex < mSpaceUsed) {
-            int newCharIndex = EmojiWidth.clusterEnd(mText, currentCharIndex, mSpaceUsed);
-            int wcwidth = EmojiWidth.clusterWidthAtEnd(mText, currentCharIndex, newCharIndex);
+            final long cluster = EmojiWidth.clusterEndAndWidth(mText, currentCharIndex, mSpaceUsed);
+            final int newCharIndex = (int) (cluster >>> 32);
+            final int wcwidth = (int) cluster;
             if (wcwidth > 0) {
                 currentColumn += wcwidth;
                 if (currentColumn == column) {
@@ -407,8 +408,8 @@ public final class TerminalRow {
         if (charIndex >= mSpaceUsed) {
             return 0;
         }
-        final int end = EmojiWidth.clusterEnd(mText, charIndex, mSpaceUsed);
-        return EmojiWidth.clusterWidthAtEnd(mText, charIndex, end);
+        final long cluster = EmojiWidth.clusterEndAndWidth(mText, charIndex, mSpaceUsed);
+        return (int) cluster;
     }
 
     /**
@@ -479,8 +480,9 @@ public final class TerminalRow {
             currentCharIndex = 0;
         }
         while (currentCharIndex < mSpaceUsed) {
-            int newCharIndex = EmojiWidth.clusterEnd(mText, currentCharIndex, mSpaceUsed);
-            int wcwidth = EmojiWidth.clusterWidthAtEnd(mText, currentCharIndex, newCharIndex);
+            final long cluster = EmojiWidth.clusterEndAndWidth(mText, currentCharIndex, mSpaceUsed);
+            final int newCharIndex = (int) (cluster >>> 32);
+            final int wcwidth = (int) cluster;
             if (wcwidth > 0) {
                 if (currentColumn == column) {
                     return wcwidth == 2;
@@ -558,8 +560,9 @@ public final class TerminalRow {
         final int clusterLength = end - start;
 
         final int oldStart = findStartOfColumn(columnToSet);
-        final int oldEnd = EmojiWidth.clusterEnd(mText, oldStart, mSpaceUsed);
-        final int oldWidth = EmojiWidth.clusterWidthAtEnd(mText, oldStart, oldEnd);
+        final long oldCluster = EmojiWidth.clusterEndAndWidth(mText, oldStart, mSpaceUsed);
+        final int oldEnd = (int) (oldCluster >>> 32);
+        final int oldWidth = (int) oldCluster;
         final int oldLength = oldEnd - oldStart;
         // A narrow replacement of a wide cluster leaves its former spacer as
         // a real blank cell, so the total row width does not change.
@@ -569,9 +572,13 @@ public final class TerminalRow {
 
         noteContentChanged();
         mBlankAndUniform = false;
+        final long oldStyle = mStyle[columnToSet];
+        final int oldUnderlineColor = mUnderlineColor[columnToSet];
         mStyle[columnToSet] = style;
         mUnderlineColor[columnToSet] = underlineColor;
-        noteStyleWritten(columnToSet);
+        if (oldStyle != style || oldUnderlineColor != underlineColor) {
+            noteStyleWritten(columnToSet);
+        }
         mHasNonOneWidthOrSurrogateChars = true;
 
         final char[] text = ensureTextCapacity(newSpaceUsed);
@@ -722,10 +729,16 @@ public final class TerminalRow {
         final boolean wasBlankAndUniform = mBlankAndUniform;
         final long uniformStyle = mStyle[0];
         final int uniformUnderlineColor = mUnderlineColor[0];
+        final long oldStyle = mStyle[columnToSet];
+        final int oldUnderlineColor = mUnderlineColor[columnToSet];
         mStyle[columnToSet] = style;
         mUnderlineColor[columnToSet] = underlineColor;
-        // G3: keep the uniform-style-suffix bound valid (see the field's comment).
-        noteStyleWritten(columnToSet);
+        // G3: keep the uniform-style-suffix bound valid (see the field's comment). Writing the
+        // exact style and underline colour already present at this column creates no boundary,
+        // so an emoji row painted entirely in the row's default style stays uniform.
+        if (oldStyle != style || oldUnderlineColor != underlineColor) {
+            noteStyleWritten(columnToSet);
+        }
         if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle
                 || underlineColor != uniformUnderlineColor)) {
             mBlankAndUniform = false;
@@ -883,8 +896,9 @@ public final class TerminalRow {
         char[] text = mText;
         int remaining = columnCount;
         while (remaining > 0 && charIndex < mSpaceUsed) {
-            final int end = EmojiWidth.clusterEnd(text, charIndex, mSpaceUsed);
-            final int width = EmojiWidth.clusterWidthAtEnd(text, charIndex, end);
+            final long cluster = EmojiWidth.clusterEndAndWidth(text, charIndex, mSpaceUsed);
+            final int end = (int) (cluster >>> 32);
+            final int width = (int) cluster;
             final int length = end - charIndex;
             if (width <= 0) {
                 // A stray zero-width cluster owns no column, so drop it and
@@ -1051,6 +1065,16 @@ public final class TerminalRow {
     /** Terminal display width (0, 1 or 2) of the cell at {@code column}. */
     public int getCellDisplayWidth(int column) {
         return mCellDisplayWidth[column] & 0xFF;
+    }
+
+    /**
+     * Packed layout of one native cell: Java-char length in bits 16..31 and terminal display
+     * width in bits 0..7. Lets the hot renderer paths that need both values pay one array
+     * lookup and one method call per cell instead of two.
+     */
+    public int getCellLayout(int column) {
+        return ((mCellTextLength[column] & 0xFFFF) << 16)
+            | (mCellDisplayWidth[column] & 0xFF);
     }
 
     public final long getStyle(int column) {

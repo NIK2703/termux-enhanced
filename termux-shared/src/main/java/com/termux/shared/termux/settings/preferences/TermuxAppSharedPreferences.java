@@ -1198,6 +1198,48 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
             Math.min(TERMUX_APP.MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP, value));
     }
 
+    /**
+     * Maximum terminal fling velocity in dp/s. 8000 dp/s is the Android list default; clamped
+     * to the supported range so a stale value cannot reach the scroller.
+     */
+    public int getTerminalFlingVelocityDp() {
+        int value = getInt(TERMUX_APP.KEY_TERMINAL_FLING_VELOCITY_DP,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_FLING_VELOCITY_DP);
+        // Older builds persisted the raw 5..40 slider step under this key because the XML
+        // preference was still persistent during inflation, which corrupted the dp/s value.
+        // Convert such values back to dp/s so the setting recovers instead of clamping to min.
+        if (value > 0 && value < TERMUX_APP.MIN_TERMINAL_FLING_VELOCITY_DP) {
+            value *= TERMUX_APP.STEP_TERMINAL_FLING_VELOCITY_DP;
+        }
+        return DataUtils.clamp(value,
+            TERMUX_APP.MIN_TERMINAL_FLING_VELOCITY_DP,
+            TERMUX_APP.MAX_TERMINAL_FLING_VELOCITY_DP);
+    }
+
+    public void setTerminalFlingVelocityDp(int value) {
+        setIntClamped(TERMUX_APP.KEY_TERMINAL_FLING_VELOCITY_DP, value,
+            TERMUX_APP.MIN_TERMINAL_FLING_VELOCITY_DP,
+            TERMUX_APP.MAX_TERMINAL_FLING_VELOCITY_DP);
+    }
+
+    /**
+     * Terminal fling friction coefficient (inertia resistance) in thousandths: 15 is 0.015, the
+     * Android list default, and 0 means no resistance at all. Clamped to 0..50.
+     */
+    public int getTerminalFlingFrictionMilli() {
+        return DataUtils.clamp(
+            getInt(TERMUX_APP.KEY_TERMINAL_FLING_FRICTION_MILLI,
+                TERMUX_APP.DEFAULT_VALUE_TERMINAL_FLING_FRICTION_MILLI),
+            TERMUX_APP.MIN_TERMINAL_FLING_FRICTION_MILLI,
+            TERMUX_APP.MAX_TERMINAL_FLING_FRICTION_MILLI);
+    }
+
+    public void setTerminalFlingFrictionMilli(int value) {
+        setIntClamped(TERMUX_APP.KEY_TERMINAL_FLING_FRICTION_MILLI, value,
+            TERMUX_APP.MIN_TERMINAL_FLING_FRICTION_MILLI,
+            TERMUX_APP.MAX_TERMINAL_FLING_FRICTION_MILLI);
+    }
+
     /** Whether hovering over a terminal card in the overview plays a soft haptic tick. */
     public boolean isTerminalHapticOverviewCardHoverEnabled() {
         return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_OVERVIEW_CARD_HOVER,

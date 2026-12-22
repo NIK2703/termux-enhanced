@@ -753,7 +753,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @Override
     public boolean shouldSendArrowsOnLongPressDrag() {
         TermuxAppSharedPreferences prefs = getPreferences();
-        return prefs == null || prefs.isTerminalLongPressArrowGestureEnabled();
+        return prefs != null && prefs.isTerminalLongPressArrowGestureEnabled();
     }
 
     @Override
@@ -766,6 +766,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean shouldHapticOnLongPressArrowStep() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs != null && prefs.isTerminalHapticLongPressArrowStepEnabled();
+    }
+
+    @Override
+    public float getFlingVelocityDpPerSec() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_FLING_VELOCITY_DP;
+        }
+        return prefs.getTerminalFlingVelocityDp();
+    }
+
+    @Override
+    public float getFlingFriction() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null) {
+            return TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_FLING_FRICTION_MILLI / 1000f;
+        }
+        return prefs.getTerminalFlingFrictionMilli() / 1000f;
     }
 
     @Override

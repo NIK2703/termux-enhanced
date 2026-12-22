@@ -1050,20 +1050,19 @@ public final class ScreenSnapshot {
             cellTextStart[column] = textStart;
             if (textLength != 1 || displayWidth != 1) {
                 complex = true;
+            } else if (!complex && blankAndUniform && text[textStart] != ' ') {
+                blankAndUniform = false;
             }
-            if (!complex) {
-                if (blankAndUniform && text[textStart] != ' ') {
-                    blankAndUniform = false;
-                }
-                final long currentStyle = style[column];
-                final int currentUnderline = underlineColor[column];
-                if (column > 0 && (currentStyle != previousStyle
-                        || currentUnderline != previousUnderline)) {
-                    styleUniformFrom = column;
-                }
-                previousStyle = currentStyle;
-                previousUnderline = currentUnderline;
+            // Track the uniform style/underline suffix for every row, complex or not, so the
+            // renderer's row-wide style fast path is valid for native complex rows too.
+            final long currentStyle = style[column];
+            final int currentUnderline = underlineColor[column];
+            if (column > 0 && (currentStyle != previousStyle
+                    || currentUnderline != previousUnderline)) {
+                styleUniformFrom = column;
             }
+            previousStyle = currentStyle;
+            previousUnderline = currentUnderline;
             textStart += textLength;
         }
         if (textStart != charsUsed) {
@@ -1071,10 +1070,8 @@ public final class ScreenSnapshot {
                 + textStart + " chars, expected " + charsUsed);
         }
         row.mComplexCellLayout = complex;
-        // Summaries are only meaningful for simple rows; complex rows render straight from
-        // the cell layout and never consult the blank/uniform or uniform-suffix fast paths.
         row.mBlankAndUniform = !complex && blankAndUniform && styleUniformFrom == 0;
-        row.mStyleUniformFrom = complex ? 0 : styleUniformFrom;
+        row.mStyleUniformFrom = styleUniformFrom;
         row.mNativeSummariesValid = true;
     }
 
@@ -1128,9 +1125,9 @@ public final class ScreenSnapshot {
         private boolean mLineWrap;
         private boolean mHasCellLayout;
         /**
-         * True for rows parsed from a native snapshot. Simple rows (no cell layout arrays)
-         * then use the worker-computed {@link #mBlankAndUniform} and
-         * {@link #mStyleUniformFrom} directly instead of rescanning text/style on the UI thread.
+         * True for rows parsed from a native snapshot. Rows parsed from native then use the
+         * worker-computed {@link #mBlankAndUniform} and {@link #mStyleUniformFrom} directly
+         * instead of rescanning text/style on the UI thread.
          */
         private boolean mNativeSummariesValid;
         /** True when any native cell layout entry has length != 1 or display width != 1. */

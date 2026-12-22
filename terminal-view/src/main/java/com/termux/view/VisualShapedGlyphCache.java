@@ -37,6 +37,19 @@ abstract class VisualShapedGlyphCache {
                              boolean fakeBold, int spacingBits, boolean drawText);
 
     /**
+     * Like {@link #drawOrShape} but reuses a caller-computed run hash when it is non-zero.
+     * The hash must have been produced by {@link #hash} from the same shaping inputs; zero
+     * falls back to hashing here. Collisions are still resolved by the full entry match.
+     */
+    int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x, float y,
+                            Paint paint, int skewBits, int scaleXBits, int textSizeBits,
+                            boolean fakeBold, int spacingBits, boolean drawText,
+                            long precomputedHash) {
+        return drawOrShape(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
+            textSizeBits, fakeBold, spacingBits, drawText);
+    }
+
+    /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous. The
      * caller passes the renderer's immutable measuring paint; custom test paints and typefaces
      * with a non-normal style keep the legacy path.

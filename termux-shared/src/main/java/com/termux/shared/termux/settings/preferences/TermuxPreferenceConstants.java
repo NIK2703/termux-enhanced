@@ -577,7 +577,7 @@ public final class TermuxPreferenceConstants {
          * text. On by default, preserving the gesture's original behaviour.
          */
         public static final String KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE = "terminal-long-press-arrow-gesture";
-        public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = true;
+        public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = false;
 
         /**
          * Distance in dp the finger must travel along the horizontal axis for the long-press
@@ -595,6 +595,27 @@ public final class TermuxPreferenceConstants {
 
         public static final int MIN_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 4;
         public static final int MAX_TERMINAL_LONG_PRESS_ARROW_GESTURE_STEP = 32;
+
+        /**
+         * Maximum velocity of terminal inertial scrolling, in dp/s. 8000 is the Android list
+         * default from ViewConfiguration (the platform value); lower slows the fling, higher
+         * speeds it up.
+         */
+        public static final String KEY_TERMINAL_FLING_VELOCITY_DP = "terminal-fling-velocity-dp";
+        public static final int DEFAULT_VALUE_TERMINAL_FLING_VELOCITY_DP = 8000;
+        public static final int MIN_TERMINAL_FLING_VELOCITY_DP = 5000;
+        public static final int MAX_TERMINAL_FLING_VELOCITY_DP = 20000;
+        public static final int STEP_TERMINAL_FLING_VELOCITY_DP = 1000;
+
+        /**
+         * Fling friction coefficient (inertia resistance) of terminal inertial scrolling, stored
+         * in thousandths. The Android list default is 0.015 (15); 0 means no resistance at all.
+         */
+        public static final String KEY_TERMINAL_FLING_FRICTION_MILLI = "terminal-fling-friction-milli";
+        public static final int DEFAULT_VALUE_TERMINAL_FLING_FRICTION_MILLI = 15;
+        public static final int MIN_TERMINAL_FLING_FRICTION_MILLI = 0;
+        public static final int MAX_TERMINAL_FLING_FRICTION_MILLI = 50;
+        public static final int STEP_TERMINAL_FLING_FRICTION_MILLI = 1;
 
         /**
          * Whether hovering over a terminal card in the overview plays a soft haptic tick.

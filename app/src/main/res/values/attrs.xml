@@ -14,6 +14,11 @@
          Default 1 (no scaling); only meaningful together with app:valueUnit. -->
     <attr name="valueDivisor" format="integer" />
 
+    <!-- Integer multiplier applied to the slider value before the unit is appended. The terminal
+         fling speed slider stores thousands of dp/s (5..20), so app:valueMultiplier="1000" renders
+         5 as "5000 dp/s". Default 1 (no scaling); only meaningful together with app:valueUnit. -->
+    <attr name="valueMultiplier" format="integer" />
+
     <!-- Label used when the slider value is zero, e.g. app:valueZeroText="OFF". Empty means the
          numeric zero is rendered normally. Read by UnitSeekBarPreference. -->
     <attr name="valueZeroText" format="string" />

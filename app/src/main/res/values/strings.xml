@@ -590,6 +590,9 @@
 
     <string name="scroll_on_new_output_title">Scroll on new output</string>
 
+    <string name="terminal_fling_velocity_title">Maximum inertia scroll speed</string>
+    <string name="terminal_fling_friction_title">Inertia scroll resistance</string>
+
     <string name="terminal_onclick_url_open_title">Open links on tap</string>
     <string name="title_open_url">Open link?</string>
     <string name="action_open">Open</string>
