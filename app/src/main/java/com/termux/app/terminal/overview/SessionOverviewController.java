@@ -1738,6 +1738,7 @@ public final class SessionOverviewController {
         setPtySizeClaimsSuspended(false);
         cancelOpeningGesture();
         releaseCards();
+        trimRendererCaches();
         clearOpeningGridHandoff(transition != null ? transition.session : null);
         discardTransition(transition);
         mHost.cancelExtraKeysPanelOverview();
@@ -1957,6 +1958,7 @@ public final class SessionOverviewController {
         mAnimatedExtraKeysPanel = null;
         mHost.applySchemeColors();
         releaseCards();
+        trimRendererCaches();
         mHost.updateToggleTextInputButtonIcon();
         finishAddButtonAfterClose(animateAddButton, consumedAddButton,
                 addButtonAlreadyReturning, returnTargetSession);
@@ -3330,7 +3332,17 @@ public final class SessionOverviewController {
             if (this.mDragController != null) {
                 this.mDragController.cancelForModelChange();
             }
+            trimRendererCaches();
         }
+    }
+
+    /**
+     * Release the thread-local preview renderers and their shared caches on the UI thread and both
+     * background raster lanes. Used when the overview closes/stops and on system memory pressure.
+     */
+    public void trimRendererCaches() {
+        TerminalPreviewRenderer.trimCurrentThreadRendererCache();
+        mRasterizer.trimRendererCaches();
     }
 
     public void onActivityResumed() {
@@ -3366,6 +3378,7 @@ public final class SessionOverviewController {
     }
 
     public void onActivityDestroyed() {
+        trimRendererCaches();
         this.mRasterizer.shutdown();
         this.mPreviewScheduler.stopObservingAllSessions();
         this.mTabAddFlight.cancel();

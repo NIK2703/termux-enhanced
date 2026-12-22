@@ -596,12 +596,6 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE = false;
 
         /**
-         * Legacy boolean switch replaced by {@link #KEY_TERMINAL_LONG_PRESS_DRAG_ACTION}.
-         */
-        public static final String KEY_TERMINAL_MOUSE_TRACKING_SELECTION = "terminal-mouse-tracking-selection";
-        public static final boolean DEFAULT_VALUE_TERMINAL_MOUSE_TRACKING_SELECTION = true;
-
-        /**
          * Distance in dp the finger must travel along the horizontal axis for the long-press
          * gesture to emit one horizontal arrow key.
          */

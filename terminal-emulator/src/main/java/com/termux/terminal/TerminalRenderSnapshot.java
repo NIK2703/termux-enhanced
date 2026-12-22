@@ -31,9 +31,6 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     private final boolean selectionRectangle;
     private final boolean selectionReversed;
     private final int selectionAutoscroll;
-    private final boolean selectionDragged;
-    private final int selectionClickCount;
-    private final int selectionBehavior;
     private final int selectionAnchorRow;
     private final int selectionAnchorCol;
     private final int selectionFocusRow;
@@ -50,11 +47,9 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
                                    long selectionRevision, boolean selectionPresent,
                                    boolean selectionEndpoints, boolean selectionRectangle,
                                    boolean selectionReversed, int selectionAutoscroll,
-                                   boolean selectionDragged, int selectionClickCount,
-                                   int selectionBehavior, int selectionAnchorRow,
-                                   int selectionAnchorCol, int selectionFocusRow,
-                                   int selectionFocusCol, int[] selectionStartCols,
-                                   int[] selectionEndCols) {
+                                   int selectionAnchorRow, int selectionAnchorCol,
+                                   int selectionFocusRow, int selectionFocusCol,
+                                   int[] selectionStartCols, int[] selectionEndCols) {
         this.columns = columns;
         this.rows = rows;
         this.cursorCol = cursorCol;
@@ -77,9 +72,6 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
         this.selectionRectangle = selectionRectangle;
         this.selectionReversed = selectionReversed;
         this.selectionAutoscroll = selectionAutoscroll;
-        this.selectionDragged = selectionDragged;
-        this.selectionClickCount = selectionClickCount;
-        this.selectionBehavior = selectionBehavior;
         this.selectionAnchorRow = selectionAnchorRow;
         this.selectionAnchorCol = selectionAnchorCol;
         this.selectionFocusRow = selectionFocusRow;
@@ -124,8 +116,7 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
                 firstRow, lines, source.getCellWidthPixels(), source.getCellHeightPixels(),
                 source.getSelectionRevision(), selectionPresent, source.hasSelectionEndpoints(),
                 source.isSelectionRectangle(), source.isSelectionReversed(),
-                source.getSelectionAutoscroll(), source.isSelectionDragged(),
-                source.getSelectionClickCount(), source.getSelectionBehavior(),
+                source.getSelectionAutoscroll(),
                 source.getSelectionAnchorRow(), source.getSelectionAnchorCol(),
                 source.getSelectionFocusRow(), source.getSelectionFocusCol(),
                 selectionStartCols, selectionEndCols);
@@ -293,20 +284,5 @@ public final class TerminalRenderSnapshot implements TerminalRenderSource {
     @Override
     public int getSelectionAutoscroll() {
         return selectionAutoscroll;
-    }
-
-    @Override
-    public boolean isSelectionDragged() {
-        return selectionDragged;
-    }
-
-    @Override
-    public int getSelectionClickCount() {
-        return selectionClickCount;
-    }
-
-    @Override
-    public int getSelectionBehavior() {
-        return selectionBehavior;
     }
 }

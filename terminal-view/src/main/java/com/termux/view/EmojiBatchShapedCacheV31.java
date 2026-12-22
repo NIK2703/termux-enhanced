@@ -146,14 +146,13 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private final float[] mScratchPositions = new float[MAX_GLYPHS * 2];
     private final int[] mScratchGlyphIds = new int[MAX_GLYPHS];
     /**
-     * Per-renderer front cache for resolved fragment entries. A row rebuilt by scrolling often
-     * repeats fragments already shaped and looked up earlier in the frame; matching the full key
-     * here serves their immutable glyph data without taking {@link #TABLE_LOCK}. Direct-mapped
-     * and bounded; a collision simply falls through to the shared table.
+     * Direct-mapped front cache for resolved fragment entries. Shared by the view's renderers;
+     * matching the full key still serves immutable glyph data without taking
+     * {@link #TABLE_LOCK}. Direct-mapped and bounded; a collision falls through to the shared
+     * table.
      */
-    private static final int FRONT_SIZE = 1024;
-    private static final int FRONT_MASK = FRONT_SIZE - 1;
-    private final Entry[] mFrontCache = new Entry[FRONT_SIZE];
+    private static final int FRONT_MASK = FrontCache.SIZE - 1;
+    private final FrontCache mFrontCache;
 
     private static final int WORKER_QUEUE_LIMIT = 1024;
     private static final ArrayBlockingQueue<Entry> WORKER_QUEUE =
@@ -168,9 +167,10 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static final int MAX_CANONICAL_FONTS = 64;
     private static final HashMap<Font, Font> sCanonicalFonts = new HashMap<>();
 
-    EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint) {
+    EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint, FrontCache frontCache) {
         super(configHash);
         mShapeProfile = new ShapingProfile(shapingPaint);
+        mFrontCache = frontCache;
     }
 
     private static void ensureWorkerStarted() {
@@ -425,6 +425,24 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
     }
 
+    /**
+     * Drop every cached fragment under full memory pressure. Queued or in-progress entries are
+     * marked cancelled so the shaping worker skips them; the queue is intentionally left for the
+     * worker to drain, and the worker-owned canonical-font map is not touched from this thread.
+     */
+    static void trimSharedCache() {
+        synchronized (TABLE_LOCK) {
+            for (int i = 0; i < SLOT_COUNT; i++) {
+                final Entry entry = sBuckets[i];
+                if (entry != null) {
+                    entry.cancelled = true;
+                }
+            }
+            java.util.Arrays.fill(sBuckets, null);
+            java.util.Arrays.fill(sLengths, (byte) 0);
+        }
+    }
+
     /** Insert into one bucket of the shared table. Caller must hold {@link #TABLE_LOCK}. */
     private static void insertLocked(int bucket, Entry entry) {
         final int base = bucket * BUCKET_SIZE;
@@ -550,7 +568,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 final int start = b.textStart + fragments[offset + FRAGMENT_START];
                 final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
                 final long hash = b.fragmentHashes[fragmentBase + f];
-                final Entry front = mFrontCache[frontIndex(hash)];
+                final Entry front = (Entry) mFrontCache.get(frontIndex(hash));
                 if (front != null && front.hash == hash) {
                     final ShapedData data = front.data;
                     if (data != null
@@ -595,7 +613,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     if (data == null) {
                         pendingEntries[pendingCount++] = entry;
                     } else {
-                        mFrontCache[frontIndex(hash)] = entry;
+                        mFrontCache.put(frontIndex(hash), entry);
                         if (data.rejected) {
                             anyRejected = true;
                         }

@@ -17,11 +17,6 @@ final class FramePublicationDecision {
         if (publishedFrame == null) {
             return true;
         }
-        ScreenSnapshot published = publishedFrame.getTransportSnapshot();
-        if (candidate.getSelectionRevision() != published.getSelectionRevision()
-                || candidate.hasSelection() != published.hasSelection()) {
-            return true;
-        }
         return !candidateLinks.hasSameContent(publishedFrame.getViewportLinkSnapshot())
             || !candidateMarks.hasSameContent(publishedFrame.getPromptMarksSnapshot());
     }

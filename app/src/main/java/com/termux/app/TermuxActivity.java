@@ -106,6 +106,7 @@ import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.terminal.TextStyle;
+import com.termux.view.TerminalRenderer;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
 import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
@@ -2021,6 +2022,26 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         trimTerminalImageCaches(true);
+        TerminalRenderer.trimBmpMeasuresCache();
+        trimRendererCaches();
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            TerminalRenderer.trimSharedShapedCaches();
+        }
+    }
+
+    /** Release cached row pictures and shared renderer caches across pages and overview lanes. */
+    private void trimRendererCaches() {
+        androidx.viewpager2.widget.ViewPager2 pager = getTerminalPager();
+        if (pager != null
+            && pager.getAdapter() instanceof com.termux.app.terminal.pager.TerminalPagerAdapter) {
+            ((com.termux.app.terminal.pager.TerminalPagerAdapter) pager.getAdapter())
+                .forEachPageTerminalView(TerminalView::trimRendererCaches);
+        }
+        if (mSessionOverviewController != null) {
+            mSessionOverviewController.trimRendererCaches();
+        } else {
+            com.termux.view.TerminalPreviewRenderer.trimCurrentThreadRendererCache();
+        }
     }
 
     /**

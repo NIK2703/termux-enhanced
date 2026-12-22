@@ -50,11 +50,6 @@ public final class ScreenSnapshot {
     public static final int SELECTION_AUTOSCROLL_NONE = 0;
     public static final int SELECTION_AUTOSCROLL_UP = 1;
     public static final int SELECTION_AUTOSCROLL_DOWN = 2;
-    public static final int SELECTION_STATE_DRAGGED = 1 << 2;
-    public static final int SELECTION_STATE_CLICK_COUNT_SHIFT = 3;
-    public static final int SELECTION_STATE_CLICK_COUNT_MASK = 0x3;
-    public static final int SELECTION_STATE_BEHAVIOR_SHIFT = 5;
-    public static final int SELECTION_STATE_BEHAVIOR_MASK = 0x3;
 
     /** Placement record on the wire: 17 fixed u32/i32/u64 fields + layer byte + z + tail pad. */
     private static final int IMAGE_PLACEMENT_BYTES = 88;
@@ -332,10 +327,6 @@ public final class ScreenSnapshot {
         return (mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0;
     }
 
-    public boolean hasSelectionMetadataUpdate() {
-        return (mMetadataFlags & SNAPSHOT_METADATA_SELECTION) != 0;
-    }
-
     public long getSelectionRevision() {
         return mSelectionRevision;
     }
@@ -372,31 +363,8 @@ public final class ScreenSnapshot {
         return mSelectionFocusRow;
     }
 
-    public int getSelectionRowCount() {
-        return mSelectionRowCount;
-    }
-
-    /** Inclusive start column of the selection on viewport row {@code viewportRow}, or -1. */
-    public int getSelectionGestureState() {
-        return mSelectionGestureState;
-    }
-
     public int getSelectionAutoscroll() {
         return mSelectionGestureState & SELECTION_STATE_AUTOSCROLL_MASK;
-    }
-
-    public boolean isSelectionDragged() {
-        return (mSelectionGestureState & SELECTION_STATE_DRAGGED) != 0;
-    }
-
-    public int getSelectionClickCount() {
-        return (mSelectionGestureState >> SELECTION_STATE_CLICK_COUNT_SHIFT)
-            & SELECTION_STATE_CLICK_COUNT_MASK;
-    }
-
-    public int getSelectionBehavior() {
-        return (mSelectionGestureState >> SELECTION_STATE_BEHAVIOR_SHIFT)
-            & SELECTION_STATE_BEHAVIOR_MASK;
     }
 
     public int getSelectionRangeStart(int viewportRow) {
@@ -661,6 +629,10 @@ public final class ScreenSnapshot {
         mSelectionAnchorRow = source.mSelectionAnchorRow;
         mSelectionFocusCol = source.mSelectionFocusCol;
         mSelectionFocusRow = source.mSelectionFocusRow;
+        if (!source.hasSelection()) {
+            mSelectionRowCount = 0;
+            return;
+        }
         ensureSelectionRangeCapacity(source.mSelectionRowCount);
         mSelectionRowCount = source.mSelectionRowCount;
         if (mSelectionRowCount > 0) {
@@ -1034,10 +1006,15 @@ public final class ScreenSnapshot {
         if ((long) rowCount * 8L > buffer.remaining()) {
             throw new IllegalStateException("Selection ranges exceed snapshot bytes: rows=" + rowCount);
         }
-        ensureSelectionRangeCapacity(rowCount);
-        for (int i = 0; i < rowCount; i++) {
-            mSelectionStartCols[i] = buffer.getInt();
-            mSelectionEndCols[i] = buffer.getInt();
+        if ((flags & SELECTION_FLAG_PRESENT) == 0) {
+            buffer.position(buffer.position() + rowCount * 8);
+            rowCount = 0;
+        } else {
+            ensureSelectionRangeCapacity(rowCount);
+            for (int i = 0; i < rowCount; i++) {
+                mSelectionStartCols[i] = buffer.getInt();
+                mSelectionEndCols[i] = buffer.getInt();
+            }
         }
         mSelectionRevision = revision;
         mSelectionFlags = flags;

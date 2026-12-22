@@ -1165,11 +1165,6 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
                     TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_ARROW_GESTURE)) {
                 return TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS;
             }
-            if (isKeyPresentByKey(TERMUX_APP.KEY_TERMINAL_MOUSE_TRACKING_SELECTION)
-                    && !getBooleanByKey(TERMUX_APP.KEY_TERMINAL_MOUSE_TRACKING_SELECTION,
-                        TERMUX_APP.DEFAULT_VALUE_TERMINAL_MOUSE_TRACKING_SELECTION)) {
-                return TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION;
-            }
         }
         return TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION;
     }

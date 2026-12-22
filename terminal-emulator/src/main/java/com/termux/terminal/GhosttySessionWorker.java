@@ -63,18 +63,12 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_SELECTION_DRAG = 28;
     private static final int MSG_SELECTION_AUTOSCROLL_TICK = 29;
     private static final int MSG_SELECTION_RELEASE = 30;
-    private static final int MSG_SELECTION_DEEP_PRESS = 31;
-    private static final int MSG_SELECTION_CLEAR = 32;
-    private static final int MSG_SELECTION_RESET_GESTURE = 33;
-    private static final int MSG_SELECTION_SELECT_WORD = 34;
-    private static final int MSG_SELECTION_SELECT_LINE = 35;
-    private static final int MSG_SELECTION_SELECT_ALL = 36;
-    private static final int MSG_SELECTION_SELECT_OUTPUT = 37;
-    private static final int MSG_SELECTION_MOVE_ENDPOINT = 38;
-    private static final int MSG_SELECTION_ADJUST = 39;
-    private static final int MSG_SELECTION_COPY = 40;
-    private static final int MSG_SELECTION_CLEAR_ON_TYPING = 41;
-    private static final int MSG_SELECTION_MOVE_ENDPOINT_END = 42;
+    private static final int MSG_SELECTION_CLEAR = 31;
+    private static final int MSG_SELECTION_RESET_GESTURE = 32;
+    private static final int MSG_SELECTION_MOVE_ENDPOINT = 33;
+    private static final int MSG_SELECTION_COPY = 34;
+    private static final int MSG_SELECTION_CLEAR_ON_TYPING = 35;
+    private static final int MSG_SELECTION_MOVE_ENDPOINT_END = 36;
     /** Lower bound between Kitty animation ticks; avoids a busy loop on a zero-delay result. */
     private static final long MIN_ANIMATION_TICK_DELAY_MILLIS = 8;
     /** Upper bound so a wrong native delay cannot park the timer for long. */
@@ -203,7 +197,7 @@ final class GhosttySessionWorker extends Thread {
                 () -> mSession.onTerminalProtocolNotification(notification)),
             reply -> {
                 byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
-                mSession.writeOutputFromWorker(bytes, 0, bytes.length);
+                mSession.writeFromWorker(bytes, 0, bytes.length);
             });
         mPendingColumns = content.getColumns();
         mPendingRows = content.getRows();
@@ -491,13 +485,6 @@ final class GhosttySessionWorker extends Thread {
             mSelectionGeneration.get(), hasPin, column, externalRow)).sendToTarget();
     }
 
-    void selectionDeepPress() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_DEEP_PRESS, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
-        }
-    }
-
     void selectionClear() {
         Handler handler = getWorkerHandler();
         if (handler != null) {
@@ -512,37 +499,6 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    void selectionSelectWord(int column, int externalRow) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_SELECT_WORD, new SelectionPointRequest(
-            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
-        }
-    }
-
-    void selectionSelectLine(int column, int externalRow) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_SELECT_LINE, new SelectionPointRequest(
-            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
-        }
-    }
-
-    void selectionSelectAll() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_SELECT_ALL, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
-        }
-    }
-
-    void selectionSelectOutput(int column, int externalRow) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_SELECT_OUTPUT, new SelectionPointRequest(
-            mSelectionGeneration.get(), column, externalRow)).sendToTarget();
-        }
-    }
-
     void selectionMoveEndpoint(int which, int column, int externalRow, int edge) {
         Handler handler = getWorkerHandler();
         if (handler == null) {
@@ -553,13 +509,6 @@ final class GhosttySessionWorker extends Thread {
         handler.removeMessages(what);
         handler.obtainMessage(what, new SelectionEndpointRequest(
             mSelectionGeneration.get(), which, column, externalRow, edge)).sendToTarget();
-    }
-
-    void selectionAdjust(int adjustment) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_ADJUST, adjustment, 0, Long.valueOf(mSelectionGeneration.get())).sendToTarget();
-        }
     }
 
     CompletableFuture<String> requestSelectionText(int flags) {
@@ -1172,7 +1121,7 @@ final class GhosttySessionWorker extends Thread {
         }
         {
             byte[] scrollInput = input.toString().getBytes(StandardCharsets.UTF_8);
-            mSession.writeOutputFromWorker(scrollInput, 0, scrollInput.length);
+            mSession.writeFromWorker(scrollInput, 0, scrollInput.length);
         }
     }
 
@@ -1258,7 +1207,7 @@ final class GhosttySessionWorker extends Thread {
                 mContent.isKittyKeyboardExplicit());
             if (bytes != null && bytes.length > 0) {
                 selectionChanged = clearSelectionForTyping();
-                mSession.writeInputFromWorker(bytes, 0, bytes.length);
+                mSession.writeFromWorker(bytes, 0, bytes.length);
             }
         } catch (IllegalArgumentException error) {
             GhosttyLog.error("Ghostty input sequence has a key with no encoding session="
@@ -1656,7 +1605,7 @@ final class GhosttySessionWorker extends Thread {
             if (written <= 0) {
                 break;
             }
-            mSession.writeOutputFromWorker(mDrainBuffer, 0, written);
+            mSession.writeFromWorker(mDrainBuffer, 0, written);
         }
     }
 
@@ -2221,21 +2170,6 @@ final class GhosttySessionWorker extends Thread {
         publishSelectionUpdate(changed, false, appended);
     }
 
-    private void handleSelectionDeepPress(long generation) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionDeepPress();
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection deep press failed session=" + mSession.mHandle
-                    + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
-        }
-        publishSelectionUpdate(changed, false, appended);
-    }
-
     private void handleSelectionClear() {
         boolean appended = appendQueuedOutputBeforeInput();
         long before = mContent.selectionRevision();
@@ -2249,62 +2183,6 @@ final class GhosttySessionWorker extends Thread {
         long before = mContent.selectionRevision();
         mContent.selectionResetGesture();
         boolean changed = mContent.selectionRevision() != before;
-        publishSelectionUpdate(changed, false, appended);
-    }
-
-    private void handleSelectionSelectWord(int column, int externalRow, long generation) {
-        handleSelectionPointOperation(generation, column, externalRow, false);
-    }
-
-    private void handleSelectionSelectLine(int column, int externalRow, long generation) {
-        handleSelectionPointOperation(generation, column, externalRow, true);
-    }
-
-    private void handleSelectionPointOperation(long generation, int column, int externalRow,
-                                              boolean line) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(generation)) {
-            long before = mContent.selectionRevision();
-            int result = line
-                ? mContent.selectionSelectLine(column, externalRow)
-                : mContent.selectionSelectWord(column, externalRow);
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection point operation failed session=" + mSession.mHandle
-                    + " column=" + column + " row=" + externalRow + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
-        }
-        publishSelectionUpdate(changed, false, appended);
-    }
-
-    private void handleSelectionSelectAll(long generation) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionSelectAll();
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection select all failed session=" + mSession.mHandle
-                    + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
-        }
-        publishSelectionUpdate(changed, false, appended);
-    }
-
-    private void handleSelectionSelectOutput(long generation, int column, int externalRow) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionSelectOutput(column, externalRow);
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection select output failed session=" + mSession.mHandle
-                    + " column=" + column + " row=" + externalRow + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
-        }
         publishSelectionUpdate(changed, false, appended);
     }
 
@@ -2329,21 +2207,6 @@ final class GhosttySessionWorker extends Thread {
             }
         }
         publishSelectionUpdate(changed, viewportChanged, appended);
-    }
-
-    private void handleSelectionAdjust(long generation, int adjustment) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionAdjust(adjustment);
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection adjust failed session=" + mSession.mHandle
-                    + " adjustment=" + adjustment + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
-        }
-        publishSelectionUpdate(changed, false, appended);
     }
 
     private void handleSelectionCopy(int flags, CompletableFuture<String> future) {
@@ -2539,18 +2402,6 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    private static final class SelectionPointRequest {
-        final long generation;
-        final int column;
-        final int externalRow;
-
-        SelectionPointRequest(long generation, int column, int externalRow) {
-            this.generation = generation;
-            this.column = column;
-            this.externalRow = externalRow;
-        }
-    }
-
     private static final class SelectionEndpointRequest {
         final long generation;
         final int which;
@@ -2676,39 +2527,15 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_SELECTION_RELEASE:
                     handleSelectionRelease((SelectionReleaseRequest) msg.obj);
                     break;
-                case MSG_SELECTION_DEEP_PRESS:
-                    handleSelectionDeepPress((Long) msg.obj);
-                    break;
                 case MSG_SELECTION_CLEAR:
                     handleSelectionClear();
                     break;
                 case MSG_SELECTION_RESET_GESTURE:
                     handleSelectionResetGesture();
                     break;
-                case MSG_SELECTION_SELECT_WORD: {
-                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
-                    handleSelectionSelectWord(request.column, request.externalRow, request.generation);
-                    break;
-                }
-                case MSG_SELECTION_SELECT_LINE: {
-                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
-                    handleSelectionSelectLine(request.column, request.externalRow, request.generation);
-                    break;
-                }
-                case MSG_SELECTION_SELECT_ALL:
-                    handleSelectionSelectAll((Long) msg.obj);
-                    break;
-                case MSG_SELECTION_SELECT_OUTPUT: {
-                    SelectionPointRequest request = (SelectionPointRequest) msg.obj;
-                    handleSelectionSelectOutput(request.generation, request.column, request.externalRow);
-                    break;
-                }
                 case MSG_SELECTION_MOVE_ENDPOINT:
                 case MSG_SELECTION_MOVE_ENDPOINT_END:
                     handleSelectionMoveEndpoint((SelectionEndpointRequest) msg.obj);
-                    break;
-                case MSG_SELECTION_ADJUST:
-                    handleSelectionAdjust((Long) msg.obj, msg.arg1);
                     break;
                 case MSG_SELECTION_COPY:
                     handleSelectionCopy(msg.arg1, (CompletableFuture<String>) msg.obj);

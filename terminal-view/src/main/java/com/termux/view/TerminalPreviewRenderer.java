@@ -43,8 +43,8 @@ public final class TerminalPreviewRenderer {
     private static final float MAX_SIZE_FACTOR = 2f;
     private static final float MIN_TEXT_SIZE_PX = 4f;
     private static final int RASTER_CACHE_SIZE = 8;
-    /** One renderer per distinct font/geometry pair; preview refreshes reuse them. */
-    private static final int RENDERER_CACHE_SIZE = 4;
+    /** One renderer per distinct font/geometry pair; overview and flight need at most two. */
+    private static final int RENDERER_CACHE_SIZE = 2;
 
     /**
      * Pixel format of every preview and flight raster, opaque or not.
@@ -549,23 +549,36 @@ public final class TerminalPreviewRenderer {
     }
 
     /**
-     * One renderer cache per thread. {@link TerminalRenderer} is stateful, so the UI renderer and
-     * the background overview rasterizer must never share an instance.
+     * One renderer pool and one shared cache set per thread. {@link TerminalRenderer} and its
+     * shared caches are stateful, so the UI renderer and the background overview rasterizer must
+     * never share an instance.
      */
-    private static final ThreadLocal<Map<RendererKey, TerminalRenderer>> RENDERER_CACHE =
-            new ThreadLocal<Map<RendererKey, TerminalRenderer>>() {
-                @Override
-                protected Map<RendererKey, TerminalRenderer> initialValue() {
-                    return new LinkedHashMap<RendererKey, TerminalRenderer>(
-                            RENDERER_CACHE_SIZE, 0.75f, true) {
-                        @Override
-                        protected boolean removeEldestEntry(
-                                Map.Entry<RendererKey, TerminalRenderer> e) {
-                            return size() > RENDERER_CACHE_SIZE;
-                        }
-                    };
-                }
-            };
+    private static final class PreviewThreadCache {
+        final RendererCacheSet caches = new RendererCacheSet();
+        final Map<RendererKey, TerminalRenderer> renderers =
+                new LinkedHashMap<RendererKey, TerminalRenderer>(
+                        RENDERER_CACHE_SIZE, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(
+                            Map.Entry<RendererKey, TerminalRenderer> eldest) {
+                        return size() > RENDERER_CACHE_SIZE;
+                    }
+                };
+    }
+
+    private static final ThreadLocal<PreviewThreadCache> RENDERER_CACHE =
+            new ThreadLocal<PreviewThreadCache>();
+
+    /**
+     * Release this thread's preview renderers and their shared caches. Called when the overview
+     * closes or stops and on memory pressure, so the long-lived UI and raster threads do not keep
+     * preview-only state between overview sessions. Dropping the thread-local value makes every
+     * renderer, table and pooled paint reachable only from this cache unreclaimable as one graph.
+     */
+    public static void trimCurrentThreadRendererCache() {
+        RENDERER_CACHE.remove();
+        IMAGE_LAYER.remove();
+    }
 
     /**
      * One reusable image layer per thread, matching {@link #RENDERER_CACHE}: the live view and the
@@ -600,13 +613,18 @@ public final class TerminalPreviewRenderer {
     @NonNull
     private static TerminalRenderer rendererFor(int textSizePx, @NonNull Typeface typeface) {
         final RendererKey key = new RendererKey(textSizePx, typeface);
-        final Map<RendererKey, TerminalRenderer> cache = RENDERER_CACHE.get();
-        final TerminalRenderer cached = cache.get(key);
+        PreviewThreadCache threadCache = RENDERER_CACHE.get();
+        if (threadCache == null) {
+            threadCache = new PreviewThreadCache();
+            RENDERER_CACHE.set(threadCache);
+        }
+        final TerminalRenderer cached = threadCache.renderers.get(key);
         if (cached != null) {
             return cached;
         }
-        final TerminalRenderer renderer = new TerminalRenderer(textSizePx, typeface);
-        cache.put(key, renderer);
+        final TerminalRenderer renderer =
+                new TerminalRenderer(textSizePx, typeface, threadCache.caches);
+        threadCache.renderers.put(key, renderer);
         return renderer;
     }
 

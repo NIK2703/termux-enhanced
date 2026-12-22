@@ -84,22 +84,63 @@ public final class TerminalRenderer {
     private final float mTextDecorationStrikeOffset;
 
     /**
-     * Cache of {@link Paint#measureText} results per code point. {@code bmpMeasures} covers the
-     * BMP (0..0xFFFF) and is lazily filled; {@code supplementaryMeasures} covers the supplementary
-     * planes (rare). This avoids calling the native Skia/FreeType measureText on every non-ASCII
-     * character on every frame — previously the single hottest call in the renderer.
-     * A value of 0.0f in {@code bmpMeasures} means "not yet measured" except for code point 0.
+     * Cache of {@link Paint#measureText} results per code point. BMP (0..0xFFFF) measurements
+     * live in lazily allocated 256-code-point blocks; supplementary planes (rare) stay in
+     * {@link #supplementaryMeasures}. This avoids calling the native Skia/FreeType measureText on
+     * every non-ASCII character on every frame — previously the single hottest call in the
+     * renderer. A value of 0.0f in a BMP block means "not yet measured" except for code point 0.
      *
-     * B3: {@code bmpMeasures} is shared across {@link TerminalRenderer} instances via the static
+     * B3: the block table is shared across {@link TerminalRenderer} instances via the static
      * {@link #BMP_MEASURES_CACHE}, keyed by (typeface, textSize). A new renderer is created on
-     * every pinch-zoom step and per ViewPager page, so without sharing each one would allocate a
-     * fresh 256 KB array and re-run 128 native {@code measureText} calls — a guaranteed GC on
-     * every zoom step. The metrics depend only on the typeface and text size (anti-alias is always
-     * on), so the array is safe to reuse across instances. Preview renderers leave this null: their
-     * fractional paint size must not populate the full-size table, so they measure ASCII locally
-     * and keep the remaining code points in {@link #supplementaryMeasures}.
+     * every pinch-zoom step and per ViewPager page, so without sharing each one would allocate
+     * fresh measurement storage and re-run the native measurements. The metrics depend only on
+     * the typeface and text size (anti-alias is always on), so the table is safe to reuse across
+     * instances. Preview renderers leave this null: their fractional paint size must not populate
+     * the full-size table, so they measure ASCII locally and keep the remaining code points in
+     * {@link #supplementaryMeasures}.
      */
-    private float[] bmpMeasures;
+    private static final int BMP_BLOCK_SHIFT = 8;
+    private static final int BMP_BLOCK_SIZE = 1 << BMP_BLOCK_SHIFT;
+    private static final int BMP_BLOCK_MASK = BMP_BLOCK_SIZE - 1;
+    private static final int BMP_BLOCK_COUNT =
+        (TerminalConstants.Unicode.BMP_LIMIT + BMP_BLOCK_SIZE - 1) >> BMP_BLOCK_SHIFT;
+
+    /**
+     * Block-lazy BMP measurement table. A full {@code float[0x10000]} costs 256 KiB per cached
+     * font size even though real terminal text touches ASCII and only a few BMP blocks. Block 0
+     * is allocated eagerly for pre-measured ASCII; every other block is allocated on first
+     * measurement of a code point inside it.
+     */
+    private static final class BmpMeasures {
+        private final float[][] mBlocks = new float[BMP_BLOCK_COUNT][];
+
+        BmpMeasures() {
+            mBlocks[0] = new float[BMP_BLOCK_SIZE];
+        }
+
+        float[] asciiBlock() {
+            return mBlocks[0];
+        }
+
+        float[] blockFor(int codePoint) {
+            final int blockIndex = codePoint >> BMP_BLOCK_SHIFT;
+            float[] block = mBlocks[blockIndex];
+            if (block == null) {
+                block = new float[BMP_BLOCK_SIZE];
+                mBlocks[blockIndex] = block;
+            }
+            return block;
+        }
+
+        /** Keep the pre-measured ASCII block but drop every lazily measured BMP block. */
+        void releaseBlocks() {
+            for (int i = 1; i < BMP_BLOCK_COUNT; i++) {
+                mBlocks[i] = null;
+            }
+        }
+    }
+
+    private BmpMeasures bmpMeasures;
     private final SparseArray<Float> supplementaryMeasures = new SparseArray<>();
 
     /**
@@ -135,14 +176,38 @@ public final class TerminalRenderer {
      */
     private final boolean mCellFitted;
 
-    /** B3: per-(typeface,textSize) cache of the BMP measure table, bounded via LRU eviction. */
-    private static final LinkedHashMap<RenderKey, float[]> BMP_MEASURES_CACHE =
-        new LinkedHashMap<RenderKey, float[]>(4, 0.75f, true) {
+    /** B3: per-(typeface,textSize) cache of the BMP measure blocks, bounded via LRU eviction. */
+    private static final int BMP_MEASURES_CACHE_CAPACITY = 2;
+    private static final LinkedHashMap<RenderKey, BmpMeasures> BMP_MEASURES_CACHE =
+        new LinkedHashMap<RenderKey, BmpMeasures>(
+                BMP_MEASURES_CACHE_CAPACITY, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<RenderKey, float[]> eldest) {
-                return size() > 4;
+            protected boolean removeEldestEntry(Map.Entry<RenderKey, BmpMeasures> eldest) {
+                return size() > BMP_MEASURES_CACHE_CAPACITY;
             }
         };
+
+    /**
+     * Drop partially filled non-ASCII BMP blocks from the static size cache under memory
+     * pressure. Active renderers keep their table object and re-measure blocks lazily on the
+     * next lookup.
+     */
+    public static void trimBmpMeasuresCache() {
+        synchronized (BMP_MEASURES_CACHE) {
+            for (BmpMeasures measures : BMP_MEASURES_CACHE.values()) {
+                measures.releaseBlocks();
+            }
+        }
+    }
+
+    /**
+     * Drop process-wide shaped visual-run and emoji-fragment caches under full memory pressure.
+     * Only for {@code TRIM_MEMORY_COMPLETE}: the next foreground frames re-shape cold runs.
+     */
+    public static void trimSharedShapedCaches() {
+        VisualShapedGlyphCache.trimSharedCache();
+        EmojiBatchShapedCache.trimSharedCache();
+    }
 
     /** B3 cache key — identity of the typeface plus the font size (both determine glyph metrics). */
     private static final class RenderKey {
@@ -386,8 +451,10 @@ public final class TerminalRenderer {
      * coordinate-independent, so it can be replayed at any scroll offset. Entries are bounded and
      * keyed by row content generation plus the per-row inputs that affect the run list; the
      * generation is preserved across viewport shifts and changes on cell/style mutations.
+     * Allocated lazily on the first stretched-grid frame so natural-grid live and preview
+     * renderers never pay for it.
      */
-    private final VisualRunCacheTable mVisualRunCache = new VisualRunCacheTable();
+    private VisualRunCacheTable mVisualRunCache;
 
     /**
      * Fixed-bucket LRU cache keyed by {@link TerminalRow#getContentGeneration()}, mirroring
@@ -535,8 +602,12 @@ public final class TerminalRenderer {
     /** Frame-wide visual metrics are finite and positive; checked once instead of per row. */
     private boolean mVisualMinifontMetricsValid;
 
-    /** Bounded live-view cache of one display list per unchanged row. */
-    private final RowPictureCache mRowCache = new RowPictureCache();
+    /**
+     * Bounded live-view cache of one display list per unchanged row. Allocated lazily the first
+     * time a frame enables the natural-grid row cache, so preview renderers and unused
+     * configurations never allocate its tables.
+     */
+    private RowPictureCache mRowCache;
     private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRow;
 
     /**
@@ -903,7 +974,7 @@ public final class TerminalRenderer {
      * yields {@code (C·a, a)} both times, so overlapping neighbours cannot produce a seam — which
      * is precisely what the double-draw could not guarantee.</p>
      */
-    private static final PorterDuffXfermode SRC_ATOP_XFERMODE = new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP);
+    static final PorterDuffXfermode SRC_ATOP_XFERMODE = new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP);
 
     /**
      * How far a font-width-mismatched run may be scaled horizontally, at either end.
@@ -939,24 +1010,19 @@ public final class TerminalRenderer {
      * the target bucket; a truecolor frame with more than 256 distinct styles no longer wipes
      * every live paint and re-clones them on the next run.</p>
      */
-    private static final int VECTOR_PAINT_BUCKET_COUNT = 32;
-    private static final int VECTOR_PAINT_BUCKET_SIZE = 8;
-    private static final int VECTOR_PAINT_BUCKET_MASK = VECTOR_PAINT_BUCKET_COUNT - 1;
-    private static final int VECTOR_PAINT_SLOT_COUNT =
-        VECTOR_PAINT_BUCKET_COUNT * VECTOR_PAINT_BUCKET_SIZE;
     /**
      * P2b: use {@link Canvas#drawText} for runs whose visible code points are printable ASCII.
      * The instrumented A/B test flips this to compare against the historical drawTextRun path.
      */
     private boolean mAsciiDrawText = true;
-    private final long[] mVectorPaintKeys = new long[VECTOR_PAINT_SLOT_COUNT];
-    private final Paint[] mVectorPaintValues = new Paint[VECTOR_PAINT_SLOT_COUNT];
-    private final byte[] mVectorPaintLengths = new byte[VECTOR_PAINT_BUCKET_COUNT];
+    /** Identity of this renderer's paint configuration inside {@link VectorPaintPool}. */
+    private final Object mPaintConfigTag = new Object();
+    private final VectorPaintPool mVectorPaintPool;
     /**
      * Last paint returned by {@link #visualTextPaint}: monochrome visual text repeats the same
      * style for every span, so this skips the vector-paint table probe in the common case.
      */
-    private Paint mLastVisualTextPaint;
+    private CachedVectorPaint mLastVisualTextPaint;
     private long mLastVisualTextPaintKey;
     private int mLastVisualTextEffect;
     private int mLastVisualTextForeColor;
@@ -967,35 +1033,34 @@ public final class TerminalRenderer {
      * consecutive runs, so this skips the bucket probe for the same style just like the visual
      * path's single-entry memo does.
      */
-    private Paint mLastVectorTextPaint;
+    private CachedVectorPaint mLastVectorTextPaint;
     private long mLastVectorTextPaintKey;
     private boolean mLastVectorTextPaintSet;
     /** Immutable shaping properties of the neutral measuring paint, set in the constructor. */
     private int mTextPaintScaleXBits;
     private int mTextPaintSizeBits;
     /**
-     * Cached vector paint carrying the last letter spacing applied to it plus the immutable
-     * shaping properties that decide its measurement-cache key. Every runtime spacing change
-     * goes through {@link #setPaintLetterSpacing}, and no shaping property is mutated after the
-     * cache entry is built, so {@link #measureRunWidth} can build its key without native Paint
-     * getters for skew, horizontal scale, size or fake bold. The spacing shadow starts at zero,
-     * matching the measuring paint the cache clones.
+     * Cached vector paint carrying the last letter spacing applied to it plus the shaping
+     * properties that decide its measurement-cache key. Every runtime spacing change goes through
+     * {@link #setPaintLetterSpacing}, and no shaping property changes while the paint belongs to
+     * one renderer configuration, so {@link #measureRunWidth} can build its key without native
+     * Paint getters for skew, horizontal scale, size or fake bold. The pool may reinitialize the
+     * object for another renderer, so the last-memo fields validate {@link #configTag} and
+     * {@link #paintKey} before reuse.
      */
-    private static final class CachedVectorPaint extends Paint {
+    static final class CachedVectorPaint extends Paint {
         static final float ITALIC_SKEW_X = -0.35f;
 
-        final int skewBits;
-        final int scaleXBits;
-        final int textSizeBits;
-        final boolean fakeBold;
+        Object configTag;
+        long paintKey;
+        int skewBits;
+        int scaleXBits;
+        int textSizeBits;
+        boolean fakeBold;
         float letterSpacing;
 
-        CachedVectorPaint(Paint source, boolean bold, boolean italic) {
-            super(source);
-            fakeBold = bold;
-            skewBits = Float.floatToRawIntBits(italic ? ITALIC_SKEW_X : 0f);
-            scaleXBits = Float.floatToRawIntBits(source.getTextScaleX());
-            textSizeBits = Float.floatToRawIntBits(source.getTextSize());
+        CachedVectorPaint() {
+            super();
         }
     }
     /**
@@ -1005,158 +1070,8 @@ public final class TerminalRenderer {
     private Paint mLetterSpacingPaint;
     private float mLetterSpacingValue;
 
-    /**
-     * Bounded width cache for the shaped run the text pass is about to draw.
-     *
-     * <p>Port of Ghostty's position-independent shaping cache idea: a run is identified by its
-     * text and paint shape, not by its row or column, so identical runs share a measurement even
-     * when they move between rows, scroll, or repeat on another line. The expensive Android calls
-     * ({@link Paint#getRunAdvance} and shaped {@link Paint#measureText}) run once per distinct run
-     * instead of once per draw; this is used by the calibrated/emoji fit and by italic or fake-bold
-     * visual runs. The table is a fixed array of small LRU buckets (Ghostty's
-     * {@code CacheTable}), so a screen of unique truecolor runs cannot grow it without bound and
-     * a new run evicts only one least-recently-used entry instead of clearing every cached
-     * width.</p>
-     */
-    private static final class RunAdvanceCache {
-        private static final int BUCKET_COUNT = 128;
-        private static final int BUCKET_SIZE = 8;
-        private static final int BUCKET_MASK = BUCKET_COUNT - 1;
-        private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
-        private static final int FREE_ENTRY_LIMIT = 32;
-        private static final long FNV_OFFSET = 0xcbf29ce484222325L;
-        private static final long FNV_PRIME = 0x100000001b3L;
-
-        private static final class Entry {
-            long hash;
-            char[] text;
-            int length;
-            float width;
-            int skewBits;
-            int scaleXBits;
-            int textSizeBits;
-            boolean fakeBold;
-            boolean drawText;
-
-            boolean matches(char[] source, int start, int count, int skewBits, int scaleXBits,
-                            int textSizeBits, boolean fakeBold, boolean drawText) {
-                if (this.length != count
-                        || this.skewBits != skewBits || this.scaleXBits != scaleXBits
-                        || this.textSizeBits != textSizeBits
-                        || this.fakeBold != fakeBold || this.drawText != drawText) {
-                    return false;
-                }
-                final char[] stored = this.text;
-                for (int i = 0; i < count; i++) {
-                    if (stored[i] != source[start + i]) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        }
-
-        private final Entry[] mBuckets = new Entry[SLOT_COUNT];
-        private final byte[] mLengths = new byte[BUCKET_COUNT];
-        /**
-         * Bounded pool of evicted records. Scrolling or full-screen output introduces new runs
-         * every frame, and reusing the record and its char[] keeps the bounded cache from
-         * allocating a fresh copy for every miss.
-         */
-        private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
-        private int mFreeCount;
-
-        private static int bucket(long hash) {
-            final long mixed = hash ^ (hash >>> 32);
-            return (int) mixed & BUCKET_MASK;
-        }
-
-        private static long hash(char[] text, int start, int count, int skewBits, int scaleXBits,
-                                 int textSizeBits, boolean fakeBold, boolean drawText) {
-            long hash = FNV_OFFSET;
-            hash = (hash ^ count) * FNV_PRIME;
-            hash = (hash ^ skewBits) * FNV_PRIME;
-            hash = (hash ^ scaleXBits) * FNV_PRIME;
-            hash = (hash ^ textSizeBits) * FNV_PRIME;
-            hash = (hash ^ (fakeBold ? 1 : 0)) * FNV_PRIME;
-            hash = (hash ^ (drawText ? 1 : 0)) * FNV_PRIME;
-            for (int i = start, end = start + count; i < end; i++) {
-                hash = (hash ^ text[i]) * FNV_PRIME;
-            }
-            return hash == 0 ? 1 : hash;
-        }
-
-        Entry get(long hash, char[] text, int start, int count, int skewBits, int scaleXBits,
-                  int textSizeBits, boolean fakeBold, boolean drawText) {
-            final int bucket = bucket(hash);
-            final int base = bucket * BUCKET_SIZE;
-            final int length = mLengths[bucket];
-            for (int i = length - 1; i >= 0; i--) {
-                final int slot = base + i;
-                final Entry entry = mBuckets[slot];
-                if (entry.hash != hash || !entry.matches(text, start, count, skewBits,
-                        scaleXBits, textSizeBits, fakeBold, drawText)) {
-                    continue;
-                }
-                if (i != length - 1) {
-                    final int moved = length - 1 - i;
-                    System.arraycopy(mBuckets, slot + 1, mBuckets, slot, moved);
-                    mBuckets[base + length - 1] = entry;
-                }
-                return entry;
-            }
-            return null;
-        }
-
-        void put(long hash, char[] text, int start, int count, float width, int skewBits,
-                 int scaleXBits, int textSizeBits, boolean fakeBold, boolean drawText) {
-            final int bucket = bucket(hash);
-            final int base = bucket * BUCKET_SIZE;
-            final int length = mLengths[bucket];
-            final Entry entry = takeEntry(count);
-            entry.hash = hash;
-            entry.width = width;
-            entry.skewBits = skewBits;
-            entry.scaleXBits = scaleXBits;
-            entry.textSizeBits = textSizeBits;
-            entry.fakeBold = fakeBold;
-            entry.drawText = drawText;
-            entry.length = count;
-            System.arraycopy(text, start, entry.text, 0, count);
-            if (length < BUCKET_SIZE) {
-                mBuckets[base + length] = entry;
-                mLengths[bucket] = (byte) (length + 1);
-                return;
-            }
-            final int last = BUCKET_SIZE - 1;
-            final Entry evicted = mBuckets[base];
-            System.arraycopy(mBuckets, base + 1, mBuckets, base, last);
-            mBuckets[base + last] = entry;
-            recycle(evicted);
-        }
-
-        private Entry takeEntry(int count) {
-            final Entry entry;
-            if (mFreeCount > 0) {
-                entry = mFreeEntries[--mFreeCount];
-                mFreeEntries[mFreeCount] = null;
-            } else {
-                entry = new Entry();
-            }
-            if (entry.text == null || entry.text.length < count) {
-                entry.text = new char[count];
-            }
-            return entry;
-        }
-
-        private void recycle(Entry entry) {
-            if (entry != null && mFreeCount < mFreeEntries.length) {
-                mFreeEntries[mFreeCount++] = entry;
-            }
-        }
-    }
-
-    private final RunAdvanceCache mRunAdvanceCache = new RunAdvanceCache();
+    private final RunAdvanceCache mRunAdvanceCache;
+    private final long mShapingConfigHash;
 
     /**
      * Guarded cache of shaped visual-text runs drawn through {@link Canvas#drawGlyphs}. Null when
@@ -1187,7 +1102,12 @@ public final class TerminalRenderer {
      * renderer converts it once for {@link Paint}.</p>
      */
     public TerminalRenderer(int textSize, Typeface typeface) {
-        this((float) textSize, 0, 0f, typeface, 0f, 0f, 0f, false, null);
+        this((float) textSize, 0, 0f, typeface, 0f, 0f, 0f, false, null, null);
+    }
+
+    TerminalRenderer(int textSize, Typeface typeface, RendererCacheSet sharedCaches) {
+        this((float) textSize, 0, 0f, typeface, 0f, 0f, 0f, false, null,
+                sharedCaches);
     }
 
     /**
@@ -1198,7 +1118,13 @@ public final class TerminalRenderer {
      */
     public TerminalRenderer(int textSizeDp, float density, Typeface typeface) {
         this(pxFromDp(textSizeDp, density), textSizeDp, density,
-                typeface, 0f, 0f, 0f, false, null);
+                typeface, 0f, 0f, 0f, false, null, null);
+    }
+
+    TerminalRenderer(int textSizeDp, float density, Typeface typeface,
+                     RendererCacheSet sharedCaches) {
+        this(pxFromDp(textSizeDp, density), textSizeDp, density,
+                typeface, 0f, 0f, 0f, false, null, sharedCaches);
     }
 
     /**
@@ -1247,7 +1173,7 @@ public final class TerminalRenderer {
      */
     public TerminalRenderer(float textSize, Typeface typeface,
                             float cellWidth, float lineSpacing, float ascent) {
-        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, null);
+        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, null, null);
     }
 
     /**
@@ -1260,7 +1186,8 @@ public final class TerminalRenderer {
      */
     TerminalRenderer(float textSize, Typeface typeface,
                      float cellWidth, float lineSpacing, float ascent, Paint textPaint) {
-        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, textPaint);
+        this(textSize, 0, 0f, typeface, cellWidth, lineSpacing, ascent, true, textPaint,
+                null);
     }
 
     /**
@@ -1295,8 +1222,13 @@ public final class TerminalRenderer {
 
     private TerminalRenderer(float textSizePx, int textSizeDp, float density,
                              Typeface typeface, float cellWidth, float lineSpacing, float ascent,
-                             boolean explicitGrid, Paint textPaint) {
-        mTextPaint = textPaint != null ? textPaint : new Paint();
+                             boolean explicitGrid, Paint textPaint,
+                             RendererCacheSet sharedCaches) {
+        final boolean customPaint = textPaint != null;
+        final RendererCacheSet shared = customPaint ? null : sharedCaches;
+        mRunAdvanceCache = shared != null ? shared.runAdvances : new RunAdvanceCache();
+        mVectorPaintPool = shared != null ? shared.vectorPaints : new VectorPaintPool();
+        mTextPaint = customPaint ? textPaint : new Paint();
         mCellFitted = explicitGrid;
         mTextSizePx = explicitGrid ? Math.round(textSizePx) : (int) textSizePx;
         mTextSizeDp = textSizeDp;
@@ -1364,6 +1296,8 @@ public final class TerminalRenderer {
         }
         mTextPaintScaleXBits = Float.floatToRawIntBits(mTextPaint.getTextScaleX());
         mTextPaintSizeBits = Float.floatToRawIntBits(mTextPaint.getTextSize());
+        mShapingConfigHash = typeface == null ? 0L
+                : VisualShapedGlyphCache.shapingConfigHash(typeface, mTextPaint);
         mFontWidthTolerance = 0.01f * mFontWidth;
         mFontWidth2 = 2.f * mFontWidth;
         mNaturalFontWidthPx = MinifontGeometry.fontWidthForLines(mFontWidth);
@@ -1372,9 +1306,11 @@ public final class TerminalRenderer {
             mRenderLineSpacing * 0.125f);
         mTextDecorationStrikeOffset = mRenderLineSpacing * 0.2f;
         mVisualShapedGlyphCache = VisualShapedGlyphCache.createIfSupported(
-            textPaint != null, typeface, mTextPaint);
+            customPaint, typeface, mTextPaint,
+            shared != null ? shared.visualFront : null);
         mEmojiBatchShapedCache = EmojiBatchShapedCache.createIfSupported(
-            textPaint != null, typeface, mTextPaint);
+            customPaint, typeface, mTextPaint,
+            shared != null ? shared.emojiFront : null);
 
         premeasureAscii(explicitGrid, typeface);
     }
@@ -1385,10 +1321,11 @@ public final class TerminalRenderer {
     private void premeasureAscii(boolean explicitGrid, Typeface typeface) {
         float[] sharedAscii = null;
         if (!explicitGrid) {
-            // B3: reuse a cached BMP measure table for this (typeface, textSize) if one exists,
-            // otherwise create and pre-measure it, then store it for later renderers to share.
-            sharedAscii = sharedBmpMeasures(typeface);
-            bmpMeasures = sharedAscii;
+            // B3: reuse cached BMP measure blocks for this (typeface, textSize) if present,
+            // otherwise create and pre-measure ASCII, then store it for later renderers.
+            final BmpMeasures shared = sharedBmpMeasures(typeface);
+            bmpMeasures = shared;
+            sharedAscii = shared.asciiBlock();
         } else {
             // An explicit-grid paint can have a fractional size and a calibrated text scale. Its
             // measurements must not enter the full-size shared table; ASCII is measured below and
@@ -1397,7 +1334,7 @@ public final class TerminalRenderer {
         }
 
         // G1: pre-measure ASCII so the per-cell path never calls measureText. Full-screen
-        // renderers reuse the shared table; explicit-grid renderers measure at their own paint size.
+        // renderers reuse the shared block; explicit-grid renderers measure at their own paint size.
         final StringBuilder localAscii = (sharedAscii == null) ? new StringBuilder(" ") : null;
         for (int i = 0; i < TerminalConstants.Unicode.ASCII_LIMIT; i++) {
             final float measured;
@@ -1414,22 +1351,30 @@ public final class TerminalRenderer {
         }
     }
 
-    private float[] sharedBmpMeasures(Typeface typeface) {
+    private BmpMeasures sharedBmpMeasures(Typeface typeface) {
         final RenderKey key = new RenderKey(typeface, mTextSizePx);
-        float[] shared;
+        BmpMeasures shared;
         synchronized (BMP_MEASURES_CACHE) {
             shared = BMP_MEASURES_CACHE.get(key);
         }
         if (shared == null) {
-            shared = new float[TerminalConstants.Unicode.BMP_LIMIT];
-            // Pre-measure ASCII so the first paint does not pay for it; the rest is filled lazily.
+            final BmpMeasures candidate = new BmpMeasures();
+            final float[] ascii = candidate.asciiBlock();
+            // Pre-measure ASCII so the first paint does not pay for it; other blocks are filled
+            // lazily as code points are encountered.
             final StringBuilder sb = new StringBuilder(" ");
             for (int i = 0; i < TerminalConstants.Unicode.ASCII_LIMIT; i++) {
                 sb.setCharAt(0, (char) i);
-                shared[i] = mTextPaint.measureText(sb, 0, 1);
+                ascii[i] = mTextPaint.measureText(sb, 0, 1);
             }
             synchronized (BMP_MEASURES_CACHE) {
-                BMP_MEASURES_CACHE.put(key, shared);
+                final BmpMeasures existing = BMP_MEASURES_CACHE.get(key);
+                if (existing != null) {
+                    shared = existing;
+                } else {
+                    BMP_MEASURES_CACHE.put(key, candidate);
+                    shared = candidate;
+                }
             }
         }
         return shared;
@@ -1502,11 +1447,38 @@ public final class TerminalRenderer {
      * pixels without touching the buffer's dirty bits.
      */
     public void clearRowCache() {
-        mRowCache.clear();
-        mVisualRunCache.clear();
+        if (mRowCache != null) {
+            mRowCache.clear();
+        }
+        if (mVisualRunCache != null) {
+            mVisualRunCache.clear();
+        }
         // Shaped glyph caches are position-independent and shared process-wide. Dropping them
         // here would make every other session re-warm the same glyphs on tab switches, theme
         // changes and page recycling.
+    }
+
+    /**
+     * Clear and release the row and visual-run tables under memory pressure or on view detach.
+     * Unlike {@link #clearRowCache()}, which keeps the allocated tables for immediate reuse, this
+     * also drops the table objects; the next cacheable frame recreates them lazily.
+     */
+    public void trimRendererCaches() {
+        if (mRowCache != null) {
+            mRowCache.clear();
+            mRowCache = null;
+        }
+        if (mVisualRunCache != null) {
+            mVisualRunCache.clear();
+            mVisualRunCache = null;
+        }
+        if (supplementaryMeasures.size() > 0) {
+            supplementaryMeasures.clear();
+        }
+        mLastVisualTextPaint = null;
+        mLastVisualTextPaintSet = false;
+        mLastVectorTextPaint = null;
+        mLastVectorTextPaintSet = false;
     }
 
     /**
@@ -1573,10 +1545,11 @@ public final class TerminalRenderer {
         // Ghostty hashes a text run by its content and style, not by its row position, so
         // identical runs at different columns or on different rows share one shaping entry.
         // Hash once: the previous get()/put() pair hashed every character twice on a miss.
-        final long hash = RunAdvanceCache.hash(text, start, count, skewBits, scaleXBits,
-            textSizeBits, fakeBold, drawText);
-        final RunAdvanceCache.Entry cached = mRunAdvanceCache.get(hash, text, start, count,
+        final long hash = RunAdvanceCache.hash(text, start, count, mShapingConfigHash,
             skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
+        final RunAdvanceCache.Entry cached = mRunAdvanceCache.get(hash, text, start, count,
+            mShapingConfigHash, mTypeface, skewBits, scaleXBits, textSizeBits, fakeBold,
+            drawText);
         if (cached != null) {
             return cached.width;
         }
@@ -1592,8 +1565,8 @@ public final class TerminalRenderer {
                 width = paint.measureText(text, start, count);
             }
         }
-        mRunAdvanceCache.put(hash, text, start, count, width, skewBits, scaleXBits, textSizeBits,
-            fakeBold, drawText);
+        mRunAdvanceCache.put(hash, text, start, count, width, mShapingConfigHash, mTypeface,
+            skewBits, scaleXBits, textSizeBits, fakeBold, drawText);
         return width;
     }
 
@@ -1605,10 +1578,12 @@ public final class TerminalRenderer {
         }
 
         if (bmpMeasures != null && codePoint < TerminalConstants.Unicode.BMP_LIMIT) {
-            float cached = bmpMeasures[codePoint];
+            final float[] block = bmpMeasures.blockFor(codePoint);
+            final int offset = codePoint & BMP_BLOCK_MASK;
+            float cached = block[offset];
             if (cached == 0f && codePoint != 0) {
                 cached = measureNeutral(line, index, count);
-                bmpMeasures[codePoint] = cached;
+                block[offset] = cached;
             }
             return cached;
         }
@@ -1792,6 +1767,9 @@ public final class TerminalRenderer {
             // underlay band and draws only the band itself split.
             allowRowCache = !visualGrid && (!splitForOverlay || bandedUnderlay);
             if (allowRowCache) {
+                if (mRowCache == null) {
+                    mRowCache = new RowPictureCache();
+                }
                 // The palette hash is the palette alone; the cursor colour is checked per row
                 // below so an OSC 12 change only re-records the row that owns the cursor.
                 mRowCache.prepare(columns, reverseVideo, source.getPaletteHash(0));
@@ -1823,7 +1801,9 @@ public final class TerminalRenderer {
         final boolean needsDirtyScan = allowRowCache || dirtyRect != null && pixelsValid;
         final int dirtyVisible = needsDirtyScan
             ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
-        mRowCache.beginRecordBudget(dirtyVisible);
+        if (allowRowCache) {
+            mRowCache.beginRecordBudget(dirtyVisible);
+        }
 
         // Background. A full repaint clears the entire canvas — this is what keeps theme /
         // OSC color-scheme swaps correct. A partial repaint clears only the dirty region; the
@@ -3369,6 +3349,10 @@ public final class TerminalRenderer {
                                          boolean forceDraw) {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
         // once avoids a save/setMatrix/restore pair for every row's background and selection.
+        if (mVisualRunCache == null) {
+            mVisualRunCache = new VisualRunCacheTable();
+        }
+        final VisualRunCacheTable visualRunCache = mVisualRunCache;
         final long paletteHash = source.getPaletteHash(0);
         final int cursorOverrideColor = source.getCursorOverrideColor();
         canvas.save();
@@ -3407,10 +3391,10 @@ public final class TerminalRenderer {
                 }
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
-                final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source, lineObject,
-                    mVisualRunCache.get(lineObject), columns, cursorX, cursorShape,
-                    cursorOverrideColor, selx1, selx2, reverseVideo, palette, rawBgColor,
-                    paletteHash);
+                final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source,
+                    lineObject, visualRunCache, visualRunCache.get(lineObject), columns, cursorX,
+                    cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo, palette,
+                    rawBgColor, paletteHash);
                 painted.pinned = true;
                 rowEntries[visualRowIndex] = painted;
                 rowLines[visualRowIndex] = lineObject;
@@ -3441,6 +3425,7 @@ public final class TerminalRenderer {
 
     private VisualRunCacheEntry paintRowBackgrounds(Canvas canvas, TerminalRenderSource source,
                                                     TerminalRow lineObject,
+                                                    VisualRunCacheTable visualRunCache,
                                                     VisualRunCacheEntry cachedRuns, int columns,
                                                     int cursorX, int cursorShape,
                                                     int cursorOverrideColor, int selx1,
@@ -3457,7 +3442,7 @@ public final class TerminalRenderer {
         if (cachedRuns == null || cachedRuns.pinned) {
             // A pinned entry is still referenced by the text pass for a row already painted in
             // this frame; recording over it in place would replace that row's runs.
-            cachedRuns = mVisualRunCache.createEntry();
+            cachedRuns = visualRunCache.createEntry();
         }
         cachedRuns.ensureCapacity(columns);
         // B2/B5: renderRow() writes through the builder array. Lend it the entry's
@@ -3473,7 +3458,7 @@ public final class TerminalRenderer {
         }
         saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape,
             cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash);
-        mVisualRunCache.put(lineObject, cachedRuns);
+        visualRunCache.put(lineObject, cachedRuns);
         return cachedRuns;
     }
 
@@ -5863,62 +5848,19 @@ public final class TerminalRenderer {
                                   boolean strikeThrough, int foreColor, boolean srcAtop) {
         long key = vectorPaintKey(foreColor, bold, underline, italic, strikeThrough);
         if (srcAtop) {
-            key |= 1L << 36;
+            key |= VectorPaintPool.SRC_ATOP_KEY_BIT;
         }
-        if (mLastVectorTextPaintSet && mLastVectorTextPaintKey == key) {
+        if (mLastVectorTextPaintSet && mLastVectorTextPaintKey == key
+                && mLastVectorTextPaint.configTag == mPaintConfigTag
+                && mLastVectorTextPaint.paintKey == key) {
             return mLastVectorTextPaint;
         }
-        final int bucket = vectorPaintBucket(key);
-        final int base = bucket * VECTOR_PAINT_BUCKET_SIZE;
-        final int length = mVectorPaintLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            if (mVectorPaintKeys[slot] == key) {
-                final Paint paint = mVectorPaintValues[slot];
-                if (i != length - 1) {
-                    final int moved = length - 1 - i;
-                    System.arraycopy(mVectorPaintKeys, slot + 1, mVectorPaintKeys, slot, moved);
-                    System.arraycopy(mVectorPaintValues, slot + 1, mVectorPaintValues, slot,
-                        moved);
-                    mVectorPaintKeys[base + length - 1] = key;
-                    mVectorPaintValues[base + length - 1] = paint;
-                }
-                mLastVectorTextPaint = paint;
-                mLastVectorTextPaintKey = key;
-                mLastVectorTextPaintSet = true;
-                return paint;
-            }
-        }
-        final Paint paint = new CachedVectorPaint(mTextPaint, bold, italic);
-        paint.setColor(foreColor);
-        paint.setFakeBoldText(bold);
-        paint.setUnderlineText(underline);
-        paint.setTextSkewX(italic ? CachedVectorPaint.ITALIC_SKEW_X : 0f);
-        paint.setStrikeThruText(strikeThrough);
-        if (srcAtop) {
-            paint.setXfermode(SRC_ATOP_XFERMODE);
-        }
-        if (length < VECTOR_PAINT_BUCKET_SIZE) {
-            mVectorPaintKeys[base + length] = key;
-            mVectorPaintValues[base + length] = paint;
-            mVectorPaintLengths[bucket] = (byte) (length + 1);
-        } else {
-            final int last = VECTOR_PAINT_BUCKET_SIZE - 1;
-            System.arraycopy(mVectorPaintKeys, base + 1, mVectorPaintKeys, base, last);
-            System.arraycopy(mVectorPaintValues, base + 1, mVectorPaintValues, base, last);
-            mVectorPaintKeys[base + last] = key;
-            mVectorPaintValues[base + last] = paint;
-        }
+        final CachedVectorPaint paint = mVectorPaintPool.obtain(mTextPaint, mPaintConfigTag, key,
+            foreColor, bold, underline, italic, strikeThrough, srcAtop);
         mLastVectorTextPaint = paint;
         mLastVectorTextPaintKey = key;
         mLastVectorTextPaintSet = true;
         return paint;
-    }
-
-    private static int vectorPaintBucket(long key) {
-        long hash = key * 0x9E3779B97F4A7C15L;
-        hash ^= hash >>> 32;
-        return (int) hash & VECTOR_PAINT_BUCKET_MASK;
     }
 
     static long vectorPaintKey(int foreColor, boolean bold, boolean underline, boolean italic,
@@ -6348,7 +6290,9 @@ public final class TerminalRenderer {
         if (mLastVisualTextPaintSet
                 && mLastVisualTextEffect == effect
                 && mLastVisualTextForeColor == foreColor
-                && mLastVisualTextAtop == atop) {
+                && mLastVisualTextAtop == atop
+                && mLastVisualTextPaint.configTag == mPaintConfigTag
+                && mLastVisualTextPaint.paintKey == mLastVisualTextPaintKey) {
             return mLastVisualTextPaint;
         }
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
@@ -6356,15 +6300,18 @@ public final class TerminalRenderer {
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         long key = vectorPaintKey(foreColor, bold, false, italic, false);
         if (atop) {
-            key |= 1L << 36;
+            key |= VectorPaintPool.SRC_ATOP_KEY_BIT;
         }
-        if (mLastVisualTextPaintSet && mLastVisualTextPaintKey == key) {
+        if (mLastVisualTextPaintSet && mLastVisualTextPaintKey == key
+                && mLastVisualTextPaint.configTag == mPaintConfigTag
+                && mLastVisualTextPaint.paintKey == key) {
             mLastVisualTextEffect = effect;
             mLastVisualTextForeColor = foreColor;
             mLastVisualTextAtop = atop;
             return mLastVisualTextPaint;
         }
-        final Paint paint = vectorTextPaint(bold, false, italic, false, foreColor, atop);
+        final CachedVectorPaint paint = (CachedVectorPaint) vectorTextPaint(
+            bold, false, italic, false, foreColor, atop);
         mLastVisualTextPaint = paint;
         mLastVisualTextPaintKey = key;
         mLastVisualTextEffect = effect;

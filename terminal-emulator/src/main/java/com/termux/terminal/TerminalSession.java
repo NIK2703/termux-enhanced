@@ -806,16 +806,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         writeRaw(data, offset, count);
     }
 
-    /** Write terminal reply bytes produced by the worker without treating them as typing. */
-    void writeOutputFromWorker(byte[] data, int offset, int count) {
-        if (mClosed || mProcessExited) {
-            return;
-        }
-        writeRaw(data, offset, count);
-    }
-
-    /** Write encoded keyboard input after the worker already cleared the selection. */
-    void writeInputFromWorker(byte[] data, int offset, int count) {
+    /** Write bytes produced by the worker without treating them as typing. */
+    void writeFromWorker(byte[] data, int offset, int count) {
         if (mClosed || mProcessExited) {
             return;
         }
@@ -1150,13 +1142,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
     }
 
-    public void sendSelectionDeepPress() {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionDeepPress();
-        }
-    }
-
     public void sendSelectionClear() {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
@@ -1171,45 +1156,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
     }
 
-    public void sendSelectionSelectWord(int column, int externalRow) {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionSelectWord(column, externalRow);
-        }
-    }
-
-    public void sendSelectionSelectLine(int column, int externalRow) {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionSelectLine(column, externalRow);
-        }
-    }
-
-    public void sendSelectionSelectAll() {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionSelectAll();
-        }
-    }
-
-    public void sendSelectionSelectOutput(int column, int externalRow) {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionSelectOutput(column, externalRow);
-        }
-    }
-
     public void sendSelectionMoveEndpoint(int which, int column, int externalRow, int edge) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             worker.selectionMoveEndpoint(which, column, externalRow, edge);
-        }
-    }
-
-    public void sendSelectionAdjust(int adjustment) {
-        GhosttySessionWorker worker = mGhosttySessionWorker;
-        if (worker != null) {
-            worker.selectionAdjust(adjustment);
         }
     }
 
@@ -1223,7 +1173,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return future;
     }
 
-    public void clearSelectionOnTyping() {
+    private void clearSelectionOnTyping() {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             worker.clearSelectionOnTyping();

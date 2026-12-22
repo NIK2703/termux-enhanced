@@ -107,6 +107,27 @@ public final class SessionOverviewRasterizer {
         }
     }
 
+    /**
+     * Release the preview renderer pools owned by both raster threads. The trim is queued on each
+     * lane so it runs after already-submitted work and on the thread that owns its ThreadLocal
+     * caches.
+     */
+    public void trimRendererCaches() {
+        if (mReleased) {
+            return;
+        }
+        submitTrim(mPreviewExecutor);
+        submitTrim(mFrameExecutor);
+    }
+
+    private static void submitTrim(@NonNull ExecutorService executor) {
+        try {
+            executor.execute(TerminalPreviewRenderer::trimCurrentThreadRendererCache);
+        } catch (RejectedExecutionException ignored) {
+            // The lane is shutting down; its worker releases its thread-local caches on exit.
+        }
+    }
+
     public void shutdown() {
         mReleased = true;
         mPreviewExecutor.shutdownNow();
@@ -127,7 +148,12 @@ public final class SessionOverviewRasterizer {
         public Thread newThread(@NonNull Runnable runnable) {
             final Thread thread = new Thread(() -> {
                 Process.setThreadPriority(mPriority);
-                runnable.run();
+                try {
+                    runnable.run();
+                } finally {
+                    // Worker exit is the last owner of this lane's thread-local preview caches.
+                    TerminalPreviewRenderer.trimCurrentThreadRendererCache();
+                }
             }, mName + "-" + THREAD_IDS.incrementAndGet());
             thread.setDaemon(true);
             thread.setUncaughtExceptionHandler((t, e) -> {

@@ -28,6 +28,38 @@ abstract class VisualShapedGlyphCache {
     /** Immutable shaping configuration shared by every run of this renderer. */
     final long configHash;
 
+    /**
+     * API-neutral, lazily allocated array of recent shaped-run entries owned by a
+     * {@link TerminalView} and shared by its renderers. Not thread-safe: only the owner's UI
+     * thread may touch it.
+     */
+    static final class FrontCache {
+        static final int SIZE = 512;
+        private Object[] mEntries;
+
+        Object get(int index) {
+            return mEntries == null ? null : mEntries[index];
+        }
+
+        void put(int index, Object entry) {
+            if (mEntries == null) {
+                mEntries = new Object[SIZE];
+            }
+            mEntries[index] = entry;
+        }
+
+        void clear() {
+            if (mEntries != null) {
+                java.util.Arrays.fill(mEntries, null);
+            }
+        }
+
+        /** Drop the table itself under memory pressure; a later put reallocates it lazily. */
+        void release() {
+            mEntries = null;
+        }
+    }
+
     VisualShapedGlyphCache(long configHash) {
         this.configHash = configHash;
     }
@@ -56,6 +88,11 @@ abstract class VisualShapedGlyphCache {
      */
     static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
                                                     Paint textPaint) {
+        return createIfSupported(customPaint, typeface, textPaint, null);
+    }
+
+    static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
+                                                    Paint textPaint, FrontCache sharedFrontCache) {
         if (customPaint || textPaint == null || typeface == null) {
             return null;
         }
@@ -72,7 +109,18 @@ abstract class VisualShapedGlyphCache {
             return null;
         }
         final long configHash = shapingConfigHash(typeface, textPaint);
-        return new VisualShapedGlyphCacheV31(configHash);
+        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
+        return new VisualShapedGlyphCacheV31(configHash, front);
+    }
+
+    /**
+     * Drop process-wide shaped-run entries under full memory pressure. API-neutral entry so
+     * older releases never load the API 31 implementation.
+     */
+    static void trimSharedCache() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VisualShapedGlyphCacheV31.trimSharedCache();
+        }
     }
 
     /**

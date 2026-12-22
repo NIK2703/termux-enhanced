@@ -654,13 +654,6 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeSelectionRevision(mNativeHandle);
     }
 
-    public synchronized int selectionState() {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionState(mNativeHandle);
-    }
-
     public synchronized int selectionPress(int column, int externalRow, double xpos, double ypos,
                                            boolean hasTime, long timeNanos, double maxDistance,
                                            long repeatInterval, int behavior0, int behavior1,
@@ -700,13 +693,6 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         GhosttyNative.nativeSelectionRelease(mNativeHandle, hasPin, column, externalRow);
     }
 
-    public synchronized int selectionDeepPress() {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionDeepPress(mNativeHandle);
-    }
-
     public synchronized void selectionClear() {
         if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
             return;
@@ -721,46 +707,11 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         GhosttyNative.nativeSelectionResetGesture(mNativeHandle);
     }
 
-    public synchronized int selectionSelectWord(int column, int externalRow) {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionSelectWord(mNativeHandle, column, externalRow);
-    }
-
-    public synchronized int selectionSelectLine(int column, int externalRow) {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionSelectLine(mNativeHandle, column, externalRow);
-    }
-
-    public synchronized int selectionSelectAll() {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionSelectAll(mNativeHandle);
-    }
-
-    public synchronized int selectionSelectOutput(int column, int externalRow) {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionSelectOutput(mNativeHandle, column, externalRow);
-    }
-
     public synchronized int selectionSetEndpoint(int which, int column, int externalRow, int edge) {
         if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
             return 0;
         }
         return GhosttyNative.nativeSelectionSetEndpoint(mNativeHandle, which, column, externalRow, edge);
-    }
-
-    public synchronized int selectionAdjust(int adjustment) {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0;
-        }
-        return GhosttyNative.nativeSelectionAdjust(mNativeHandle, adjustment);
     }
 
     @Nullable

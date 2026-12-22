@@ -39,12 +39,11 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     private static final int BUCKET_MASK = BUCKET_COUNT - 1;
     private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
     /**
-     * Per-renderer front cache that avoids taking the shared table lock on repeat runs. Indexed
-     * by more hash bits than the shared bucket so distinct runs that land in the same shared
-     * bucket do not alias each other in the lock-free front cache.
+     * Direct-mapped front cache that avoids taking the shared table lock on repeat runs. Owned
+     * by the view (or a private cache for public/preview renderers) and not thread-safe;
+     * matching still validates the full key because entries from other renderers can share it.
      */
-    private static final int FRONT_SIZE = 512;
-    private static final int FRONT_MASK = FRONT_SIZE - 1;
+    private static final int FRONT_MASK = FrontCache.SIZE - 1;
 
     private static final class Entry {
         final long configHash;
@@ -100,6 +99,17 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         return ((long) high << 32) | (low & 0xFFFFFFFFL);
     }
 
+    /**
+     * Drop all cached entries under full memory pressure. Fixed bucket arrays stay allocated;
+     * active front caches may briefly replay their immutable entries until their owner trims.
+     */
+    static void trimSharedCache() {
+        synchronized (TABLE_LOCK) {
+            java.util.Arrays.fill(sBuckets, null);
+            java.util.Arrays.fill(sLengths, (byte) 0);
+        }
+    }
+
     /** Guards every mutation and lookup of the process-wide shaped run table. */
     private static final Object TABLE_LOCK = new Object();
     private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
@@ -108,13 +118,14 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     /** Replay scratch owned by one renderer; entries themselves are immutable. */
     private float[] mScratchPositions = new float[64];
     /**
-     * Last-hit entries indexed by the low bucket bits. Entries are immutable, so a front hit
-     * replays the exact same glyph data without locking the process-wide table or walking it.
+     * Shared front entries, owned by the view or a private cache. Entries are immutable, so a
+     * front hit replays the exact same glyph data without locking the process-wide table.
      */
-    private final Entry[] mFrontCache = new Entry[FRONT_SIZE];
+    private final FrontCache mFrontCache;
 
-    VisualShapedGlyphCacheV31(long configHash) {
+    VisualShapedGlyphCacheV31(long configHash, FrontCache frontCache) {
         super(configHash);
+        mFrontCache = frontCache;
     }
 
     private static int bucketIndex(long hash) {
@@ -188,7 +199,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         final long shapeKey = pairKey(skewBits, scaleXBits);
         final long sizeKey = pairKey(textSizeBits, spacingBits);
         final int flags = (fakeBold ? 1 : 0) | (drawText ? 2 : 0);
-        final Entry front = mFrontCache[frontSlot];
+        final Entry front = (Entry) mFrontCache.get(frontSlot);
         if (front != null && front.hash == hash
                 && front.matches(configHash, text, start, count, shapeKey, sizeKey, flags)) {
             drawEntry(canvas, front, x, y, paint);
@@ -200,7 +211,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
                 flags);
         }
         if (hit != null) {
-            mFrontCache[frontSlot] = hit;
+            mFrontCache.put(frontSlot, hit);
             drawEntry(canvas, hit, x, y, paint);
             return RESULT_HIT;
         }
@@ -249,7 +260,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
                 stored = true;
             }
         }
-        mFrontCache[frontSlot] = entry;
+        mFrontCache.put(frontSlot, entry);
         drawEntry(canvas, entry, x, y, paint);
         return stored ? RESULT_STORED : RESULT_HIT;
     }

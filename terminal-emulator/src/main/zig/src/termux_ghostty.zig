@@ -104,10 +104,8 @@ const snapshot_selection_flags_rectangle: u32 = 1 << 1;
 const snapshot_selection_flags_reversed: u32 = 1 << 2;
 const snapshot_selection_flags_has_endpoints: u32 = 1 << 3;
 const selection_default_word_boundaries = [_]u21{ 0, ' ', '\t', '\'', '"', '\u{2502}', '`', '|', ':', ';', ',', '(', ')', '[', ']', '{', '}', '<', '>', '$' };
-const selection_default_line_whitespace = [_]u21{ 0, ' ', '\t' };
 const selection_format_flag_trim: u32 = 1 << 0;
 const selection_format_flag_unwrap: u32 = 1 << 1;
-const selection_format_emit_shift: u5 = 2;
 
 const SelectionSignature = struct {
     present: bool = false,
@@ -816,21 +814,11 @@ pub const Session = struct {
     }
 
     fn selectionGestureState(self: *const Session) u32 {
-        const gesture = &self.selection_gesture;
-        var state: u32 = 0;
-        const autoscroll: u32 = switch (gesture.left_drag_autoscroll) {
+        return switch (self.selection_gesture.left_drag_autoscroll) {
             .none => 0,
             .up => 1,
             .down => 2,
         };
-        state |= autoscroll & 0x3;
-        if (gesture.left_click_dragged) state |= 1 << 2;
-        const click_count: u32 = @intCast(@min(gesture.left_click_count, 3));
-        state |= click_count << 3;
-        const behavior_code: u32 = @intCast(selectionBehaviorCode(gesture.left_click_behavior));
-        state |= behavior_code << 5;
-        if (self.terminal.screens.active.selection != null) state |= 1 << 7;
-        return state;
     }
 
     fn bumpSelectionRevisionOnGestureState(self: *Session, before_revision: u64, before_state: u32) void {
@@ -979,29 +967,6 @@ pub const Session = struct {
         self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
     }
 
-    fn selectionDeepPress(self: *Session) i32 {
-        const before_revision = self.selection_revision;
-        const before_state = self.selectionGestureState();
-        const had_anchor = self.selection_gesture.validatedLeftClickPin(&self.terminal.screens) != null;
-        const result = self.selection_gesture.deepPress(&self.terminal, .{
-            .word_boundary_codepoints = &selection_default_word_boundaries,
-        });
-        if (result) |sel| {
-            const rc = self.applySelection(sel, true);
-            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
-            return rc;
-        }
-        // A valid anchor with no word under it consumes the gesture and
-        // clears any existing selection.
-        if (!had_anchor) {
-            self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
-            return 0;
-        }
-        const rc = self.applySelection(null, true);
-        self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
-        return rc;
-    }
-
     fn selectionClear(self: *Session) void {
         const before_revision = self.selection_revision;
         const before_state = self.selectionGestureState();
@@ -1019,33 +984,6 @@ pub const Session = struct {
         const before_state = self.selectionGestureState();
         self.selection_gesture.reset(&self.terminal);
         self.bumpSelectionRevisionOnGestureState(before_revision, before_state);
-    }
-
-    fn selectionSelectWord(self: *Session, column: i32, external_row: i32) i32 {
-        const pin = self.strictScreenPin(column, external_row) orelse return 0;
-        const result = self.terminal.screens.active.selectWord(pin, &selection_default_word_boundaries);
-        return self.applySelection(result, true);
-    }
-
-    fn selectionSelectLine(self: *Session, column: i32, external_row: i32) i32 {
-        const pin = self.strictScreenPin(column, external_row) orelse return 0;
-        const result = self.terminal.screens.active.selectLine(.{
-            .pin = pin,
-            .whitespace = &selection_default_line_whitespace,
-            .semantic_prompt_boundary = true,
-        });
-        return self.applySelection(result, true);
-    }
-
-    fn selectionSelectAll(self: *Session) i32 {
-        const result = self.terminal.screens.active.selectAll();
-        return self.applySelection(result, true);
-    }
-
-    fn selectionSelectOutput(self: *Session, column: i32, external_row: i32) i32 {
-        const pin = self.strictScreenPin(column, external_row) orelse return 0;
-        const result = self.terminal.screens.active.selectOutput(pin);
-        return self.applySelection(result, true);
     }
 
     fn selectionSetEndpoint(self: *Session, which: i32, column: i32, external_row: i32, edge: i32) i32 {
@@ -1070,41 +1008,13 @@ pub const Session = struct {
         return self.applySelection(updated, false);
     }
 
-    fn selectionAdjust(self: *Session, adjustment_code: i32) i32 {
-        const screen = self.terminal.screens.active;
-        const current = screen.selection orelse return 0;
-        const adjustment: ghostty.Selection.Adjustment = switch (adjustment_code) {
-            0 => .left,
-            1 => .right,
-            2 => .up,
-            3 => .down,
-            4 => .home,
-            5 => .end,
-            6 => .page_up,
-            7 => .page_down,
-            8 => .beginning_of_line,
-            9 => .end_of_line,
-            else => return 0,
-        };
-        var updated = current;
-        updated.adjust(screen, adjustment);
-        return self.applySelection(updated, false);
-    }
-
     fn selectionFormat(self: *Session, flags: u32) ?[:0]u8 {
         const screen = self.terminal.screens.active;
         const sel = screen.selection orelse return null;
-        const emit_value: u32 = (flags >> selection_format_emit_shift) & 0x3;
-        const emit: ghostty.formatter.Format = switch (emit_value) {
-            0 => .plain,
-            1 => .vt,
-            2 => .html,
-            else => .plain,
-        };
         var aw: std.Io.Writer.Allocating = .init(self.alloc);
         defer aw.deinit();
         var formatter = ghostty.formatter.ScreenFormatter.init(screen, .{
-            .emit = emit,
+            .emit = .plain,
             .unwrap = (flags & selection_format_flag_unwrap) != 0,
             .trim = (flags & selection_format_flag_trim) != 0,
         });
@@ -4324,15 +4234,6 @@ pub fn termux_ghostty_session_consume_pwd(session: ?*Session) ?[:0]u8 {
     return url;
 }
 
-fn selectionBehaviorCode(behavior: ghostty.SelectionGesture.Behavior) i32 {
-    return switch (behavior) {
-        .cell => 0,
-        .word => 1,
-        .line => 2,
-        .output => 3,
-    };
-}
-
 fn selectionBehaviorFromCode(code: i32) ?ghostty.SelectionGesture.Behavior {
     return switch (code) {
         0 => .cell,
@@ -4346,11 +4247,6 @@ fn selectionBehaviorFromCode(code: i32) ?ghostty.SelectionGesture.Behavior {
 pub export fn termux_ghostty_session_selection_revision(session: ?*const Session) u64 {
     const handle = session orelse return 0;
     return handle.selection_revision;
-}
-
-pub export fn termux_ghostty_session_selection_state(session: ?*const Session) u32 {
-    const handle = session orelse return 0;
-    return handle.selectionGestureState();
 }
 
 pub export fn termux_ghostty_session_selection_press(
@@ -4436,11 +4332,6 @@ pub export fn termux_ghostty_session_selection_release(
     handle.selectionRelease(has_pin, column, external_row);
 }
 
-pub export fn termux_ghostty_session_selection_deep_press(session: ?*Session) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionDeepPress();
-}
-
 pub export fn termux_ghostty_session_selection_clear(session: ?*Session) void {
     const handle = session orelse return;
     handle.selectionClear();
@@ -4449,38 +4340,6 @@ pub export fn termux_ghostty_session_selection_clear(session: ?*Session) void {
 pub export fn termux_ghostty_session_selection_reset_gesture(session: ?*Session) void {
     const handle = session orelse return;
     handle.selectionResetGesture();
-}
-
-pub export fn termux_ghostty_session_selection_select_word(
-    session: ?*Session,
-    column: i32,
-    external_row: i32,
-) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionSelectWord(column, external_row);
-}
-
-pub export fn termux_ghostty_session_selection_select_line(
-    session: ?*Session,
-    column: i32,
-    external_row: i32,
-) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionSelectLine(column, external_row);
-}
-
-pub export fn termux_ghostty_session_selection_select_all(session: ?*Session) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionSelectAll();
-}
-
-pub export fn termux_ghostty_session_selection_select_output(
-    session: ?*Session,
-    column: i32,
-    external_row: i32,
-) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionSelectOutput(column, external_row);
 }
 
 pub export fn termux_ghostty_session_selection_set_endpoint(
@@ -4492,14 +4351,6 @@ pub export fn termux_ghostty_session_selection_set_endpoint(
 ) i32 {
     const handle = session orelse return -1;
     return handle.selectionSetEndpoint(which, column, external_row, edge);
-}
-
-pub export fn termux_ghostty_session_selection_adjust(
-    session: ?*Session,
-    adjustment: i32,
-) i32 {
-    const handle = session orelse return -1;
-    return handle.selectionAdjust(adjustment);
 }
 
 pub fn termux_ghostty_session_selection_format(

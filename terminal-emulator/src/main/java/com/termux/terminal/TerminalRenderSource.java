@@ -134,16 +134,4 @@ public interface TerminalRenderSource {
     default int getSelectionAutoscroll() {
         return ScreenSnapshot.SELECTION_AUTOSCROLL_NONE;
     }
-
-    default boolean isSelectionDragged() {
-        return false;
-    }
-
-    default int getSelectionClickCount() {
-        return 0;
-    }
-
-    default int getSelectionBehavior() {
-        return 0;
-    }
 }

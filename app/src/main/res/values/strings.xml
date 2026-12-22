@@ -550,9 +550,6 @@
     <string name="terminal_long_press_drag_action_text_selection">Select text</string>
     <string name="terminal_long_press_drag_action_mouse_tracking_selection">Move mouse cursor with left button held</string>
     <string name="terminal_long_press_drag_action_arrow_keys">Send arrow keys in the drag direction</string>
-    <string name="terminal_long_press_arrow_gesture_title">Send arrow keys on drag after long press</string>
-    <string name="terminal_mouse_tracking_selection_title">Select text in mouse-tracking apps</string>
-    <string name="terminal_mouse_tracking_selection_summary">Long press and drag to select text inside apps that use mouse tracking, then show copy/paste actions at the release point.</string>
     <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Horizontal arrow gesture step</string>
     <string name="terminal_long_press_arrow_gesture_vertical_step_title">Vertical arrow gesture step</string>
     <string name="terminal_haptic_feedback_title">Haptic feedback</string>

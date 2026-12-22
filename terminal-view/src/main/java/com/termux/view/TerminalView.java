@@ -87,6 +87,14 @@ public final class TerminalView extends View {
     public TerminalRenderer mRenderer;
 
     /**
+     * Typography-independent caches shared by this view's current renderer; UI thread only.
+     * Allocated on the first real renderer so placeholder and not-yet-bound pages do not pay for
+     * the fixed cache tables. The previous renderer configuration is not retained: its row
+     * pictures, visual runs and frame buffers are released when the font configuration changes.
+     */
+    private RendererCacheSet mRendererCaches;
+
+    /**
      * Whether this view may publish its own geometry to {@link #mTermSession}'s pty.
      *
      * <p>The pty size belongs to the SESSION, the geometry to the WINDOW, and one session can be on
@@ -123,9 +131,8 @@ public final class TerminalView extends View {
      * Terminal background transparency in percent: 0 = opaque (the device wallpaper is not
      * shown behind the terminal), 50 = maximum transparency.
      *
-     * The value lives here rather than only in {@link TerminalRenderer} because both
-     * {@link #setTextSizeDp(int)} and {@link #setTypeface(Typeface)} construct a brand new
-     * renderer — a pinch-zoom or a font change would otherwise silently drop the setting.
+     * The value lives here rather than only in {@link TerminalRenderer} because replacing a
+     * renderer during a pinch-zoom or a font change would otherwise silently drop the setting.
      */
     private int mBackgroundTransparencyPercent = 0;
 
@@ -215,7 +222,6 @@ public final class TerminalView extends View {
     /** Last rendered cursor position (external row / column) for cursor-move dirty expansion. */
     private int mLastCursorRow = Integer.MIN_VALUE;
     private int mLastCursorCol = -1;
-    private long mLastSelectionRevision = Long.MIN_VALUE;
 
     /**
      * E1a: internal (ring) row index of the top visible line as of the last repaint.
@@ -1148,7 +1154,6 @@ public final class TerminalView extends View {
         mScrollbarMarkProjectionHeight = -1;
         mLastCursorRow = Integer.MIN_VALUE;
         mLastCursorCol = -1;
-        mLastSelectionRevision = Long.MIN_VALUE;
         // E1a: the anchor belongs to a specific buffer — a value carried over from the previous
         // session would compare against a different ring and could mask a needed repaint.
         mLastAnchorRow = Integer.MIN_VALUE;
@@ -1341,12 +1346,8 @@ public final class TerminalView extends View {
                 selectionVisibilityChanged = true;
             }
         }
-        final long selectionRevision = mEmulator.getSelectionRevision();
-        final boolean selectionRevisionChanged = selectionRevision != mLastSelectionRevision;
-        mLastSelectionRevision = selectionRevision;
-
         repaintAfterUpdate();
-        if (selectionVisibilityChanged || selectionRevisionChanged) {
+        if (selectionVisibilityChanged) {
             invalidate();
         }
         if (imageStorageChangedSinceLastRepaint()) {
@@ -1998,11 +1999,35 @@ public final class TerminalView extends View {
         if (mRenderer != null && mRenderer.hasTextSizeDp(textSizeDp, density)) {
             return;
         }
-        mRenderer = new TerminalRenderer(textSizeDp, density,
-                mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
-        mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
-        mRenderer.setFocused(mWindowFocused);
+        final Typeface typeface = mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface;
+        clearRendererFrontCaches();
+        replaceRenderer(newRendererDp(textSizeDp, density, typeface));
         updateSize();
+    }
+
+    /** Create a dp renderer wired to this view's shared caches. */
+    private TerminalRenderer newRendererDp(int textSizeDp, float density, Typeface typeface) {
+        return new TerminalRenderer(textSizeDp, density, typeface, rendererCaches());
+    }
+
+    /** Create a legacy-pixel renderer wired to this view's shared caches. */
+    private TerminalRenderer newRendererPx(int textSizePx, Typeface typeface) {
+        return new TerminalRenderer(textSizePx, typeface, rendererCaches());
+    }
+
+    private RendererCacheSet rendererCaches() {
+        RendererCacheSet caches = mRendererCaches;
+        if (caches == null) {
+            caches = new RendererCacheSet();
+            mRendererCaches = caches;
+        }
+        return caches;
+    }
+
+    private void clearRendererFrontCaches() {
+        if (mRendererCaches != null) {
+            mRendererCaches.clearFrontCaches();
+        }
     }
 
     /**
@@ -2019,9 +2044,9 @@ public final class TerminalView extends View {
         if (mRenderer != null && mRenderer.hasTextSizePx(textSize)) {
             return;
         }
-        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
-        mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
-        mRenderer.setFocused(mWindowFocused);
+        final Typeface typeface = mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface;
+        clearRendererFrontCaches();
+        replaceRenderer(newRendererPx(textSize, typeface));
         updateSize();
     }
 
@@ -2050,13 +2075,41 @@ public final class TerminalView extends View {
             return;
         }
         final TerminalRenderer previous = mRenderer;
-        mRenderer = previous.isDpTextSize()
-                ? new TerminalRenderer(previous.mTextSizeDp, previous.mDensity, newTypeface)
-                : new TerminalRenderer(previous.mTextSizePx, newTypeface);
-        mRenderer.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
-        mRenderer.setFocused(mWindowFocused);
+        final boolean dp = previous.isDpTextSize();
+        clearRendererFrontCaches();
+        final TerminalRenderer next = dp
+                ? newRendererDp(previous.mTextSizeDp, previous.mDensity, newTypeface)
+                : newRendererPx(previous.mTextSizePx, newTypeface);
+        replaceRenderer(next);
         updateSize();
         invalidate();
+    }
+
+    private void replaceRenderer(TerminalRenderer next) {
+        if (mRenderer == next) {
+            return;
+        }
+        // The previous renderer has no other owner; dropping the field releases its row/visual
+        // tables together with the renderer. Clearing them first would only scan dead tables on
+        // every font-size change.
+        mRenderer = next;
+        // Restore state owned by the view rather than the renderer configuration. Order matters:
+        // applying transparency may clear the restored renderer's row cache if alpha changed.
+        next.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
+        next.setFocused(mWindowFocused);
+    }
+
+    /**
+     * Release cached row pictures and shared renderer caches under memory pressure. Settings and
+     * the active session are untouched; the next frame rebuilds the caches lazily.
+     */
+    public void trimRendererCaches() {
+        if (mRenderer != null) {
+            mRenderer.trimRendererCaches();
+        }
+        if (mRendererCaches != null) {
+            mRendererCaches.trim();
+        }
     }
 
     /**
@@ -5845,7 +5898,10 @@ public final class TerminalView extends View {
         mPromptLabelVisibility = 0f;
         resetPromptLabelEmphasis();
         if (this.mRenderer != null) {
-            this.mRenderer.clearRowCache();
+            this.mRenderer.trimRendererCaches();
+        }
+        if (this.mRendererCaches != null) {
+            this.mRendererCaches.trim();
         }
         if (mImageCache != null) {
             mImageCache.removeListener(mImageDecodeInvalidation);

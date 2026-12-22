@@ -989,16 +989,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionRevision(
     return @bitCast(core.termux_ghostty_session_selection_revision(sessionFromHandleConst(native_handle)));
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionState(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @bitCast(core.termux_ghostty_session_selection_state(sessionFromHandleConst(native_handle)));
-}
-
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionPress(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -1111,16 +1101,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionRelease(
     );
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionDeepPress(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_deep_press(sessionFromHandle(native_handle)));
-}
-
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionClear(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -1141,64 +1121,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionResetGesture
     core.termux_ghostty_session_selection_reset_gesture(sessionFromHandle(native_handle));
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSelectWord(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    column: jint,
-    external_row: jint,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_select_word(
-        sessionFromHandle(native_handle),
-        column,
-        external_row,
-    ));
-}
-
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSelectLine(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    column: jint,
-    external_row: jint,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_select_line(
-        sessionFromHandle(native_handle),
-        column,
-        external_row,
-    ));
-}
-
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSelectAll(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_select_all(sessionFromHandle(native_handle)));
-}
-
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSelectOutput(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    column: jint,
-    external_row: jint,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_select_output(
-        sessionFromHandle(native_handle),
-        column,
-        external_row,
-    ));
-}
-
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSetEndpoint(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
@@ -1216,20 +1138,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSetEndpoint(
         column,
         external_row,
         edge,
-    ));
-}
-
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionAdjust(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    adjustment: jint,
-) jint {
-    _ = env;
-    _ = clazz;
-    return @intCast(core.termux_ghostty_session_selection_adjust(
-        sessionFromHandle(native_handle),
-        adjustment,
     ));
 }
 
