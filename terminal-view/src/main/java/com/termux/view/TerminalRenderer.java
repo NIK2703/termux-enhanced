@@ -714,8 +714,10 @@ public final class TerminalRenderer {
         long[] emojiFragmentHashes = NO_VISUAL_FRAGMENT_HASHES;
         /**
          * Resolved shaped fragment tokens for the emoji batch plan, indexed by the flat fragment
-         * index. Filled on first replay and reused by later frames so an unchanged row replays
-         * its emoji batches without probing the shared shaped-fragment cache or taking its lock.
+         * index. Filled on first replay with either pending cache entries or immutable shaped
+         * data and reused by later frames so an unchanged row replays its emoji batches (or
+         * keeps requesting pending shapes) without probing the shared shaped-fragment cache or
+         * taking its lock again.
          */
         Object[] emojiFragmentData;
         int[] emojiBatches = NO_VISUAL_GLYPHS;

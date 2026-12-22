@@ -133,6 +133,14 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
     }
 
+    /**
+     * Marker in a batch's scratch shape slots for fragments whose pending entry token was
+     * reused from the row plan. It is never passed to replay because a pending fragment forces
+     * the batch to return before replay.
+     */
+    private static final ShapedData PENDING_SHAPE = new ShapedData(false, 0, null, null, 0f, 0,
+        null, null, null);
+
     /** Guards every mutation and lookup of the process-wide shaped fragment table. */
     private static final Object TABLE_LOCK = new Object();
     private static final Entry[] sBuckets = new Entry[SLOT_COUNT];
@@ -537,11 +545,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         final Entry[] pendingEntries = mLookupEntries;
         final ShapedData[] shapes = mLookupShapes;
-        int pendingCount = 0;
+        int requestCount = 0;
         int totalGlyphs = 0;
         int totalSegments = 0;
         boolean anyRejected = false;
         boolean anyUnresolved = false;
+        boolean anyPending = false;
         // Fast path: the row plan remembers the immutable shaped data of every fragment it has
         // already resolved. A steady-state replay reads those references directly instead of
         // probing the process-wide table and comparing every fragment's text under its lock.
@@ -560,6 +569,38 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     totalGlyphs += data.glyphCount;
                     totalSegments += data.segmentCount;
                     continue;
+                }
+                if (token instanceof Entry) {
+                    // Keep the pending table entry in the row plan while the background worker
+                    // shapes it. The token already carries the full key, so later frames do not
+                    // re-enter the global table lock and compare every pending fragment's text
+                    // again just to recover the same entry. A cancelled entry was evicted or
+                    // trimmed and must be looked up fresh (its result will never be published).
+                    final Entry pending = (Entry) token;
+                    final ShapedData data = pending.data;
+                    if (data != null) {
+                        resolvedFragments[resolvedIndex] = data;
+                        if (!pending.cancelled) {
+                            mFrontCache.put(frontIndex(pending.hash), pending);
+                        }
+                        shapes[f] = data;
+                        if (data.rejected) {
+                            anyRejected = true;
+                        }
+                        totalGlyphs += data.glyphCount;
+                        totalSegments += data.segmentCount;
+                        continue;
+                    }
+                    if (pending.cancelled) {
+                        resolvedFragments[resolvedIndex] = null;
+                    } else {
+                        shapes[f] = PENDING_SHAPE;
+                        anyPending = true;
+                        if (!pending.requested) {
+                            pendingEntries[requestCount++] = pending;
+                        }
+                        continue;
+                    }
                 }
                 // A rebuilt row has fresh null tokens for fragments it may already have shaped
                 // and resolved in an earlier row. Check the lock-free front cache with the full
@@ -611,7 +652,13 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                         MODE_VISUAL, b.text, start, count);
                     final ShapedData data = entry.data;
                     if (data == null) {
-                        pendingEntries[pendingCount++] = entry;
+                        anyPending = true;
+                        if (!entry.requested) {
+                            pendingEntries[requestCount++] = entry;
+                        }
+                        if (hasResolved) {
+                            resolvedFragments[fragmentBase + f] = entry;
+                        }
                     } else {
                         mFrontCache.put(frontIndex(hash), entry);
                         if (data.rejected) {
@@ -626,9 +673,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     }
                 }
             }
-            requestPendingShapes(pendingEntries, pendingCount);
         }
-        if (pendingCount == 0 && hasResolved) {
+        if (requestCount > 0) {
+            requestPendingShapes(pendingEntries, requestCount);
+        }
+        if (!anyPending && hasResolved) {
             // Publish the aggregate back to the renderer so subsequent frames skip this walk.
             b.resolvedGlyphTotal = anyRejected ? PREPARED_REJECTED : totalGlyphs;
             b.resolvedSegmentTotal = totalSegments;
@@ -636,7 +685,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (anyRejected) {
             return RESULT_REJECTED;
         }
-        if (pendingCount != 0) {
+        if (anyPending) {
             return RESULT_SEEN;
         }
         final boolean drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount,
@@ -645,7 +694,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             fragments, fragmentOffset + FRAGMENT_SPAN_COLUMNS, FRAGMENT_STRIDE,
             totalGlyphs, totalSegments);
         if (!drawn) {
-            if (hasResolved && pendingCount == 0) {
+            if (hasResolved) {
                 b.resolvedGlyphTotal = PREPARED_REJECTED;
             }
             return RESULT_REJECTED;
