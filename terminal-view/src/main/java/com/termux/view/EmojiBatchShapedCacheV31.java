@@ -735,31 +735,64 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 b.fragmentCharCounts[f]);
         }
         final Entry[] pendingEntries = mLookupEntries;
+        final ShapedData[] shapes = mLookupShapes;
         final boolean visualMode = mode == MODE_VISUAL;
         int pendingCount = 0;
         int totalGlyphs = 0;
         int totalSegments = 0;
         boolean anyRejected = false;
-        // One table lock covers the whole batch instead of one lock acquisition per fragment.
-        synchronized (TABLE_LOCK) {
-            for (int f = 0; f < fragmentCount; f++) {
-                final int start = b.fragmentStarts[f];
-                final int count = b.fragmentCharCounts[f];
-                final long hash = hashes[f];
-                final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
-                    b.text, start, count);
-                final ShapedData data = entry.data;
-                if (data == null) {
-                    pendingEntries[pendingCount++] = entry;
-                    mLookupShapes[f] = null;
-                } else {
+        boolean anyUnresolved = false;
+        // Probe the lock-free front cache before taking the shared table lock. A resolved batch
+        // that repeats on later frames (natural emoji rows and legacy fallbacks) can replay
+        // every fragment without global lock contention or a bucket search.
+        for (int f = 0; f < fragmentCount; f++) {
+            final int start = b.fragmentStarts[f];
+            final int count = b.fragmentCharCounts[f];
+            final long hash = hashes[f];
+            final Entry front = (Entry) mFrontCache.get(frontIndex(hash));
+            if (front != null && front.hash == hash) {
+                final ShapedData data = front.data;
+                if (data != null && matches(front, configHash, mode, b.text, start, count)) {
                     if (data.rejected) {
                         anyRejected = true;
                     }
-                    mLookupShapes[f] = data;
+                    shapes[f] = data;
                     if (visualMode) {
                         totalGlyphs += data.glyphCount;
                         totalSegments += data.segmentCount;
+                    }
+                    continue;
+                }
+            }
+            shapes[f] = null;
+            anyUnresolved = true;
+        }
+        if (anyUnresolved) {
+            // One table lock covers the whole batch instead of one lock acquisition per
+            // fragment; fragments already served by the front cache are skipped.
+            synchronized (TABLE_LOCK) {
+                for (int f = 0; f < fragmentCount; f++) {
+                    if (shapes[f] != null) {
+                        continue;
+                    }
+                    final int start = b.fragmentStarts[f];
+                    final int count = b.fragmentCharCounts[f];
+                    final long hash = hashes[f];
+                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
+                        b.text, start, count);
+                    final ShapedData data = entry.data;
+                    if (data == null) {
+                        pendingEntries[pendingCount++] = entry;
+                    } else {
+                        mFrontCache.put(frontIndex(hash), entry);
+                        if (data.rejected) {
+                            anyRejected = true;
+                        }
+                        shapes[f] = data;
+                        if (visualMode) {
+                            totalGlyphs += data.glyphCount;
+                            totalSegments += data.segmentCount;
+                        }
                     }
                 }
             }
