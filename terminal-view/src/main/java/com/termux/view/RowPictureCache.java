@@ -130,10 +130,34 @@ final class RowPictureCache {
     private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
     private int mFreeCount;
 
-    private static int bucketOf(long contentGeneration) {
-        long hash = contentGeneration * 0x9E3779B97F4A7C15L;
+    private static int bucketOf(long key) {
+        long hash = key * 0x9E3779B97F4A7C15L;
         hash ^= hash >>> 32;
         return (int) hash & BUCKET_MASK;
+    }
+
+    /**
+     * Composite key: content identity plus the row-local inputs the picture bakes in. Equal
+     * content on two rows is now common because snapshot generations are content-addressed, and
+     * a cursor/selection row must not displace an otherwise identical blank row's picture.
+     * Cursor style and colour are normalized away when the row has no cursor, matching
+     * {@link #matches}.
+     */
+    static long keyFor(TerminalRow row, int columns, int cursorX, int cursorStyle,
+                       int cursorOverrideColor, int selectionX1, int selectionX2) {
+        long hash = row.getContentGeneration();
+        hash = mixKey(hash, columns);
+        hash = mixKey(hash, cursorX);
+        final boolean cursorRow = cursorX >= 0;
+        hash = mixKey(hash, cursorRow ? cursorStyle : 0);
+        hash = mixKey(hash, cursorRow ? cursorOverrideColor : 0);
+        hash = mixKey(hash, selectionX1);
+        hash = mixKey(hash, selectionX2);
+        return hash;
+    }
+
+    private static long mixKey(long hash, long value) {
+        return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
     }
 
     private boolean mInitialized;
@@ -142,8 +166,7 @@ final class RowPictureCache {
     private long mPaletteHash;
     private final RecordBudget mRecordBudget = new RecordBudget();
 
-    Entry get(TerminalRow row) {
-        final long key = row.getContentGeneration();
+    Entry get(long key) {
         final int bucket = bucketOf(key);
         final int base = bucket * BUCKET_SIZE;
         final int length = mLengths[bucket];
@@ -166,8 +189,7 @@ final class RowPictureCache {
         return null;
     }
 
-    void put(TerminalRow row, Entry entry) {
-        final long key = row.getContentGeneration();
+    void put(long key, Entry entry) {
         final int bucket = bucketOf(key);
         final int base = bucket * BUCKET_SIZE;
         final int length = mLengths[bucket];
@@ -209,8 +231,7 @@ final class RowPictureCache {
      * Drop a record that was filled but must not stay cached: it is removed from the table when
      * present and recycled. Used when a row with a still-unpromoted emoji batch was recorded.
      */
-    void remove(TerminalRow row, Entry entry) {
-        final long key = row.getContentGeneration();
+    void remove(long key, Entry entry) {
         final int bucket = bucketOf(key);
         final int base = bucket * BUCKET_SIZE;
         final int length = mLengths[bucket];

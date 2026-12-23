@@ -470,6 +470,41 @@ public final class TerminalRenderer {
      * bounding memory to 512 entries; old rows are replaced instead of growing the table. Entry
      * validity is still verified by {@link VisualRunCacheEntry#matches}.
      */
+    /**
+     * Composite lookup key for a visual-row cache entry.
+     *
+     * <p>Content identity alone is no longer unique per screen row: two identical lines share
+     * the same content-addressed generation. Including the row-local render inputs keeps rows
+     * that differ only in cursor or selection in separate slots instead of evicting each other
+     * every frame. Cursor shape and the OSC 12 override are normalized away for rows without the
+     * cursor, matching {@link VisualRunCacheEntry#matches}, so DECSCUSR or a cursor-colour change
+     * re-keys only the one row that owns the cursor. {@code matches()} remains the authoritative
+     * check in case two different inputs mix to the same 64-bit key.</p>
+     */
+    private long visualRunCacheKey(TerminalRow line, int columns, int cursorX, int cursorShape,
+                                   int cursorOverrideColor, int selectionX1, int selectionX2,
+                                   boolean reverseVideo, long paletteHash) {
+        long hash = line.getContentGeneration();
+        hash = mixVisualRunKey(hash, columns);
+        hash = mixVisualRunKey(hash, cursorX);
+        final boolean cursorRow = cursorX >= 0;
+        hash = mixVisualRunKey(hash, cursorRow ? cursorShape : 0);
+        hash = mixVisualRunKey(hash, cursorRow ? cursorOverrideColor : 0);
+        hash = mixVisualRunKey(hash, selectionX1);
+        hash = mixVisualRunKey(hash, selectionX2);
+        hash = mixVisualRunKey(hash, reverseVideo ? 1L : 0L);
+        hash = mixVisualRunKey(hash, paletteHash);
+        hash = mixVisualRunKey(hash, mTextSizePx);
+        hash = mixVisualRunKey(hash, Float.floatToRawIntBits(mFontWidth));
+        hash = mixVisualRunKey(hash, mTypeface == null ? 0L : System.identityHashCode(mTypeface));
+        hash = mixVisualRunKey(hash, mCellFitted ? 1L : 0L);
+        return hash;
+    }
+
+    private static long mixVisualRunKey(long hash, long value) {
+        return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
+    }
+
     private static final class VisualRunCacheTable {
         private static final int BUCKET_COUNT = 64;
         private static final int BUCKET_SIZE = 8;
@@ -507,14 +542,13 @@ public final class TerminalRenderer {
             }
         }
 
-        private static int bucketOf(long contentGeneration) {
-            long hash = contentGeneration * 0x9E3779B97F4A7C15L;
+        private static int bucketOf(long key) {
+            long hash = key * 0x9E3779B97F4A7C15L;
             hash ^= hash >>> 32;
             return (int) hash & BUCKET_MASK;
         }
 
-        VisualRunCacheEntry get(TerminalRow line) {
-            final long key = line.getContentGeneration();
+        VisualRunCacheEntry get(long key) {
             final int bucket = bucketOf(key);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
@@ -537,8 +571,7 @@ public final class TerminalRenderer {
             return null;
         }
 
-        void put(TerminalRow line, VisualRunCacheEntry value) {
-            final long key = line.getContentGeneration();
+        void put(long key, VisualRunCacheEntry value) {
             final int bucket = bucketOf(key);
             final int base = bucket * BUCKET_SIZE;
             final int length = mLengths[bucket];
@@ -2083,10 +2116,14 @@ public final class TerminalRenderer {
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
                 final boolean blankRow = lineObject.isBlankAndUniform();
+                final long rowCacheKey = allowRowCache && !blankRow && !rowInUnderlayBand
+                    ? RowPictureCache.keyFor(lineObject, columns, cursorX, cursorShape,
+                        cursorOverrideColor, selx1, selx2)
+                    : 0L;
 
                 RowPictureCache.Entry cached = null;
                 if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
-                    cached = mRowCache.get(lineObject);
+                    cached = mRowCache.get(rowCacheKey);
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                             cursorShape, selx1, selx2, cursorOverrideColor)) {
                         final float pictureTop = rowTop - mRenderLineSpacing;
@@ -2143,9 +2180,9 @@ public final class TerminalRenderer {
                         // drawTextRun call and the batch would never promote. Draw it, drop the
                         // entry, and let the next frame promote the batch before recording.
                         mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
-                        mRowCache.remove(lineObject, cached);
+                        mRowCache.remove(rowCacheKey, cached);
                     } else {
-                        mRowCache.put(lineObject, cached);
+                        mRowCache.put(rowCacheKey, cached);
                         mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
                         mRowCache.onRowRecorded(rowDirty);
                     }
@@ -3388,10 +3425,12 @@ public final class TerminalRenderer {
                 }
 
                 final TerminalRow lineObject = source.getLineOrBlank(row);
+                final long cacheKey = visualRunCacheKey(lineObject, columns, cursorX,
+                    cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash);
                 final VisualRunCacheEntry painted = paintRowBackgrounds(canvas, source,
-                    lineObject, visualRunCache, visualRunCache.get(lineObject), columns, cursorX,
-                    cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo, palette,
-                    rawBgColor, paletteHash);
+                    lineObject, visualRunCache, visualRunCache.get(cacheKey), cacheKey, columns,
+                    cursorX, cursorShape, cursorOverrideColor, selx1, selx2, reverseVideo,
+                    palette, rawBgColor, paletteHash);
                 painted.pinned = true;
                 rowEntries[visualRowIndex] = painted;
                 rowLines[visualRowIndex] = lineObject;
@@ -3423,7 +3462,8 @@ public final class TerminalRenderer {
     private VisualRunCacheEntry paintRowBackgrounds(Canvas canvas, TerminalRenderSource source,
                                                     TerminalRow lineObject,
                                                     VisualRunCacheTable visualRunCache,
-                                                    VisualRunCacheEntry cachedRuns, int columns,
+                                                    VisualRunCacheEntry cachedRuns,
+                                                    long cacheKey, int columns,
                                                     int cursorX, int cursorShape,
                                                     int cursorOverrideColor, int selx1,
                                                     int selx2, boolean reverseVideo,
@@ -3455,7 +3495,7 @@ public final class TerminalRenderer {
         }
         saveVisualRunCache(cachedRuns, lineObject, columns, cursorX, cursorShape,
             cursorOverrideColor, selx1, selx2, reverseVideo, paletteHash);
-        visualRunCache.put(lineObject, cachedRuns);
+        visualRunCache.put(cacheKey, cachedRuns);
         return cachedRuns;
     }
 

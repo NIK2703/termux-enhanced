@@ -24,6 +24,144 @@ public final class ScreenSnapshot {
     private static final ImagePayload[] EMPTY_PAYLOADS = new ImagePayload[0];
 
     /**
+     * Bounded content-addressed identity table for native snapshot rows.
+     *
+     * <p>The native serializer already computes a 64-bit FNV content hash for every row. A
+     * generation that changes on every dirty-row parse forces renderer caches to rebuild lines
+     * that merely scrolled to another viewport slot or were re-sent unchanged. Interning by hash
+     * and then confirming an exact content match gives equal rows the same stable identity while
+     * keeping a theoretical 64-bit hash collision from aliasing two different lines. Only the
+     * most recent {@code 64 * 4} distinct rows are remembered; replacing old entries keeps memory
+     * bounded and never affects correctness because an evicted content simply receives a fresh
+     * identity.</p>
+     */
+    private static final class RowContentIdentityCache {
+        private static final int BUCKET_COUNT = 64;
+        private static final int BUCKET_SIZE = 4;
+        private static final int BUCKET_MASK = BUCKET_COUNT - 1;
+        private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
+        private static final Object LOCK = new Object();
+        private static final Entry[] ENTRIES = new Entry[SLOT_COUNT];
+        private static final byte[] NEXT_SLOT = new byte[BUCKET_COUNT];
+
+        private static final class Entry {
+            long hash;
+            long identity;
+            int charsUsed;
+            int columns;
+            boolean lineWrap;
+            boolean hasCellLayout;
+            char[] text = new char[0];
+            long[] style = new long[0];
+            int[] underlineColor = new int[0];
+            short[] cellTextLength = new short[0];
+            byte[] cellDisplayWidth = new byte[0];
+        }
+
+        private RowContentIdentityCache() {}
+
+        static long intern(RowSnapshot row, long hash) {
+            final int bucket = (int) ((hash ^ (hash >>> 32)) & BUCKET_MASK);
+            final int base = bucket * BUCKET_SIZE;
+            synchronized (LOCK) {
+                for (int i = 0; i < BUCKET_SIZE; i++) {
+                    Entry entry = ENTRIES[base + i];
+                    if (entry != null && entry.hash == hash && sameContent(entry, row)) {
+                        return entry.identity;
+                    }
+                }
+                int slot = -1;
+                for (int i = 0; i < BUCKET_SIZE; i++) {
+                    if (ENTRIES[base + i] == null) {
+                        slot = base + i;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    final int offset = NEXT_SLOT[bucket] & (BUCKET_SIZE - 1);
+                    NEXT_SLOT[bucket] = (byte) ((offset + 1) & (BUCKET_SIZE - 1));
+                    slot = base + offset;
+                }
+                Entry entry = ENTRIES[slot];
+                if (entry == null) {
+                    entry = new Entry();
+                    ENTRIES[slot] = entry;
+                }
+                // Share the process-wide row-generation counter with setJava()/_markMutated()
+                // so snapshot interning and Java-side row mutations can never mint the same
+                // numeric identity for two different rows.
+                store(entry, row, hash, NEXT_ROW_GENERATION.getAndIncrement());
+                return entry.identity;
+            }
+        }
+
+        private static boolean sameContent(Entry entry, RowSnapshot row) {
+            if (entry.charsUsed != row.mCharsUsed || entry.columns != row.mColumns
+                    || entry.lineWrap != row.mLineWrap
+                    || entry.hasCellLayout != row.mHasCellLayout) {
+                return false;
+            }
+            final int chars = row.mCharsUsed;
+            for (int i = 0; i < chars; i++) {
+                if (entry.text[i] != row.mText[i]) {
+                    return false;
+                }
+            }
+            final int columns = row.mColumns;
+            for (int i = 0; i < columns; i++) {
+                if (entry.style[i] != row.mStyle[i]
+                        || entry.underlineColor[i] != row.mUnderlineColor[i]) {
+                    return false;
+                }
+            }
+            if (row.mHasCellLayout) {
+                for (int i = 0; i < columns; i++) {
+                    if (entry.cellTextLength[i] != row.mCellTextLength[i]
+                            || entry.cellDisplayWidth[i] != row.mCellDisplayWidth[i]) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private static void store(Entry entry, RowSnapshot row, long hash, long identity) {
+            entry.hash = hash;
+            entry.identity = identity;
+            entry.charsUsed = row.mCharsUsed;
+            entry.columns = row.mColumns;
+            entry.lineWrap = row.mLineWrap;
+            entry.hasCellLayout = row.mHasCellLayout;
+            final int chars = row.mCharsUsed;
+            final int columns = row.mColumns;
+            if (entry.text.length < chars) {
+                entry.text = new char[chars];
+            }
+            if (chars > 0) {
+                System.arraycopy(row.mText, 0, entry.text, 0, chars);
+            }
+            if (entry.style.length < columns) {
+                entry.style = new long[columns];
+                entry.underlineColor = new int[columns];
+            }
+            if (columns > 0) {
+                System.arraycopy(row.mStyle, 0, entry.style, 0, columns);
+                System.arraycopy(row.mUnderlineColor, 0, entry.underlineColor, 0, columns);
+            }
+            if (row.mHasCellLayout) {
+                if (entry.cellTextLength.length < columns) {
+                    entry.cellTextLength = new short[columns];
+                    entry.cellDisplayWidth = new byte[columns];
+                }
+                if (columns > 0) {
+                    System.arraycopy(row.mCellTextLength, 0, entry.cellTextLength, 0, columns);
+                    System.arraycopy(row.mCellDisplayWidth, 0, entry.cellDisplayWidth, 0, columns);
+                }
+            }
+        }
+    }
+
+    /**
      * Snapshot v5. The image section carries the live image-id inventory (v4), and row payloads
      * now omit the derivable cell-text-start array and omit the cell layout entirely for rows
      * whose cells are all one character wide and one display column wide. The magic is bumped so
@@ -974,6 +1112,9 @@ public final class ScreenSnapshot {
             } else {
                 validateSimpleNativeRow(rowIndex, charsUsed, columns, row);
             }
+            // Assign the content-addressed identity only after the whole row is in place; the
+            // identity is shared by equal content across viewport slots and across frames.
+            row.mContentGeneration = RowContentIdentityCache.intern(row, contentHash);
         }
 
         mImagePayloadCount = 0;
@@ -1366,7 +1507,8 @@ public final class ScreenSnapshot {
             mComplexCellLayout = false;
             mBlankAndUniform = false;
             mStyleUniformFrom = 0;
-            markMutated();
+            // The caller assigns the content-addressed generation after parsing the whole row;
+            // parseNativeSnapshot() and copyRowFrom() always overwrite mContentGeneration.
         }
 
         public char[] getText() {
