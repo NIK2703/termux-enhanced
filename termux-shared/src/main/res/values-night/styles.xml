@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
+    <!-- Night variant of the dialog option row text: solid white instead of Material's 60%-alpha
+         medium-emphasis grey (see values/styles.xml). -->
+    <style name="BaseDialog.CheckedTextView.Dark" parent="Widget.MaterialComponents.CheckedTextView">
+        <item name="android:textColor">@color/white</item>
+    </style>
+
     <!-- Night variant of BaseActivity.Scheme.PopupMenu.ItemText (see values/styles.xml):
          resolve through ?android:attr/textColorPrimary so the item text always matches the
          popup background, which is also resolved from the theme (?attr/colorSurface). -->

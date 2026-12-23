@@ -53,6 +53,15 @@
     </style>
 
     <!--
+      Single/multi-choice dialog option rows. Material's base CheckedTextView style paints text
+      with colorOnSurface at medium emphasis (60% alpha), which reads as grey in both themes.
+      Dialog option labels must be solid black in light mode and solid white in dark mode.
+    -->
+    <style name="BaseDialog.CheckedTextView.Light" parent="Widget.MaterialComponents.CheckedTextView">
+        <item name="android:textColor">@color/black</item>
+    </style>
+
+    <!--
       BaseDialog Title Text Light materialAlertDialogTitleTextStyle.
       The dialog title colour is normally derived from ?attr/colorOnSurface, which the
       runtime Termux:Style scheme overlay (ThemeOverlay.BaseActivity.Scheme) remaps to a
