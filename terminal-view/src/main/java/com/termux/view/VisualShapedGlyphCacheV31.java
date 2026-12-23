@@ -23,9 +23,10 @@ import androidx.annotation.RequiresApi;
  * LRU reordering and insertion, and the per-handle scratch array keeps replay independent between
  * threads that draw different renderers.</p>
  *
- * <p>Only the normal typeface style and unstyled/normal shifting runs reach this class, so Minikin
- * per-glyph fakery (which {@code drawGlyphs} cannot reproduce) is not expected; a multi-font run,
- * the most likely source of fallback fonts with different styles, is rejected explicitly.</p>
+ * <p>Synthetic paint-level fake bold and skew are part of the cache key and pass through the
+ * unchanged paint to {@link Canvas#drawGlyphs}, which preserves those SkFont attributes.
+ * Minikin per-glyph fallback fakery is still not reproduced, so a multi-font run is rejected
+ * explicitly.</p>
  */
 @RequiresApi(Build.VERSION_CODES.S)
 final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {

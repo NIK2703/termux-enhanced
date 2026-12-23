@@ -4906,7 +4906,7 @@ public final class TerminalRenderer {
      * so filling the idle pair in place is safe and survives later frames.
      */
     private long cachedShapedRunHash(int[] data, int hashOffset, char[] text, int startChar,
-                                     int charCount, Paint paint) {
+                                     int charCount, Paint paint, int spacingBits) {
         if (mVisualShapedGlyphCache == null) {
             return 0L;
         }
@@ -4919,12 +4919,9 @@ public final class TerminalRenderer {
             return 0L;
         }
         final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
-        if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
-            return 0L;
-        }
         final long hash = VisualShapedGlyphCache.hash(text, startChar, charCount,
-            mVisualShapedGlyphCache.configHash, 0, cachedPaint.scaleXBits,
-            cachedPaint.textSizeBits, 0, false, usesDrawText(true));
+            mVisualShapedGlyphCache.configHash, cachedPaint.skewBits, cachedPaint.scaleXBits,
+            cachedPaint.textSizeBits, spacingBits, cachedPaint.fakeBold, usesDrawText(true));
         data[hashOffset] = (int) hash;
         data[hashOffset + 1] = (int) (hash >>> 32);
         return hash;
@@ -5947,24 +5944,17 @@ public final class TerminalRenderer {
         final boolean drawText = usesDrawText(asciiOnly);
         final float x = visualTextColumnX(startColumn)
             + (drawText ? extra * 0.5f : 0f);
-        if (spacing != 0f || !asciiOnly) {
-            // Stretched grids with letter spacing and non-ASCII runs never reach the shaped
-            // glyph cache; skip the hash traffic and go straight to the proven shaper path.
+        if (!asciiOnly) {
+            // Non-ASCII runs never reach the shaped glyph cache; go straight to the shaper path.
             drawShapedRun(canvas, text, startCharIndex, charCount, x,
                 mVisualTextBaseline, paint, asciiOnly, drawText);
             return;
         }
-        // Synthetic bold/blink and italic are encoded on the cached paint as fake-bold and
-        // nonzero skew, which tryDrawWithShapedGlyphCache rejects. Skip its admission probe
-        // and span-hash lookup for those styles; ordinary upright ASCII keeps the cache path.
-        if (!styled && mVisualShapedGlyphCache != null) {
+        if (mVisualShapedGlyphCache != null) {
             final int spacingBits = Float.floatToRawIntBits(spacing);
-            // The cached span hash assumes +0.0f spacing bits; a negative zero spacing still
-            // skips the shaper path but gets its own cache key, so leave the hash to the normal
-            // compute.
-            final long shapedHash = hashData != null && spacingBits == 0
+            final long shapedHash = hashData != null
                 ? cachedShapedRunHash(hashData, hashOffset, text, startCharIndex, charCount,
-                    paint)
+                    paint, spacingBits)
                 : 0L;
             if (tryDrawWithShapedGlyphCache(canvas, text, startCharIndex, charCount, x,
                     paint, spacingBits, drawText, shapedHash)) {
@@ -5976,21 +5966,19 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Replay a cached shaped run or shape and store it once. Only the narrow, pixel-identical
-     * subset is admitted: API 31+, printable ASCII, no synthetic/shaping style, zero letter
-     * spacing and a single shaped font. Every rejected case returns false so the caller keeps
+     * Replay a cached shaped run or shape and store it once. API 31+, printable ASCII and a
+     * single shaped font are required; synthetic paint style (fake bold, skew) and letter
+     * spacing are part of the cache key. Every rejected case returns false so the caller keeps
      * the original drawText/drawTextRun path.
      */
     private boolean tryDrawWithShapedGlyphCache(Canvas canvas, char[] text, int start, int count,
                                                 float x, Paint paint, int spacingBits,
                                                 boolean drawText, long precomputedShapedHash) {
-        // The caller admits only printable-ASCII runs at zero spacing: nonzero spacing depends
-        // on Android's RunFlag edge corrections (drawText WHOLE_LINE versus shapeTextRun NONE),
-        // so those stay on the proven path until a device parity matrix covers them.
+        // The caller admits only printable-ASCII runs: non-ASCII runs can shape to multiple
+        // fallback fonts, which stay on the proven path.
         final CachedVectorPaint cachedPaint;
         if (precomputedShapedHash != 0L) {
-            // cachedShapedRunHash() only returns a stored hash for a CachedVectorPaint without
-            // synthetic bold or skew, so the hot span replay needs no repeated admission test.
+            // cachedShapedRunHash() already includes the paint style, spacing and draw API.
             cachedPaint = (CachedVectorPaint) paint;
         } else {
             if (mVisualShapedGlyphCache == null) {
@@ -6000,9 +5988,6 @@ public final class TerminalRenderer {
                 return false;
             }
             cachedPaint = (CachedVectorPaint) paint;
-            if (cachedPaint.fakeBold || cachedPaint.skewBits != 0) {
-                return false;
-            }
         }
         final int result = mVisualShapedGlyphCache.drawOrShapeWithHash(canvas, text, start,
             count, x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,

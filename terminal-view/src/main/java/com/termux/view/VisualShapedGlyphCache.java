@@ -11,8 +11,9 @@ import android.os.Build;
  * <p>The Android 31+ implementation lives in {@link VisualShapedGlyphCacheV31}; this class
  * contains no API 31 type references so older devices load and verify it unchanged and simply
  * disable the cache. The cache is only created for an immutable renderer paint whose shaping
- * inputs match the safe subset: non-linear metrics, left alignment and the normal typeface
- * style. Every uncertain run is rejected by the caller and keeps the original draw path.</p>
+ * inputs match the supported configuration: non-linear metrics, left alignment and the normal
+ * typeface style. Per-run synthetic style, skew and spacing are part of the cache key, and a
+ * multi-font run keeps the original draw path.</p>
  */
 abstract class VisualShapedGlyphCache {
 
