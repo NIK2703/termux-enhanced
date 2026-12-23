@@ -22,6 +22,8 @@ abstract class VisualShapedGlyphCache {
     static final int RESULT_REJECT_EMPTY = -1;
     static final int RESULT_REJECT_MULTI_FONT = -2;
     static final int RESULT_REJECT_ERROR = -3;
+    /** Admission is suppressed for this call and no cached entry exists; use the legacy path. */
+    static final int RESULT_ADMISSION_SUPPRESSED = -4;
 
     private static final long FNV_OFFSET = 0xcbf29ce484222325L;
     private static final long FNV_PRIME = 0x100000001b3L;
@@ -78,9 +80,22 @@ abstract class VisualShapedGlyphCache {
                             Paint paint, int skewBits, int scaleXBits, int textSizeBits,
                             boolean fakeBold, int spacingBits, boolean drawText,
                             long precomputedHash) {
-        return drawOrShape(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
-            textSizeBits, fakeBold, spacingBits, drawText);
+        return drawOrShapeWithHash(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
+            textSizeBits, fakeBold, spacingBits, drawText, precomputedHash, true);
     }
+
+    /**
+     * Like {@link #drawOrShapeWithHash} with an explicit admission switch. When
+     * {@code allowAdmission} is false a hit is still replayed and promoted to the front cache,
+     * but a miss returns {@link #RESULT_ADMISSION_SUPPRESSED} without shaping, allocating an
+     * entry or inserting into the shared table, so the caller falls back to the legacy run
+     * draw. This is a per-call switch: the shared table remains writable for other sessions.
+     */
+    abstract int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x,
+                                     float y, Paint paint, int skewBits, int scaleXBits,
+                                     int textSizeBits, boolean fakeBold, int spacingBits,
+                                     boolean drawText, long precomputedHash,
+                                     boolean allowAdmission);
 
     /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous. The

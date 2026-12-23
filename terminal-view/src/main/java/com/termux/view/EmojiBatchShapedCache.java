@@ -173,6 +173,22 @@ abstract class EmojiBatchShapedCache {
     abstract int drawOrShape(Canvas canvas, PreparedBatch batch);
 
     /**
+     * Admission-controlled variant of {@link #drawOrShape(Canvas, Batch)}. Implementations
+     * that do not override it keep the historical behavior.
+     */
+    int drawOrShape(Canvas canvas, Batch batch, boolean allowAdmission) {
+        return drawOrShape(canvas, batch);
+    }
+
+    /**
+     * Admission-controlled variant of {@link #drawOrShape(Canvas, PreparedBatch)}.
+     * Implementations that do not override it keep the historical behavior.
+     */
+    int drawOrShape(Canvas canvas, PreparedBatch batch, boolean allowAdmission) {
+        return drawOrShape(canvas, batch);
+    }
+
+    /**
      * Replay a visual-grid batch whose fragments were already resolved and validated by an
      * earlier {@link #drawOrShape(Canvas, PreparedBatch)} call. Skips rebuilding the request and
      * re-running the admission checks; returns false when replay limits reject the batch.

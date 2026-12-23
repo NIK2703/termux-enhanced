@@ -644,6 +644,13 @@ public final class TerminalRenderer {
      */
     private RowPictureCache mRowCache;
     private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRow;
+    /**
+     * Frame-scoped switch set by {@link #renderFrame} for the duration of one render call.
+     * When true, admission of new heavy cache entries is suppressed while reads and ready-cache
+     * replay stay enabled. Never global: preview/thumbnail callers pass false and shared tables
+     * remain writable for other sessions and threads.
+     */
+    private boolean mSuppressHeavyCacheAdmission;
 
     /**
      * One minifont span recorded by the visual-grid pass: first column, code point, resolved ARGB
@@ -1715,6 +1722,50 @@ public final class TerminalRenderer {
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
                              KittyImageLayer images, boolean drawSelection) {
+        renderFrame(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect,
+            pixelsValid, allowRowCache, contentScaleX, contentScaleY, visualGrid, images,
+            drawSelection, false);
+    }
+
+    /**
+     * Live-view entry point carrying the per-frame heavy-cache admission switch. Preview and
+     * thumbnail callers keep using the public overloads above, which admit as before. Only
+     * entries that create new cached artifacts are suppressed; reads and read-through promotions
+     * stay enabled.
+     */
+    final void renderForTerminalView(TerminalRenderSource source, Canvas canvas, int topRow,
+                                     float xOffset, float yOffset, int viewWidth,
+                                     Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
+                                     float contentScaleX, float contentScaleY, boolean visualGrid,
+                                     KittyImageLayer images, boolean drawSelection,
+                                     boolean suppressHeavyCacheAdmission) {
+        renderFrame(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect,
+            pixelsValid, allowRowCache, contentScaleX, contentScaleY, visualGrid, images,
+            drawSelection, suppressHeavyCacheAdmission);
+    }
+
+    private void renderFrame(TerminalRenderSource source, Canvas canvas, int topRow,
+                             float xOffset, float yOffset, int viewWidth, Rect dirtyRect,
+                             boolean pixelsValid, boolean allowRowCache,
+                             float contentScaleX, float contentScaleY, boolean visualGrid,
+                             KittyImageLayer images, boolean drawSelection,
+                             boolean suppressHeavyCacheAdmission) {
+        final boolean previousSuppress = mSuppressHeavyCacheAdmission;
+        mSuppressHeavyCacheAdmission = suppressHeavyCacheAdmission;
+        try {
+            renderFrameBody(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect,
+                pixelsValid, allowRowCache, contentScaleX, contentScaleY, visualGrid, images,
+                drawSelection);
+        } finally {
+            mSuppressHeavyCacheAdmission = previousSuppress;
+        }
+    }
+
+    private void renderFrameBody(TerminalRenderSource source, Canvas canvas, int topRow,
+                                 float xOffset, float yOffset, int viewWidth, Rect dirtyRect,
+                                 boolean pixelsValid, boolean allowRowCache,
+                                 float contentScaleX, float contentScaleY, boolean visualGrid,
+                                 KittyImageLayer images, boolean drawSelection) {
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -1834,11 +1885,16 @@ public final class TerminalRenderer {
         // be the same for every row in the frame. The scan only covers the clip that will actually
         // be drawn; on a full frame that is the whole viewport. The visual grid needs the same
         // count to detect a scrollbar-only repaint, where no row is dirty but every row in the
-        // clip still has to be redrawn over the old thumb.
-        final boolean needsDirtyScan = allowRowCache || dirtyRect != null && pixelsValid;
+        // clip still has to be redrawn over the old thumb. While admission is suppressed (fast
+        // scrollbar drag) the budget is unused, so a full frame skips the scan entirely and a
+        // partial frame keeps it only for the forceDraw check below.
+        final boolean allowAdmission = !mSuppressHeavyCacheAdmission;
+        final boolean recordBudgetActive = allowRowCache && allowAdmission;
+        final boolean needsDirtyScan = recordBudgetActive
+            || (dirtyRect != null && pixelsValid);
         final int dirtyVisible = needsDirtyScan
             ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
-        if (allowRowCache) {
+        if (recordBudgetActive) {
             mRowCache.beginRecordBudget(dirtyVisible);
         }
 
@@ -2159,7 +2215,8 @@ public final class TerminalRenderer {
                 // by the dirty gate, clean records by the budget; together they cap the frame at
                 // 16. A row inside the underlay band is never recorded: its picture would bake the
                 // layer order this frame is drawing around the image.
-                final boolean cacheableRow = allowRowCache && !blankRow && !rowInUnderlayBand;
+                final boolean cacheableRow = allowRowCache && allowAdmission
+                    && !blankRow && !rowInUnderlayBand;
                 final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
 
                 // The banded pre-pass painted the band's fills; the text half must not repeat
@@ -3297,7 +3354,7 @@ public final class TerminalRenderer {
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
         setPaintLetterSpacing(paint, 0f);
-        final int result = cache.drawOrShape(canvas, batch);
+        final int result = cache.drawOrShape(canvas, batch, !mSuppressHeavyCacheAdmission);
         if (result == EmojiBatchShapedCache.RESULT_SEEN) {
             mEmojiBatchSeenInRow = true;
         }
@@ -4871,7 +4928,7 @@ public final class TerminalRenderer {
         batch.scaleXBits = cachedPaint.scaleXBits;
         batch.textSizeBits = cachedPaint.textSizeBits;
         batch.fakeBold = cachedPaint.fakeBold;
-        final int result = cache.drawOrShape(canvas, batch);
+        final int result = cache.drawOrShape(canvas, batch, !mSuppressHeavyCacheAdmission);
         if (batch.resolvedGlyphTotal != resolvedGlyphTotal) {
             batches[bbase + VISUAL_BATCH_RESOLVED_GLYPHS] = batch.resolvedGlyphTotal;
             batches[bbase + VISUAL_BATCH_RESOLVED_SEGMENTS] = batch.resolvedSegmentTotal;
@@ -5047,7 +5104,7 @@ public final class TerminalRenderer {
         // The legacy cluster draw forces zero letter spacing on the shared cached paint; a hit
         // must draw with the same paint state.
         setPaintLetterSpacing(paint, 0f);
-        final int result = cache.drawOrShape(canvas, batch);
+        final int result = cache.drawOrShape(canvas, batch, !mSuppressHeavyCacheAdmission);
         return result;
     }
 
@@ -6032,7 +6089,7 @@ public final class TerminalRenderer {
         final int result = mVisualShapedGlyphCache.drawOrShapeWithHash(canvas, text, start,
             count, x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,
             cachedPaint.textSizeBits, cachedPaint.fakeBold, spacingBits, drawText,
-            precomputedShapedHash);
+            precomputedShapedHash, !mSuppressHeavyCacheAdmission);
         return result == VisualShapedGlyphCache.RESULT_HIT
             || result == VisualShapedGlyphCache.RESULT_STORED;
     }

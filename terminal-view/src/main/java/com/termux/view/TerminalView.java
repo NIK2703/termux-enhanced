@@ -3297,6 +3297,19 @@ public final class TerminalView extends View {
         return (isSelectingText() || event.isFromSource(8194) || event.getPointerCount() != 1) ? false : true;
     }
 
+    /**
+     * Whether the current frame should suppress admission of new heavy renderer caches.
+     *
+     * <p>While the scrollbar thumb is dragged the view redraws full frames over a moving window;
+     * admitting new row pictures, shaped runs or emoji batches into bounded caches is mostly
+     * wasted work that also evicts already-warmed entries. Reads and replay of existing entries
+     * stay enabled. The switch is per frame in {@code TerminalRenderer}, never global, so other
+     * sessions, preview renderers and worker threads keep their normal cache behavior.</p>
+     */
+    private boolean shouldSuppressHeavyCacheAdmission() {
+        return mScrollbarDragging;
+    }
+
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
         if (this.mScrollbarDragging) {
             switch (action) {
@@ -4686,8 +4699,9 @@ public final class TerminalView extends View {
             mKittyImageLayer.bind(imageSnapshot, imageCache.bitmapProvider());
             imageLayer = mKittyImageLayer;
         }
+        final boolean suppressHeavyCacheAdmission = shouldSuppressHeavyCacheAdmission();
         try {
-            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true);
+            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, suppressHeavyCacheAdmission);
         } finally {
             if (imageLayer != null) {
                 mKittyImageLayer.unbind();
