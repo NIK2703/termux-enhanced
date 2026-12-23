@@ -184,6 +184,10 @@
         <item name="android:textColorPrimary">@color/black</item>
         <item name="android:textColorSecondary">@color/black</item>
         <item name="android:textColor">@color/black</item>
+        <!-- Dialog option rows (single/multi-choice lists) resolve this attribute directly and are
+             not covered by textColorPrimary on every ROM overlay. -->
+        <item name="android:textColorAlertDialogListItem">@color/black</item>
+        <item name="textColorAlertDialogListItem">@color/black</item>
         <!-- Keep the surface pure white: no dark-mode elevation tint. -->
         <item name="elevationOverlayEnabled">false</item>
     </style>

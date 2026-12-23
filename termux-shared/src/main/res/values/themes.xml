@@ -103,6 +103,12 @@
         <!-- Dialog message text style. -->
         <item name="materialAlertDialogBodyTextStyle">@style/BaseDialog.Message.Text.Light</item>
 
+        <!-- Dialog option rows (single/multi-choice lists) are painted with this attribute;
+             pin it per day/night mode so ROM overlays or scheme-wrapped activity contexts cannot
+             change the option text colour. -->
+        <item name="android:textColorAlertDialogListItem">@color/black</item>
+        <item name="textColorAlertDialogListItem">@color/black</item>
+
         <!--
           Window flags: dialogs must NOT inherit the activity theme's translucent status/navigation
           bars. These overlays are applied with a ContextThemeWrapper on top of the ACTIVITY theme,
