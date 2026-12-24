@@ -638,11 +638,20 @@ public final class TerminalRenderer {
     private boolean mVisualMinifontMetricsValid;
 
     /**
-     * Bounded live-view cache of one display list per unchanged row. Retained for reference but
-     * globally disabled in {@link #renderFrameBody}: every row is drawn directly on every frame.
+     * Bounded live-view cache of one display list per unchanged row. Allocated lazily the first
+     * time a frame enables the natural-grid row cache, so preview renderers and unused
+     * configurations never allocate its tables.
      */
     private RowPictureCache mRowCache;
     private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRow;
+
+    /**
+     * Frame-scoped switch set by {@link #renderForTerminalView} for the duration of one render
+     * call. While false the row-picture, shaped-run and emoji-batch caches are bypassed
+     * completely. Public render paths (previews, thumbnails) always run with it false; only
+     * the live view enables it while finger scrolling or fling inertia is active.
+     */
+    private boolean mHeavyCachesEnabled;
 
     /**
      * One minifont span recorded by the visual-grid pass: first column, code point, resolved ARGB
@@ -756,6 +765,18 @@ public final class TerminalRenderer {
         Object[] emojiFragmentData;
         int[] emojiBatches = NO_VISUAL_GLYPHS;
         int emojiBatchCount;
+        /**
+         * True when the row has batchable emoji spans but its plan was skipped because the
+         * emoji cache was disabled for that frame. The plan is built once when a later frame
+         * enables the cache instead of waiting for the row to be built again.
+         */
+        boolean emojiPlanDeferred;
+        /**
+         * True once every slow-path span has compiled draw operations for a disabled frame.
+         * Batchable spans built while the emoji cache was active omit those operations; they
+         * are restored once on the first disabled frame rather than rescanning every frame.
+         */
+        boolean slowOpsReadyForDisabledEmoji;
         /** Set while the current visual frame still references this entry from its row list. */
         boolean pinned;
 
@@ -1110,13 +1131,15 @@ public final class TerminalRenderer {
     private final long mShapingConfigHash;
 
     /**
-     * Shaped visual-text run cache. Globally disabled, so this is always null and every run
-     * keeps the legacy drawText/drawTextRun path.
+     * Guarded cache of shaped visual-text runs drawn through {@link Canvas#drawGlyphs}. Null when
+     * the platform or renderer paint does not meet the safe subset; every such run keeps the
+     * legacy drawText/drawTextRun path.
      */
     private final VisualShapedGlyphCache mVisualShapedGlyphCache;
 
     /**
-     * Shaped emoji-cluster batch cache. Globally disabled, so this is always null and every batch
+     * Guarded cache of shaped emoji-cluster batches replayed through {@link Canvas#drawGlyphs}.
+     * Null when the platform or renderer paint does not meet the safe subset; every such batch
      * keeps the legacy per-cluster drawTextRun path.
      */
     private final EmojiBatchShapedCache mEmojiBatchShapedCache;
@@ -1441,6 +1464,18 @@ public final class TerminalRenderer {
         return mEmojiBatchShaping && mEmojiBatchShapedCache != null;
     }
 
+    private VisualShapedGlyphCache visualShapedGlyphCacheForFrame() {
+        return mHeavyCachesEnabled ? mVisualShapedGlyphCache : null;
+    }
+
+    private EmojiBatchShapedCache emojiBatchShapedCacheForFrame() {
+        return mHeavyCachesEnabled ? mEmojiBatchShapedCache : null;
+    }
+
+    private boolean isEmojiBatchCacheActiveForFrame() {
+        return mEmojiBatchShaping && emojiBatchShapedCacheForFrame() != null;
+    }
+
     /**
      * Set how transparent the terminal background is, so the real device wallpaper shows
      * through it.
@@ -1706,25 +1741,34 @@ public final class TerminalRenderer {
                 allowRowCache, contentScaleX, contentScaleY, visualGrid, images, true);
     }
 
+    /**
+     * Live-view entry point carrying the per-frame heavy-cache switch. When enabled the row
+     * picture, shaped-run and emoji-batch caches behave normally; when disabled every one of
+     * them is bypassed for the frame.
+     */
+    final void renderForTerminalView(TerminalRenderSource source, Canvas canvas, int topRow,
+                                     float xOffset, float yOffset, int viewWidth,
+                                     Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
+                                     float contentScaleX, float contentScaleY, boolean visualGrid,
+                                     KittyImageLayer images, boolean drawSelection,
+                                     boolean heavyCachesEnabled) {
+        final boolean previous = mHeavyCachesEnabled;
+        mHeavyCachesEnabled = heavyCachesEnabled;
+        try {
+            render(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect, pixelsValid,
+                allowRowCache, contentScaleX, contentScaleY, visualGrid, images, drawSelection);
+        } finally {
+            mHeavyCachesEnabled = previous;
+        }
+    }
+
     /** Render with an optional selection switch for thumbnail/preview rasterizers. */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
                              float xOffset, float yOffset, int viewWidth,
                              Rect dirtyRect, boolean pixelsValid, boolean allowRowCache,
                              float contentScaleX, float contentScaleY, boolean visualGrid,
                              KittyImageLayer images, boolean drawSelection) {
-        renderFrameBody(source, canvas, topRow, xOffset, yOffset, viewWidth, dirtyRect,
-            pixelsValid, allowRowCache, contentScaleX, contentScaleY, visualGrid, images,
-            drawSelection);
-    }
-
-    private void renderFrameBody(TerminalRenderSource source, Canvas canvas, int topRow,
-                                 float xOffset, float yOffset, int viewWidth, Rect dirtyRect,
-                                 boolean pixelsValid, boolean allowRowCache,
-                                 float contentScaleX, float contentScaleY, boolean visualGrid,
-                                 KittyImageLayer images, boolean drawSelection) {
-        // Row-picture caching is disabled for every frame and every rendering path, including
-        // ordinary terminal updates and scrolling; callers always draw rows directly.
-        allowRowCache = false;
+        allowRowCache = allowRowCache && mHeavyCachesEnabled;
         if (!(contentScaleX > 0f) || !FiniteMath.isFinite(contentScaleX)) {
             contentScaleX = 1f;
         }
@@ -1845,7 +1889,7 @@ public final class TerminalRenderer {
         // be drawn; on a full frame that is the whole viewport. The visual grid needs the same
         // count to detect a scrollbar-only repaint, where no row is dirty but every row in the
         // clip still has to be redrawn over the old thumb.
-        final boolean needsDirtyScan = allowRowCache || (dirtyRect != null && pixelsValid);
+        final boolean needsDirtyScan = allowRowCache || dirtyRect != null && pixelsValid;
         final int dirtyVisible = needsDirtyScan
             ? countDirtyRows(source, renderStartRow, renderEndRow) : 0;
         if (allowRowCache) {
@@ -3260,7 +3304,7 @@ public final class TerminalRenderer {
      */
     private boolean drawNaturalEmojiBatch(Canvas canvas, char[] text, int firstRun, int endRun,
                                           float heightOffset) {
-        final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
+        final EmojiBatchShapedCache cache = emojiBatchShapedCacheForFrame();
         if (!mEmojiBatchShaping || cache == null) {
             return false;
         }
@@ -4082,8 +4126,7 @@ public final class TerminalRenderer {
         boolean anyStyledUniformSpan = false;
         boolean anyCompiledSlowSpan = false;
         boolean anyBatchableSpan = false;
-        final boolean emojiBatchActive =
-            mEmojiBatchShaping && mEmojiBatchShapedCache != null;
+        final boolean emojiBatchActive = isEmojiBatchCacheActiveForFrame();
         for (int i = 0; i < runCount; i++) {
             final int base = i * RUN_STRIDE;
             // Coalesce painted backgrounds in the same run pass that builds the text and
@@ -4263,6 +4306,7 @@ public final class TerminalRenderer {
             buildVisualSlowTextOps(entry, spans, spanCount, line, text);
         }
         buildVisualEmojiBatchPlan(entry, spans, spanCount, text, anyBatchableSpan);
+        entry.slowOpsReadyForDisabledEmoji = !emojiBatchActive;
         entry.minifontGlyphCount = minifontGlyphCount;
         if (anyMinifontDecoration) {
             buildMinifontDecorations(entry);
@@ -4318,8 +4362,8 @@ public final class TerminalRenderer {
             // emoji during row build for a plan a batch hit skips entirely. On a batch miss or
             // rejection they keep the original on-demand cluster walk.
             if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) != 0 || charCount <= 0
-                    || ((flags & VISUAL_SPAN_BATCHABLE) != 0 && mEmojiBatchShaping
-                        && mEmojiBatchShapedCache != null)) {
+                    || ((flags & VISUAL_SPAN_BATCHABLE) != 0
+                        && isEmojiBatchCacheActiveForFrame())) {
                 spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
                 spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
                 continue;
@@ -4536,6 +4580,7 @@ public final class TerminalRenderer {
                                            char[] text, boolean anyBatchableSpan) {
         final boolean hadEmojiBatches = entry.emojiBatchCount > 0;
         entry.emojiBatchCount = 0;
+        entry.emojiPlanDeferred = false;
         if (hadEmojiBatches && entry.emojiFragmentData != null) {
             // The plan is rebuilt only when the row content or its cached inputs changed, so any
             // resolved fragments from the previous plan are stale and must not stay reachable.
@@ -4543,15 +4588,17 @@ public final class TerminalRenderer {
             // every rebuild of an ordinary text row.
             Arrays.fill(entry.emojiFragmentData, null);
         }
-        if (!anyBatchableSpan || spanCount <= 0 || !mEmojiBatchShaping
-                || mEmojiBatchShapedCache == null) {
+        final EmojiBatchShapedCache cache = emojiBatchShapedCacheForFrame();
+        if (!anyBatchableSpan || spanCount <= 0 || !mEmojiBatchShaping || cache == null) {
+            entry.emojiPlanDeferred = anyBatchableSpan && spanCount > 0
+                && mEmojiBatchShaping && mEmojiBatchShapedCache != null;
             return;
         }
         final int fragmentCapacity = spanCount * EmojiBatchShapedCache.FRAGMENT_STRIDE;
         int[] fragments = entry.emojiFragments;
         long[] fragmentHashes = entry.emojiFragmentHashes;
         int[] batches = entry.emojiBatches;
-        final long configHash = mEmojiBatchShapedCache.configHash;
+        final long configHash = cache.configHash;
         final long fragmentHashBase = EmojiBatchShapedCache.hashFragmentBase(configHash,
             EmojiBatchShapedCache.MODE_VISUAL, 0, mTextPaintScaleXBits, mTextPaintSizeBits,
             false);
@@ -4784,9 +4831,22 @@ public final class TerminalRenderer {
         final char[] text = line.mText;
         final int count = entry.textSpanCount;
         final int[] spans = entry.textSpans;
+        final boolean emojiBatchActive = isEmojiBatchCacheActiveForFrame();
+        if (emojiBatchActive && entry.emojiBatchCount == 0 && entry.emojiPlanDeferred) {
+            // The row was built with the cache disabled; promote its batchable spans once
+            // now that an active frame can replay them.
+            buildVisualEmojiBatchPlan(entry, spans, count, text, true);
+        }
         final int[] batches = entry.emojiBatches;
         final int batchCount = entry.emojiBatchCount;
-        if (batchCount == 0) {
+        if (batchCount == 0 || !emojiBatchActive) {
+            if (batchCount > 0) {
+                // The row was built while the emoji cache was active, so its batchable spans
+                // skipped compiled slow ops. With the cache bypassed for this frame, restore
+                // those ops once instead of re-measuring their clusters on every frame. The
+                // stale batch plan is then ignored entirely.
+                ensureVisualSlowOpsForDisabledEmoji(entry, line, text);
+            }
             // Ordinary text rows have no emoji batch plan; skip the per-span batch-index
             // check and keep the loop to the single span call.
             for (int k = 0; k < count; k++) {
@@ -4810,6 +4870,31 @@ public final class TerminalRenderer {
     }
 
     /**
+     * Compile missing slow-path draw operations for a cached row whose batchable emoji spans were
+     * built while the emoji batch cache was enabled. Once compiled, later disabled frames replay
+     * the spans directly without paying the legacy cluster walk again.
+     */
+    private void ensureVisualSlowOpsForDisabledEmoji(VisualRunCacheEntry entry,
+                                                       TerminalRow line, char[] text) {
+        if (entry.slowOpsReadyForDisabledEmoji) {
+            return;
+        }
+        final int[] spans = entry.textSpans;
+        final int count = entry.textSpanCount;
+        for (int i = 0; i < count; i++) {
+            final int offset = i * VISUAL_SPAN_STRIDE;
+            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
+            final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
+            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0 && charCount > 0
+                    && spans[offset + VISUAL_SPAN_SLOW_COUNT] == 0) {
+                buildVisualSlowTextOps(entry, spans, count, line, text);
+                break;
+            }
+        }
+        entry.slowOpsReadyForDisabledEmoji = true;
+    }
+
+    /**
      * Replay one precomputed visual emoji batch. The fragments, text range and shaping hash were
      * computed when the row was built, so a frame only binds live geometry/paint and asks the
      * cache to replay; on the first appearance or a fallback the legacy span walk draws the
@@ -4821,7 +4906,7 @@ public final class TerminalRenderer {
         final int bbase = batchIndex * VISUAL_BATCH_STRIDE;
         final int firstSpan = entry.emojiBatches[bbase + VISUAL_BATCH_FIRST_SPAN];
         final int spanEnd = entry.emojiBatches[bbase + VISUAL_BATCH_SPAN_END];
-        final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
+        final EmojiBatchShapedCache cache = emojiBatchShapedCacheForFrame();
         if (!mEmojiBatchShaping || cache == null) {
             for (int k = firstSpan; k < spanEnd; k++) {
                 drawVisualSpan(canvas, line, text, spans, k, entry);
@@ -4957,7 +5042,8 @@ public final class TerminalRenderer {
      */
     private long cachedShapedRunHash(int[] data, int hashOffset, char[] text, int startChar,
                                      int charCount, Paint paint, int spacingBits) {
-        if (mVisualShapedGlyphCache == null) {
+        final VisualShapedGlyphCache shapedCache = visualShapedGlyphCacheForFrame();
+        if (shapedCache == null) {
             return 0L;
         }
         final int low = data[hashOffset];
@@ -4970,7 +5056,7 @@ public final class TerminalRenderer {
         }
         final CachedVectorPaint cachedPaint = (CachedVectorPaint) paint;
         final long hash = VisualShapedGlyphCache.hash(text, startChar, charCount,
-            mVisualShapedGlyphCache.configHash, cachedPaint.skewBits, cachedPaint.scaleXBits,
+            shapedCache.configHash, cachedPaint.skewBits, cachedPaint.scaleXBits,
             cachedPaint.textSizeBits, spacingBits, cachedPaint.fakeBold, usesDrawText(true));
         data[hashOffset] = (int) hash;
         data[hashOffset + 1] = (int) (hash >>> 32);
@@ -5010,7 +5096,7 @@ public final class TerminalRenderer {
      */
     private int drawVisualEmojiBatch(Canvas canvas, char[] text, int[] spans,
                                      int firstSpan, int spanEnd) {
-        final EmojiBatchShapedCache cache = mEmojiBatchShapedCache;
+        final EmojiBatchShapedCache cache = emojiBatchShapedCacheForFrame();
         if (!mEmojiBatchShaping || cache == null) {
             return EmojiBatchShapedCache.RESULT_LEGACY;
         }
@@ -6000,7 +6086,7 @@ public final class TerminalRenderer {
                 mVisualTextBaseline, paint, asciiOnly, drawText);
             return;
         }
-        if (mVisualShapedGlyphCache != null) {
+        if (visualShapedGlyphCacheForFrame() != null) {
             final int spacingBits = Float.floatToRawIntBits(spacing);
             final long shapedHash = hashData != null
                 ? cachedShapedRunHash(hashData, hashOffset, text, startCharIndex, charCount,
@@ -6026,20 +6112,21 @@ public final class TerminalRenderer {
                                                 boolean drawText, long precomputedShapedHash) {
         // The caller admits only printable-ASCII runs: non-ASCII runs can shape to multiple
         // fallback fonts, which stay on the proven path.
+        final VisualShapedGlyphCache shapedCache = visualShapedGlyphCacheForFrame();
+        if (shapedCache == null) {
+            return false;
+        }
         final CachedVectorPaint cachedPaint;
         if (precomputedShapedHash != 0L) {
             // cachedShapedRunHash() already includes the paint style, spacing and draw API.
             cachedPaint = (CachedVectorPaint) paint;
         } else {
-            if (mVisualShapedGlyphCache == null) {
-                return false;
-            }
             if (!(paint instanceof CachedVectorPaint)) {
                 return false;
             }
             cachedPaint = (CachedVectorPaint) paint;
         }
-        final int result = mVisualShapedGlyphCache.drawOrShapeWithHash(canvas, text, start,
+        final int result = shapedCache.drawOrShapeWithHash(canvas, text, start,
             count, x, mVisualTextBaseline, paint, cachedPaint.skewBits, cachedPaint.scaleXBits,
             cachedPaint.textSizeBits, cachedPaint.fakeBold, spacingBits, drawText,
             precomputedShapedHash);

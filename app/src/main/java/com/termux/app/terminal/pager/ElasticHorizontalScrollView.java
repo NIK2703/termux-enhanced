@@ -277,6 +277,28 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private boolean mEndPinned;
 
     /**
+     * Coupled-mode progress of the add pin, from 0 at the tab's insertion to 1 when its width
+     * animation finishes. The pinned scroll target interpolates from the scroll position at
+     * insertion to the final end, so adding a tab does not teleport the strip before its width
+     * animation starts. Uncoupled mode always pins directly and keeps this at 1.
+     */
+    private float mEndPinProgress = 1f;
+
+    /** Scroll position captured when the current add pin was armed, in coupled mode. */
+    private int mEndPinStartScrollX;
+
+    /** Old trailing-end scroll captured when the coupled add pin was armed. */
+    private int mEndPinOldMaxScrollX;
+
+    /** Coupled close-scroll tracking while a width-collapsing close drives the row. */
+    private boolean mCoupledCloseTracking;
+    @Nullable private View mCoupledCloseClosingTab;
+    @Nullable private View mCoupledCloseActiveTab;
+    private float mCoupledCloseProgress;
+    /** Initial marker offset from the active tab's centered scroll (zero when already centered). */
+    private float mCoupledCloseDrift;
+
+    /**
      * Set by a close animation that clears per-tab translations in the same layout that removes
      * a tab slot. That layout must land the centring offset immediately and must not bridge a
      * fitted/overflow change; see {@link #snapCenterOnNextLayout()}.
@@ -369,6 +391,10 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
         stopTabStripFling();
         mTabStripCoupled = coupled;
+        mEndPinProgress = 1f;
+        mEndPinStartScrollX = 0;
+        mEndPinOldMaxScrollX = 0;
+        clearCoupledCloseTracking();
         if (coupled) {
             captureCoupledBasePadding();
             clearHandoff();
@@ -599,7 +625,187 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * captured. When the row still fits there is no scroll range and the anchor has no effect.</p>
      */
     public void setEndPinned(boolean pinned) {
-        mEndPinned = pinned;
+        if (!pinned) {
+            mEndPinned = false;
+            mEndPinProgress = 1f;
+            mEndPinStartScrollX = 0;
+            mEndPinOldMaxScrollX = 0;
+            return;
+        }
+        if (mEndPinned) {
+            return;
+        }
+        mEndPinned = true;
+        if (mTabStripCoupled) {
+            mEndPinStartScrollX = getScrollX();
+            mEndPinOldMaxScrollX = currentMaxScrollX();
+            mEndPinProgress = 0f;
+        } else {
+            mEndPinStartScrollX = 0;
+            mEndPinOldMaxScrollX = 0;
+            mEndPinProgress = 1f;
+        }
+    }
+
+    private int currentMaxScrollX() {
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (content == null || viewportWidth <= 0) {
+            return 0;
+        }
+        final int contentWidth = content.getWidth() > 0
+                ? content.getWidth() : content.getMeasuredWidth();
+        return Math.max(0, contentWidth - viewportWidth);
+    }
+
+    /** Advance the coupled add-pin interpolation; 0 keeps the current scroll, 1 pins to end. */
+    public void setEndPinProgress(float progress) {
+        if (!mTabStripCoupled || !FiniteMath.isFinite(progress)) {
+            return;
+        }
+        progress = Math.max(0f, Math.min(1f, progress));
+        if (mEndPinProgress == progress) {
+            return;
+        }
+        mEndPinProgress = progress;
+        if (mEndPinned) {
+            requestLayout();
+        }
+    }
+
+    /**
+     * Re-apply the coupled add pin at its current progress without waiting for a layout pass.
+     * A title-triggered re-pin can arrive mid-animation; pinning directly to maxScroll there
+     * would skip the remaining interpolation and jump the strip.
+     */
+    public void applyEndPinScroll() {
+        if (!mEndPinned || !mTabStripCoupled) {
+            return;
+        }
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (content == null || viewportWidth <= 0) {
+            return;
+        }
+        final int contentWidth = content.getWidth() > 0
+                ? content.getWidth() : content.getMeasuredWidth();
+        final int target = endPinScrollX(contentWidth, viewportWidth);
+        if (getScrollX() != target) {
+            scrollProgrammatically(target, 0);
+        }
+    }
+
+    /**
+     * Start moving the coupled strip alongside a width-collapsing close. The marker initially
+     * stays where it is (so closing the active tab does not jump to the heir before the gap
+     * closes), then converges on the active tab's centered position as the collapse completes.
+     */
+    public void beginCoupledClose(@Nullable View closingTab, @Nullable View activeTab) {
+        if (!mTabStripCoupled || closingTab == null || activeTab == null) {
+            clearCoupledCloseTracking();
+            return;
+        }
+        final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (viewportWidth <= 0) {
+            clearCoupledCloseTracking();
+            return;
+        }
+        final int maxScroll = currentMaxScrollX();
+        final int activeCentered = centeredScrollX(activeTab, viewportWidth, maxScroll);
+        mCoupledCloseClosingTab = closingTab;
+        mCoupledCloseActiveTab = activeTab;
+        mCoupledCloseProgress = 0f;
+        mCoupledCloseDrift = activeCentered - getScrollX();
+        mCoupledCloseTracking = true;
+    }
+
+    /** Advance the coupled close-scroll interpolation with the width animation. */
+    public void setCoupledCloseProgress(float progress) {
+        if (!mCoupledCloseTracking || !FiniteMath.isFinite(progress)) {
+            return;
+        }
+        progress = Math.max(0f, Math.min(1f, progress));
+        if (mCoupledCloseProgress == progress) {
+            return;
+        }
+        mCoupledCloseProgress = progress;
+        requestLayout();
+    }
+
+    private void clearCoupledCloseTracking() {
+        mCoupledCloseTracking = false;
+        mCoupledCloseClosingTab = null;
+        mCoupledCloseActiveTab = null;
+        mCoupledCloseProgress = 0f;
+        mCoupledCloseDrift = 0f;
+    }
+
+    private void applyCoupledCloseScroll(int contentWidth, int viewportWidth) {
+        if (!mCoupledCloseTracking) {
+            return;
+        }
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        final View active = mCoupledCloseActiveTab;
+        final View closing = mCoupledCloseClosingTab;
+        if (content == null || active == null || active.getParent() != content) {
+            clearCoupledCloseTracking();
+            return;
+        }
+        final int maxScroll = Math.max(0, contentWidth - viewportWidth);
+        final int activeCentered = centeredScrollX(active, viewportWidth, maxScroll);
+        final float remaining = 1f - mCoupledCloseProgress;
+        final float targetF = activeCentered - remaining * mCoupledCloseDrift;
+        final int target = Math.round(Math.max(0f, Math.min(maxScroll, targetF)));
+        if (getScrollX() != target) {
+            scrollProgrammatically(target, 0);
+        }
+        final boolean closingGone = closing == null || closing.getParent() != content;
+        if (mCoupledCloseProgress >= 1f && closingGone) {
+            clearCoupledCloseTracking();
+        }
+    }
+
+    private static int centeredScrollX(@NonNull View tab, int viewportWidth, int maxScroll) {
+        final int scrollX = tab.getLeft() + tab.getWidth() / 2 - viewportWidth / 2;
+        return Math.max(0, Math.min(maxScroll, scrollX));
+    }
+
+    /** Scroll target for the end pin at the current coupled interpolation progress. */
+    private int endPinScrollX(int contentWidth, int viewportWidth) {
+        final int maxScroll = Math.max(0, contentWidth - viewportWidth);
+        if (!mTabStripCoupled) {
+            return maxScroll;
+        }
+        if (mEndPinProgress >= 1f) {
+            return maxScroll;
+        }
+        final View content = getChildCount() > 0 ? getChildAt(0) : null;
+        if (!(content instanceof ViewGroup)) {
+            return maxScroll;
+        }
+        final ViewGroup row = (ViewGroup) content;
+        final int childCount = row.getChildCount();
+        if (childCount < 3) {
+            return maxScroll;
+        }
+        final View lastTab = row.getChildAt(childCount - 2);
+        final View previousTab = row.getChildAt(childCount - 3);
+        if (lastTab == null || previousTab == null) {
+            return maxScroll;
+        }
+        // Distance from the old last tab's center to the newly inserted tab's leading edge.
+        // It stays fixed while the new tab's width animates, so adding it and the live width
+        // keeps the strip's scroll linear in the same fraction the width animation uses:
+        // start + (oldEnd - start) * f + d * f + currentWidth / 2.
+        final float anchorDelta = lastTab.getLeft()
+                - (previousTab.getLeft() + previousTab.getWidth() / 2f);
+        final int start = Math.max(0, Math.min(mEndPinStartScrollX, maxScroll));
+        final int oldEnd = Math.max(0, Math.min(mEndPinOldMaxScrollX, maxScroll));
+        final float target = start
+                + (oldEnd - start) * mEndPinProgress
+                + anchorDelta * mEndPinProgress
+                + lastTab.getWidth() / 2f;
+        return Math.max(0, Math.min(maxScroll, Math.round(target)));
     }
 
     /**
@@ -659,6 +865,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 viewportChanged, snap);
         pinLayoutEdges(laidOutContentWidth, viewportWidth);
         bridgeModeChange(before, content, fits, viewportChanged, snap);
+        applyCoupledCloseScroll(laidOutContentWidth, viewportWidth);
 
         mFits = fits;
         mHasLayout = true;
@@ -721,9 +928,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // and the pin part of one visual frame. Controller layout listeners must not duplicate
         // this: a second scroll write after this pass would invalidate the captured handoff.
         if (mEndPinned) {
-            final int maxScroll = Math.max(0, laidOutContentWidth - viewportWidth);
-            if (getScrollX() != maxScroll) {
-                scrollProgrammatically(maxScroll, 0);
+            final int target = endPinScrollX(laidOutContentWidth, viewportWidth);
+            if (getScrollX() != target) {
+                scrollProgrammatically(target, 0);
             }
         }
 
@@ -1242,6 +1449,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // Freeze a centring move at the offset that was last drawn. The next layout after
         // reattachment recomputes the real target instead of resuming a stale animation.
         clearHandoff();
+        clearCoupledCloseTracking();
         cancelCenterAnimation();
         mCenterTargetPx = mCenterTranslationPx;
         mCenterTracksContentWidth = false;

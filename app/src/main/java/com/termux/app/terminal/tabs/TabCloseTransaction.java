@@ -61,6 +61,12 @@ public final class TabCloseTransaction {
         void runAfterNextLayout(@NonNull Runnable action);
 
         void flushDeferredTitleRefresh();
+
+        /** Start tracking the coupled strip scroll for a width-collapsing close. */
+        void beginCoupledClose(@NonNull View closingTab);
+
+        /** Advance the coupled strip scroll alongside the width-collapsing close. */
+        void onCoupledCloseProgress(float progress);
     }
 
     /** One close transaction: its view, its geometry and its completion state. */
@@ -325,6 +331,7 @@ public final class TabCloseTransaction {
                 return;
             }
 
+            mHost.beginCoupledClose(tabView);
             ValueAnimator collapse = ValueAnimator.ofInt(run.startWidth, 0);
             collapse.setDuration(TermuxAppConstants.TabStrip.REFLOW_DURATION_MS);
             collapse.setInterpolator(ACCELERATE_DECELERATE);
@@ -334,10 +341,12 @@ public final class TabCloseTransaction {
                 }
                 lp.width = (int) animation1.getAnimatedValue();
                 tabView.setLayoutParams(lp);
+                mHost.onCoupledCloseProgress(animation1.getAnimatedFraction());
             });
             collapse.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation1) {
+                    mHost.onCoupledCloseProgress(1f);
                     finishClose(run, false, false);
                 }
             });

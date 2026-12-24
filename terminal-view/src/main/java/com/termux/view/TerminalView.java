@@ -336,6 +336,13 @@ public final class TerminalView extends View {
     /** Currently posted fling animation frame. */
     private Runnable mFlingRunnable;
 
+    /**
+     * True from the moment a fling runnable is posted until {@link #stopFlingAnimation()}
+     * clears it. Unlike a scroller-status probe this is not affected by the scroller marking
+     * itself finished on the same frame that still emits the final displacement.
+     */
+    private boolean mFlingSessionActive;
+
     /** MotionEvent copy used during fling (for mouse wheel coordinates). */
     private MotionEvent mFlingEvent;
 
@@ -346,6 +353,19 @@ public final class TerminalView extends View {
      * axis whose absolute position is meaningless — only frame-to-frame deltas are emitted.
      */
     private boolean mFlingDeltaMode;
+
+    /**
+     * Armed by each real scroll step in {@link #doRoutedScroll} and consumed by the next
+     * rendered frame, so a final scroll/fling frame remains cached even after the producing
+     * fling state has already been cleared.
+     */
+    private boolean mScrollStepFramePending;
+
+    /**
+     * True from the first dispatched finger-scroll step until the finger gesture ends, so every
+     * frame drawn while the finger owns the scroll (even between drag events) takes the caches.
+     */
+    private boolean mFingerScrollSessionActive;
 
     /** Last scroller displacement (px) already fed into {@link #mScroll}. */
     private int mFlingLastPx;
@@ -481,6 +501,13 @@ public final class TerminalView extends View {
     private static final int SCROLL_AXIS_UNDECIDED = 0;
     private static final int SCROLL_AXIS_VERTICAL = 1;
     private static final int SCROLL_AXIS_HORIZONTAL = 2;
+    /**
+     * How much one axis must dominate the other before a gesture locks to it. Without a margin
+     * a near-horizontal pager swipe whose first slop-crossing move tilts slightly vertical can
+     * lock the terminal to vertical scrolling, claim the gesture from ViewPager2 and enable the
+     * heavy caches during what was meant to be a page swipe.
+     */
+    private static final float SCROLL_AXIS_DOMINANCE = 1.25f;
     private int mScrollAxis = SCROLL_AXIS_UNDECIDED;
     /** Touch position captured at {@link #onDown(float, float)} to measure total displacement. */
     private float mScrollDownX;
@@ -773,6 +800,7 @@ public final class TerminalView extends View {
                 releaseOverdrag();
                 mPendingScrollY = 0f;
                 mScrollSlopPending = false;
+                mFingerScrollSessionActive = false;
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, false);
@@ -834,6 +862,9 @@ public final class TerminalView extends View {
                 // Horizontal axis: session paging belongs to the ViewPager2 — ignore here.
                 if (mScrollAxis == SCROLL_AXIS_HORIZONTAL) {
                     mScrollSlopPending = false;
+                    // A touch that caught an active fling but resolved horizontal is paging,
+                    // not terminal scroll; drop any fling-handoff session.
+                    mFingerScrollSessionActive = false;
                     return true;
                 }
                 if (mScrollSlopPending) {
@@ -848,6 +879,9 @@ public final class TerminalView extends View {
                 // the terminal history vertically.
                 requestParentDisallowIntercept(true);
                 scrolledWithFinger = true;
+                // Finger scroll owns every rendered frame until release; the last step's
+                // pending flag covers the final frame if it is drawn after onUp.
+                mFingerScrollSessionActive = true;
                 // Elastic over-drag: the drag is offered to the rubber band first. It takes
                 // either all of it (the finger is pushing past a boundary, or further out on
                 // an already-held pull → restY == 0) or just the part that pays a held pull
@@ -891,11 +925,15 @@ public final class TerminalView extends View {
 
             @Override
             public boolean onDown(float x, float y) {
+                // Catch the fling without dropping cache admission: the finger takes over the
+                // active scroll session and the last step's pending frame stays armed.
+                final boolean caughtActiveFling = isFlingActive();
                 interruptFlingForNewTouch();
                 clearLongPressArrowGesture();
                 clearLongPressSelectionDrag();
                 clearLongPressMouseDrag();
                 scrolledWithFinger = false;
+                mFingerScrollSessionActive = caughtActiveFling;
                 mOverdragEngaged = false;
                 mPendingScrollY = 0f;
                 mScrollSlopPending = true;
@@ -2392,9 +2430,7 @@ public final class TerminalView extends View {
     // ── Fling / impulse scroll helpers ──
 
     private boolean isFlingActive() {
-        return mFlingRunnable != null
-                && (mFlingFrictionless || !mScroller.isFinished()
-                    || (mFlingDeltaMode && mFlingPendingRows != 0));
+        return mFlingSessionActive && mFlingRunnable != null;
     }
 
     private void stopFlingAnimation() {
@@ -2402,6 +2438,7 @@ public final class TerminalView extends View {
             removeCallbacks(mFlingRunnable);
             mFlingRunnable = null;
         }
+        mFlingSessionActive = false;
         mScroller.forceFinished(true);
         mFlingRawVelocity = 0f;
         mFlingDeltaMode = false;
@@ -2422,6 +2459,23 @@ public final class TerminalView extends View {
     private void stopFlingAndClear() {
         stopFlingAnimation();
         mScroll.clear();
+        mScrollStepFramePending = false;
+        mFingerScrollSessionActive = false;
+    }
+
+    /**
+     * Abort an in-flight terminal scroll/fling when the window loses focus or becomes hidden and
+     * the normal ACTION_CANCEL/ACTION_UP may never arrive. Leaves no admission flag or parent
+     * intercept lock behind for the next visible frame or gesture.
+     */
+    private void cancelInterruptedScroll() {
+        stopFlingAndClear();
+        releaseOverdrag();
+        mScrollAxis = SCROLL_AXIS_UNDECIDED;
+        mPendingScrollY = 0f;
+        mScrollSlopPending = false;
+        mGestureRecognizer.reset();
+        requestParentDisallowIntercept(false);
     }
 
     /**
@@ -2504,7 +2558,11 @@ public final class TerminalView extends View {
         if (mScrollAxis != SCROLL_AXIS_UNDECIDED) {
             return;
         }
-        mScrollAxis = Math.abs(velocityY) >= Math.abs(velocityX)
+        final float absX = Math.abs(velocityX);
+        final float absY = Math.abs(velocityY);
+        // Only a clearly vertical flick belongs to the terminal; diagonal flicks stay with the
+        // horizontal pager instead of being claimed on a tie.
+        mScrollAxis = absY > absX * SCROLL_AXIS_DOMINANCE
                 ? SCROLL_AXIS_VERTICAL : SCROLL_AXIS_HORIZONTAL;
     }
 
@@ -2605,6 +2663,7 @@ public final class TerminalView extends View {
                 runFlingFrame();
             }
         };
+        mFlingSessionActive = true;
         postOnAnimation(mFlingRunnable);
         return true;
     }
@@ -2760,18 +2819,19 @@ public final class TerminalView extends View {
         return mEmulator.isMouseTrackingActive() && event.isFromSource(InputDevice.SOURCE_MOUSE);
     }
 
-    /** @return {@code false} when the movement is still too small to pick an axis. */
+    /** @return {@code false} when the movement is still too small or too diagonal to pick an axis. */
     private boolean resolveScrollAxisFromEvent(MotionEvent event) {
         if (mScrollAxis != SCROLL_AXIS_UNDECIDED) {
             return true;
         }
         float totalX = Math.abs(event.getX() - mScrollDownX);
         float totalY = Math.abs(event.getY() - mScrollDownY);
-        if (totalX < mScrollAxisSlop && totalY < mScrollAxisSlop) {
-            return false;
+        if (totalY >= mScrollAxisSlop && totalY > totalX * SCROLL_AXIS_DOMINANCE) {
+            mScrollAxis = SCROLL_AXIS_VERTICAL;
+        } else if (totalX >= mScrollAxisSlop && totalX > totalY * SCROLL_AXIS_DOMINANCE) {
+            mScrollAxis = SCROLL_AXIS_HORIZONTAL;
         }
-        mScrollAxis = totalY >= totalX ? SCROLL_AXIS_VERTICAL : SCROLL_AXIS_HORIZONTAL;
-        return true;
+        return mScrollAxis != SCROLL_AXIS_UNDECIDED;
     }
 
     private int clampTopRow(int topRow) {
@@ -2888,6 +2948,11 @@ public final class TerminalView extends View {
 
     private void doRoutedScroll(MotionEvent event, int rowsDown,
                                 boolean appScrolled, int transcriptRows) {
+        if (rowsDown != 0) {
+            // Every real scroll step (finger drag, wheel, PgUp/PgDn and fling frames) passes
+            // through here. Arm the next rendered frame instead of classifying gestures.
+            mScrollStepFramePending = true;
+        }
         notifyUserInteraction();
         // Keep the transcript responsive for the common case, then let the worker make the
         // authoritative mouse / alternate-buffer / transcript decision. The route result tells
@@ -3307,6 +3372,19 @@ public final class TerminalView extends View {
 
     private boolean isSinglePointerTerminalTouch(MotionEvent event) {
         return (isSelectingText() || event.isFromSource(8194) || event.getPointerCount() != 1) ? false : true;
+    }
+
+    /**
+     * Consume whether this rendered frame should use the renderer's heavy caches (row pictures,
+     * shaped glyph runs and emoji batches). They stay enabled for the whole finger-scroll
+     * session, for every frame of active fling inertia and for the last step's trailing frame.
+     * Public render paths never enable them.
+     */
+    private boolean consumeHeavyRendererCacheFrame() {
+        final boolean enabled = mEmulator != null
+                && (mFingerScrollSessionActive || mScrollStepFramePending || isFlingActive());
+        mScrollStepFramePending = false;
+        return enabled;
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
@@ -4645,6 +4723,8 @@ public final class TerminalView extends View {
         } else {
             stopFlingAnimation();
             mScroll.clear();
+            mScrollStepFramePending = false;
+            mFingerScrollSessionActive = false;
         }
         if (this.mOverdragRawPx != 0.0f || this.mOverdragPx != 0) {
             resetOverdrag();
@@ -4717,7 +4797,7 @@ public final class TerminalView extends View {
             imageLayer = mKittyImageLayer;
         }
         try {
-            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true);
+            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, consumeHeavyRendererCacheFrame());
         } finally {
             if (imageLayer != null) {
                 mKittyImageLayer.unbind();
@@ -5860,6 +5940,10 @@ public final class TerminalView extends View {
             mRenderer.setFocused(hasWindowFocus);
         }
         if (!hasWindowFocus) {
+            // A gesture interrupted by a focus change may never deliver ACTION_CANCEL/ACTION_UP.
+            // Drop any in-flight fling and finger-scroll admission so heavy caches cannot stay
+            // enabled while the view is unfocused.
+            cancelInterruptedScroll();
             // Ghostty cancels the blink timer while unfocused: the hollow block is static, so
             // waking the main thread and the worker for a hidden phase would only burn battery.
             if (mTerminalCursorBlinkerHandler != null && mTerminalCursorBlinkerRunnable != null) {
@@ -5885,6 +5969,11 @@ public final class TerminalView extends View {
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE) {
+            // Backgrounding mid-gesture can swallow the cancel/up event; clear the finger-scroll
+            // flag and any running fling so no hidden or stale frame takes the heavy caches.
+            cancelInterruptedScroll();
+        }
         setImageAnimationActive(visibility == VISIBLE);
     }
 

@@ -195,18 +195,36 @@ abstract class EmojiBatchShapedCache {
     }
 
     /**
-     * Emoji-batch caching is disabled for every rendering path, including ordinary terminal
-     * updates, scrolling, preview and thumbnail frames. Callers always take the legacy
-     * per-cluster draw path.
+     * Create the cache only for renderer paints whose shaping is considered unambiguous, mirroring
+     * {@link VisualShapedGlyphCache#createIfSupported}.
      */
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
                                                    Paint textPaint) {
-        return null;
+        return createIfSupported(customPaint, typeface, textPaint, null);
     }
 
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
                                                    Paint textPaint, FrontCache sharedFrontCache) {
-        return null;
+        if (customPaint || textPaint == null || typeface == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return null;
+        }
+        if (typeface.getStyle() != Typeface.NORMAL) {
+            return null;
+        }
+        if (textPaint.isLinearText()) {
+            return null;
+        }
+        if (textPaint.getTextAlign() != Paint.Align.LEFT) {
+            return null;
+        }
+        final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
+        final Paint shapingPaint = new Paint(textPaint);
+        shapingPaint.setLetterSpacing(0f);
+        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
+        return new EmojiBatchShapedCacheV31(configHash, shapingPaint, front);
     }
 
     /**

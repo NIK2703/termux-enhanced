@@ -50,6 +50,9 @@ public final class TabOpenAnimation {
         void onOpenAnimationEnded(boolean allFinished);
 
         void schedulePinRelease();
+
+        /** Progress of the width animation, 0..1, for synchronized scroll pinning. */
+        void onOpenAnimationProgress(float fraction);
     }
 
     private static final int DURATION_MS = 300;
@@ -148,6 +151,7 @@ public final class TabOpenAnimation {
         if (targetWidth <= 0) {
             lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             tabView.setLayoutParams(lp);
+            mHost.onOpenAnimationProgress(1f);
             return;
         }
 
@@ -202,10 +206,10 @@ public final class TabOpenAnimation {
         return titleView;
     }
 
-    private static void applyOpenFrame(@NonNull View tabView, @NonNull ViewGroup container,
-                                       @NonNull ViewGroup.LayoutParams lp,
-                                       @Nullable TextView titleView,
-                                       @NonNull ValueAnimator animation) {
+    private void applyOpenFrame(@NonNull View tabView, @NonNull ViewGroup container,
+                                @NonNull ViewGroup.LayoutParams lp,
+                                @Nullable TextView titleView,
+                                @NonNull ValueAnimator animation) {
         if (tabView.getParent() != container) {
             return;
         }
@@ -214,6 +218,7 @@ public final class TabOpenAnimation {
         if (titleView != null) {
             titleView.setAlpha(animation.getAnimatedFraction());
         }
+        mHost.onOpenAnimationProgress(animation.getAnimatedFraction());
     }
 
     @NonNull
@@ -251,6 +256,7 @@ public final class TabOpenAnimation {
             lp.width = state.stableWidthPx > 0 ? state.stableWidthPx : targetWidth;
             tabView.setLayoutParams(lp);
         }
+        mHost.onOpenAnimationProgress(1f);
     }
 
     private static void startOpenOnNextFrame(@NonNull View tabView, @NonNull ViewGroup container,

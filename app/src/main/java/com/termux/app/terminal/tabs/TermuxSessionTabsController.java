@@ -306,6 +306,24 @@ public class TermuxSessionTabsController {
             public void flushDeferredTitleRefresh() {
                 TermuxSessionTabsController.this.flushDeferredTitleRefresh();
             }
+
+            @Override
+            public void beginCoupledClose(@androidx.annotation.NonNull View closingTab) {
+                if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) {
+                    return;
+                }
+                final View activeTab = mCurrentIndex >= 0 ? getTabAt(mCurrentIndex) : null;
+                ((ElasticHorizontalScrollView) mTabsScroll)
+                        .beginCoupledClose(closingTab, activeTab);
+            }
+
+            @Override
+            public void onCoupledCloseProgress(float progress) {
+                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                    ((ElasticHorizontalScrollView) mTabsScroll)
+                            .setCoupledCloseProgress(progress);
+                }
+            }
         });
 
         mOverviewBridge = new TabStripOverviewBridge(new TabStripOverviewBridge.Host() {
@@ -674,6 +692,13 @@ public class TermuxSessionTabsController {
                 }
                 mTabsContainer.removeCallbacks(mReleaseInactivePin);
                 mTabsContainer.postDelayed(mReleaseInactivePin, PIN_RELEASE_CHECK_DELAY_MS);
+            }
+
+            @Override
+            public void onOpenAnimationProgress(float fraction) {
+                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                    ((ElasticHorizontalScrollView) mTabsScroll).setEndPinProgress(fraction);
+                }
             }
         });
 
@@ -1401,8 +1426,13 @@ public class TermuxSessionTabsController {
         final boolean animateOpen = mBuilt;
         if (animateOpen) {
             // Pin before the first width change so the new tab pushes the others left
-            // instead of pushing the (+) button off-screen.
+            // instead of pushing the (+) button off-screen. Re-arm the pin for every add so a
+            // repeated add without an intervening strip touch starts its own coupled
+            // interpolation instead of inheriting the previous add's finished pin.
             mTabsContainer.removeCallbacks(mReleaseInactivePin);
+            if (mPinned) {
+                setPinRightEdge(false);
+            }
             setPinRightEdge(true);
             mPinnedIndex = newCount - 1;
         }

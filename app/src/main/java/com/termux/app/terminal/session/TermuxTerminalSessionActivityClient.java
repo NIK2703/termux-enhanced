@@ -160,12 +160,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private boolean mForceSyncTypeface;
 
     /**
-     * Armed in {@link #onStart()} and consumed by the FIRST
-     * {@link #onSessionPageSelected(TerminalSession)} afterwards. Two one-shot effects ride on it:
-     * a forced full scheme application after an activity recreate, and the single disk re-read of
-     * the extra-keys session map that recovers profiles written while the activity was stopped.
+     * Armed in {@link #onStart()} and consumed by the first landing afterwards: the single disk
+     * re-read of the extra-keys session map that recovers profiles written while the activity was
+     * stopped.
      */
     private boolean mPendingPostStartRecovery = false;
+
+    /**
+     * Armed in {@link #onStart()} only when the activity was recreated, so a normal return from
+     * the background does not force a full scheme re-apply on the first tab switch.
+     */
+    private boolean mPendingPostStartSchemeReapply = false;
 
     /**
      * Set only for the duration of the synchronous {@link #setCurrentSession} in
@@ -238,9 +243,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mAppliedSchemeKey = null;
             checkForFontAndColors();
         }
-        // Consumed by the first onSessionPageSelected(): one full scheme apply after a recreate
-        // and one re-read of the extra-keys session map after returning to the foreground.
+        // Consumed by the first landing: the extra-keys session map is re-read after returning
+        // to the foreground, while a full scheme re-apply is only forced after a recreate.
         mPendingPostStartRecovery = true;
+        mPendingPostStartSchemeReapply = mActivity.isActivityRecreated();
 
         // The current terminal session may have changed while being away, force
         // a refresh of the displayed terminal.
@@ -293,6 +299,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mPendingEndScrollSession = null;
         mPendingExtraKeysSession = null;
         mPendingPostStartRecovery = false;
+        mPendingPostStartSchemeReapply = false;
         mDeferFocusApplyToResume = false;
         mLastExtraKeysSessionName = null;
         mBellPlayer.release();
@@ -921,7 +928,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // Kept armed until the prepared landing actually applies: if this landing is
         // superseded before reaching IDLE, the next landing must still carry the one-shot
         // post-start scheme re-apply / extra-keys map reload.
-        final boolean forceSchemeReapply = mPendingPostStartRecovery;
+        final boolean forceSchemeReapply = mPendingPostStartSchemeReapply;
         final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
 
         String sessionName = session.mSessionName;
@@ -1020,8 +1027,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
+        // One-shot recovery flags are consumed now that this prepared landing applied.
+        mPendingPostStartRecovery = false;
         if (p.forceSchemeReapply) {
-            mPendingPostStartRecovery = false;
+            mPendingPostStartSchemeReapply = false;
             mAppliedSchemeKey = null;
             mLoadedColorSchemeKey = null;
             mCachedSchemeKey = null;
@@ -1099,9 +1108,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // ran earlier (e.g. from onServiceConnected) may have executed before the emulator was
         // bound to the new view, so its repaint would have been silently dropped. Re-applying now
         // guarantees the terminal matches the current night mode.
-        // On the first page selection after (re)start force a real application (recreate case);
+        // On the first page selection after a recreate force a real application;
         // every other switch hits the gate in checkForFontAndColors() and is a cheap no-op.
-        if (mPendingPostStartRecovery) {
+        if (mPendingPostStartSchemeReapply) {
+            mPendingPostStartSchemeReapply = false;
             invalidateAppliedScheme();
         }
         checkForFontAndColors();

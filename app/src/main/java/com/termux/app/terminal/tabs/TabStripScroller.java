@@ -256,6 +256,13 @@ public final class TabStripScroller {
         if (viewport <= 0) {
             return;
         }
+        if (scroll instanceof ElasticHorizontalScrollView
+                && ((ElasticHorizontalScrollView) scroll).isTabStripCoupled()) {
+            // Coupled pins interpolate from the insertion scroll to the final end while the
+            // opening tab grows; applying maxScroll here would skip that motion.
+            ((ElasticHorizontalScrollView) scroll).applyEndPinScroll();
+            return;
+        }
         final int maxScroll = maxScrollFor(viewport);
         if (scroll.getScrollX() != maxScroll) {
             scrollProgrammatically(scroll, maxScroll);

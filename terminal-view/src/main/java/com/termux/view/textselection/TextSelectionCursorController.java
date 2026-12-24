@@ -82,6 +82,16 @@ public class TextSelectionCursorController implements CursorController {
     private float mLastX;
     private float mLastY;
     private boolean mAutoscrollScheduled;
+    private static final int LINE_DRAG_NONE = 0;
+    private static final int LINE_DRAG_PENDING = 1;
+    private static final int LINE_DRAG_ACTIVE = 2;
+    private static final int LINE_DRAG_SIDE_NONE = -1;
+    /** State of a long press that selected a whole line, before/while it turns into an endpoint drag. */
+    private int mLineDragState = LINE_DRAG_NONE;
+    private int mLineDragWhich = LINE_DRAG_SIDE_NONE;
+    private int mLineDragEdge;
+    private float mLinePressAnchorX;
+    private float mLinePressAnchorY;
 
     /** Handle endpoint drag (selectionSetEndpoint on the worker). */
     private boolean mHandleDragActive;
@@ -137,6 +147,13 @@ public class TextSelectionCursorController implements CursorController {
             }
             TerminalEmulator emulator = terminalView.mEmulator;
             if (emulator == null) {
+                return;
+            }
+            if (mLineDragState == LINE_DRAG_ACTIVE) {
+                if (mLineDragEdge == 0) {
+                    return;
+                }
+                updateLineDragEndpoint(emulator, mLastX, mLastY);
                 return;
             }
             int direction = emulator.getSelectionAutoscroll();
@@ -251,6 +268,12 @@ public class TextSelectionCursorController implements CursorController {
             && terminalView.mClient.shouldSelectLineOnLongPress()
             ? TerminalEmulator.SELECTION_BEHAVIOR_LINE
             : TerminalEmulator.SELECTION_BEHAVIOR_WORD;
+        mLineDragState = singleClickBehavior == TerminalEmulator.SELECTION_BEHAVIOR_LINE
+            ? LINE_DRAG_PENDING : LINE_DRAG_NONE;
+        mLineDragWhich = LINE_DRAG_SIDE_NONE;
+        mLineDragEdge = 0;
+        mLinePressAnchorX = event.getX();
+        mLinePressAnchorY = event.getY();
         emulator.selectionPress(column, externalRow, event.getX(), event.getY(),
             true, SystemClock.elapsedRealtimeNanos(), maxDistance, mDoubleTapTimeoutNanos,
             singleClickBehavior,
@@ -348,7 +371,8 @@ public class TextSelectionCursorController implements CursorController {
             ensureActionMode();
         }
         if (mGestureDragActive && hasSelection
-                && emulator.getSelectionAutoscroll() != ScreenSnapshot.SELECTION_AUTOSCROLL_NONE) {
+                && ((mLineDragState == LINE_DRAG_ACTIVE && mLineDragEdge != 0)
+                    || emulator.getSelectionAutoscroll() != ScreenSnapshot.SELECTION_AUTOSCROLL_NONE)) {
             scheduleAutoscrollTimer();
         } else {
             cancelAutoscrollTimer();
@@ -724,6 +748,71 @@ public class TextSelectionCursorController implements CursorController {
     }
 
     /**
+     * A line selection made by a long press keeps its line while the finger stays still. Once the
+     * finger really drags, the endpoint on the drag side follows the finger while the opposite
+     * endpoint stays at the original line boundary.
+     */
+    private boolean handleLineDrag(TerminalEmulator emulator, float xpos, float ypos) {
+        if (mLineDragState == LINE_DRAG_NONE) {
+            return false;
+        }
+        if (mLineDragState == LINE_DRAG_PENDING) {
+            final float dx = xpos - mLinePressAnchorX;
+            final float dy = ypos - mLinePressAnchorY;
+            final int slop = ViewConfiguration.get(terminalView.getContext()).getScaledTouchSlop();
+            if (dx * dx + dy * dy < (float) slop * slop) {
+                return false;
+            }
+            mLineDragState = LINE_DRAG_ACTIVE;
+        }
+        updateLineDragEndpoint(emulator, xpos, ypos);
+        return true;
+    }
+
+    private void updateLineDragEndpoint(TerminalEmulator emulator, float xpos, float ypos) {
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
+        if (columns <= 0 || rows <= 0) {
+            return;
+        }
+        final int column = clamp(terminalView.getColumnForX(xpos), 0, columns - 1);
+        final int externalRow = terminalView.getExternalRowForY(ypos);
+        final boolean beforePress = externalRow < mPressRow
+            || (externalRow == mPressRow && column < mPressColumn);
+        final int which = beforePress
+            ? TerminalEmulator.SELECTION_ENDPOINT_START
+            : TerminalEmulator.SELECTION_ENDPOINT_END;
+        if (which != mLineDragWhich) {
+            if (mLineDragWhich != LINE_DRAG_SIDE_NONE) {
+                // Restore the original line bounds before anchoring the other side, like the
+                // normal (non-line) drag recalculates its selection from the press each time.
+                restoreLineSelection(emulator);
+            }
+            mLineDragWhich = which;
+        }
+        final int viewportRow = externalRow - terminalView.getRenderedTopRow();
+        final int edge = viewportRow < 0 ? -1 : (viewportRow >= rows ? 1 : 0);
+        mLineDragEdge = edge;
+        emulator.setSelectionEndpoint(which, column, externalRow, edge);
+        if (edge != 0) {
+            scheduleAutoscrollTimer();
+        } else {
+            cancelAutoscrollTimer();
+        }
+    }
+
+    private void restoreLineSelection(TerminalEmulator emulator) {
+        final float cellWidth = terminalView.getVisualCellWidth();
+        final double maxDistance = Math.max(1.0, Math.round(cellWidth));
+        emulator.selectionPress(mPressColumn, mPressRow,
+            mLinePressAnchorX, mLinePressAnchorY,
+            false, 0L, maxDistance, mDoubleTapTimeoutNanos,
+            TerminalEmulator.SELECTION_BEHAVIOR_LINE,
+            TerminalEmulator.SELECTION_BEHAVIOR_LINE,
+            TerminalEmulator.SELECTION_BEHAVIOR_OUTPUT);
+    }
+
+    /**
      * Attach the long-press drag to the finger. The press was already sent by {@link #show}.
      */
     public void moveLongPressHandleDrag(MotionEvent event) {
@@ -747,6 +836,9 @@ public class TextSelectionCursorController implements CursorController {
         final int rows = emulator.mRows;
         if (columns <= 0 || rows <= 0) {
             return false;
+        }
+        if (handleLineDrag(emulator, xpos, ypos)) {
+            return true;
         }
         final int topRow = terminalView.getRenderedTopRow();
         final int rawColumn = terminalView.getColumnForX(xpos);
@@ -784,6 +876,9 @@ public class TextSelectionCursorController implements CursorController {
                 && externalRow >= -history && externalRow <= rows - 1;
             emulator.selectionRelease(hasPin, column, externalRow);
         }
+        mLineDragState = LINE_DRAG_NONE;
+        mLineDragWhich = LINE_DRAG_SIDE_NONE;
+        mLineDragEdge = 0;
         mGestureDragActive = false;
         mGestureActive = false;
         cancelAutoscrollTimer();

@@ -305,7 +305,7 @@
     <string name="session_overview_close_session_description">Закрыть сеанс %1$s</string>
     <string name="new_tab_placeholder_hint">Новый сеанс</string>
     <string name="swipe_rightmost_new_tab_title">Смахните последнюю вкладку для нового сеанса</string>
-    <string name="tab_strip_scrolls_pager_title">Листать пейджер терминалов прокруткой панели вкладок</string>
+    <string name="tab_strip_scrolls_pager_title">Листать терминалы при прокрутке панели вкладок</string>
     <string name="gesture_directory_history_title">Показывать историю директорий при смахивании</string>
     <string name="new_tab_in_active_session_directory_title">Открывать новую вкладку в директории текущего сеанса</string>
     <string name="termux_tab_height_mode_title">Высота вкладки</string>
