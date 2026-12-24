@@ -173,22 +173,6 @@ abstract class EmojiBatchShapedCache {
     abstract int drawOrShape(Canvas canvas, PreparedBatch batch);
 
     /**
-     * Admission-controlled variant of {@link #drawOrShape(Canvas, Batch)}. Implementations
-     * that do not override it keep the historical behavior.
-     */
-    int drawOrShape(Canvas canvas, Batch batch, boolean allowAdmission) {
-        return drawOrShape(canvas, batch);
-    }
-
-    /**
-     * Admission-controlled variant of {@link #drawOrShape(Canvas, PreparedBatch)}.
-     * Implementations that do not override it keep the historical behavior.
-     */
-    int drawOrShape(Canvas canvas, PreparedBatch batch, boolean allowAdmission) {
-        return drawOrShape(canvas, batch);
-    }
-
-    /**
      * Replay a visual-grid batch whose fragments were already resolved and validated by an
      * earlier {@link #drawOrShape(Canvas, PreparedBatch)} call. Skips rebuilding the request and
      * re-running the admission checks; returns false when replay limits reject the batch.
@@ -211,36 +195,18 @@ abstract class EmojiBatchShapedCache {
     }
 
     /**
-     * Create the cache only for renderer paints whose shaping is considered unambiguous, mirroring
-     * {@link VisualShapedGlyphCache#createIfSupported}.
+     * Emoji-batch caching is disabled for every rendering path, including ordinary terminal
+     * updates, scrolling, preview and thumbnail frames. Callers always take the legacy
+     * per-cluster draw path.
      */
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
                                                    Paint textPaint) {
-        return createIfSupported(customPaint, typeface, textPaint, null);
+        return null;
     }
 
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
                                                    Paint textPaint, FrontCache sharedFrontCache) {
-        if (customPaint || textPaint == null || typeface == null) {
-            return null;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return null;
-        }
-        if (typeface.getStyle() != Typeface.NORMAL) {
-            return null;
-        }
-        if (textPaint.isLinearText()) {
-            return null;
-        }
-        if (textPaint.getTextAlign() != Paint.Align.LEFT) {
-            return null;
-        }
-        final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
-        final Paint shapingPaint = new Paint(textPaint);
-        shapingPaint.setLetterSpacing(0f);
-        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
-        return new EmojiBatchShapedCacheV31(configHash, shapingPaint, front);
+        return null;
     }
 
     /**

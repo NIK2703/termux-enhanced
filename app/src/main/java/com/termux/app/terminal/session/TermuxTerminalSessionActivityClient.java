@@ -27,6 +27,7 @@ import com.termux.app.TermuxActivity;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.app.TermuxService;
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.view.TerminalView;
@@ -83,6 +84,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * titles straight from the sessions, so the final state is always applied.
      */
     private boolean mTitleRefreshPending = false;
+    /** A title refresh arrived while the pager was moving; its extra-keys profile refresh waits
+     *  for IDLE instead of parsing config inside an animation frame. */
+    private boolean mPendingTitleExtraKeysRefresh = false;
     private final java.lang.Runnable mTitleRefreshRunnable = new java.lang.Runnable() {
         @Override public void run() { runTitleRefresh(); }
     };
@@ -150,6 +154,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private boolean mSchemeValidationInFlight;
     /** Bumped by invalidateAppliedScheme() so results computed before an invalidation are dropped. */
     private int mSchemeValidationGeneration;
+    /** A background validation found a new scheme while the pager was moving; apply at IDLE. */
+    private boolean mPendingSchemeApply;
     /** Forces the next resolveTerminalTypeface() to verify/parse on the calling thread. */
     private boolean mForceSyncTypeface;
 
@@ -282,6 +288,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mSchemeValidationExecutor.shutdownNow();
         mMainHandler.removeCallbacksAndMessages(null);
         mTitleRefreshPending = false;
+        mPendingTitleExtraKeysRefresh = false;
+        mPendingSchemeApply = false;
         mPendingEndScrollSession = null;
         mPendingExtraKeysSession = null;
         mPendingPostStartRecovery = false;
@@ -395,6 +403,36 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // overview selection is in flight the pager still points at the old session, but the
         // profile already belongs to the target — keep refreshing the target's name instead of
         // letting the old title put the panel back on the old profile.
+        TerminalSession profileSession = (mPendingExtraKeysSession != null)
+                ? mPendingExtraKeysSession : mActivity.getCurrentSession();
+        if (profileSession != null) {
+            if (mActivity.isPagerScrollInProgress()) {
+                // Do not re-parse the extra-keys session profile inside a swipe/settle frame.
+                // Flushed on IDLE by onPagerSettled() (and superseded by the landing apply).
+                mPendingTitleExtraKeysRefresh = true;
+            } else {
+                applySessionExtraKeys(profileSession, false);
+            }
+        }
+    }
+
+    /**
+     * Flush work that was parked while the pager was moving. The scheme refresh is always safe
+     * to flush; the title-driven extra-keys refresh must wait until any pending landing has been
+     * applied (otherwise an earlier title could overwrite the landing's profile afterwards).
+     */
+    public void onPagerSettled(boolean landingPending) {
+        if (mDestroyed) {
+            return;
+        }
+        if (mPendingSchemeApply) {
+            mPendingSchemeApply = false;
+            checkForFontAndColors();
+        }
+        if (landingPending || !mPendingTitleExtraKeysRefresh) {
+            return;
+        }
+        mPendingTitleExtraKeysRefresh = false;
         TerminalSession profileSession = (mPendingExtraKeysSession != null)
                 ? mPendingExtraKeysSession : mActivity.getCurrentSession();
         if (profileSession != null) {
@@ -701,9 +739,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * {@code mTerminalView} and runs the per-session bookkeeping via {@link #onSessionPageSelected}.
      *
      * @param animate if true the pager smoothly scrolls through the intermediate pages (keyboard
-     *                shortcuts, sessions list); if false it jumps straight to the target page with
-     *                no animation and no intermediate {@code onPageScrolled} events (tab click), so
-     *                no in-between tab gets highlighted.
+     *                shortcuts, sessions list, and tab taps in coupled strip mode, where the strip
+     *                follows the pager's scroll progress); if false it jumps straight to the target
+     *                page with no animation and no intermediate {@code onPageScrolled} events (a
+     *                tab click in ordinary mode), so no in-between tab gets highlighted.
      */
     public void setCurrentSession(TerminalSession session, boolean showToast, boolean animate) {
         setCurrentSession(session, showToast, animate, false);
@@ -786,6 +825,257 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private static boolean isPagerReady(androidx.viewpager2.widget.ViewPager2 pager) {
         return pager != null && pager.getAdapter() != null
                 && pager.getAdapter().getItemCount() > 0;
+    }
+
+    /**
+     * Main-thread inputs captured when a pager landing starts. Immutable; handed to the switch
+     * worker so it never reads activity state concurrently.
+     */
+    public static final class PageSwitchInputs {
+        final TerminalSession session;
+        @Nullable final String sessionName;
+        final boolean isNight;
+        final boolean deferFocusApply;
+        final boolean forceSchemeReapply;
+        final boolean reloadExtraKeysMap;
+        @Nullable final String lastExtraKeysSessionName;
+        final Context appContext;
+        final TermuxAppSharedPreferences prefs;
+        final TermuxAppSharedProperties properties;
+        @Nullable final TermuxTerminalExtraKeys extraKeys;
+        @Nullable final String knownTypefaceKey;
+
+        PageSwitchInputs(TerminalSession session, @Nullable String sessionName, boolean isNight,
+                         boolean deferFocusApply, boolean forceSchemeReapply,
+                         boolean reloadExtraKeysMap, @Nullable String lastExtraKeysSessionName,
+                         Context appContext, TermuxAppSharedPreferences prefs,
+                         TermuxAppSharedProperties properties,
+                         @Nullable TermuxTerminalExtraKeys extraKeys,
+                         @Nullable String knownTypefaceKey) {
+            this.session = session;
+            this.sessionName = sessionName;
+            this.isNight = isNight;
+            this.deferFocusApply = deferFocusApply;
+            this.forceSchemeReapply = forceSchemeReapply;
+            this.reloadExtraKeysMap = reloadExtraKeysMap;
+            this.lastExtraKeysSessionName = lastExtraKeysSessionName;
+            this.appContext = appContext;
+            this.prefs = prefs;
+            this.properties = properties;
+            this.extraKeys = extraKeys;
+            this.knownTypefaceKey = knownTypefaceKey;
+        }
+    }
+
+    /**
+     * Worker-prepared result of a page switch. Filled on the switch worker and consumed on the
+     * main thread after the pager reaches IDLE.
+     */
+    public static final class PreparedPageSelection {
+        final TerminalSession session;
+        @Nullable final String sessionName;
+        final boolean isNight;
+        final boolean deferFocusApply;
+        final boolean forceSchemeReapply;
+        @Nullable final String schemeKey;
+        @Nullable final String fontKey;
+        @Nullable final Typeface newTypeface;
+        @Nullable final String cwd;
+        final boolean updateExtraKeysSessionName;
+        @Nullable final TermuxTerminalExtraKeys extraKeys;
+        @Nullable final TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile;
+
+        PreparedPageSelection(TerminalSession session, @Nullable String sessionName, boolean isNight,
+                              boolean deferFocusApply, boolean forceSchemeReapply,
+                              @Nullable String schemeKey, @Nullable String fontKey,
+                              @Nullable Typeface newTypeface, @Nullable String cwd,
+                              boolean updateExtraKeysSessionName,
+                              @Nullable TermuxTerminalExtraKeys extraKeys,
+                              @Nullable TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile) {
+            this.session = session;
+            this.sessionName = sessionName;
+            this.isNight = isNight;
+            this.deferFocusApply = deferFocusApply;
+            this.forceSchemeReapply = forceSchemeReapply;
+            this.schemeKey = schemeKey;
+            this.fontKey = fontKey;
+            this.newTypeface = newTypeface;
+            this.cwd = cwd;
+            this.updateExtraKeysSessionName = updateExtraKeysSessionName;
+            this.extraKeys = extraKeys;
+            this.extraKeysProfile = extraKeysProfile;
+        }
+    }
+
+    /**
+     * Capture the main-thread state for a pager landing. Mirrors the synchronous prelude of
+     * {@link #onSessionPageSelected} without doing any heavy work: consumes the one-shot
+     * post-start recovery flags, clears the overview profile override, publishes the visible
+     * session and snapshots the immutable inputs for the background worker.
+     */
+    @NonNull
+    public PageSwitchInputs capturePageSelectionInputs(@NonNull TerminalSession session) {
+        mActivity.publishVisibleTerminalSession(session);
+        mPendingExtraKeysSession = null;
+
+        // Kept armed until the prepared landing actually applies: if this landing is
+        // superseded before reaching IDLE, the next landing must still carry the one-shot
+        // post-start scheme re-apply / extra-keys map reload.
+        final boolean forceSchemeReapply = mPendingPostStartRecovery;
+        final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
+
+        String sessionName = session.mSessionName;
+        if (TextUtils.isEmpty(sessionName)) {
+            sessionName = session.getTitle();
+        }
+        if (TextUtils.isEmpty(sessionName)) {
+            sessionName = null;
+        }
+
+        return new PageSwitchInputs(
+                session,
+                sessionName,
+                TermuxActivity.isNightModeActive(),
+                mDeferFocusApplyToResume,
+                forceSchemeReapply,
+                reloadExtraKeysMap,
+                mLastExtraKeysSessionName,
+                mActivity.getApplicationContext(),
+                mActivity.getPreferences(),
+                mActivity.getProperties(),
+                mActivity.getTermuxTerminalExtraKeys(),
+                sCachedTypefaceKey);
+    }
+
+    /**
+     * Worker-side preparation for a page switch: fresh scheme key (with Monet warmed up), font
+     * key/typeface parse, cwd readlink and extra-keys profile parse. Touches no views and does not
+     * mutate the applied-scheme/activity state; the result is applied by
+     * {@link #applyPreparedPageSelection(PreparedPageSelection)} on the main thread at IDLE.
+     */
+    @NonNull
+    public PreparedPageSelection preparePageSelectionOnWorker(@NonNull PageSwitchInputs in) {
+        String schemeKey = null;
+        try {
+            ColorSchemeUtils.warmUpMonet(in.appContext, in.isNight);
+            schemeKey = buildSchemeKey(in.isNight, in.appContext, in.prefs);
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG,
+                    "Background scheme key preparation failed", e);
+        }
+
+        String fontKey = null;
+        Typeface newTypeface = null;
+        try {
+            final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
+            fontKey = (fontFile == null) ? "-"
+                    : fontFile.lastModified() + ":" + fontFile.length();
+            if (!fontKey.equals(in.knownTypefaceKey)) {
+                if (fontFile != null && fontFile.exists() && fontFile.length() > 0) {
+                    try {
+                        newTypeface = Typeface.createFromFile(fontFile);
+                    } catch (Exception e) {
+                        Logger.logStackTraceWithMessage(LOG_TAG,
+                                "Failed to load terminal font in background", e);
+                        newTypeface = Typeface.MONOSPACE;
+                    }
+                } else {
+                    newTypeface = Typeface.MONOSPACE;
+                }
+            }
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG,
+                    "Background typeface preparation failed", e);
+        }
+
+        String cwd = null;
+        try {
+            cwd = in.session.getCwd();
+        } catch (Exception ignored) {
+            // Process may have exited; the main-thread history consumer tolerates null.
+        }
+
+        final boolean sameExtraKeysName = !in.reloadExtraKeysMap
+                && TextUtils.equals(in.sessionName, in.lastExtraKeysSessionName);
+        final boolean updateExtraKeysSessionName = !sameExtraKeysName;
+        TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile = null;
+        if (updateExtraKeysSessionName && in.extraKeys != null) {
+            extraKeysProfile = in.extraKeys.prepareSessionProfile(
+                    in.properties, in.sessionName, in.reloadExtraKeysMap);
+        }
+
+        return new PreparedPageSelection(
+                in.session, in.sessionName, in.isNight, in.deferFocusApply,
+                in.forceSchemeReapply, schemeKey, fontKey, newTypeface, cwd,
+                updateExtraKeysSessionName, in.extraKeys, extraKeysProfile);
+    }
+
+    /**
+     * Main-thread application of a prepared page switch. Must be called while the pager is IDLE.
+     * Applies the colour scheme/typeface only when the identity really changed, then updates the
+     * background, text-input panel/focus, cwd history and extra-keys profile.
+     */
+    public void applyPreparedPageSelection(@NonNull PreparedPageSelection p) {
+        if (mDestroyed) {
+            return;
+        }
+
+        if (p.forceSchemeReapply) {
+            mPendingPostStartRecovery = false;
+            mAppliedSchemeKey = null;
+            mLoadedColorSchemeKey = null;
+            mCachedSchemeKey = null;
+            sCachedTypefaceCheckedAtMs = 0L;
+            mSchemeValidationGeneration++;
+            mSchemeValidationInFlight = false;
+            mForceSyncTypeface = true;
+        }
+
+        if (TermuxActivity.isNightModeActive() != p.isNight) {
+            // The theme flipped while the worker was preparing; resolve on the main thread now
+            // that the pager is at rest.
+            checkForFontAndColors();
+        } else {
+            final long now = SystemClock.uptimeMillis();
+            if (p.fontKey != null) {
+                if (p.newTypeface != null) {
+                    sCachedTypeface = p.newTypeface;
+                    sCachedTypefaceKey = p.fontKey;
+                }
+                sCachedTypefaceCheckedAtMs = now;
+                mForceSyncTypeface = false;
+            }
+            if (p.schemeKey != null) {
+                mCachedSchemeKey = p.schemeKey;
+                mCachedSchemeKeyIsNight = p.isNight;
+                mCachedSchemeKeyBuiltAtMs = now;
+                if (!p.schemeKey.equals(mAppliedSchemeKey)) {
+                    mAppliedSchemeKey = p.schemeKey;
+                    applyTerminalColorScheme(p.isNight, p.schemeKey);
+                }
+            } else if (p.forceSchemeReapply) {
+                // Could not prepare a fresh key in the background; fall back at rest.
+                checkForFontAndColors();
+            }
+        }
+
+        updateBackgroundColor();
+
+        if (p.deferFocusApply) {
+            mActivity.applyTextInputVisibilityForSession(p.session, false);
+        } else {
+            mActivity.applyTextInputVisibilityForSession(p.session);
+        }
+
+        mActivity.recordCurrentDirectory(p.cwd);
+        mActivity.onHistoryDirectoryChanged(p.cwd);
+
+        if (p.updateExtraKeysSessionName) {
+            mLastExtraKeysSessionName = p.sessionName;
+            if (p.extraKeysProfile != null && p.extraKeys != null) {
+                p.extraKeys.applyPreparedSessionProfile(p.extraKeysProfile);
+            }
+        }
     }
 
     /**
@@ -1739,6 +2029,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (key.equals(mAppliedSchemeKey) && key.equals(mLoadedColorSchemeKey)) {
             return;
         }
+        if (mActivity.isPagerScrollInProgress()) {
+            // Do not restyle/relayout terminals from a validation callback inside a swipe/settle
+            // frame. onPagerSettled() flushes it once the pager reaches IDLE.
+            mPendingSchemeApply = true;
+            return;
+        }
         mAppliedSchemeKey = key;
         applyTerminalColorScheme(isNight, key);
     }
@@ -1882,6 +2178,16 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void checkForFontAndColorsForView(@NonNull TerminalView terminalView) {
         final boolean isNight = TermuxActivity.isNightModeActive();
+        if (mActivity.isPagerScrollInProgress()) {
+            // Never stat/parse the scheme or font files inside a swipe/settle frame. Reuse the
+            // already cached typeface/style; the deferred landing apply at IDLE re-themes and
+            // repaints every bound page when the identity really changed.
+            if (sCachedTypeface != null) {
+                terminalView.setTypeface(sCachedTypeface);
+            }
+            applyScrollbarStyleTo(terminalView, mActivity.isCachedSchemeLight());
+            return;
+        }
         try {
             // Only pay for the disk read when the global palette is not already current — and this
             // is also the signal for whether anything below has to run at all.

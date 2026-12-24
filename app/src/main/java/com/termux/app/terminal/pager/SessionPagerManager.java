@@ -45,6 +45,9 @@ public final class SessionPagerManager {
     /** The horizontal session pager (ViewPager2). */
     private final ViewPager2 mTerminalPager;
 
+    /** Background preparation + IDLE-gated application of session-switch side effects. */
+    private final SessionSwitchCoordinator mSwitchCoordinator;
+
     /**
      * Elastic over-drag at the first/last page ("rubber band"): the edge terminal screen
      * follows the finger past the boundary with damped resistance and springs back on release.
@@ -160,6 +163,9 @@ public final class SessionPagerManager {
     }
 
     private void jumpToLanding(int index, boolean animate, boolean force) {
+        // A strip-driven fake drag owns the pager; end it before any programmatic jump, which
+        // ViewPager2 refuses (IllegalStateException) while a fake drag is active.
+        cancelStripPagerDriveIfNeeded();
         if (mTerminalPager.getCurrentItem() != index) {
             // Raise the guard before the jump so a page losing focus cannot pop the IME.
             mActivity.setTerminalPageSwitchInProgress(true);
@@ -177,10 +183,29 @@ public final class SessionPagerManager {
         }
     }
 
+    /**
+     * End a strip-driven fake drag, if one is active. Programmatic pager changes and adapter
+     * structural updates must not run under an active fake drag: ViewPager2 throws on
+     * {@code setCurrentItem()} while fake dragging, and a data change mid-drag would leave the
+     * strip's gesture mapped to a stale geometry.
+     */
+    private void cancelStripPagerDriveIfNeeded() {
+        if (mTerminalPager == null || !mTerminalPager.isFakeDragging()) {
+            return;
+        }
+        withTabsController(TermuxSessionTabsController::cancelStripPagerDrive);
+        if (mTerminalPager.isFakeDragging()) {
+            // The coupler was not tracking this fake drag (defensive fallback).
+            mTerminalPager.endFakeDrag();
+        }
+    }
+
     private void clearLandedState() {
         mLastLandedSession = null;
         mPendingLandingIndex = -1;
         mPendingLandingApplied = false;
+        mPendingBoundActiveView = null;
+        mSwitchCoordinator.cancel();
     }
 
     /**
@@ -292,6 +317,8 @@ public final class SessionPagerManager {
         if (mTerminalPager == null) {
             return;
         }
+        mStripDriveActive = false;
+        mStripDriveRestorePending = false;
         cancelPlaceholder();
         mTerminalPager.setUserInputEnabled(false);
         RecyclerView pagerRv = getPagerRecyclerView();
@@ -308,6 +335,75 @@ public final class SessionPagerManager {
         if (mTerminalPager == null) {
             return;
         }
+        final int activeIndex = getActiveIndex();
+        if (activeIndex >= 0) {
+            managePlaceholderForPosition(activeIndex);
+        }
+        updatePagerUserInputEnabled();
+    }
+
+    /**
+     * Start a strip-driven pager gesture. Drop the trailing placeholder while the strip owns
+     * the drag so an inner-RecyclerView fling at the last real tab cannot land on page N and
+     * commit a new session; {@link #finishStripDrive()} restores it after the settle.
+     */
+    public void beginStripDrive() {
+        if (mTerminalPager == null || mTerminalPagerAdapter == null) {
+            return;
+        }
+        // A retry supersedes any restore that was waiting for the previous settle.
+        mStripDriveRestorePending = false;
+        mStripDriveActive = true;
+        if (mTerminalPagerAdapter.isPlaceholderActive()) {
+            final int placeholderIndex = mTerminalPagerAdapter.getPlaceholderIndex();
+            if (mTerminalPager.getCurrentItem() < placeholderIndex) {
+                mTerminalPagerAdapter.setPlaceholderActive(false);
+                withTabsController(tabs -> tabs.setPlaceholderActive(false));
+                updatePagerUserInputEnabled();
+            }
+        }
+    }
+
+    /**
+     * End a strip-driven pager gesture. The placeholder is re-armed only after the pager's
+     * settle reaches IDLE, so inserting a page mid-settle cannot rewind ViewPager2's snap.
+     */
+    public void finishStripDrive() {
+        if (!mStripDriveActive && !mStripDriveRestorePending) {
+            return;
+        }
+        mStripDriveActive = false;
+        if (mTerminalPager == null || mTerminalPagerAdapter == null) {
+            mStripDriveRestorePending = false;
+            return;
+        }
+        if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
+            mStripDriveRestorePending = false;
+            rearmPlaceholderAfterStripDrive();
+        } else {
+            mStripDriveRestorePending = true;
+        }
+    }
+
+    /**
+     * Mirror the coupled tab strip's elastic displacement on the pager. The controller scales it
+     * from the strip's maximum overscroll to the pager's own maximum.
+     */
+    public void setTabStripOverscroll(float stripDisplacementPx, float stripMaxPullPx) {
+        if (mOverscroll != null) {
+            mOverscroll.setTabStripOverscroll(stripDisplacementPx, stripMaxPullPx);
+        }
+    }
+
+    /** Stop mirroring the tab strip's over-drag on the pager. */
+    public void clearTabStripOverscroll() {
+        if (mOverscroll != null) {
+            mOverscroll.clearTabStripOverscroll();
+        }
+    }
+
+    /** Re-evaluate the placeholder and pager input once a strip-driven settle is over. */
+    private void rearmPlaceholderAfterStripDrive() {
         final int activeIndex = getActiveIndex();
         if (activeIndex >= 0) {
             managePlaceholderForPosition(activeIndex);
@@ -730,7 +826,8 @@ public final class SessionPagerManager {
 
     /**
      * True while the pager is being dragged by the user (a real swipe gesture), as opposed to a
-     * programmatic {@code setCurrentItem()} (the "+" button, an instant tab click, a shortcut).
+     * programmatic {@code setCurrentItem()} (the "+" button, an ordinary-mode tab tap, a
+     * shortcut).
      * Neither a programmatic smooth scroll nor an instant jump passes through DRAGGING; for the
      * instant jump the IME-suppression guard is still raised in {@code setCurrentSession()} and
      * lowered in {@code onTerminalPageSelected()}. The trailing placeholder page is only meant to
@@ -740,6 +837,15 @@ public final class SessionPagerManager {
      * programmatic scroll onto the placeholder slot does not spawn a phantom duplicate session.
      */
     private boolean mUserScrollInProgress = false;
+
+    /**
+     * True while a tab-strip gesture is driving the pager through a fake drag. The trailing
+     * placeholder is suspended for the gesture so the pager's settle fling cannot land on it and
+     * commit a new session as a side effect of scrolling the strip.
+     */
+    private boolean mStripDriveActive;
+    /** Placeholder restoration deferred until the strip-driven pager reaches IDLE. */
+    private boolean mStripDriveRestorePending;
 
     /**
      * Last scroll position/offset forwarded to the tab strip during a drag. Cached in
@@ -906,7 +1012,30 @@ public final class SessionPagerManager {
     public SessionPagerManager(@NonNull TermuxActivity activity, @NonNull ViewPager2 pager) {
         mActivity = activity;
         mTerminalPager = pager;
+        mSwitchCoordinator = new SessionSwitchCoordinator(pager);
+        mSwitchCoordinator.setOnAborted(this::clearSwitchGuardIfAtRest);
     }
+
+    /** Clear the IME guard only when no landing is still preparing and the pager is at rest. */
+    private void clearSwitchGuardIfAtRest() {
+        if (mTerminalPager == null || mSwitchCoordinator.hasPending()) {
+            return;
+        }
+        if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
+            return;
+        }
+        mTerminalPager.post(() -> {
+            if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE
+                    && !mSwitchCoordinator.hasPending()) {
+                mActivity.setTerminalPageSwitchInProgress(false);
+            }
+        });
+    }
+
+    /** A page bound to the active session while the pager was still moving; focus is handed
+     *  over once the pager reaches IDLE. */
+    @Nullable
+    private TerminalView mPendingBoundActiveView;
 
     /**
      * Initialise the horizontal session pager. The adapter starts empty; sessions are pushed in
@@ -1014,7 +1143,21 @@ public final class SessionPagerManager {
                     // The scroll is over, so only the settled page is still on screen. Skipped for
                     // the spurious IDLE a forced commit emits mid-settle: the real one follows.
                     if (!mForcedPickPending) {
+                        // Apply any landing result prepared on the switch worker while the
+                        // animation was running, now that the pager is at rest.
+                        mSwitchCoordinator.onPagerIdle();
+                        mActivity.getTermuxTerminalSessionClient()
+                                .onPagerSettled(mSwitchCoordinator.hasPending());
                         setRenderWindowForPage(mTerminalPager.getCurrentItem());
+                        // A page bound for the active session mid-settle got its pointer updated
+                        // immediately; its size claim and focus hand-off wait until here.
+                        TerminalView pendingView = mPendingBoundActiveView;
+                        mPendingBoundActiveView = null;
+                        if (pendingView != null && pendingView.getCurrentSession() == getActiveSession()) {
+                            reassertLandedPageSize(pendingView);
+                            mActivity.onActivePageViewAvailable(pendingView);
+                            mActivity.refreshTerminalViewUi();
+                        }
                         // At rest the active session owns the whole band again. The final
                         // onPageScrolled() already lands at offset 0, but a tab jump can finish
                         // without one, so refresh here as well.
@@ -1037,9 +1180,15 @@ public final class SessionPagerManager {
                     // old page hide the keyboard mid-settle. The real IDLE still lowers it.
                     if (mForcedPickPending) {
                         mActivity.setTerminalPageSwitchInProgress(true);
-                    } else {
-                        mTerminalPager.post(() -> mActivity.setTerminalPageSwitchInProgress(false));
+                    } else if (!mSwitchCoordinator.hasPending()) {
+                        mTerminalPager.post(() -> {
+                            if (!mSwitchCoordinator.hasPending()) {
+                                mActivity.setTerminalPageSwitchInProgress(false);
+                            }
+                        });
                     }
+                    // Otherwise the prepared landing (or its abort callback) clears the guard
+                    // after the deferred focus/IME apply, never inside the settle.
                     // onPageScrolled() owns the floating button's margin while the pager
                     // scrolls; without this a cancelled swipe would leave it at a stale offset.
                     mTerminalPager.post(() -> mActivity.updateFloatingButtonMargin());
@@ -1047,6 +1196,12 @@ public final class SessionPagerManager {
                     // onPageSelected never fires and the tab strip may be left in an
                     // intermediate blended state. Reset to clean selection state here.
                     withTabsController(tabs -> tabs.resetPageSelection(mTerminalPager.getCurrentItem()));
+                    // A strip-driven gesture restored the placeholder only after this settle
+                    // finished, so the insert cannot perturb ViewPager2's snap target.
+                    if (mStripDriveRestorePending) {
+                        mStripDriveRestorePending = false;
+                        rearmPlaceholderAfterStripDrive();
+                    }
                 }
             }
 
@@ -1165,6 +1320,7 @@ public final class SessionPagerManager {
             return;
         }
 
+        cancelStripPagerDriveIfNeeded();
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
 
         final TerminalSession target = resolveSyncTarget();
@@ -1269,6 +1425,18 @@ public final class SessionPagerManager {
      */
     private void managePlaceholderForPosition(int position) {
         if (mTerminalPagerAdapter == null) {
+            return;
+        }
+        if (mStripDriveActive || mStripDriveRestorePending) {
+            // The placeholder is suspended for the whole strip-driven gesture and its settle.
+            if (mTerminalPagerAdapter.isPlaceholderActive()) {
+                final int placeholderIndex = mTerminalPagerAdapter.getPlaceholderIndex();
+                if (mTerminalPager == null
+                        || mTerminalPager.getCurrentItem() < placeholderIndex) {
+                    mTerminalPagerAdapter.setPlaceholderActive(false);
+                    withTabsController(tabs -> tabs.setPlaceholderActive(false));
+                }
+            }
             return;
         }
         TermuxService service = mActivity.getTermuxService();
@@ -1528,6 +1696,7 @@ public final class SessionPagerManager {
         // release) has not drawn a single frame yet, but it is armed. Clear it, or the two scrollers
         // would fight and the page would crawl — OverScroller and SmoothScroller are both driven by
         // ViewFlinger.
+        cancelStripPagerDriveIfNeeded();
         final RecyclerView pagerRv = getPagerRecyclerView();
         if (pagerRv != null) {
             pagerRv.stopScroll();
@@ -1793,6 +1962,7 @@ public final class SessionPagerManager {
 
         // Point the shared "active terminal view" at this page's view so that getTerminalView()
         // (used by IME, extra keys, context menu, selection, etc.) routes to the visible session.
+        // Only the pointer/listener moves here; UI refresh and focus wait for the deferred apply.
         //
         // null is a legitimate, deliberate outcome: the page may not be bound yet (a jump of two
         // or more pages with offscreenPageLimit == 1). Leaving the activity pointing at the
@@ -1800,26 +1970,7 @@ public final class SessionPagerManager {
         // callers go through TermuxActivity.getActiveTerminalView(), and onPageBound() re-points
         // it as soon as the page is bound. Recovery is an event, not a timer.
         final TerminalView landedView = getPagerPageView(position);
-        mActivity.setTerminalView(landedView);
-
-        // The landing is a positive "this page is now presented" signal. It may be the first time
-        // the page can claim after the overview, so grant the claim before reasserting the size.
-        TerminalView claimedView = null;
-        if (mTerminalPagerAdapter != null) {
-            claimedView = mTerminalPagerAdapter.onSessionLanded(selected);
-        }
-        // One comparison when the page was already bound and in the pager's live set; it earns its
-        // keep for a session that was not — too far to be bound, or resized by the other window.
-        // Skipped when the claim above already targets this exact view: that already reasserted it.
-        if (landedView != claimedView) {
-            reassertLandedPageSize(landedView);
-        }
-
-        // NOTE: no defensive clear of the shared text-input EditText here anymore. The
-        // field is bound per-session by restoreTextInputForSession() (converged to the
-        // store), and the write-through watcher persists every change into the BOUND
-        // session's record, so a stale field can neither leak text into the incoming
-        // session nor wipe it — there is no text-bearing save path left to race with.
+        mActivity.setTerminalViewPointer(landedView);
 
         // Refresh the tab highlight. setCurrentSession(position) (NOT updateTabs()) because
         // updateTabs() does removeAllViews() + recreate every tab, thrashing on every swipe;
@@ -1830,20 +1981,92 @@ public final class SessionPagerManager {
         final int landedIndex = position;
         withTabsController(tabs -> tabs.setCurrentSession(selected, landedIndex));
 
-        // Mirror the existing setCurrentSession() side effects for the newly-visible session so
-        // per-session text input, tab highlight and background colour stay consistent. Avoid
-        // calling setCurrentSession() itself (that would re-trigger a pager scroll / toast loop).
-        // applyTextInputVisibilityForSession() is the SINGLE authority for focus + IME here, so
-        // do NOT also requestFocus()/showSoftInput() below — doing both caused keyboard flicker.
-        mActivity.getTermuxTerminalSessionClient().onSessionPageSelected(selected);
+        // Capture the main-thread state for the switch worker: publishes the visible session,
+        // clears the overview profile override and consumes the one-shot post-start recovery
+        // flags. Everything expensive (scheme/font/extra-keys parsing, cwd) runs on the worker;
+        // views, focus, IME relayout and pty size claims are applied on main only once the pager
+        // reaches IDLE (or immediately if it is already idle).
+        final TermuxTerminalSessionActivityClient client =
+                mActivity.getTermuxTerminalSessionClient();
+        final TermuxTerminalSessionActivityClient.PageSwitchInputs inputs =
+                client.capturePageSelectionInputs(selected);
 
-        // Clear the IME guard only AFTER the focus change requested inside
-        // onSessionPageSelected() is delivered — requestFocus() posts the focus transition to
-        // the main looper, so it runs AFTER this method returns. Clearing synchronously would let
-        // the old page's onFocusChange(false) hide the keyboard mid-switch. Posted, it lands
-        // after the requestFocus event. onPageScrollStateChanged(IDLE) also posts a clear
-        // (harmless, idempotent) for the swipe path; the explicit/startup path relies on this one.
-        mTerminalPager.post(() -> mActivity.setTerminalPageSwitchInProgress(false));
+        // Coalesce duplicate callbacks for the same page while the deferred apply is in flight.
+        mLastLandedSession = selected;
+
+        mSwitchCoordinator.submit(() -> {
+            final TermuxTerminalSessionActivityClient.PreparedPageSelection prepared =
+                    client.preparePageSelectionOnWorker(inputs);
+            return () -> applyPreparedLanding(selected, prepared);
+        });
+    }
+
+    /**
+     * Main-thread second phase of a landing: runs only after the pager is IDLE and the worker has
+     * finished. Applies the prepared scheme/font/extra-keys/cwd data, then does the lightweight
+     * UI hand-off (focus/IME, panel visibility, size claims, render window, keyboard restore).
+     */
+    private void applyPreparedLanding(@NonNull TerminalSession session,
+                                      @NonNull TermuxTerminalSessionActivityClient.PreparedPageSelection prepared) {
+        if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
+            return;
+        }
+        // The landing may have been superseded (closed session, later selection).
+        if (mLastLandedSession != session) {
+            clearSwitchGuardIfAtRest();
+            return;
+        }
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null || service.getIndexOfSession(session) < 0) {
+            if (mLastLandedSession == session) {
+                mLastLandedSession = null;
+            }
+            clearSwitchGuardIfAtRest();
+            return;
+        }
+        if (getActiveSession() != session) {
+            if (mLastLandedSession == session) {
+                mLastLandedSession = null;
+            }
+            clearSwitchGuardIfAtRest();
+            return;
+        }
+
+        final int activeIndex = getActiveIndex();
+        TerminalView landedView = getPagerPageView(activeIndex);
+        if (landedView != null) {
+            mActivity.setTerminalViewPointer(landedView);
+        }
+        mActivity.getTermuxTerminalSessionClient().applyPreparedPageSelection(prepared);
+        mActivity.getTermuxTerminalSessionClient().onPagerSettled(false);
+
+        // The landing is a positive "this page is now presented" signal. It may be the first time
+        // the page can claim after the overview, so grant the claim before reasserting the size.
+        TerminalView claimedView = null;
+        if (mTerminalPagerAdapter != null) {
+            claimedView = mTerminalPagerAdapter.onSessionLanded(session);
+        }
+        // One comparison when the page was already bound and in the pager's live set; it earns its
+        // keep for a session that was not — too far to be bound, or resized by the other window.
+        // Skipped when the claim above already targets this exact view: that already reasserted it.
+        if (landedView != claimedView) {
+            reassertLandedPageSize(landedView);
+        }
+
+        mActivity.refreshTerminalViewUi();
+
+        // Clear the IME guard only AFTER the focus change requested by the deferred apply is
+        // delivered — requestFocus() posts the focus transition to the main looper, so it runs
+        // AFTER this method returns. Clearing synchronously would let the old page's
+        // onFocusChange(false) hide the keyboard mid-switch. onPageScrollStateChanged(IDLE) also
+        // posts a clear (harmless, idempotent) for the swipe path; the explicit/startup path
+        // relies on this one.
+        mTerminalPager.post(() -> {
+            if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE
+                    && !mSwitchCoordinator.hasPending()) {
+                mActivity.setTerminalPageSwitchInProgress(false);
+            }
+        });
 
         // A keyboard restore may have been deferred until an active page exists
         // (cold start: onResume ran before the service connected and bound page 0).
@@ -1853,15 +2076,14 @@ public final class SessionPagerManager {
         // switches pages underneath it).
         mActivity.onSessionOverviewSelectionChanged();
 
-        // A jump that does not produce scroll callbacks (tab click, startup sync, a close
-        // re-landing) leaves the render window to this method. Mid-gesture callbacks arrive with
-        // DRAGGING/SETTLING and must keep the pair from onPageScrolled(), so only collapse here
-        // when the pager is actually at rest.
+        // A jump that does not produce scroll callbacks (ordinary-mode tab tap, startup sync, a
+        // close re-landing) leaves the render window to this method. At this point the pager is at
+        // rest; mid-gesture callbacks already kept the pair from onPageScrolled().
         if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
-            setRenderWindowForPage(position);
+            setRenderWindowForPage(activeIndex);
         }
 
-        mLastLandedSession = selected;
+        mLastLandedSession = session;
     }
 
     private void handleEmptySessions() {
@@ -1908,7 +2130,13 @@ public final class SessionPagerManager {
             // A reorder moves the active tab to a new numeric page while keeping the same
             // session, so this early return can be the only landing callback. Release the
             // page-switch guard here too, or the tab strip stays locked after the drop.
-            mTerminalPager.post(() -> mActivity.setTerminalPageSwitchInProgress(false));
+            if (!mSwitchCoordinator.hasPending()) {
+                mTerminalPager.post(() -> {
+                    if (!mSwitchCoordinator.hasPending()) {
+                        mActivity.setTerminalPageSwitchInProgress(false);
+                    }
+                });
+            }
         }
         return true;
     }
@@ -2051,7 +2279,13 @@ public final class SessionPagerManager {
         if (active != session) {
             return;
         }
-        mActivity.setTerminalView(view);
+        // Always re-point immediately: routing input/IME to the right view cannot wait for the
+        // settle to finish. The heavier UI refresh, size claim and focus hand-off do wait.
+        mActivity.setTerminalViewPointer(view);
+        if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
+            mPendingBoundActiveView = view;
+            return;
+        }
         // The landing's other half: onTerminalPageSelected() could not do this when the page was not
         // bound yet, and attachSession()'s own updateSize() saw a view with no measured size.
         reassertLandedPageSize(view);
@@ -2064,6 +2298,7 @@ public final class SessionPagerManager {
         // the terminal cannot open the keyboard (the show request is issued for a null view) and
         // closing the input panel cannot move focus off its now hidden EditText.
         mActivity.onActivePageViewAvailable(view);
+        mActivity.refreshTerminalViewUi();
     }
 
     /**
@@ -2194,6 +2429,7 @@ public final class SessionPagerManager {
         // no more "Inconsistency detected" / "Invalid item position" crashes.
         // stopScroll() + setUserInputEnabled(false) still fire as a safety net
         // to suppress touch and smooth-scroll animations during the update.
+        cancelStripPagerDriveIfNeeded();
         preparePagerForStructuralSync();
 
         mTerminalPagerAdapter.syncWithServiceList(service.getTermuxSessions());
@@ -2418,6 +2654,8 @@ public final class SessionPagerManager {
      * recreations (each new activity builds a fresh manager).
      */
     public void destroy() {
+        mSwitchCoordinator.destroy();
+        mPendingBoundActiveView = null;
         if (mPrefs != null) {
             mPrefs.unregisterOnSharedPreferenceChangeListener(mPrefsListener);
             mPrefs = null;

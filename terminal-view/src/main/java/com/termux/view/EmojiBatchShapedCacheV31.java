@@ -493,22 +493,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
 
     @Override
     int drawOrShape(Canvas canvas, Batch b) {
-        return drawOrShapeBatchInner(canvas, b, true);
-    }
-
-    @Override
-    int drawOrShape(Canvas canvas, Batch b, boolean allowAdmission) {
-        return drawOrShapeBatchInner(canvas, b, allowAdmission);
+        return drawOrShapeBatchInner(canvas, b);
     }
 
     @Override
     int drawOrShape(Canvas canvas, PreparedBatch b) {
-        return drawOrShapePrepared(canvas, b, true);
-    }
-
-    @Override
-    int drawOrShape(Canvas canvas, PreparedBatch b, boolean allowAdmission) {
-        return drawOrShapePrepared(canvas, b, allowAdmission);
+        return drawOrShapePrepared(canvas, b);
     }
 
     @Override
@@ -526,7 +516,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             spanColumns, spanOffset, spanStride, totalGlyphs, totalSegments);
     }
 
-    private int drawOrShapePrepared(Canvas canvas, PreparedBatch b, boolean allowAdmission) {
+    private int drawOrShapePrepared(Canvas canvas, PreparedBatch b) {
         final int textCount = b.textCount;
         final int fragmentCount = b.fragmentCount;
         if (b.text == null || textCount <= 0 || fragmentCount <= 0 || b.fragments == null
@@ -573,7 +563,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         boolean anyRejected = false;
         boolean anyUnresolved = false;
         boolean anyPending = false;
-        boolean anyUnavailable = false;
         // Fast path: the row plan remembers the immutable shaped data of every fragment it has
         // already resolved. A steady-state replay reads those references directly instead of
         // probing the process-wide table and comparing every fragment's text under its lock.
@@ -618,15 +607,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                         resolvedFragments[resolvedIndex] = null;
                     } else {
                         shapes[f] = PENDING_SHAPE;
-                        if (allowAdmission) {
-                            anyPending = true;
-                            if (!pending.requested) {
-                                pendingEntries[requestCount++] = pending;
-                            }
-                        } else {
-                            // A shape requested before the drag may still complete; do not
-                            // enqueue a new request while admission is suppressed.
-                            anyUnavailable = true;
+                        anyPending = true;
+                        if (!pending.requested) {
+                            pendingEntries[requestCount++] = pending;
                         }
                         continue;
                     }
@@ -677,30 +660,16 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
                     final int start = b.textStart + relativeStart;
                     final long hash = b.fragmentHashes[fragmentBase + f];
-                    final Entry entry;
-                    if (allowAdmission) {
-                        entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
-                            MODE_VISUAL, b.text, start, count);
-                    } else {
-                        entry = findEntryLocked(bucketIndex(hash), hash, configHash,
-                            MODE_VISUAL, b.text, start, count);
-                    }
-                    if (entry == null) {
-                        anyUnavailable = true;
-                        continue;
-                    }
+                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
+                        MODE_VISUAL, b.text, start, count);
                     final ShapedData data = entry.data;
                     if (data == null) {
-                        if (allowAdmission) {
-                            anyPending = true;
-                            if (!entry.requested) {
-                                pendingEntries[requestCount++] = entry;
-                            }
-                            if (hasResolved) {
-                                resolvedFragments[fragmentBase + f] = entry;
-                            }
-                        } else {
-                            anyUnavailable = true;
+                        anyPending = true;
+                        if (!entry.requested) {
+                            pendingEntries[requestCount++] = entry;
+                        }
+                        if (hasResolved) {
+                            resolvedFragments[fragmentBase + f] = entry;
                         }
                     } else {
                         mFrontCache.put(frontIndex(hash), entry);
@@ -720,7 +689,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         if (requestCount > 0) {
             requestPendingShapes(pendingEntries, requestCount);
         }
-        if (!anyPending && !anyUnavailable && hasResolved) {
+        if (!anyPending && hasResolved) {
             // Publish the aggregate back to the renderer so subsequent frames skip this walk.
             b.resolvedGlyphTotal = anyRejected ? PREPARED_REJECTED : totalGlyphs;
             b.resolvedSegmentTotal = totalSegments;
@@ -730,11 +699,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         if (anyPending) {
             return RESULT_SEEN;
-        }
-        if (anyUnavailable) {
-            // Admission is suppressed and at least one fragment is not cached yet. Leave the
-            // row plan's aggregate unresolved instead of poisoning it with PREPARED_REJECTED.
-            return RESULT_LEGACY;
         }
         final boolean drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount,
             shapes, 0, b.batchOriginX, b.cellWidth,
@@ -750,7 +714,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return RESULT_HIT;
     }
 
-    private int drawOrShapeBatchInner(Canvas canvas, Batch b, boolean allowAdmission) {
+    private int drawOrShapeBatchInner(Canvas canvas, Batch b) {
         final int textCount = b.textCount;
         final int fragmentCount = b.fragmentCount;
         if (b.text == null || textCount <= 0 || fragmentCount <= 0
@@ -778,7 +742,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         int totalSegments = 0;
         boolean anyRejected = false;
         boolean anyUnresolved = false;
-        boolean anyUnavailable = false;
         // Probe the lock-free front cache before taking the shared table lock. A resolved batch
         // that repeats on later frames (natural emoji rows and legacy fallbacks) can replay
         // every fragment without global lock contention or a bucket search.
@@ -815,25 +778,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     final int start = b.fragmentStarts[f];
                     final int count = b.fragmentCharCounts[f];
                     final long hash = hashes[f];
-                    final Entry entry;
-                    if (allowAdmission) {
-                        entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
-                            b.text, start, count);
-                    } else {
-                        entry = findEntryLocked(bucketIndex(hash), hash, configHash, mode,
-                            b.text, start, count);
-                    }
-                    if (entry == null) {
-                        anyUnavailable = true;
-                        continue;
-                    }
+                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
+                        b.text, start, count);
                     final ShapedData data = entry.data;
                     if (data == null) {
-                        if (allowAdmission) {
-                            pendingEntries[pendingCount++] = entry;
-                        } else {
-                            anyUnavailable = true;
-                        }
+                        pendingEntries[pendingCount++] = entry;
                     } else {
                         mFrontCache.put(frontIndex(hash), entry);
                         if (data.rejected) {
@@ -848,17 +797,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 }
             }
         }
-        if (pendingCount != 0) {
-            requestPendingShapes(pendingEntries, pendingCount);
-        }
+        requestPendingShapes(pendingEntries, pendingCount);
         if (anyRejected) {
             return RESULT_REJECTED;
         }
         if (pendingCount != 0) {
             return RESULT_SEEN;
-        }
-        if (anyUnavailable) {
-            return RESULT_LEGACY;
         }
         final boolean drawn;
         if (visualMode) {

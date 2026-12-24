@@ -22,8 +22,6 @@ abstract class VisualShapedGlyphCache {
     static final int RESULT_REJECT_EMPTY = -1;
     static final int RESULT_REJECT_MULTI_FONT = -2;
     static final int RESULT_REJECT_ERROR = -3;
-    /** Admission is suppressed for this call and no cached entry exists; use the legacy path. */
-    static final int RESULT_ADMISSION_SUPPRESSED = -4;
 
     private static final long FNV_OFFSET = 0xcbf29ce484222325L;
     private static final long FNV_PRIME = 0x100000001b3L;
@@ -80,53 +78,23 @@ abstract class VisualShapedGlyphCache {
                             Paint paint, int skewBits, int scaleXBits, int textSizeBits,
                             boolean fakeBold, int spacingBits, boolean drawText,
                             long precomputedHash) {
-        return drawOrShapeWithHash(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
-            textSizeBits, fakeBold, spacingBits, drawText, precomputedHash, true);
+        return drawOrShape(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
+            textSizeBits, fakeBold, spacingBits, drawText);
     }
 
     /**
-     * Like {@link #drawOrShapeWithHash} with an explicit admission switch. When
-     * {@code allowAdmission} is false a hit is still replayed and promoted to the front cache,
-     * but a miss returns {@link #RESULT_ADMISSION_SUPPRESSED} without shaping, allocating an
-     * entry or inserting into the shared table, so the caller falls back to the legacy run
-     * draw. This is a per-call switch: the shared table remains writable for other sessions.
-     */
-    abstract int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x,
-                                     float y, Paint paint, int skewBits, int scaleXBits,
-                                     int textSizeBits, boolean fakeBold, int spacingBits,
-                                     boolean drawText, long precomputedHash,
-                                     boolean allowAdmission);
-
-    /**
-     * Create the cache only for renderer paints whose shaping is considered unambiguous. The
-     * caller passes the renderer's immutable measuring paint; custom test paints and typefaces
-     * with a non-normal style keep the legacy path.
+     * Shaped-run caching is disabled for every rendering path, including ordinary terminal
+     * updates, scrolling, preview and thumbnail frames. Callers always take the legacy shaped
+     * draw path.
      */
     static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
                                                     Paint textPaint) {
-        return createIfSupported(customPaint, typeface, textPaint, null);
+        return null;
     }
 
     static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
                                                     Paint textPaint, FrontCache sharedFrontCache) {
-        if (customPaint || textPaint == null || typeface == null) {
-            return null;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return null;
-        }
-        if (typeface.getStyle() != Typeface.NORMAL) {
-            return null;
-        }
-        if (textPaint.isLinearText()) {
-            return null;
-        }
-        if (textPaint.getTextAlign() != Paint.Align.LEFT) {
-            return null;
-        }
-        final long configHash = shapingConfigHash(typeface, textPaint);
-        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
-        return new VisualShapedGlyphCacheV31(configHash, front);
+        return null;
     }
 
     /**

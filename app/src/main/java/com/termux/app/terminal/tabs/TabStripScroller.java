@@ -112,6 +112,14 @@ public final class TabStripScroller {
         if (!isElasticLayoutLive(scroll)) {
             return;
         }
+        if (scroll instanceof ElasticHorizontalScrollView) {
+            ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) scroll;
+            if (elastic.isTabStripCoupled()
+                    && (elastic.isStripUserTouching() || elastic.isTabStripFlingActive())) {
+                // Do not pull the strip out from under a finger or a running inertial fling.
+                return;
+            }
+        }
         final int idx = mHost.currentSessionIndex();
         final ViewGroup container = mHost.tabsContainer();
         if (isInvalidTabIndex(idx, container)) {
@@ -125,11 +133,27 @@ public final class TabStripScroller {
         if (viewport <= 0) {
             return;
         }
-        final int scrollX = scroll.getScrollX();
-        final int target = Math.max(0,
-                Math.min(resolveTarget(scrollX, viewport, tabView), maxScrollFor(viewport)));
-        if (target != scrollX) {
-            scroll.scrollTo(target, 0);
+        final int maxScroll = maxScrollFor(viewport);
+        final int target;
+        if (scroll instanceof ElasticHorizontalScrollView
+                && ((ElasticHorizontalScrollView) scroll).isTabStripCoupled()) {
+            // Coupled mode: the viewport-center marker selects the pager page, so the active
+            // tab has to be centred (not merely revealed) after any geometry change.
+            target = centredScrollX(tabView, viewport, maxScroll);
+        } else {
+            target = Math.max(0,
+                    Math.min(resolveTarget(scroll.getScrollX(), viewport, tabView), maxScroll));
+        }
+        if (target != scroll.getScrollX()) {
+            scrollProgrammatically(scroll, target);
+        }
+    }
+
+    private static void scrollProgrammatically(HorizontalScrollView scroll, int x) {
+        if (scroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) scroll).scrollProgrammatically(x, 0);
+        } else if (scroll.getScrollX() != x) {
+            scroll.scrollTo(x, 0);
         }
     }
 
@@ -209,8 +233,12 @@ public final class TabStripScroller {
         // A fitted strip is positioned by the whole-row centring translation and has no scroll
         // range. Writing scrollX from tab centres there would push the row off-centre until the
         // next layout pins it back; only an overflowing strip follows the swipe by scrolling.
-        if (!(scroll instanceof ElasticHorizontalScrollView)
-                || !((ElasticHorizontalScrollView) scroll).isContentFitted()) {
+        if (scroll instanceof ElasticHorizontalScrollView) {
+            ElasticHorizontalScrollView elastic = (ElasticHorizontalScrollView) scroll;
+            if (!elastic.isContentFitted()) {
+                elastic.scrollFromPager(targetScrollX);
+            }
+        } else {
             scroll.scrollTo(targetScrollX, 0);
         }
     }
@@ -230,7 +258,7 @@ public final class TabStripScroller {
         }
         final int maxScroll = maxScrollFor(viewport);
         if (scroll.getScrollX() != maxScroll) {
-            scroll.scrollTo(maxScroll, 0);
+            scrollProgrammatically(scroll, maxScroll);
         }
     }
 
@@ -299,7 +327,7 @@ public final class TabStripScroller {
         }
         final int scrollX = centredScrollX(tabView, viewport, maxScrollFor(viewport));
         if (scroll.getScrollX() != scrollX) {
-            scroll.scrollTo(scrollX, 0);
+            scrollProgrammatically(scroll, scrollX);
         }
     }
 
@@ -381,7 +409,7 @@ public final class TabStripScroller {
             if (scroll == null) {
                 return;
             }
-            scroll.scrollTo((Integer) animation.getAnimatedValue(), 0);
+            scrollProgrammatically(scroll, (Integer) animation.getAnimatedValue());
         });
         anim.addListener(new AnimatorListenerAdapter() {
             @Override

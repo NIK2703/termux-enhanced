@@ -10,6 +10,9 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.termux.view.ElasticOverdrag;
+import com.termux.view.FiniteMath;
+
 /**
  * Elastic ("rubber band") over-drag for the horizontal session pager.
  *
@@ -61,6 +64,12 @@ public final class PagerOverscrollController {
     /** The damped displacement currently applied as {@code translationX}, in px.
      *  Positive = the page sits to the right of the boundary (first page pulled right). */
     private float mTranslationPx;
+
+    /** The displacement produced by this controller's own edge effects, before translation. */
+    private float mInternalTranslationPx;
+
+    /** True while a coupled tab-strip gesture supplies the pager's displacement instead. */
+    private boolean mExternalActive;
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
@@ -130,6 +139,54 @@ public final class PagerOverscrollController {
 
     /** Drop any held displacement right now, without animating. */
     public void reset() {
+        mExternalActive = false;
+        mOverscroll.reset();
+        mRecyclerView.removeCallbacks(mSettleRunnable);
+    }
+
+    /**
+     * Display a coupled tab-strip over-drag on the pager, scaled to the pager's own maximum
+     * overscroll.
+     *
+     * <p>Both surfaces use the same elastic model, but each caps its displacement at a fraction
+     * of its own extent. The strip supplies its signed displacement together with its cap; the
+     * ratio maps onto this pager's cap, so the pager never stretches past what its own edge
+     * effects could reach. While active, the pager's own edge-effect pull is suspended so the
+     * two sources cannot stack or overwrite each other.</p>
+     */
+    public void setTabStripOverscroll(float stripDisplacementPx, float stripMaxPullPx) {
+        if (!mEnabled) {
+            return;
+        }
+        final float extent = extentPx();
+        final float maxPull = ElasticOverdrag.maxPull(extent);
+        float scaledPx = 0f;
+        if (FiniteMath.isFinite(stripDisplacementPx)
+                && FiniteMath.isFinite(stripMaxPullPx) && stripMaxPullPx > 0f) {
+            float fraction = stripDisplacementPx / stripMaxPullPx;
+            if (fraction > 1f) {
+                fraction = 1f;
+            } else if (fraction < -1f) {
+                fraction = -1f;
+            }
+            if (FiniteMath.isFinite(fraction)) {
+                scaledPx = fraction * maxPull;
+            }
+        }
+        if (!mExternalActive) {
+            mExternalActive = true;
+            // Drop any physical edge pull/spring before taking over the displacement.
+            mOverscroll.reset();
+        }
+        applyTranslation(scaledPx, extent);
+    }
+
+    /** Stop mirroring the tab strip and drop the externally supplied displacement. */
+    public void clearTabStripOverscroll() {
+        if (!mExternalActive) {
+            return;
+        }
+        mExternalActive = false;
         mOverscroll.reset();
         mRecyclerView.removeCallbacks(mSettleRunnable);
     }
@@ -155,7 +212,7 @@ public final class PagerOverscrollController {
      * @param deltaPx   always positive вЂ” an increasing pull.
      */
     private void onEdgePull(int direction, float deltaPx) {
-        if (!mEnabled) {
+        if (!mEnabled || mExternalActive) {
             return;
         }
         mOverscroll.pull(direction == DIRECTION_LEFT, deltaPx);
@@ -163,6 +220,9 @@ public final class PagerOverscrollController {
 
     /** Finger lifted (or the gesture was cancelled): spring back to the boundary. */
     private void onEdgeRelease() {
+        if (mExternalActive) {
+            return;
+        }
         mOverscroll.release();
     }
 
@@ -177,7 +237,7 @@ public final class PagerOverscrollController {
      * @param velocity  always positive вЂ” RecyclerView negates it for the left edge.
      */
     private void onEdgeAbsorb(int direction, int velocity) {
-        if (!mEnabled) {
+        if (!mEnabled || mExternalActive) {
             return;
         }
         mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
@@ -190,6 +250,9 @@ public final class PagerOverscrollController {
      * accumulator вЂ” see below, the domain is the difference between a continuous return and a snap.
      */
     private void bleedIntoScroll(float dx) {
+        if (mExternalActive) {
+            return;
+        }
         // Only the magnitude matters: the bleed can only pull the displacement back toward the
         // boundary, never push it further out.
         mOverscroll.bleed(Math.abs(dx));
@@ -203,6 +266,15 @@ public final class PagerOverscrollController {
      * coerced to 0 rather than allowed to poison the transform.
      */
     private void setTranslation(float px, float widthPx) {
+        px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
+        mInternalTranslationPx = px;
+        if (!mExternalActive) {
+            applyTranslation(px, widthPx);
+        }
+    }
+
+    /** Single writer of the actual {@code translationX}; unchanged values do not dirty the node. */
+    private void applyTranslation(float px, float widthPx) {
         px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // Same guard TerminalView.setOverdragRaw() has always had: an unchanged displacement must
         // not dirty the RenderNode (most settles here write a 0 that is already there).
@@ -252,7 +324,7 @@ public final class PagerOverscrollController {
     }
 
     private void settleNow() {
-        if (!mEnabled) {
+        if (!mEnabled || mExternalActive) {
             return;
         }
         mOverscroll.settleNow();
@@ -272,7 +344,7 @@ public final class PagerOverscrollController {
 
         @Override
         public float translationPx() {
-            return mTranslationPx;
+            return mInternalTranslationPx;
         }
 
         @Override

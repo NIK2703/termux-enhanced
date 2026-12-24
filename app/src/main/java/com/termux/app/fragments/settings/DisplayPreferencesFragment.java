@@ -199,6 +199,8 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             TermuxAppConstants.Preferences.TAB_HEIGHT_MODE_SINGLE,
             TermuxAppConstants.Broadcasts.TAB_HEIGHT_MODE_CHANGED);
         configureTermuxPrefsSwitch(TermuxAppConstants.Preferences.SWIPE_RIGHTMOST_NEW_TAB, true);
+        configureTermuxPrefsSwitch(TermuxAppConstants.Preferences.TAB_STRIP_SCROLLS_PAGER, false,
+            TermuxAppConstants.Broadcasts.TAB_STRIP_SCROLLS_PAGER_CHANGED);
         configureTermuxPrefsSwitch(TermuxAppConstants.Preferences.GESTURE_DIRECTORY_HISTORY_ENABLED, true);
         configureTermuxPrefsSwitch("restore_sessions", false);
         configureTermuxPrefsSwitch(TermuxAppConstants.Preferences.NEW_TAB_IN_ACTIVE_SESSION_DIRECTORY, false);
@@ -884,6 +886,11 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     // Tabs
 
     private void configureTermuxPrefsSwitch(String key, boolean defaultValue) {
+        configureTermuxPrefsSwitch(key, defaultValue, null);
+    }
+
+    private void configureTermuxPrefsSwitch(String key, boolean defaultValue,
+                                            @Nullable String broadcastAction) {
         final SwitchPreferenceCompat pref = findPreference(key);
         if (pref == null) {
             return;
@@ -895,6 +902,12 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             termuxPrefs.edit().putBoolean(key, (Boolean) newValue).apply();
+            if (broadcastAction != null) {
+                final Context context = requireContext();
+                final Intent intent = new Intent(broadcastAction);
+                intent.setPackage(context.getPackageName());
+                context.sendBroadcast(intent);
+            }
             return true;
         });
     }

@@ -58,6 +58,12 @@ public class TermuxSessionTabsController {
     private int mPinnedIndex = -1;
     private boolean mEndScrollActive;
 
+    /** Whether scrolling the tab strip drives the session pager (live setting). */
+    private boolean mTabStripScrollsPager;
+
+    /** Couples strip scrolling to pager fake-drags when the preference is active. */
+    private TabStripPagerCoupler mPagerCoupler;
+
     /**
      * Set the pin flag and mirror it to the scroll view, which applies the trailing-edge anchor
      * as part of the same layout pass that measures a width change. Keeping the two in sync here
@@ -209,6 +215,8 @@ public class TermuxSessionTabsController {
 
         final android.content.SharedPreferences prefs = activity.getSharedPreferences(
                 TermuxAppConstants.Preferences.FILE_NAME, android.content.Context.MODE_PRIVATE);
+        mTabStripScrollsPager = prefs.getBoolean(
+                TermuxAppConstants.Preferences.TAB_STRIP_SCROLLS_PAGER, false);
         mMetrics = new TabStripMetrics(new TabStripMetrics.Host() {
             @Override
             public android.content.res.Resources resources() {
@@ -746,6 +754,16 @@ public class TermuxSessionTabsController {
             }
 
             @Override
+            public boolean tabStripCouplingActive() {
+                return TermuxSessionTabsController.this.isTabStripCouplingActive();
+            }
+
+            @Override
+            public void prepareCoupledTabTap() {
+                TermuxSessionTabsController.this.prepareCoupledTabTap();
+            }
+
+            @Override
             public boolean pagerOwnsVisuals() {
                 return mPagerOwnsVisuals;
             }
@@ -757,6 +775,7 @@ public class TermuxSessionTabsController {
 
             @Override
             public void closeSession(TerminalSession session) {
+                cancelStripPagerDrive();
                 mCloseTransaction.close(session);
             }
 
@@ -790,6 +809,11 @@ public class TermuxSessionTabsController {
                     @Override
                     public boolean placeholderActive() {
                         return mPlaceholderActive;
+                    }
+
+                    @Override
+                    public boolean stripDrivesPager() {
+                        return mPagerCoupler != null && mPagerCoupler.isStripDriving();
                     }
 
                     @Override
@@ -894,6 +918,7 @@ public class TermuxSessionTabsController {
 
                     @Override
                     public void onDragStarted() {
+                        cancelStripPagerDrive();
                         clearPin();
                         mScroller.cancelPending();
                         mTabsContainer.removeCallbacks(mReleaseInactivePin);
@@ -946,6 +971,204 @@ public class TermuxSessionTabsController {
                     }
                 });
         mTabTouchListener = (v, event) -> mDragController.onTouch(v, event);
+
+        mPagerCoupler = new TabStripPagerCoupler(new TabStripPagerCoupler.Host() {
+            @Override
+            public boolean stripReady() {
+                return isStripReady();
+            }
+
+            @Override
+            public boolean layoutLive() {
+                return isTabLayoutLive();
+            }
+
+            @Override
+            public boolean overviewFrozen() {
+                return mOverviewBridge.isFrozen();
+            }
+
+            @Override
+            public boolean tabDragActive() {
+                return mDragController != null && mDragController.isActive();
+            }
+
+            @Override
+            public boolean geometryAnimationRunning() {
+                return isGeometryAnimationRunning();
+            }
+
+            @Override
+            public boolean pinActive() {
+                return mEndScrollActive || mPinned;
+            }
+
+            @Override
+            public boolean canStartStripDrive() {
+                ViewPager2 pager = mActivity.getTerminalPager();
+                return pager != null
+                        && pager.getAdapter() != null
+                        && pager.getScrollState() != ViewPager2.SCROLL_STATE_DRAGGING
+                        && pager.getCurrentItem() < getTabCount();
+            }
+
+            @Override
+            @Nullable
+            public ViewPager2 pager() {
+                return mActivity.getTerminalPager();
+            }
+
+            @Override
+            @Nullable
+            public HorizontalScrollView tabsScroll() {
+                return mTabsScroll;
+            }
+
+            @Override
+            public boolean stripFlingActive() {
+                return isStripFlingActive();
+            }
+
+            @Override
+            public void stopStripFling() {
+                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                    ((ElasticHorizontalScrollView) mTabsScroll).stopTabStripFling();
+                }
+            }
+
+            @Override
+            public int tabCount() {
+                return getTabCount();
+            }
+
+            @Override
+            @Nullable
+            public View tabAt(int index) {
+                return getTabAt(index);
+            }
+
+            @Override
+            public void beginPagerStripDrive() {
+                SessionPagerManager pager = mActivity.getSessionPagerManager();
+                if (pager != null) {
+                    pager.beginStripDrive();
+                }
+            }
+
+            @Override
+            public void finishPagerStripDrive() {
+                SessionPagerManager pager = mActivity.getSessionPagerManager();
+                if (pager != null) {
+                    pager.finishStripDrive();
+                }
+            }
+
+            @Override
+            public void resyncStripToPager() {
+                if (mOverviewBridge.isFrozen() || mTabsContainer == null) {
+                    return;
+                }
+                ViewPager2 pager = mActivity.getTerminalPager();
+                if (pager == null || pager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
+                    return;
+                }
+                final int index = pager.getCurrentItem();
+                if (index >= 0 && index < getTabCount()) {
+                    mScroller.applyImmediateCentreScroll(index);
+                }
+            }
+
+            @Override
+            public void setPagerOverscroll(float stripDisplacementPx, float stripMaxPullPx) {
+                SessionPagerManager pager = mActivity.getSessionPagerManager();
+                if (pager != null) {
+                    pager.setTabStripOverscroll(stripDisplacementPx, stripMaxPullPx);
+                }
+            }
+
+            @Override
+            public void clearPagerOverscroll() {
+                SessionPagerManager pager = mActivity.getSessionPagerManager();
+                if (pager != null) {
+                    pager.clearTabStripOverscroll();
+                }
+            }
+        });
+        final boolean coupled = isTabStripCouplingActive();
+        mPagerCoupler.setEnabled(coupled);
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ElasticHorizontalScrollView scroll = (ElasticHorizontalScrollView) mTabsScroll;
+            scroll.setOnTabStripScrollChangedListener(() -> {
+                if (mPagerCoupler != null) {
+                    mPagerCoupler.onStripScrollChanged();
+                }
+            });
+            scroll.setOnTabStripFlingEndListener(() -> {
+                if (mPagerCoupler != null) {
+                    mPagerCoupler.onStripFlingEnd();
+                }
+            });
+            scroll.setOnTabStripOverscrollListener(
+                    (translationPx, maxPullPx) -> {
+                        if (mPagerCoupler != null) {
+                            mPagerCoupler.onStripOverscrollChanged(translationPx, maxPullPx);
+                        }
+                    });
+            scroll.setOnTabStripGestureListener(
+                    new ElasticHorizontalScrollView.OnTabStripGestureListener() {
+                        @Override
+                        public void onBegin() {
+                            if (mPagerCoupler != null) {
+                                mPagerCoupler.onStripTouchStart();
+                            }
+                        }
+
+                        @Override
+                        public void onEnd(boolean canceled) {
+                            if (mPagerCoupler != null) {
+                                mPagerCoupler.onStripTouchEnd(canceled);
+                            }
+                        }
+                    });
+            if (scroll.isTabStripCoupled() != coupled) {
+                scroll.setTabStripCoupled(coupled);
+            }
+        }
+    }
+
+    private boolean isTabStripCouplingActive() {
+        return mTabStripScrollsPager
+                && mTabsContainer != null
+                && mTabsScroll instanceof ElasticHorizontalScrollView
+                && mTabsContainer.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
+    }
+
+    private boolean isStripFlingActive() {
+        return mTabsScroll instanceof ElasticHorizontalScrollView
+                && ((ElasticHorizontalScrollView) mTabsScroll).isTabStripFlingActive();
+    }
+
+    public void cancelStripPagerDrive() {
+        if (mPagerCoupler != null) {
+            mPagerCoupler.cancelDrive();
+        }
+    }
+
+    /**
+     * Prepare a coupled-mode tab tap: abort any running strip fling/fake drag and snap the
+     * strip marker back to the pager's current page, so the tap's animated scroll starts from
+     * the current tab instead of an interrupted fling position.
+     */
+    private void prepareCoupledTabTap() {
+        cancelStripPagerDrive();
+        final ViewPager2 pager = mActivity.getTerminalPager();
+        if (!isTabStripCouplingActive() || pager == null
+                || pager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE
+                || mOverviewBridge.isFrozen() || mCurrentIndex < 0) {
+            return;
+        }
+        mScroller.cancelPending();
+        mScroller.applyImmediateCentreScroll(pager.getCurrentItem());
     }
 
     private int getTabCount() {
@@ -979,6 +1202,41 @@ public class TermuxSessionTabsController {
         return mReconciler.tabAt(index);
     }
 
+    /** Re-read and live-apply the "scroll strip drives pager" preference. */
+    public void applyTabStripPagerCouplingSetting() {
+        final android.content.SharedPreferences prefs = mActivity.getSharedPreferences(
+                TermuxAppConstants.Preferences.FILE_NAME,
+                android.content.Context.MODE_PRIVATE);
+        final boolean enabled = prefs.getBoolean(
+                TermuxAppConstants.Preferences.TAB_STRIP_SCROLLS_PAGER, false);
+        mTabStripScrollsPager = enabled;
+        applyTabStripCouplingMode();
+    }
+
+    /** Switch virtual-padding mode and re-centre the active tab after the preference changes. */
+    private void applyTabStripCouplingMode() {
+        if (mPagerCoupler == null) {
+            return;
+        }
+        final boolean active = isTabStripCouplingActive();
+        if (mPagerCoupler.isEnabled() == active) {
+            return;
+        }
+        mPagerCoupler.setEnabled(active);
+        mScroller.cancelPending();
+        if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+            ((ElasticHorizontalScrollView) mTabsScroll).setTabStripCoupled(active);
+        }
+        if (mCurrentIndex >= 0) {
+            runAfterNextLayout(() -> {
+                if (mPagerCoupler != null && mPagerCoupler.isEnabled() == active
+                        && !mOverviewBridge.isFrozen()) {
+                    mScroller.applyImmediateCentreScroll(mCurrentIndex);
+                }
+            });
+        }
+    }
+
     /** Re-apply height, max-lines, side padding and title layout to existing tabs. */
     void applyTabHeightMode() {
         applyTabHeightMode(null);
@@ -992,12 +1250,29 @@ public class TermuxSessionTabsController {
         if (mTabsContainer == null) {
             return;
         }
+        cancelStripPagerDrive();
         // A geometry change under a drag would invalidate the slots the finger is using.
         mDragController.cancel();
         // The tab-height preference or the orientation just changed — the cached metrics are stale.
         invalidateDimens();
         mMetrics.ensureDimens(changedConfig);
         mStripRenderer.applyHeightMode(mMetrics.tabHeightPx(), mMetrics.singleLineMode());
+        if (isTabStripCouplingActive() && mCurrentIndex >= 0) {
+            // Title/tab widths (and on rotation the viewport) may have changed the geometry the
+            // coupled marker is measured against; re-centre the active tab once layout lands.
+            runAfterNextLayout(() -> {
+                if (!isTabStripCouplingActive() || mOverviewBridge.isFrozen()
+                        || mEndScrollActive || mPinned || mCurrentIndex < 0) {
+                    return;
+                }
+                if (mTabsScroll instanceof ElasticHorizontalScrollView
+                        && (((ElasticHorizontalScrollView) mTabsScroll).isStripUserTouching()
+                            || isStripFlingActive())) {
+                    return;
+                }
+                mScroller.applyImmediateCentreScroll(mCurrentIndex);
+            });
+        }
     }
 
     void updateTabs(List<TermuxSession> sessions) {
@@ -1104,6 +1379,9 @@ public class TermuxSessionTabsController {
     @Nullable
     private List<View> applyStructuralChange(List<TermuxSession> sessions, int sessionCount,
                                              int newCount, int selectedIndexForLayout) {
+        if (newCount != sessionCount) {
+            cancelStripPagerDrive();
+        }
         if (newCount > sessionCount) {
             return addOpeningTabs(sessions, sessionCount, newCount, selectedIndexForLayout);
         }
@@ -1473,6 +1751,7 @@ public class TermuxSessionTabsController {
         if (!isStripReady()) {
             return;
         }
+        cancelStripPagerDrive();
         // A late title callback must not re-pin after the user took over.
         if (!mEndScrollActive && !mPinned) {
             return;
@@ -1516,6 +1795,7 @@ public class TermuxSessionTabsController {
         if (mTabsContainer == null) {
             return;
         }
+        cancelStripPagerDrive();
         mTabsContainer.removeCallbacks(mReleaseInactivePin);
         clearPin();
         mScroller.cancelPending();
@@ -1525,6 +1805,7 @@ public class TermuxSessionTabsController {
 
     /** Freeze the strip while the overview closing snapshot owns it. */
     void beginOverviewClosingFreeze() {
+        cancelStripPagerDrive();
         mOverviewBridge.beginClosingFreeze();
     }
 
@@ -1827,6 +2108,13 @@ public class TermuxSessionTabsController {
             return;
         }
 
+        if (mPagerCoupler != null) {
+            ViewPager2 pager = mActivity.getTerminalPager();
+            if (pager != null && pager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE) {
+                mPagerCoupler.onPagerReset(index);
+            }
+        }
+
         applyTabSelectionState(index);
 
         mCurrentIndex = index;
@@ -1890,6 +2178,9 @@ public class TermuxSessionTabsController {
      * @param positionOffset fraction from 0.0 (left page fully visible) to 1.0 (right page)
      */
     public void onPageScrolled(int position, float positionOffset) {
+        if (mPagerCoupler != null) {
+            mPagerCoupler.onPagerScrolled(position, positionOffset);
+        }
         mSwipeController.onPageScrolled(position, positionOffset);
     }
 
@@ -1898,8 +2189,24 @@ public class TermuxSessionTabsController {
      * {@code onPageScrollStateChanged(IDLE)}.
      */
     public void resetPageSelection(int currentIndex) {
+        if (mPagerCoupler != null) {
+            mPagerCoupler.onPagerReset(currentIndex);
+        }
         mSwipeController.resetPageSelection(currentIndex);
         dismissSelectedCompletionStatus();
+        if (isTabStripCouplingActive()
+                && !mOverviewBridge.isFrozen()
+                && !mEndScrollActive && !mPinned
+                && !isGeometryAnimationRunning()
+                && !isStripFlingActive()
+                && currentIndex >= 0 && currentIndex < getTabCount()
+                && (!(mTabsScroll instanceof ElasticHorizontalScrollView)
+                    || !((ElasticHorizontalScrollView) mTabsScroll).isStripUserTouching())) {
+            // Coupled mode keeps the viewport centre on the active tab at rest: the settle's
+            // final offset-0 callback is skipped by the swipe renderer, so finish the centring
+            // here without waiting for a touch.
+            mScroller.applyImmediateCentreScroll(currentIndex);
+        }
     }
 
     /** Public surface for callers outside the tabs package. */

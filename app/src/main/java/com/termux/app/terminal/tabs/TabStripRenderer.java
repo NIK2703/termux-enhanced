@@ -74,6 +74,15 @@ public final class TabStripRenderer {
 
         boolean isTerminalPageSwitchInProgress();
 
+        /** True when the coupled strip/pager preference is active for this layout. */
+        boolean tabStripCouplingActive();
+
+        /**
+         * Stop any strip-driven pager gesture or strip fling and re-centre the strip on the
+         * pager's current page before a tab tap starts its coupled smooth transition.
+         */
+        void prepareCoupledTabTap();
+
         boolean pagerOwnsVisuals();
 
         boolean allowCloseHeirSelectionAnimation();
@@ -405,13 +414,20 @@ public final class TabStripRenderer {
         // tab to animate without relying on positional index (which shifts as other tabs
         // open/close).
         tabView.setTag(R.id.session_tab_session_tag, terminalSession);
-        // Instant switch (animate=false): the pager jumps straight to the target page with
-        // no smooth scroll, so no intermediate onPageScrolled events scroll the tab strip
-        // through or highlight the in-between tabs. The clicked tab activates immediately.
+        // Ordinary mode switches instantly (animate=false): the pager jumps straight to the
+        // target page with no smooth scroll and no intermediate onPageScrolled events.
+        // In coupled mode the pager scrolls smoothly instead; its onPageScrolled callbacks drive
+        // the strip along the coupled marker, so the strip animates in step with the pager.
         tabView.setOnClickListener(v -> {
             if (terminalSession != null) {
+                final boolean coupled = mHost.tabStripCouplingActive();
+                if (coupled) {
+                    // Finish any strip fling/fake drag and put the marker on the current page
+                    // first, so the animated pager scroll below starts from a clean position.
+                    mHost.prepareCoupledTabTap();
+                }
                 activity.getTermuxTerminalSessionClient().setCurrentSession(terminalSession,
-                        false, false);
+                        false, coupled);
             }
         });
         // The drag controller owns long-press. Keep rename available to accessibility services.

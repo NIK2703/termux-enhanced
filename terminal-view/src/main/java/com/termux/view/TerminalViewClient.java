@@ -182,7 +182,6 @@ public interface TerminalViewClient {
      */
     void onEmulatorSet(@NonNull TerminalView terminalView);
 
-
     void logError(String tag, String message);
 
     void logVerbose(String tag, String message);

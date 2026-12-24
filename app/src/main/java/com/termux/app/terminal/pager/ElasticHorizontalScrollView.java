@@ -7,12 +7,16 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.HorizontalScrollView;
+import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
@@ -139,6 +143,62 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     @Nullable
     private Runnable mOnUserInteraction;
 
+    /** Listener for the coupled mode's viewport-width virtual padding. */
+    public interface OnTabStripGestureListener {
+        void onBegin();
+        void onEnd(boolean canceled);
+    }
+
+    /** Called synchronously after the strip's scrollX actually changes (never for pager writes). */
+    @Nullable
+    private Runnable mOnStripScrollChanged;
+
+    /** Called when a strip touch gesture begins/ends, including child-handled taps. */
+    @Nullable
+    private OnTabStripGestureListener mOnStripGesture;
+
+    /** Called once the coupled strip's own inertial fling has stopped or been cancelled. */
+    @Nullable
+    private Runnable mOnStripFlingEnd;
+
+    /**
+     * Called after the strip's elastic over-drag displacement changes in coupled mode, with the
+     * signed displacement in px and the strip's maximum possible displacement. Includes the
+     * spring-back and fly-out frames, so the pager mirror returns to zero with the strip.
+     */
+    public interface OnTabStripOverscrollListener {
+        void onTabStripOverscroll(float translationPx, float maxPullPx);
+    }
+
+    @Nullable
+    private OnTabStripOverscrollListener mOnStripOverscroll;
+
+    /**
+     * In coupled mode the strip runs its own {@link OverScroller} fling instead of the widget's
+     * private one, so the strip keeps its native inertia while the pager is driven along and the
+     * coupler learns the exact end of the fling (or stops it) without reflection.
+     */
+    @Nullable
+    private OverScroller mCoupledScroller;
+    private boolean mCoupledFlingActive;
+
+    /** True while a touch stream is down on this scroll view. */
+    private boolean mUserTouching;
+
+    /** Suppresses the scroll-changed callback while the pager owns the strip scroll write. */
+    private boolean mSuppressStripScrollCallback;
+
+    /**
+     * Coupled mode: scrolling the tab strip drives the session pager and the strip's
+     * HorizontalScrollView range is virtualized to span the first-to-last tab centers.
+     */
+    private boolean mTabStripCoupled;
+
+    /** Original XML padding of the tab row, saved before coupled mode rewrites it. */
+    private boolean mCoupledBasePaddingCaptured;
+    private int mCoupledBasePadLeft;
+    private int mCoupledBasePadRight;
+
     /**
      * Center the content child when the whole strip is narrower than this viewport. Used by the
      * over-terminal mode, where the strip floats above the terminal and should not look glued to
@@ -253,6 +313,208 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mOnUserInteraction = listener;
     }
 
+    public void setOnTabStripScrollChangedListener(@Nullable Runnable listener) {
+        mOnStripScrollChanged = listener;
+    }
+
+    public void setOnTabStripGestureListener(@Nullable OnTabStripGestureListener listener) {
+        mOnStripGesture = listener;
+    }
+
+    public void setOnTabStripFlingEndListener(@Nullable Runnable listener) {
+        mOnStripFlingEnd = listener;
+    }
+
+    public void setOnTabStripOverscrollListener(
+            @Nullable OnTabStripOverscrollListener listener) {
+        mOnStripOverscroll = listener;
+    }
+
+    /** True while the strip's own coupled-mode inertia fling is running. */
+    public boolean isTabStripFlingActive() {
+        return mCoupledFlingActive;
+    }
+
+    /** Abort the coupled-mode inertial fling, if any, and notify the listener once. */
+    public void stopTabStripFling() {
+        if (!mCoupledFlingActive) {
+            return;
+        }
+        mCoupledFlingActive = false;
+        if (mCoupledScroller != null) {
+            mCoupledScroller.abortAnimation();
+        }
+        if (mOnStripFlingEnd != null) {
+            mOnStripFlingEnd.run();
+        }
+    }
+
+    /** True while a finger is down on the strip. */
+    public boolean isStripUserTouching() {
+        return mUserTouching;
+    }
+
+    /**
+     * Switch the strip between the legacy layout and the coupled virtual-padding model.
+     *
+     * <p>When coupled, {@link #onMeasure} writes symmetrical horizontal padding onto the tab
+     * row so its scroll range starts at the first tab's center and ends at the last tab's
+     * center, with the current scroll marker at the viewport center. The range is always at
+     * least one viewport wide, so the fitted/centered path stays off and the normal scroll
+     * arithmetic in {@code TabStripScroller} works unchanged.</p>
+     */
+    public void setTabStripCoupled(boolean coupled) {
+        if (mTabStripCoupled == coupled) {
+            return;
+        }
+        stopTabStripFling();
+        mTabStripCoupled = coupled;
+        if (coupled) {
+            captureCoupledBasePadding();
+            clearHandoff();
+            snapCenterOnNextLayout();
+            // Finish any legacy fling before coupling takes over so it cannot resume later when
+            // the preference is turned back off.
+            if (getChildCount() > 0) {
+                super.fling(0);
+                super.computeScroll();
+            }
+        } else {
+            restoreCoupledBasePadding();
+            snapCenterOnNextLayout();
+        }
+        requestLayout();
+    }
+
+    public boolean isTabStripCoupled() {
+        return mTabStripCoupled;
+    }
+
+    /** Scroll the strip on behalf of the pager without treating it as a user scroll. */
+    public void scrollFromPager(int x) {
+        scrollProgrammatically(x, 0);
+    }
+
+    /**
+     * Scroll the strip from code (selection centring, clamp, pin, followSwipe) without notifying
+     * the coupled strip-to-pager listener. A programmatic jump that happens to land while a
+     * finger is down on the strip (for example the centring scroll a tab tap triggers) must not
+     * be read as the finger dragging the strip.
+     */
+    public void scrollProgrammatically(int x, int y) {
+        final boolean wasSuppressed = mSuppressStripScrollCallback;
+        mSuppressStripScrollCallback = true;
+        try {
+            scrollTo(x, y);
+        } finally {
+            mSuppressStripScrollCallback = wasSuppressed;
+        }
+    }
+
+    private void captureCoupledBasePadding() {
+        if (mCoupledBasePaddingCaptured || getChildCount() == 0) {
+            return;
+        }
+        final View child = getChildAt(0);
+        mCoupledBasePadLeft = child.getPaddingLeft();
+        mCoupledBasePadRight = child.getPaddingRight();
+        mCoupledBasePaddingCaptured = true;
+    }
+
+    private void restoreCoupledBasePadding() {
+        if (!mCoupledBasePaddingCaptured || getChildCount() == 0) {
+            return;
+        }
+        final View child = getChildAt(0);
+        // Coupled mode only rewrites horizontal padding; vertical padding is owned by the
+        // activity's panel-position logic and must keep its current value.
+        if (child.getPaddingLeft() != mCoupledBasePadLeft
+                || child.getPaddingRight() != mCoupledBasePadRight) {
+            child.setPadding(mCoupledBasePadLeft, child.getPaddingTop(),
+                    mCoupledBasePadRight, child.getPaddingBottom());
+        }
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (!mTabStripCoupled) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            return;
+        }
+        captureCoupledBasePadding();
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+
+        final View child = getChildCount() > 0 ? getChildAt(0) : null;
+        if (!(child instanceof ViewGroup)) {
+            return;
+        }
+        final int viewport = getMeasuredWidth() - getPaddingLeft() - getPaddingRight();
+        if (viewport <= 0) {
+            return;
+        }
+        final int[] padding = computeCoupledHorizontalPadding((ViewGroup) child, viewport);
+        final int padLeft = padding[0];
+        final int padRight = padding[1];
+        if (child.getPaddingLeft() == padLeft && child.getPaddingRight() == padRight) {
+            return;
+        }
+        child.setPadding(padLeft, child.getPaddingTop(), padRight, child.getPaddingBottom());
+        // The tab row's measured width just changed; run the ScrollView measure again so its
+        // own measured size and scroll range reflect the new virtual padding in this pass.
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
+
+    /**
+     * Compute the row's horizontal padding from the children's measured geometry (independent
+     * of the row's current padding, so one remeasure converges).
+     */
+    private static int[] computeCoupledHorizontalPadding(@NonNull ViewGroup row, int viewport) {
+        int offset = 0;
+        int firstCenter = -1;
+        int lastCenter = -1;
+        for (int i = 0, n = row.getChildCount(); i < n; i++) {
+            final View child = row.getChildAt(i);
+            if (child == null || child.getVisibility() == View.GONE) {
+                continue;
+            }
+            int leftMargin = 0;
+            int rightMargin = 0;
+            final ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                final ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                leftMargin = mlp.leftMargin;
+                rightMargin = mlp.rightMargin;
+            }
+            final int width = child.getMeasuredWidth();
+            final int childLeft = offset + leftMargin;
+            final int center = childLeft + width / 2;
+            offset += leftMargin + width + rightMargin;
+            if (child.getId() != R.id.new_session_tab_button) {
+                if (firstCenter < 0) {
+                    firstCenter = center;
+                }
+                lastCenter = center;
+            }
+        }
+        final int totalRaw = offset;
+        // Split viewport half-widths as floor/ceil so the full range always fits
+        // padLeft + totalRaw + padRight = viewport + (lastCenter - firstCenter).
+        // With a single tab the span is zero and the row still measures exactly one
+        // viewport wide, keeping it out of the fitted/centred path.
+        final int halfLeft = viewport / 2;
+        final int halfRight = viewport - halfLeft;
+        if (firstCenter < 0 || lastCenter < 0) {
+            final int free = Math.max(0, viewport - totalRaw);
+            final int left = free / 2;
+            return new int[]{left, free - left};
+        }
+        final int trailingRaw = totalRaw - lastCenter;
+        return new int[]{
+                Math.max(0, halfLeft - firstCenter),
+                Math.max(0, halfRight - trailingRaw)
+        };
+    }
+
     /**
      * Center the tab row inside the viewport while it fits. A requestLayout is enough: the
      * position is decided from the measured widths in {@link #onLayout}.
@@ -360,7 +622,16 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         // bridged; this is the only place that still has the old frame.
         final LayoutSnapshot before = captureSnapshot();
 
-        super.onLayout(changed, left, top, right, bottom);
+        // Scroll changes during the ScrollView's own layout are corrections (clamping to a new
+        // range, pinning), never the finger moving the strip; keep them out of the coupled
+        // strip-to-pager listener even if a finger is down during a layout pass.
+        final boolean wasSuppressed = mSuppressStripScrollCallback;
+        mSuppressStripScrollCallback = true;
+        try {
+            super.onLayout(changed, left, top, right, bottom);
+        } finally {
+            mSuppressStripScrollCallback = wasSuppressed;
+        }
 
         final View content = getChildCount() > 0 ? getChildAt(0) : null;
         final int viewportWidth = getWidth() - getPaddingLeft() - getPaddingRight();
@@ -452,14 +723,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         if (mEndPinned) {
             final int maxScroll = Math.max(0, laidOutContentWidth - viewportWidth);
             if (getScrollX() != maxScroll) {
-                scrollTo(maxScroll, 0);
+                scrollProgrammatically(maxScroll, 0);
             }
         }
 
         // A centered strip has no scroll range. A stale scroll position (from a wider set of tabs
         // before they were closed) would shift the centered row to the left, so pin it back.
         if (mCenterTranslationPx != 0f && getScrollX() != 0) {
-            scrollTo(0, getScrollY());
+            scrollProgrammatically(0, getScrollY());
         }
     }
 
@@ -748,14 +1019,29 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         final int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN && mOnUserInteraction != null) {
-            mOnUserInteraction.run();
+        final boolean down = action == MotionEvent.ACTION_DOWN;
+        if (down) {
+            abortCoupledFlingForTouch();
+            mUserTouching = true;
+            if (mOnStripGesture != null) {
+                mOnStripGesture.onBegin();
+            }
+            if (mOnUserInteraction != null) {
+                mOnUserInteraction.run();
+            }
         }
         final boolean handled = super.dispatchTouchEvent(ev);
-        if (action == MotionEvent.ACTION_DOWN) {
+        if (down) {
             mDragPullAbsorbed = false;
+            if (!handled) {
+                mUserTouching = false;
+                if (mOnStripGesture != null) {
+                    mOnStripGesture.onEnd(true);
+                }
+            }
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (action == MotionEvent.ACTION_CANCEL) {
+                stopTabStripFling();
                 reset();
             } else {
                 // Read before the release zeroes the accumulators: this release is already being
@@ -763,6 +1049,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                 // impulse on top (see onFlingFrame).
                 mDragPullAbsorbed = mTranslationPx != 0f;
                 mOverscroll.release();
+            }
+            if (mUserTouching) {
+                mUserTouching = false;
+                if (mOnStripGesture != null) {
+                    mOnStripGesture.onEnd(action == MotionEvent.ACTION_CANCEL);
+                }
             }
         }
         return handled;
@@ -774,7 +1066,11 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * <p>Records the start of a fling: its launch velocity (the fallback the impulse uses when the
      * fling reaches an end with no in-range frame in front of it) and the state that makes the
      * bounce happen at most once per fling. Also arms {@link #mFlingArmed} — see there for what
-     * disarms it.
+     * disarms it.</p>
+     *
+     * <p>In coupled mode the strip keeps its ordinary inertial fling. A dedicated scroller lets
+     * the coupler keep driving the pager along the marker during inertia and learn when the
+     * strip has finally stopped, so the pager can then settle to the landing tab.</p>
      */
     @Override
     public void fling(int velocityX) {
@@ -785,7 +1081,110 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mFlingArmed = true;
         mLastFlingFrameNanos = 0L;
         armFlingLifetime();
+        if (mTabStripCoupled) {
+            if (mCoupledScroller == null) {
+                mCoupledScroller = new OverScroller(getContext());
+            }
+            if (mCoupledFlingActive) {
+                mCoupledScroller.abortAnimation();
+            }
+            final int width = Math.max(0,
+                    getWidth() - getPaddingLeft() - getPaddingRight());
+            mCoupledFlingActive = true;
+            mCoupledScroller.fling(getScrollX(), getScrollY(), velocityX, 0,
+                    0, coupledScrollRange(), 0, 0, width / 2, 0);
+            postInvalidateOnAnimation();
+            return;
+        }
         super.fling(velocityX);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>In coupled mode a running strip fling is advanced by {@link #mCoupledScroller}; every
+     * other scroller use (keyboard smooth scrolling, legacy fallback) stays on the widget's
+     * private scroller through {@code super.computeScroll()}.</p>
+     */
+    @Override
+    public void computeScroll() {
+        if (mTabStripCoupled && mCoupledFlingActive) {
+            final OverScroller scroller = mCoupledScroller;
+            if (scroller != null && scroller.computeScrollOffset()) {
+                final int oldX = getScrollX();
+                final int oldY = getScrollY();
+                final int x = scroller.getCurrX();
+                final int y = scroller.getCurrY();
+                final int range = coupledScrollRange();
+                final int deltaX = x - oldX;
+                final boolean moved = deltaX != 0 || oldY != y;
+                if (moved) {
+                    final int overfling = ViewConfiguration.get(getContext())
+                            .getScaledOverflingDistance();
+                    overScrollBy(deltaX, y - oldY, oldX, oldY, range, 0,
+                            overfling, 0, false);
+                }
+                // OverScroller keeps running its own overfling/spring-back past the range.
+                // Our elastic layer already owns that boundary bounce, and the scroll position
+                // cannot move further. Release the strip's coupled drive here instead of holding
+                // the pager's fake drag for the whole boundary animation: otherwise a pager
+                // swipe during the bounce is ignored by the strip and only catches up later.
+                if ((moved || x < 0 || x > range) && (x <= 0 || x >= range)) {
+                    finishCoupledFling();
+                    return;
+                }
+                if (!awakenScrollBars()) {
+                    postInvalidateOnAnimation();
+                }
+                return;
+            }
+            finishCoupledFling();
+            return;
+        }
+        super.computeScroll();
+    }
+
+    /** Scroll range the native HorizontalScrollView fling uses on this row. */
+    private int coupledScrollRange() {
+        if (getChildCount() <= 0) {
+            return 0;
+        }
+        final View child = getChildAt(0);
+        final int parentSpace = getWidth() - getPaddingLeft() - getPaddingRight();
+        return Math.max(0, child.getWidth() - parentSpace);
+    }
+
+    /** Abort the strip fling silently at touch-down; the new touch gesture owns the drive. */
+    private void abortCoupledFlingForTouch() {
+        if (!mCoupledFlingActive) {
+            return;
+        }
+        mCoupledFlingActive = false;
+        if (mCoupledScroller != null) {
+            mCoupledScroller.abortAnimation();
+        }
+    }
+
+    /** The coupled scroller reached its end normally; tell the coupler to settle the pager. */
+    private void finishCoupledFling() {
+        if (!mCoupledFlingActive) {
+            return;
+        }
+        mCoupledFlingActive = false;
+        if (mCoupledScroller != null) {
+            mCoupledScroller.abortAnimation();
+        }
+        if (mOnStripFlingEnd != null) {
+            mOnStripFlingEnd.run();
+        }
+    }
+
+    @Override
+    protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+        super.onScrollChanged(l, t, oldl, oldt);
+        if (l != oldl && !mSuppressStripScrollCallback && mOnStripScrollChanged != null) {
+            mOnStripScrollChanged.run();
+        }
     }
 
     /**
@@ -828,6 +1227,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
+        stopTabStripFling();
+        if (mUserTouching) {
+            mUserTouching = false;
+        }
+        if (mOnStripGesture != null) {
+            // The listener is idempotent when no gesture is active; calling it unconditionally
+            // also ends a pager fake drag whose gesture was already torn down by another path.
+            mOnStripGesture.onEnd(true);
+        }
         // A view pulled out of the window can no longer be sprung back, and whatever displacement
         // it was holding must not survive into the next attachment.
         reset();
@@ -859,6 +1267,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
         mTranslationPx = px;
         applyContentTranslation();
+        if (mTabStripCoupled && mOnStripOverscroll != null) {
+            mOnStripOverscroll.onTabStripOverscroll(px, ElasticOverdrag.maxPull(widthPx));
+        }
     }
 
     /**

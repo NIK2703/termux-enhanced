@@ -112,6 +112,8 @@ public final class TermuxAppConstants {
         public static final String TAB_PANEL_OVER_TERMINAL = "tab_panel_over_terminal";
         public static final String SCREEN_ORIENTATION = "screen_orientation";
         public static final String SWIPE_RIGHTMOST_NEW_TAB = "swipe_rightmost_new_tab";
+        /** Scroll/fling the tab strip to drive the session pager between adjacent sessions. */
+        public static final String TAB_STRIP_SCROLLS_PAGER = "tab_strip_scrolls_pager";
         public static final String NEW_TAB_IN_ACTIVE_SESSION_DIRECTORY = "new_tab_in_active_session_directory";
         public static final String GESTURE_DIRECTORY_HISTORY_ENABLED = "gesture_directory_history_enabled";
 
@@ -134,6 +136,7 @@ public final class TermuxAppConstants {
         public static final String TAB_PANEL_POSITION_CHANGED = "com.termux.TAB_PANEL_POSITION_CHANGED";
         public static final String TAB_PANEL_OVER_TERMINAL_CHANGED = "com.termux.TAB_PANEL_OVER_TERMINAL_CHANGED";
         public static final String TAB_HEIGHT_MODE_CHANGED = "com.termux.TAB_HEIGHT_MODE_CHANGED";
+        public static final String TAB_STRIP_SCROLLS_PAGER_CHANGED = "com.termux.TAB_STRIP_SCROLLS_PAGER_CHANGED";
         public static final String TEXT_INPUT_OVER_TERMINAL_CHANGED = "com.termux.TEXT_INPUT_OVER_TERMINAL_CHANGED";
         public static final String INPUT_PANEL_QUICK_ACTIONS_CHANGED = "com.termux.INPUT_PANEL_QUICK_ACTIONS_CHANGED";
         public static final String AUTOCOMPLETE_SETTINGS_CHANGED = "com.termux.AUTOCOMPLETE_SETTINGS_CHANGED";

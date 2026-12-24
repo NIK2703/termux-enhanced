@@ -3309,19 +3309,6 @@ public final class TerminalView extends View {
         return (isSelectingText() || event.isFromSource(8194) || event.getPointerCount() != 1) ? false : true;
     }
 
-    /**
-     * Whether the current frame should suppress admission of new heavy renderer caches.
-     *
-     * <p>While the scrollbar thumb is dragged the view redraws full frames over a moving window;
-     * admitting new row pictures, shaped runs or emoji batches into bounded caches is mostly
-     * wasted work that also evicts already-warmed entries. Reads and replay of existing entries
-     * stay enabled. The switch is per frame in {@code TerminalRenderer}, never global, so other
-     * sessions, preview renderers and worker threads keep their normal cache behavior.</p>
-     */
-    private boolean shouldSuppressHeavyCacheAdmission() {
-        return mScrollbarDragging;
-    }
-
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
         if (this.mScrollbarDragging) {
             switch (action) {
@@ -4548,9 +4535,9 @@ public final class TerminalView extends View {
         // mEmulator.mColumns/mRows describe the published frame, not the pty request. The view may
         // already have asked the session for this grid while the worker is still producing it, so
         // compare against the session's requested size here.
+        final int previousTopRow = this.mTopRow;
         boolean sizeClaimsChanged = this.mEmulator == null
             || (this.mSizeAuthority && !this.mTermSession.hasSize(newColumns, newRows, metrics.cellWidthPx, metrics.lineSpacing));
-        int previousTopRow = this.mTopRow;
         if (sizeClaimsChanged) {
             applyEmulatorSizeChange(newColumns, newRows, metrics, previousTopRow);
         }
@@ -4729,9 +4716,8 @@ public final class TerminalView extends View {
             mKittyImageLayer.bind(imageSnapshot, imageCache.bitmapProvider());
             imageLayer = mKittyImageLayer;
         }
-        final boolean suppressHeavyCacheAdmission = shouldSuppressHeavyCacheAdmission();
         try {
-            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, suppressHeavyCacheAdmission);
+            this.mRenderer.render(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true);
         } finally {
             if (imageLayer != null) {
                 mKittyImageLayer.unbind();

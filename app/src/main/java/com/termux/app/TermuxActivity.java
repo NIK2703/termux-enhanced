@@ -4217,6 +4217,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return TabPanelOverTerminalMode.isEnabled(mode, isLandscape(changedConfig));
     }
 
+    /** Re-read and live-apply the "scroll strip drives pager" preference. */
+    public void applyTabStripScrollsPagerSetting() {
+        if (mTermuxSessionTabsController != null) {
+            mTermuxSessionTabsController.applyTabStripPagerCouplingSetting();
+        }
+    }
+
     /**
      * Re-apply the tab height mode (single-line, two-line, or two-line in portrait and
      * single-line in landscape) to all existing tab views and to the add-tab button.
@@ -7161,7 +7168,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return mTerminalView;
     }
 
-    public void setTerminalView(@Nullable TerminalView view) {
+    /**
+     * Re-point the active TerminalView pointer without any UI refresh. Safe to run in the fast
+     * landing phase (e.g. onPageSelected at the start of a settle): it only detaches/attaches the
+     * screen-update listener and writes the field.
+     */
+    public void setTerminalViewPointer(@Nullable TerminalView view) {
         // Remove listener from old view to avoid leaks
         if (mTerminalView != null) {
             mTerminalView.setOnScreenUpdateListener(null);
@@ -7177,11 +7189,25 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     mTabPanelOverlayController.onTerminalScreenUpdated();
                 }
             });
-            // No-op while the pager still scrolls — IDLE-time refresh from SessionPagerManager wins.
+        }
+    }
+
+    /**
+     * Refresh UI derived from the active TerminalView. Main thread only; the pager landing path
+     * calls this after the switch settles on IDLE.
+     */
+    public void refreshTerminalViewUi() {
+        // No-op while the pager still scrolls — IDLE-time refresh from SessionPagerManager wins.
+        if (mTerminalView != null) {
             updateFloatingButtonMargin();
         }
         // The status-bar band follows the selected session, not the one that just went off screen.
         updateWindowProgress();
+    }
+
+    public void setTerminalView(@Nullable TerminalView view) {
+        setTerminalViewPointer(view);
+        refreshTerminalViewUi();
     }
 
     /**

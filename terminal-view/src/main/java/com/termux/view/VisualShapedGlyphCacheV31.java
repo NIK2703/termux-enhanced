@@ -197,7 +197,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
     int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x, float y,
                             Paint paint, int skewBits, int scaleXBits, int textSizeBits,
                             boolean fakeBold, int spacingBits, boolean drawText,
-                            long precomputedHash, boolean allowAdmission) {
+                            long precomputedHash) {
         if (count <= 0) {
             return RESULT_REJECT_EMPTY;
         }
@@ -224,9 +224,6 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
             mFrontCache.put(frontSlot, hit);
             drawEntry(canvas, hit, x, y, paint);
             return RESULT_HIT;
-        }
-        if (!allowAdmission) {
-            return RESULT_ADMISSION_SUPPRESSED;
         }
 
         final PositionedGlyphs shaped;

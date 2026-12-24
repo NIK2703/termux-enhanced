@@ -27,6 +27,9 @@ final class TabSwipeController {
 
         boolean placeholderActive();
 
+        /** True while a strip gesture owns the pager; the swipe path must not scroll the strip. */
+        boolean stripDrivesPager();
+
         void applySelection(int index);
 
         void beginSwipe();
@@ -119,7 +122,11 @@ final class TabSwipeController {
         mHost.setPagerOwnsVisuals(true);
 
         // 1. The strip follows the finger; a fitted row keeps its centring translation.
-        mScroller.followSwipe(leftTab, rightTab, positionOffset);
+        // When the strip itself is driving the pager through a fake drag, its scroll position
+        // belongs to the finger and must not be rewritten from the pager callbacks.
+        if (!mHost.stripDrivesPager()) {
+            mScroller.followSwipe(leftTab, rightTab, positionOffset);
+        }
 
         // 2. Interpolate background tints. This must run even after onPageSelected() committed
         //    the landing at the start of the drag; otherwise the solid tint applied there makes

@@ -12,6 +12,7 @@ import com.termux.app.terminal.session.TermuxTerminalViewClient;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.extrakeys.ExtraKeysConstants;
 import com.termux.shared.termux.extrakeys.ExtraKeysInfo;
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.termux.terminal.io.TerminalExtraKeys;
 import com.termux.view.TerminalView;
@@ -20,6 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -35,8 +37,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
     private static final String LOG_TAG = "TermuxTerminalExtraKeys";
 
-    /** Session-name prefix → extra-keys JSON string, from the "extra-keys-session" property. */
-    private Map<String, String> mSessionLayouts = new HashMap<>();
+    /** Session-name prefix → extra-keys JSON string, from the "extra-keys-session" property.
+     *  Replaced atomically with an immutable snapshot so the switch worker can read it. */
+    private volatile Map<String, String> mSessionLayouts = Collections.emptyMap();
     /** The session profile currently logically active (null = default layout). */
     @Nullable private String mCurrentSessionContext;
     /** Last known active session name (used to re-assert the profile after a process context ends). */
@@ -90,9 +93,10 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     public boolean reloadExtraKeys() {
         setExtraKeys();
         parseSessionMap();
+        Map<String, String> layouts = mSessionLayouts;
         String target = (mCurrentSessionContext != null
-            && mSessionLayouts.containsKey(mCurrentSessionContext))
-            ? mCurrentSessionContext : resolveSessionForPrefix(mLastSessionName);
+            && layouts.containsKey(mCurrentSessionContext))
+            ? mCurrentSessionContext : resolveSessionForPrefix(layouts, mLastSessionName);
         if (target != null) {
             applySessionLayout(target, mLastSessionName);
             return true;
@@ -117,9 +121,34 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     }
 
     private void setExtraKeys() {
-        mExtraKeysInfo = null;
-        String extrakeys = (String) mActivity.getProperties().getInternalPropertyValue(TermuxPropertyConstants.KEY_EXTRA_KEYS, true);
-        String extraKeysStyle = (String) mActivity.getProperties().getInternalPropertyValue(TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE, true);
+        DefaultLayoutData data = parseDefaultLayout(mActivity.getProperties());
+        showDefaultLayoutToasts(data);
+        mExtraKeysInfo = data.info;
+        // Track the raw JSON + style of the layout we just built so applySessionLayout can skip
+        // re-parsing when the same layout is re-applied (C3).
+        mCurrentJson = data.json;
+        mCurrentStyle = data.style;
+    }
+
+    /** Parsed default ("extra-keys") layout; worker-safe, no activity/view access. */
+    private static final class DefaultLayoutData {
+        @Nullable ExtraKeysInfo info;
+        @Nullable String json;
+        @Nullable String style;
+        boolean loadFailed;
+        @Nullable String loadErrorText;
+        boolean createFailed;
+    }
+
+    /**
+     * Parse the default {@code extra-keys}/{@code extra-keys-style} layout without touching the
+     * activity or views, so the switch worker can do the JSON parse off the main thread.
+     */
+    @NonNull
+    private static DefaultLayoutData parseDefaultLayout(@NonNull TermuxAppSharedProperties properties) {
+        final DefaultLayoutData data = new DefaultLayoutData();
+        String extrakeys = (String) properties.getInternalPropertyValue(TermuxPropertyConstants.KEY_EXTRA_KEYS, true);
+        String extraKeysStyle = (String) properties.getInternalPropertyValue(TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE, true);
 
         try {
             ExtraKeysConstants.ExtraKeyDisplayMap extraKeyDisplayMap = ExtraKeysInfo.getCharDisplayMapForStyle(extraKeysStyle);
@@ -128,26 +157,158 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                 extraKeysStyle = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE;
             }
 
-            mExtraKeysInfo = new ExtraKeysInfo(extrakeys, extraKeysStyle, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+            data.info = new ExtraKeysInfo(extrakeys, extraKeysStyle, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
-            Logger.showToast(mActivity, mActivity.getString(com.termux.R.string.msg_extra_keys_load_failed, TermuxPropertyConstants.KEY_EXTRA_KEYS, e.toString()), true);
+            data.loadFailed = true;
+            data.loadErrorText = e.toString();
             Logger.logStackTraceWithMessage(LOG_TAG, "Could not load and set the \"" + TermuxPropertyConstants.KEY_EXTRA_KEYS + "\" property from the properties file: ", e);
 
             try {
-                mExtraKeysInfo = new ExtraKeysInfo(TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS, TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+                data.info = new ExtraKeysInfo(TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS, TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
                 extrakeys = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS;
                 extraKeysStyle = TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE;
             } catch (JSONException e2) {
-                Logger.showToast(mActivity, mActivity.getString(com.termux.R.string.msg_extra_keys_create_failed), true);
+                data.createFailed = true;
                 Logger.logStackTraceWithMessage(LOG_TAG, "Could create default extra keys: ", e);
-                mExtraKeysInfo = null;
+                data.info = null;
             }
         }
 
-        // Track the raw JSON + style of the layout we just built so applySessionLayout can skip
-        // re-parsing when the same layout is re-applied (C3).
-        mCurrentJson = (mExtraKeysInfo != null) ? extrakeys : null;
-        mCurrentStyle = extraKeysStyle;
+        data.json = (data.info != null) ? extrakeys : null;
+        data.style = extraKeysStyle;
+        return data;
+    }
+
+    private void showDefaultLayoutToasts(@NonNull DefaultLayoutData data) {
+        if (data.loadFailed) {
+            Logger.showToast(mActivity, mActivity.getString(com.termux.R.string.msg_extra_keys_load_failed,
+                    TermuxPropertyConstants.KEY_EXTRA_KEYS, data.loadErrorText), true);
+        }
+        if (data.createFailed) {
+            Logger.showToast(mActivity, mActivity.getString(com.termux.R.string.msg_extra_keys_create_failed), true);
+        }
+    }
+
+    /**
+     * Immutable result of worker-side session-profile preparation. Applied on the main thread by
+     * {@link #applyPreparedSessionProfile(PreparedSessionProfile)}.
+     */
+    public static final class PreparedSessionProfile {
+        private final String sessionName;
+        private final boolean switchingEnabled;
+        @Nullable private final String profileName;
+        @Nullable private final String layoutJson;
+        @Nullable private final String layoutStyle;
+        @Nullable private final ExtraKeysInfo profileInfo;
+        private final boolean profileParseFailed;
+        @Nullable private final DefaultLayoutData defaultLayout;
+
+        private PreparedSessionProfile(String sessionName, boolean switchingEnabled,
+                                       @Nullable String profileName, @Nullable String layoutJson,
+                                       @Nullable String layoutStyle, @Nullable ExtraKeysInfo profileInfo,
+                                       boolean profileParseFailed,
+                                       @Nullable DefaultLayoutData defaultLayout) {
+            this.sessionName = sessionName;
+            this.switchingEnabled = switchingEnabled;
+            this.profileName = profileName;
+            this.layoutJson = layoutJson;
+            this.layoutStyle = layoutStyle;
+            this.profileInfo = profileInfo;
+            this.profileParseFailed = profileParseFailed;
+            this.defaultLayout = defaultLayout;
+        }
+    }
+
+    /**
+     * Worker-side preparation of the session-name extra-keys profile. Parses any needed JSON /
+     * ExtraKeysInfo off the main thread; does not touch the activity, views or current fields.
+     * The returned snapshot is consumed by {@link #applyPreparedSessionProfile}.
+     */
+    @NonNull
+    public PreparedSessionProfile prepareSessionProfile(
+            @NonNull TermuxAppSharedProperties properties,
+            @Nullable String sessionName,
+            boolean reloadMap) {
+        final Map<String, String> layouts;
+        if (reloadMap) {
+            layouts = parseSessionMap(properties);
+            mSessionLayouts = layouts;
+        } else {
+            layouts = mSessionLayouts;
+        }
+        if (layouts.isEmpty()) {
+            return new PreparedSessionProfile(sessionName, false, null, null, null, null, false, null);
+        }
+        final String profileName = resolveSessionForPrefix(layouts, sessionName);
+        if (profileName == null) {
+            final DefaultLayoutData defaultLayout = parseDefaultLayout(properties);
+            return new PreparedSessionProfile(sessionName, true, null, null, null, null, false,
+                    defaultLayout);
+        }
+        final String layoutJson = layouts.get(profileName);
+        final String style = (String) properties.getInternalPropertyValue(
+                TermuxPropertyConstants.KEY_EXTRA_KEYS_STYLE, true);
+        if (layoutJson == null) {
+            return new PreparedSessionProfile(sessionName, true, profileName, null, style, null,
+                    false, null);
+        }
+        final String cacheKey = layoutJson + "|" + style;
+        ExtraKeysInfo info = mLayoutCache.get(cacheKey);
+        boolean parseFailed = false;
+        if (info == null) {
+            try {
+                info = new ExtraKeysInfo(layoutJson, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+                mLayoutCache.put(cacheKey, info);
+            } catch (JSONException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG,
+                        "Failed to create ExtraKeysInfo for session profile \"" + profileName + "\": ", e);
+                parseFailed = true;
+            }
+        }
+        return new PreparedSessionProfile(sessionName, true, profileName, layoutJson, style,
+                info, parseFailed, null);
+    }
+
+    /** Main-thread application of a profile prepared by {@link #prepareSessionProfile}. */
+    public void applyPreparedSessionProfile(@NonNull PreparedSessionProfile prepared) {
+        mLastSessionName = prepared.sessionName;
+        if (!prepared.switchingEnabled) {
+            return;
+        }
+        if (prepared.profileName == null) {
+            if (mCurrentSessionContext != null) {
+                if (prepared.defaultLayout != null) {
+                    applyDefaultLayout(prepared.defaultLayout);
+                }
+                mCurrentSessionContext = null;
+            }
+            return;
+        }
+        if (prepared.profileParseFailed) {
+            mCurrentSessionContext = null;
+            return;
+        }
+        if (prepared.layoutJson == null || prepared.profileInfo == null) {
+            return;
+        }
+        if (prepared.profileName.equals(mCurrentSessionContext)) {
+            return;
+        }
+        if (prepared.layoutJson.equals(mCurrentJson)
+                && prepared.layoutStyle != null && prepared.layoutStyle.equals(mCurrentStyle)
+                && mExtraKeysInfo != null) {
+            mCurrentSessionContext = prepared.profileName;
+            return;
+        }
+        mExtraKeysInfo = prepared.profileInfo;
+        mCurrentJson = prepared.layoutJson;
+        mCurrentStyle = prepared.layoutStyle;
+        mCurrentSessionContext = prepared.profileName;
+        mActivity.setTerminalToolbarHeight();
+        if (mActivity.getExtraKeysView() != null) {
+            mActivity.getExtraKeysView().reload(prepared.profileInfo,
+                    mActivity.getTerminalToolbarDefaultHeight());
+        }
     }
 
     public ExtraKeysInfo getExtraKeysInfo() {
@@ -243,45 +404,52 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      * Both flatten to the same prefix → layout map used by {@link #resolveSessionForPrefix}.
      */
     private void parseSessionMap() {
-        mSessionLayouts.clear();
+        mSessionLayouts = parseSessionMap(mActivity.getProperties());
+    }
+
+    /** Worker-safe parse of the session-profile property into an immutable snapshot. */
+    @NonNull
+    private static Map<String, String> parseSessionMap(@NonNull TermuxAppSharedProperties properties) {
+        final Map<String, String> parsed = new HashMap<>();
         try {
-            final Object raw = mActivity.getProperties().getInternalPropertyValue(
+            final Object raw = properties.getInternalPropertyValue(
                     TermuxPropertyConstants.KEY_EXTRA_KEYS_SESSION, true);
             if (raw == null) {
-                return;
+                return Collections.emptyMap();
             }
             final String rawStr = raw.toString();
             if (rawStr.isEmpty()) {
-                return;
+                return Collections.emptyMap();
             }
 
             final JSONObject json = new JSONObject(rawStr);
             final Iterator<String> keys = json.keys();
             while (keys.hasNext()) {
                 final String key = keys.next();
-                addSessionEntry(key, json.opt(key));
+                addSessionEntry(parsed, key, json.opt(key));
             }
         } catch (JSONException e) {
             Logger.logStackTraceWithMessage(LOG_TAG,
                     "Failed to parse extra-keys-session property: ", e);
-            mSessionLayouts.clear();
+            return Collections.emptyMap();
         }
+        return parsed.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(parsed);
     }
 
-    private void addSessionEntry(String key, Object value) {
+    private static void addSessionEntry(Map<String, String> layouts, String key, Object value) {
         if (value instanceof JSONObject) {
             // New format: key = profile name, value = { "prefixes": [...], "layout": "..." }
-            addProfileEntry((JSONObject) value);
+            addProfileEntry(layouts, (JSONObject) value);
         } else if (value instanceof String) {
             // Legacy format: key = prefix, value = layout
             final String layout = (String) value;
             if (!key.isEmpty() && !layout.isEmpty()) {
-                mSessionLayouts.put(key.toLowerCase(), layout);
+                layouts.put(key.toLowerCase(), layout);
             }
         }
     }
 
-    private void addProfileEntry(JSONObject profile) {
+    private static void addProfileEntry(Map<String, String> layouts, JSONObject profile) {
         final String layout = profile.optString("layout", null);
         final JSONArray prefixes = profile.optJSONArray("prefixes");
         if (layout == null || layout.isEmpty() || prefixes == null) {
@@ -290,7 +458,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         for (int i = 0; i < prefixes.length(); i++) {
             final String prefix = prefixes.optString(i, "");
             if (!prefix.isEmpty()) {
-                mSessionLayouts.put(prefix.toLowerCase(), layout);
+                layouts.put(prefix.toLowerCase(), layout);
             }
         }
     }
@@ -331,12 +499,18 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
      */
     @Nullable
     private String resolveSessionForPrefix(@Nullable String sessionName) {
-        if (sessionName == null || sessionName.isEmpty() || mSessionLayouts.isEmpty()) {
+        return resolveSessionForPrefix(mSessionLayouts, sessionName);
+    }
+
+    @Nullable
+    private static String resolveSessionForPrefix(@NonNull Map<String, String> layouts,
+                                                  @Nullable String sessionName) {
+        if (sessionName == null || sessionName.isEmpty() || layouts.isEmpty()) {
             return null;
         }
         String lower = sessionName.toLowerCase();
         String bestMatch = null;
-        for (String prefix : mSessionLayouts.keySet()) {
+        for (String prefix : layouts.keySet()) {
             if (lower.startsWith(prefix)) {
                 if (bestMatch == null || prefix.length() > bestMatch.length()) {
                     bestMatch = prefix;
@@ -395,9 +569,17 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
     /** Reload the default "extra-keys" layout into the view (no state guard). */
     private void reloadDefaultLayout() {
+        applyDefaultLayout(parseDefaultLayout(mActivity.getProperties()));
+    }
+
+    private void applyDefaultLayout(@NonNull DefaultLayoutData data) {
         ExtraKeysInfo previousInfo = mExtraKeysInfo;
-        setExtraKeys(); // Re-reads the "extra-keys" property from disk
-        if (mExtraKeysInfo == null || !ExtraKeysInfo.isSameLayout(previousInfo, mExtraKeysInfo)) {
+        showDefaultLayoutToasts(data);
+        mExtraKeysInfo = data.info;
+        mCurrentJson = data.json;
+        mCurrentStyle = data.style;
+        if (mExtraKeysInfo == null || previousInfo == null
+                || !ExtraKeysInfo.isSameLayout(previousInfo, mExtraKeysInfo)) {
             mActivity.setTerminalToolbarHeight();
             if (mActivity.getExtraKeysView() != null && mExtraKeysInfo != null) {
                 mActivity.getExtraKeysView().reload(mExtraKeysInfo,
