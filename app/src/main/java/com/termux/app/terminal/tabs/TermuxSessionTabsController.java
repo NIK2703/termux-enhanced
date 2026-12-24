@@ -2238,6 +2238,29 @@ public class TermuxSessionTabsController {
     }
 
     /**
+     * Clear any swipe visual ownership left over from an interrupted gesture before the app went
+     * to the background, and re-assert the committed selection at rest.
+     *
+     * <p>Without this, a pager settle interrupted by {@code onPause}/{@code onStop} can leave
+     * {@code mPagerOwnsVisuals} set. The onStart landing is on the same page and does not emit
+     * IDLE, so the first real switch afterwards would start with the pager still "owning" the
+     * visuals: the tab selection update is skipped until the settle's IDLE, briefly showing the
+     * previous tab's highlight/tint on both tab taps and pager swipes.</p>
+     */
+    public void restoreCommittedSelectionOnResume(int currentIndex) {
+        if (mTabsContainer == null || mOverviewBridge.isFrozen()
+                || currentIndex < 0 || currentIndex >= getTabCount()) {
+            return;
+        }
+        if (mPagerCoupler != null) {
+            mPagerCoupler.onPagerReset(currentIndex);
+        }
+        mPagerOwnsVisuals = false;
+        applyTabSelectionState(currentIndex);
+        mCurrentIndex = currentIndex;
+    }
+
+    /**
      * Reset the visual selection after a cancelled swipe. Called from
      * {@code onPageScrollStateChanged(IDLE)}.
      */

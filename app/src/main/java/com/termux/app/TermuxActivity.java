@@ -1761,6 +1761,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mSessionPagerManager != null) {
             mSessionPagerManager.setWindowInFront(true);
         }
+        // A pager settle interrupted by backgrounding may have left the tab strip with pager-owned
+        // visuals. onStart's same-page landing does not emit IDLE, so re-assert the committed
+        // selection once at rest here before the user's first switch after returning.
+        if (mTermuxSessionTabsController != null && mSessionPagerManager != null
+                && !mSessionPagerManager.isPagerScrollInProgress()) {
+            mTermuxSessionTabsController.restoreCommittedSelectionOnResume(
+                    mSessionPagerManager.getActiveIndex());
+        }
         reassertTerminalViewSize();
 
         // The landscape font-size override can have changed while this window was stopped, and

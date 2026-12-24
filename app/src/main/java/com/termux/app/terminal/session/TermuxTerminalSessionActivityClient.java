@@ -221,6 +221,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // The service has connected, but data may have changed since we were last in the foreground.
         // Get the session stored in shared preferences stored by {@link #onStop} if its valid,
         // otherwise get the last session currently running.
+        // Arm BEFORE the onStart landing below. That landing now captures its inputs
+        // synchronously but applies them asynchronously on the switch worker; if these flags
+        // were armed after the call, the landing's applyPreparedPageSelection() would clear
+        // mPendingPostStartRecovery without ever having carried it, losing the post-background
+        // extra-keys map reload and recreate scheme re-apply.
+        mPendingPostStartRecovery = true;
+        mPendingPostStartSchemeReapply = mActivity.isActivityRecreated();
         if (mActivity.getTermuxService() != null) {
             mDeferFocusApplyToResume = true;
             try {
@@ -243,10 +250,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mAppliedSchemeKey = null;
             checkForFontAndColors();
         }
-        // Consumed by the first landing: the extra-keys session map is re-read after returning
-        // to the foreground, while a full scheme re-apply is only forced after a recreate.
-        mPendingPostStartRecovery = true;
-        mPendingPostStartSchemeReapply = mActivity.isActivityRecreated();
 
         // The current terminal session may have changed while being away, force
         // a refresh of the displayed terminal.
