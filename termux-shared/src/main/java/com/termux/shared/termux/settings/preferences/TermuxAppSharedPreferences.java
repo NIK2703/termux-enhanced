@@ -672,6 +672,38 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericString(TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, value);
     }
 
+    /** The JSON-encoded tab prefix rules that disable heavy scroll caches. */
+    public String getScrollCacheExcludedPrefixes(boolean readFromFile) {
+        if (readFromFile)
+        {
+            return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
+        }
+        else
+        {
+            return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
+        }
+    }
+
+    public void setScrollCacheExcludedPrefixes(String value) {
+        setGenericString(TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, value);
+    }
+
+    /** Whether heavy scroll caches may be enabled during vertical scrolling. */
+    public boolean isScrollCacheEnabled(boolean readFromFile) {
+        if (readFromFile)
+        {
+            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
+        }
+        else
+        {
+            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
+        }
+    }
+
+    public void setScrollCacheEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, value);
+    }
+
     /**
      * The mode a terminal notification is delivered in: a system notification, or a toast. An
      * unknown value is treated as the system notification, so a bad or future value can never

@@ -3390,10 +3390,13 @@ public final class TerminalView extends View {
      * real scroll step / over-drag update expires. Public render paths never enable them.
      */
     private boolean consumeHeavyRendererCacheFrame() {
-        return mEmulator != null
-                && (mFingerScrollSessionActive || isFlingActive()
+        if (mEmulator == null
+                || !(mFingerScrollSessionActive || isFlingActive()
                     || SystemClock.uptimeMillis() < mHeavyCacheUntilMs
-                    || mOverdragSpring != null || mOverdragImpact != null);
+                    || mOverdragSpring != null || mOverdragImpact != null)) {
+            return false;
+        }
+        return mClient == null || !mClient.shouldExcludeScrollCaching(mTermSession);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {

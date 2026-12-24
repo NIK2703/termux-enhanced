@@ -125,8 +125,13 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
                 }
 
                 T filter = mFilters.get(position);
-                modeText.setVisibility(View.VISIBLE);
-                modeText.setText(modeSummary(filter));
+                CharSequence summary = modeSummary(filter);
+                if (summary.length() == 0) {
+                    modeText.setVisibility(View.GONE);
+                } else {
+                    modeText.setVisibility(View.VISIBLE);
+                    modeText.setText(summary);
+                }
                 prefixText.setText(prefixOf(filter));
                 prefixText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 delete.setVisibility(View.VISIBLE);

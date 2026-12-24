@@ -20,6 +20,7 @@ import androidx.preference.SwitchPreferenceCompat;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.activities.SettingsActivity;
+import com.termux.app.fragments.settings.termux.ScrollCacheFiltersDialogFragment;
 import com.termux.app.bubble.TermuxBubbleManager;
 import com.termux.app.terminal.overview.preview.SessionOverviewPreviewThrottle;
 import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
@@ -92,6 +93,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         // --- Terminal appearance (moved from Terminal screen) ---
         configureTerminalAppearancePreferences(prefs);
+        configureScrollCachePreferences(prefs);
         configureSessionOverviewPreviewThrottle(prefs);
         configureSessionOverviewActiveTerminalHighlight(prefs);
 
@@ -269,6 +271,41 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     }
 
     // Terminal appearance
+
+    private void configureScrollCachePreferences(@Nullable TermuxAppSharedPreferences prefs) {
+        final Preference exceptionsPref = findPreference("scroll_cache_excluded_prefixes");
+        if (exceptionsPref != null) {
+            exceptionsPref.setPersistent(false);
+            exceptionsPref.setOnPreferenceClickListener(preference -> {
+                new ScrollCacheFiltersDialogFragment()
+                    .show(getParentFragmentManager(), ScrollCacheFiltersDialogFragment.TAG);
+                return true;
+            });
+        }
+
+        final SwitchPreferenceCompat cacheSwitch = findPreference("scroll_cache_enabled");
+        if (cacheSwitch == null) {
+            return;
+        }
+        final boolean enabled = prefs == null
+            ? TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED
+            : prefs.isScrollCacheEnabled(false);
+        cacheSwitch.setPersistent(false);
+        cacheSwitch.setChecked(enabled);
+        if (exceptionsPref != null) {
+            exceptionsPref.setEnabled(enabled);
+        }
+        cacheSwitch.setOnPreferenceChangeListener((preference, newValue) -> {
+            final boolean value = (Boolean) newValue;
+            if (prefs != null) {
+                prefs.setScrollCacheEnabled(value);
+            }
+            if (exceptionsPref != null) {
+                exceptionsPref.setEnabled(value);
+            }
+            return true;
+        });
+    }
 
     private void configureTerminalAppearancePreferences(TermuxAppSharedPreferences prefs) {
         configureIntEditDialog("terminal-transcript-rows",

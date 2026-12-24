@@ -16,6 +16,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.shared.ScrollCachePrefixFilter;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ToastUtils;
@@ -780,6 +781,19 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean shouldHapticOnScrollbarMark() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs == null || prefs.isTerminalHapticScrollbarMarkEnabled();
+    }
+
+    @Override
+    public boolean shouldExcludeScrollCaching(@Nullable TerminalSession session) {
+        if (session == null) {
+            return false;
+        }
+        TermuxAppSharedPreferences prefs = getPreferences();
+        if (prefs == null || !prefs.isScrollCacheEnabled(false)) {
+            return true;
+        }
+        return ScrollCachePrefixFilter.isExcluded(mActivity, session,
+            prefs.getScrollCacheExcludedPrefixes(false));
     }
 
     @Override

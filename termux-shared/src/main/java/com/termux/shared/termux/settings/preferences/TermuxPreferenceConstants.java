@@ -319,6 +319,14 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_OSC133_PREFIX_FILTERS = "osc133_prefix_filters";
         public static final String DEFAULT_VALUE_OSC133_PREFIX_FILTERS = "[]";
 
+        /** JSON list of tab-name prefix rules that keep heavy scroll caches disabled. */
+        public static final String KEY_SCROLL_CACHE_EXCLUDED_PREFIXES = "scroll_cache_excluded_prefixes";
+        public static final String DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES = "[]";
+
+        /** Whether vertical scrolling may use the heavy renderer scroll caches. */
+        public static final String KEY_SCROLL_CACHE_ENABLED = "scroll_cache_enabled";
+        public static final boolean DEFAULT_VALUE_SCROLL_CACHE_ENABLED = true;
+
         /**
          * Defines how a terminal notification (kitty OSC 99) is delivered: as an Android system
          * notification, or as a system toast drawn over whatever is on screen. No extra

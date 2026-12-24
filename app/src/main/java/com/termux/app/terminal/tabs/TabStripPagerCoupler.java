@@ -74,6 +74,12 @@ final class TabStripPagerCoupler {
 
         /** Drop any strip-supplied pager displacement. */
         void clearPagerOverscroll();
+
+        /** Mirror a signed pager elastic displacement (with its cap) on the strip. */
+        void setStripOverscroll(float pagerDisplacementPx, float pagerMaxPullPx);
+
+        /** Drop any pager-supplied strip displacement. */
+        void clearStripOverscroll();
     }
 
     private final Host mHost;
@@ -116,6 +122,7 @@ final class TabStripPagerCoupler {
         }
         if (!enabled) {
             cancelDrive();
+            mHost.clearStripOverscroll();
             mPagerPositionValid = false;
         } else {
             mOverscrollMirrorArmed = true;
@@ -208,6 +215,24 @@ final class TabStripPagerCoupler {
             return;
         }
         mHost.setPagerOverscroll(translationPx, maxPullPx);
+    }
+
+    /**
+     * The pager's own elastic over-drag changed. Mirror its signed displacement on the strip,
+     * scaled from the pager cap to the strip's own maximum overscroll. A zero displacement
+     * (including the end of the pager's spring-back) releases the strip visual.
+     */
+    void onPagerOverscrollChanged(float translationPx, float maxPullPx) {
+        if (!mEnabled || isStripDriving()) {
+            mHost.clearStripOverscroll();
+            return;
+        }
+        if (translationPx == 0f || !FiniteMath.isFinite(translationPx)
+                || !(maxPullPx > 0f) || !FiniteMath.isFinite(maxPullPx)) {
+            mHost.clearStripOverscroll();
+            return;
+        }
+        mHost.setStripOverscroll(translationPx, maxPullPx);
     }
 
     private void finishGestureDrive() {
@@ -326,6 +351,7 @@ final class TabStripPagerCoupler {
         mStripMoved = false;
         mOverscrollMirrorArmed = false;
         mHost.clearPagerOverscroll();
+        mHost.clearStripOverscroll();
         // Stop the physical inertia too; the callback is a no-op now that our flag is clear.
         mHost.stopStripFling();
         endFakeDrag();

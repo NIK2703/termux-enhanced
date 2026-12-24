@@ -402,6 +402,14 @@ public final class SessionPagerManager {
         }
     }
 
+    /** Observe the pager's own elastic over-drag so the coupled strip can mirror it. */
+    public void setOnPagerOverscrollListener(
+            @Nullable PagerOverscrollController.OnPagerOverscrollListener listener) {
+        if (mOverscroll != null) {
+            mOverscroll.setOnPagerOverscrollListener(listener);
+        }
+    }
+
     /** Re-evaluate the placeholder and pager input once a strip-driven settle is over. */
     private void rearmPlaceholderAfterStripDrive() {
         final int activeIndex = getActiveIndex();

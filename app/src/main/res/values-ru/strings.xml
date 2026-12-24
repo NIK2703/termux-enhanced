@@ -904,6 +904,20 @@
     <string name="termux_osc133_filter_duplicate">Такой фильтр уже есть</string>
     <string name="termux_osc133_filter_add">Добавить</string>
     <string name="termux_osc133_filter_save">Сохранить</string>
+
+    <!-- Prefix filters that keep the heavy scroll caches disabled for matching tabs. -->
+    <string name="termux_scroll_cache_enabled_title">Кеширование прокрутки вывода</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Исключить кеширование прокрутки для вкладок с префиксами</string>
+    <string name="termux_scroll_cache_prefix_filters_summary">Кеширование прокрутки повышает производительность при выполнении прокрутки терминала вертикальными жестами, но в случаях, когда при этом обновление терминала не связано с вертикальным смещением строк, вызывает лишнюю нагрузку</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Префиксы вкладок, исключённых из кеширования прокрутки</string>
+    <string name="termux_scroll_cache_filters_close">Закрыть</string>
+    <string name="termux_scroll_cache_filters_empty">Нет фильтров</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Фильтр</string>
+    <string name="termux_scroll_cache_filter_prefix">Префикс</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Введите префикс</string>
+    <string name="termux_scroll_cache_filter_duplicate">Такой фильтр уже есть</string>
+    <string name="termux_scroll_cache_filter_add">Добавить</string>
+    <string name="termux_scroll_cache_filter_save">Сохранить</string>
     <string name="notification_action_reply">Ответить</string>
     <string name="notification_terminal_reply_hint">Введите команду и отправьте</string>
     <string name="terminal_notification_channel_description">Сообщения от программ, запущенных в сеансе терминала</string>

@@ -90,6 +90,18 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      */
     private float mTranslationPx;
 
+    /** Mirrored pager displacement, scaled to this strip's maximum overscroll. */
+    private float mPagerOverscrollPx;
+
+    /** True while the pager's physical over-drag supplies the displacement. */
+    private boolean mPagerOverscrollActive;
+
+    /**
+     * Ignore pager over-drag updates until the pager reports zero, after the user grabbed the
+     * strip while the pager was springing back from its own over-drag.
+     */
+    private boolean mPagerOverscrollSuppressed;
+
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
             new ElasticOverscrollState(new Surface());
@@ -390,6 +402,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             return;
         }
         stopTabStripFling();
+        clearPagerOverscroll();
+        mPagerOverscrollSuppressed = false;
         mTabStripCoupled = coupled;
         mEndPinProgress = 1f;
         mEndPinStartScrollX = 0;
@@ -414,6 +428,67 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     public boolean isTabStripCoupled() {
         return mTabStripCoupled;
+    }
+
+    /**
+     * Mirror the pager's physical elastic over-drag on the strip.
+     *
+     * <p>Same symmetric mapping as {@link PagerOverscrollController#setTabStripOverscroll}:
+     * the pager supplies its signed displacement and cap, and the fraction is applied to this
+     * strip's own cap. While active the strip's physical elastic state is suspended so the two
+     * sources cannot stack or overwrite each other.</p>
+     */
+    public void setPagerOverscroll(float pagerDisplacementPx, float pagerMaxPullPx) {
+        if (!mTabStripCoupled) {
+            clearPagerOverscroll();
+            return;
+        }
+        final float extent = extentPx();
+        float scaledPx = 0f;
+        boolean valid = false;
+        if (FiniteMath.isFinite(pagerDisplacementPx)
+                && FiniteMath.isFinite(pagerMaxPullPx) && pagerMaxPullPx > 0f) {
+            valid = true;
+            float fraction = pagerDisplacementPx / pagerMaxPullPx;
+            if (fraction > 1f) {
+                fraction = 1f;
+            } else if (fraction < -1f) {
+                fraction = -1f;
+            }
+            if (FiniteMath.isFinite(fraction)) {
+                scaledPx = ElasticOverscrollMath.coerceTranslation(
+                        fraction * ElasticOverdrag.maxPull(extent), extent);
+            }
+        }
+        if (!valid || scaledPx == 0f) {
+            mPagerOverscrollSuppressed = false;
+            clearPagerOverscroll();
+            return;
+        }
+        if (mPagerOverscrollSuppressed) {
+            return;
+        }
+        if (!mPagerOverscrollActive) {
+            mPagerOverscrollActive = true;
+            // Drop the strip's own physical pull/spring before taking over the displacement.
+            mOverscroll.reset();
+            removeCallbacks(mSettleRunnable);
+        }
+        if (mPagerOverscrollPx == scaledPx) {
+            return;
+        }
+        mPagerOverscrollPx = scaledPx;
+        applyContentTranslation();
+    }
+
+    /** Stop mirroring the pager's over-drag and drop the mirrored displacement. */
+    public void clearPagerOverscroll() {
+        if (!mPagerOverscrollActive && mPagerOverscrollPx == 0f) {
+            return;
+        }
+        mPagerOverscrollActive = false;
+        mPagerOverscrollPx = 0f;
+        applyContentTranslation();
     }
 
     /** Scroll the strip on behalf of the pager without treating it as a user scroll. */
@@ -1060,7 +1135,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     protected boolean overScrollBy(int deltaX, int deltaY, int scrollX, int scrollY,
                                    int scrollRangeX, int scrollRangeY,
                                    int maxOverScrollX, int maxOverScrollY, boolean isTouchEvent) {
-        if (deltaX != 0 && (scrollRangeX > 0 || mCenterContentWhenFits)) {
+        if (!mPagerOverscrollActive && deltaX != 0
+                && (scrollRangeX > 0 || mCenterContentWhenFits)) {
             final int wanted = scrollX + deltaX;
             final int clamped = Math.max(0, Math.min(scrollRangeX, wanted));
             // Where the list will actually stop. The difference is finger travel it had nowhere
@@ -1228,6 +1304,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         final int action = ev.getActionMasked();
         final boolean down = action == MotionEvent.ACTION_DOWN;
         if (down) {
+            if (mPagerOverscrollActive) {
+                // The finger takes over the strip; ignore the pager's remaining spring frames
+                // until it reaches the boundary again instead of snapping the strip back.
+                mPagerOverscrollSuppressed = true;
+                clearPagerOverscroll();
+            }
             abortCoupledFlingForTouch();
             mUserTouching = true;
             if (mOnStripGesture != null) {
@@ -1491,7 +1573,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         if (content == null) {
             return;
         }
-        final float target = mCenterTranslationPx + mHandoffTranslationPx + mTranslationPx;
+        final float target = mCenterTranslationPx + mHandoffTranslationPx
+                + mTranslationPx + mPagerOverscrollPx;
         if (content.getTranslationX() == target) {
             return;
         }
@@ -1694,6 +1777,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /** Drop any held displacement right now, without animating. */
     private void reset() {
         mOverscroll.reset();
+        clearPagerOverscroll();
+        mPagerOverscrollSuppressed = false;
         removeCallbacks(mSettleRunnable);
         removeCallbacks(mFlingDisarm);
         mFlingFrameSeen = false;

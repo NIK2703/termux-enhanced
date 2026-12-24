@@ -77,6 +77,14 @@ public final class PagerOverscrollController {
 
     private boolean mEnabled = true;
 
+    /** Reports the pager's own elastic displacement so a coupled strip can mirror it. */
+    @Nullable
+    private OnPagerOverscrollListener mOnPagerOverscroll;
+
+    /** Last displacement reported to the mirror listener, to skip no-op callbacks. */
+    private float mReportedOverscrollPx;
+    private boolean mReportedOverscrollValid;
+
     private final RecyclerView.OnScrollListener mScrollListener;
     private final View.OnAttachStateChangeListener mAttachListener;
 
@@ -123,6 +131,24 @@ public final class PagerOverscrollController {
     }
 
     /**
+     * Called when the pager's own (physical) elastic displacement changes, including every frame
+     * of its spring-back. The displacement is signed and the second argument is the pager's
+     * maximum possible displacement on the same axis.
+     */
+    public interface OnPagerOverscrollListener {
+        void onPagerOverscroll(float translationPx, float maxPullPx);
+    }
+
+    /** Set (or clear) the listener that mirrors the pager's own elastic displacement. */
+    public void setOnPagerOverscrollListener(@Nullable OnPagerOverscrollListener listener) {
+        mOnPagerOverscroll = listener;
+        mReportedOverscrollValid = false;
+        if (listener != null) {
+            reportPagerOverscroll(mExternalActive ? 0f : mInternalTranslationPx);
+        }
+    }
+
+    /**
      * Attach the elastic over-drag to a {@link ViewPager2}.
      *
      * @return the controller, or {@code null} if the pager's inner RecyclerView is not available
@@ -142,6 +168,7 @@ public final class PagerOverscrollController {
         mExternalActive = false;
         mOverscroll.reset();
         mRecyclerView.removeCallbacks(mSettleRunnable);
+        reportPagerOverscroll(0f);
     }
 
     /**
@@ -177,6 +204,8 @@ public final class PagerOverscrollController {
             mExternalActive = true;
             // Drop any physical edge pull/spring before taking over the displacement.
             mOverscroll.reset();
+            // The strip now owns the motion; clear any mirror of the pager's physical pull.
+            reportPagerOverscroll(0f);
         }
         applyTranslation(scaledPx, extent);
     }
@@ -189,10 +218,12 @@ public final class PagerOverscrollController {
         mExternalActive = false;
         mOverscroll.reset();
         mRecyclerView.removeCallbacks(mSettleRunnable);
+        reportPagerOverscroll(0f);
     }
 
     /** Detach: cancels the spring-back and unhooks every listener so nothing outlives the activity. */
     public void destroy() {
+        mOnPagerOverscroll = null;
         reset();
         mRecyclerView.removeOnScrollListener(mScrollListener);
         mRecyclerView.removeOnAttachStateChangeListener(mAttachListener);
@@ -270,6 +301,19 @@ public final class PagerOverscrollController {
         mInternalTranslationPx = px;
         if (!mExternalActive) {
             applyTranslation(px, widthPx);
+            reportPagerOverscroll(px);
+        }
+    }
+
+    private void reportPagerOverscroll(float px) {
+        if (mReportedOverscrollValid && mReportedOverscrollPx == px) {
+            return;
+        }
+        mReportedOverscrollPx = px;
+        mReportedOverscrollValid = true;
+        if (mOnPagerOverscroll != null) {
+            mOnPagerOverscroll.onPagerOverscroll(
+                    px, ElasticOverdrag.maxPull(extentPx()));
         }
     }
 

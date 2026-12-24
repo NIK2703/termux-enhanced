@@ -1118,6 +1118,21 @@ public class TermuxSessionTabsController {
                     pager.clearTabStripOverscroll();
                 }
             }
+
+            @Override
+            public void setStripOverscroll(float pagerDisplacementPx, float pagerMaxPullPx) {
+                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                    ((ElasticHorizontalScrollView) mTabsScroll)
+                            .setPagerOverscroll(pagerDisplacementPx, pagerMaxPullPx);
+                }
+            }
+
+            @Override
+            public void clearStripOverscroll() {
+                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                    ((ElasticHorizontalScrollView) mTabsScroll).clearPagerOverscroll();
+                }
+            }
         });
         final boolean coupled = isTabStripCouplingActive();
         mPagerCoupler.setEnabled(coupled);
@@ -1158,6 +1173,14 @@ public class TermuxSessionTabsController {
             if (scroll.isTabStripCoupled() != coupled) {
                 scroll.setTabStripCoupled(coupled);
             }
+        }
+        SessionPagerManager pager = mActivity.getSessionPagerManager();
+        if (pager != null) {
+            pager.setOnPagerOverscrollListener((translationPx, maxPullPx) -> {
+                if (mPagerCoupler != null && mPagerCoupler.isEnabled()) {
+                    mPagerCoupler.onPagerOverscrollChanged(translationPx, maxPullPx);
+                }
+            });
         }
     }
 

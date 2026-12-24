@@ -6,6 +6,7 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
 
@@ -114,6 +115,15 @@ public interface TerminalViewClient {
      */
     default boolean shouldHapticOnScrollbarMark() {
         return true;
+    }
+
+    /**
+     * Whether the heavy scroll caches (row pictures, shaped glyph runs and emoji batches) must
+     * stay disabled for the given session during vertical scrolling. Returning {@code true}
+     * leaves scrolling itself unchanged and only skips the renderer caches.
+     */
+    default boolean shouldExcludeScrollCaching(@Nullable TerminalSession session) {
+        return false;
     }
 
     /**
