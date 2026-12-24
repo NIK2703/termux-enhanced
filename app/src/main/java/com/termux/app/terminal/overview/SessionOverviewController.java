@@ -133,6 +133,7 @@ public final class SessionOverviewController {
     private final Rect mScratchCloseRect = new Rect();
     private final Rect mScratchContentRect = new Rect();
     private final Rect mScratchWindowRect = new Rect();
+    private final Rect mScratchScrollToBottomRect = new Rect();
     private final Rect mScratchHitRect = new Rect();
     private final Rect mScratchVisibleRect = new Rect();
     /** Scrollbar-thumb geometry of a session whose page may not be bound yet. */
@@ -3413,6 +3414,7 @@ public final class SessionOverviewController {
         captureOpeningTerminalSource(transition, terminal);
         captureOpeningScrollbarMarksSource(transition, terminal);
         captureOpeningScrollbarThumbSource(transition, terminal);
+        captureOpeningScrollToBottomButtonSource(transition, terminal);
         captureOpeningTabSources(transition, service);
         return transition;
     }
@@ -3663,6 +3665,7 @@ public final class SessionOverviewController {
         // a tab from this copy before its target is known would make it vanish prematurely.
         installOpeningTabStripGhost(transition, origin);
         installOpeningScrollbarThumbGhost(transition, origin);
+        installOpeningScrollToBottomButtonGhost(transition, origin);
         if (transition.activeCard != null) {
             // The terminal ghost owns the active slot from the first frame; its real pill must
             // not sit there while that ghost is still at the terminal source.
@@ -3744,6 +3747,72 @@ public final class SessionOverviewController {
         }
         transition.scrollbarThumbSourceWindow = capsule;
         transition.scrollbarThumbDragging = terminal.isScrollbarDragging();
+    }
+
+    /**
+     * Capture the live scroll-to-bottom button at the same moment as the thumb. It is a sibling
+     * of the terminal too, so the opening flight needs its own copy to fade and slide out like
+     * the handle instead of disappearing with the hidden live content.
+     */
+    private void captureOpeningScrollToBottomButtonSource(@NonNull Transition transition,
+                                                          @Nullable TerminalView terminal) {
+        if (terminal == null) {
+            return;
+        }
+        final View button = terminal.getScrollToBottomButtonView();
+        if (button == null || button.getVisibility() != View.VISIBLE
+                || !button.isShown() || !button.isAttachedToWindow()
+                || button.getWidth() <= 0 || button.getHeight() <= 0) {
+            return;
+        }
+        final float alpha = button.getAlpha();
+        if (alpha <= 0f) {
+            return;
+        }
+        final Rect bounds = OverviewGhostGeometry.windowRectOf(button);
+        if (bounds.isEmpty()) {
+            return;
+        }
+        transition.scrollToBottomButtonSourceWindow = bounds;
+        transition.scrollToBottomButtonSourceAlpha = alpha;
+    }
+
+    /**
+     * Copy the captured scroll-to-bottom button into the opening flight. It shares the handle's
+     * rightward slide and midpoint fade, and is added after the thumb so it paints above it as
+     * in the live page.
+     */
+    private void installOpeningScrollToBottomButtonGhost(@NonNull Transition transition,
+                                                         @NonNull int[] origin) {
+        if (mViews.overlay == null || transition.scrollToBottomButtonSourceWindow == null) {
+            return;
+        }
+        if (scrollbarThumbUnderTabPanel(transition.scrollToBottomButtonSourceWindow)) {
+            return;
+        }
+        final View ghost = createScrollToBottomButtonGhost(
+                OverviewGhostGeometry.offsetRect(transition.scrollToBottomButtonSourceWindow, origin));
+        if (ghost == null) {
+            return;
+        }
+        ghost.setAlpha(transition.scrollToBottomButtonSourceAlpha);
+        mViews.overlay.addView(ghost);
+        transition.scrollToBottomButtonGhost = ghost;
+        transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
+    }
+
+    @Nullable
+    private View createScrollToBottomButtonGhost(@NonNull Rect rect) {
+        if (rect.isEmpty()) {
+            return null;
+        }
+        final Resources resources = mHost.getResources();
+        return OverviewGhostStyle.scrollToBottomButtonGhost(mHost.getContext(), rect,
+                mHost.getFloatingButtonFill(), mHost.getFloatingButtonStroke(),
+                mHost.getButtonText(),
+                FloatingShadow.elevationPx(resources),
+                FloatingShadow.color(resources, mHost.isCachedSchemeLight(),
+                        R.fraction.floating_shadow_alpha));
     }
 
     /**
@@ -4041,7 +4110,9 @@ public final class SessionOverviewController {
     private boolean transitionTargetsReady(@NonNull Transition transition) {
         return gridTargetsReady() && activeCardTargetsReady(transition)
                 && scrollbarMarksTargetReady(transition)
-                && scrollbarThumbTargetReady(transition) && tabGhostTargetsReady(transition);
+                && scrollbarThumbTargetReady(transition)
+                && scrollToBottomButtonTargetReady(transition)
+                && tabGhostTargetsReady(transition);
     }
 
     private boolean gridTargetsReady() {
@@ -4069,6 +4140,11 @@ public final class SessionOverviewController {
     private static boolean scrollbarThumbTargetReady(@NonNull Transition transition) {
         return transition.scrollbarThumbGhost == null
                 || viewHasSize(transition.scrollbarThumbGhost);
+    }
+
+    private static boolean scrollToBottomButtonTargetReady(@NonNull Transition transition) {
+        return transition.scrollToBottomButtonGhost == null
+                || viewHasSize(transition.scrollToBottomButtonGhost);
     }
 
     private static boolean tabGhostTargetsReady(@NonNull Transition transition) {
@@ -4166,14 +4242,21 @@ public final class SessionOverviewController {
             transition.scrollbarMarksGhost.setAlpha(
                     SessionOverviewTransitionMath.openingScrollbarMarksAlpha(p));
         }
-        if (transition.scrollbarThumbGhost == null) {
-            return;
+        if (transition.scrollbarThumbGhost != null) {
+            transition.scrollbarThumbGhost.setTranslationX(
+                    SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
+                            p, transition.scrollbarThumbShiftPx));
+            transition.scrollbarThumbGhost.setAlpha(
+                    SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p));
         }
-        transition.scrollbarThumbGhost.setTranslationX(
-                SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
-                        p, transition.scrollbarThumbShiftPx));
-        transition.scrollbarThumbGhost.setAlpha(
-                SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p));
+        if (transition.scrollToBottomButtonGhost != null) {
+            transition.scrollToBottomButtonGhost.setTranslationX(
+                    SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
+                            p, transition.scrollbarThumbShiftPx));
+            transition.scrollToBottomButtonGhost.setAlpha(
+                    transition.scrollToBottomButtonSourceAlpha
+                            * SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p));
+        }
     }
 
     private void applyOpeningFontHandoff(@NonNull Transition transition, float p) {
@@ -4542,6 +4625,8 @@ public final class SessionOverviewController {
         transition.scrollbarMarksGhost = null;
         removeScrollbarGhost(transition.scrollbarThumbGhost);
         transition.scrollbarThumbGhost = null;
+        removeScrollbarGhost(transition.scrollToBottomButtonGhost);
+        transition.scrollToBottomButtonGhost = null;
     }
 
     /** Release sources captured for a transition that was never installed. */
@@ -4949,6 +5034,86 @@ public final class SessionOverviewController {
         // Sibling of the ghost layer, so the lifted terminal ghost's larger Z cannot cover it.
         mViews.overlay.addView(ghost);
         transition.scrollbarThumbGhost = ghost;
+        transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
+    }
+
+    /**
+     * Resting scroll-to-bottom button of {@code session} in ghost-layer coordinates. Uses the
+     * active terminal slot geometry and the target's stored scroll position, so the closing
+     * flight can fade the button in on a page that is not bound yet. Returns false when that
+     * scroll position keeps the button hidden.
+     */
+    private boolean resolveScrollToBottomButtonRect(@NonNull TerminalSession session,
+                                                    @NonNull int[] origin,
+                                                    @NonNull Rect out) {
+        final TerminalView geometryView = mHost.getActiveTerminalView();
+        if (geometryView == null || geometryView.getWidth() <= 0
+                || geometryView.getHeight() <= 0) {
+            return false;
+        }
+        final TerminalEmulator emulator = session.getEmulator();
+        if (emulator == null) {
+            return false;
+        }
+        final TerminalView targetView = resolveBoundTerminalView(session);
+        final int topRow;
+        final int savedTranscriptRows;
+        if (targetView != null && targetView.getWidth() > 0 && targetView.getHeight() > 0
+                && targetView.getCurrentSession() == session) {
+            topRow = targetView.getTopRow();
+            savedTranscriptRows = 0;
+        } else {
+            topRow = mHost.getTextInputState().getScrollTopRow(session);
+            savedTranscriptRows = mHost.getTextInputState().getScrollTranscriptRows(session);
+        }
+        if (!geometryView.computeScrollToBottomButtonBounds(emulator, topRow, savedTranscriptRows,
+                mScratchScrollToBottomRect)) {
+            return false;
+        }
+        final Rect terminalWindow = OverviewGhostGeometry.windowRectOf(geometryView);
+        out.set(
+                terminalWindow.left + mScratchScrollToBottomRect.left,
+                terminalWindow.top + mScratchScrollToBottomRect.top,
+                terminalWindow.left + mScratchScrollToBottomRect.right,
+                terminalWindow.top + mScratchScrollToBottomRect.bottom);
+        OverviewGhostGeometry.offsetRect(out, origin, out);
+        return !out.isEmpty();
+    }
+
+    /**
+     * Reverse of the opening button copy: start shifted right and transparent, then slide back
+     * and fade in over the second half with the scrollbar thumb. Installed after the closing
+     * anchor has reached its final lift so the ghost lands where the live button will sit.
+     */
+    private void installClosingScrollToBottomButtonGhost(@NonNull ClosingTransition transition,
+                                                         @NonNull int[] origin) {
+        if (mViews.overlay == null
+                || !resolveScrollToBottomButtonRect(transition.session, origin,
+                        mScratchScrollToBottomRect)) {
+            return;
+        }
+        final Rect buttonWindow = new Rect(mScratchScrollToBottomRect);
+        buttonWindow.offset(origin[0], origin[1]);
+        if (scrollbarThumbUnderTabPanel(buttonWindow)) {
+            return;
+        }
+        final TerminalView targetView = resolveBoundTerminalView(transition.session);
+        final View targetButton = targetView != null
+                && targetView.getCurrentSession() == transition.session
+                ? targetView.getScrollToBottomButtonView() : null;
+        final float targetAlpha = targetButton != null
+                && targetButton.getVisibility() == View.VISIBLE
+                && targetButton.getAlpha() > 0f
+                ? targetButton.getAlpha() : 1f;
+        final View ghost = createScrollToBottomButtonGhost(mScratchScrollToBottomRect);
+        if (ghost == null) {
+            return;
+        }
+        ghost.setAlpha(0f);
+        ghost.setTranslationX(scrollbarThumbShiftPx());
+        mViews.overlay.addView(ghost);
+        transition.scrollToBottomButtonGhost = ghost;
+        transition.scrollToBottomButtonTargetAlpha = targetAlpha;
         transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
     }
 
@@ -5456,6 +5621,12 @@ public final class SessionOverviewController {
         // hidden pencil at the strip's final lift first so its destination includes the panel
         // that the closing strip copy is already drawing at the bottom.
         mHost.onSessionOverviewClosing();
+        // The button ghost reads the anchor's final lifted position, so install it after the
+        // closing lift has been applied to the hidden floating controls.
+        final int[] origin = contentOrigin(mScratchOrigin);
+        if (origin != null) {
+            installClosingScrollToBottomButtonGhost(transition, origin);
+        }
         // Bring the always-on extra-keys panel back with the expanding terminal instead of
         // leaving an empty bottom strip until the overlay is removed.
         mHost.showExtraKeysPanelAfterOverview();
@@ -5567,6 +5738,14 @@ public final class SessionOverviewController {
                             p, transition.scrollbarThumbShiftPx));
             transition.scrollbarThumbGhost.setAlpha(
                     SessionOverviewTransitionMath.closingScrollbarThumbAlpha(p));
+        }
+        if (transition.scrollToBottomButtonGhost != null) {
+            transition.scrollToBottomButtonGhost.setTranslationX(
+                    SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
+                            p, transition.scrollbarThumbShiftPx));
+            transition.scrollToBottomButtonGhost.setAlpha(
+                    transition.scrollToBottomButtonTargetAlpha
+                            * SessionOverviewTransitionMath.closingScrollbarThumbAlpha(p));
         }
         // The expanding frame owns the selected card's outline for the whole exit flight. The
         // card's own outline stays hidden so the initial frame does not paint the same
@@ -6183,6 +6362,8 @@ public final class SessionOverviewController {
         transition.scrollbarMarksGhost = null;
         removeScrollbarGhost(transition.scrollbarThumbGhost);
         transition.scrollbarThumbGhost = null;
+        removeScrollbarGhost(transition.scrollToBottomButtonGhost);
+        transition.scrollToBottomButtonGhost = null;
     }
 
     @Nullable
@@ -8088,6 +8269,9 @@ public final class SessionOverviewController {
         /** Flying copy of the target scrollbar thumb; slides back and fades in with the expansion. */
         @Nullable View scrollbarThumbGhost;
         int scrollbarThumbShiftPx;
+        /** Flying copy of the target scroll-to-bottom button; follows the thumb's exit reverse. */
+        @Nullable View scrollToBottomButtonGhost;
+        float scrollToBottomButtonTargetAlpha = 1f;
         /** Flying copy of the target prompt marks; fades in during the second half. */
         @Nullable View scrollbarMarksGhost;
         ClosingTransition(SessionOverviewCardView.Card card, @Nullable TerminalFrameSource frame,
@@ -8140,6 +8324,10 @@ public final class SessionOverviewController {
         /** Thumb capsule captured with the terminal frame, in window coordinates. */
         @Nullable Rect scrollbarThumbSourceWindow;
         boolean scrollbarThumbDragging;
+        /** Flying copy of the live scroll-to-bottom button; follows the thumb's exit. */
+        @Nullable View scrollToBottomButtonGhost;
+        @Nullable Rect scrollToBottomButtonSourceWindow;
+        float scrollToBottomButtonSourceAlpha = 1f;
         /** Flying copy of the live prompt marks; fades out over the first half. */
         @Nullable View scrollbarMarksGhost;
         /** Mark-strip rectangle captured with the terminal frame, in window coordinates. */

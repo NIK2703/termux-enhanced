@@ -7,12 +7,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.View;
+import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -2641,14 +2643,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mActivity.findViewById(R.id.terminal_toolbar_text_input_container), fill, stroke);
     }
 
-    /** Applies the floating-control colours and shadow to one page's thumb View. */
+    /** Applies the floating-control colours and shadow to one page's scrollbar Views. */
     private void applyScrollbarStyleTo(@NonNull TerminalView terminalView, boolean isSchemeLight) {
+        final int elevationPx = FloatingShadow.elevationPx(mActivity.getResources());
+        final int shadowColor = FloatingShadow.color(mActivity.getResources(), isSchemeLight,
+                R.fraction.floating_shadow_alpha);
         terminalView.setScrollbarColors(mActivity.getFloatingButtonFill(),
                 mActivity.getFloatingButtonStroke());
-        FloatingShadow.apply(terminalView.getScrollbarThumbView(),
-                FloatingShadow.elevationPx(mActivity.getResources()),
-                FloatingShadow.color(mActivity.getResources(), isSchemeLight,
-                        R.fraction.floating_shadow_alpha));
+        FloatingShadow.apply(terminalView.getScrollbarThumbView(), elevationPx, shadowColor);
+        final View scrollToBottomButton = terminalView.getScrollToBottomButtonView();
+        if (scrollToBottomButton != null) {
+            FloatingShadow.apply(scrollToBottomButton, elevationPx, shadowColor);
+            if (scrollToBottomButton instanceof ImageView) {
+                ((ImageView) scrollToBottomButton).setColorFilter(mActivity.getButtonText(),
+                        PorterDuff.Mode.SRC_ATOP);
+            }
+        }
     }
 
     public void updateBackgroundColor() {

@@ -15,6 +15,7 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.pager.TerminalPagerAdapter;
 import com.termux.view.TerminalView;
 
 /**
@@ -586,6 +587,16 @@ public final class TabPanelOverlayController {
         applyLiftToView(mToggleButton, lift);
         applyLiftToView(mActionRow, lift);
         applyLiftToView(mInputPanel, lift);
+        refreshScrollbarButtonPositions();
+    }
+
+    /** Keep each page's scroll-to-bottom button on the same horizontal line as the lifted toggle. */
+    private void refreshScrollbarButtonPositions() {
+        if (mPager == null || !(mPager.getAdapter() instanceof TerminalPagerAdapter)) {
+            return;
+        }
+        ((TerminalPagerAdapter) mPager.getAdapter())
+                .forEachPageTerminalView(TerminalView::refreshScrollToBottomButtonPosition);
     }
 
     private void applyLiftToView(@Nullable View view, int lift) {

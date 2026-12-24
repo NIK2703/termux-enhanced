@@ -15,9 +15,10 @@ import java.util.Arrays;
  * content rather than its viewport slot: when a Ghostty snapshot row shifts to another screen
  * row during scrolling, the new {@link TerminalRow} carries the same generation, so its
  * recorded picture is reused instead of re-recorded. Local Java rows fall back to a unique
- * negative key per row object and mutation count. A row that the buffer marked dirty is never
- * taken from this cache, and {@link #matches} checks the recorded generation, so an entry only
- * ever describes the content it was recorded from. The table is a fixed array of small LRU
+ * negative key per row object and mutation count. {@link #matches} checks the recorded
+ * generation and row-local inputs, so an entry only ever describes the content it was recorded
+ * from — including when a dirty bit marks a neighbouring row solely for repaint after another
+ * row's glyph overflow. The table is a fixed array of small LRU
  * buckets (the same layout as Ghostty's {@code CacheTable} and the renderer's visual-run cache),
  * so a frame's row lookups avoid {@link java.util.LinkedHashMap} node unlink/relink work and the
  * cache never grows with the transcript.</p>
@@ -31,6 +32,13 @@ import java.util.Arrays;
  * is row-local and replays at any row count. {@code dirtyRect} and {@code pixelsValid} stay
  * inputs to the renderer: they decide whether a row may be read, not what the cached picture
  * contains.</p>
+ *
+ * <p>Backgrounds and glyphs are recorded into two separate display lists. A single combined
+ * picture cannot be replayed in a frame whose layer order is "all backgrounds, then all
+ * glyphs": replaying the row's background together with its text would let the background of
+ * row {@code r+1} cover the shaped-glyph overflow of row {@code r} painted earlier in the text
+ * pass. The background picture is replayed in the background pass and the text picture in the
+ * text pass, so both keep the same row-local geometry and vertical overflow envelope.</p>
  */
 final class RowPictureCache {
 
@@ -39,9 +47,10 @@ final class RowPictureCache {
     private static final int BUCKET_MASK = BUCKET_COUNT - 1;
     private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
 
-    /** One cached row picture plus the per-row state that is not part of the row's cells. */
+    /** One cached row picture pair plus the per-row state that is not part of the row's cells. */
     static final class Entry {
-        Picture picture;
+        Picture backgroundPicture;
+        Picture textPicture;
         int columns;
         int cursorX;
         int cursorStyle;
@@ -71,7 +80,7 @@ final class RowPictureCache {
         }
     }
 
-    /** Paints one row into a picture; owned by the renderer, invoked by the cache. */
+    /** Paints one row layer into a picture; owned by the renderer, invoked by the cache. */
     @FunctionalInterface
     interface RowRenderer {
         void render(Canvas canvas, TerminalRenderSource source, TerminalRow lineObject,
@@ -122,8 +131,8 @@ final class RowPictureCache {
     private final Entry[] mValues = new Entry[SLOT_COUNT];
     private final byte[] mLengths = new byte[BUCKET_COUNT];
     /**
-     * Small bounded pool of evicted records. A record keeps its recorded {@link Picture}; the
-     * next miss re-records it instead of allocating another Entry and native display list.
+     * Small bounded pool of evicted records. A record keeps its recorded {@link Picture}s; the
+     * next miss re-records them instead of allocating another Entry and native display lists.
      * The pool is capped so clearing / palette changes still release most memory.
      */
     private static final int FREE_ENTRY_LIMIT = 16;
@@ -301,11 +310,12 @@ final class RowPictureCache {
         mRecordBudget.recorded(rowDirty);
     }
 
-    /** Whether a cached picture still describes this row's current inputs. */
+    /** Whether a cached picture pair still describes this row's current inputs. */
     boolean matches(Entry cached, TerminalRow lineObject, int columns, int cursorX,
                     int cursorStyle, int selectionX1, int selectionX2,
                     int cursorOverrideColor) {
-        final boolean pictureMatches = cached.picture != null
+        final boolean pictureMatches = cached.backgroundPicture != null
+                && cached.textPicture != null
                 && cached.version == lineObject.getContentGeneration()
                 && cached.columns == columns;
         // Cursor-only inputs affect the row that actually owns the cursor. A style change
@@ -320,61 +330,86 @@ final class RowPictureCache {
         return pictureMatches && cursorMatches && selectionMatches;
     }
 
-    /** Draw a row picture recorded in row-local coordinates. */
-    void draw(Canvas canvas, Entry cached, float rowTop, float lineSpacing) {
+    /** Draw the background half of a cached row at {@code rowTop}. */
+    void drawBackground(Canvas canvas, Entry cached, float rowTop, float overflowTop) {
+        drawPicture(canvas, cached.backgroundPicture, rowTop, overflowTop);
+    }
+
+    /** Draw the text half of a cached row at {@code rowTop}. */
+    void drawText(Canvas canvas, Entry cached, float rowTop, float overflowTop) {
+        drawPicture(canvas, cached.textPicture, rowTop, overflowTop);
+    }
+
+    private static void drawPicture(Canvas canvas, Picture picture, float rowTop,
+                                    float overflowTop) {
+        if (picture == null) {
+            return;
+        }
         canvas.save();
-        // record() shifts the row down by one line so the picture's clip can start at y=0 and
-        // still leave a full line of vertical overhang above the row. Undo that shift.
-        canvas.translate(0f, rowTop - lineSpacing);
-        canvas.drawPicture(cached.picture);
+        // record() shifts the row down by overflowTop so the picture's clip can start at y=0
+        // and still leave the same overflow above the row. Undo that shift.
+        canvas.translate(0f, rowTop - overflowTop);
+        canvas.drawPicture(picture);
         canvas.restore();
     }
 
     /**
-     * Draw a picture after the caller installed its vertical translation. A contiguous run of
-     * cached rows shares one canvas save/restore and advances the translation by the row pitch,
-     * removing two canvas state calls per cached row compared with {@link #draw}.
-     */
-    void drawTranslated(Canvas canvas, Entry cached) {
-        canvas.drawPicture(cached.picture);
-    }
-
-    /**
-     * Record one row into a local-coordinate display list.
+     * Record one row into two local-coordinate display lists.
      *
-     * <p>The picture is drawn in a coordinate system shifted down by one line: the row itself
-     * starts at y = lineSpacing, so the picture clip [0, 3 * lineSpacing] leaves a full line of
-     * vertical overhang above and below the row. {@link #draw} removes the shift. That keeps the
-     * existing block/box-drawing overhang while making the picture independent of the view's
-     * scroll position.</p>
+     * <p>The pictures are drawn in a coordinate system shifted down by {@code overflowTop}: the
+     * row itself starts at {@code y = overflowTop}, so the picture clip
+     * {@code [0, overflowTop + lineSpacing + overflowBottom]} leaves the shared vertical
+     * overflow envelope above and below the row. The {@code drawText == false} recording paints
+     * cell backgrounds/selection/mismatch fills only; the {@code drawText == true} recording
+     * paints cursor and glyphs with the renderer's background pass switched off.</p>
      */
     void record(Entry cached, TerminalRenderSource source, TerminalRow lineObject, int columns,
                 int cursorX, int selx1, int selx2, int cursorShape, int cursorOverrideColor,
                 boolean reverseVideo, int[] palette, int rawBgColor, float lineSpacing,
-                float fontWidth, RowRenderer renderer) {
-        final float gridRight = columns * fontWidth;
-        final int width = Math.max(1, (int) Math.ceil(gridRight));
-        final int height = Math.max(1, (int) Math.ceil(3f * lineSpacing));
-        if (cached.picture == null) {
-            cached.picture = new Picture();
+                float fontWidth, float overflowTop, float overflowBottom,
+                RowRenderer renderer) {
+        if (cached.backgroundPicture == null) {
+            cached.backgroundPicture = new Picture();
         }
-        final Canvas pictureCanvas = cached.picture.beginRecording(width, height);
+        recordPicture(cached.backgroundPicture, false, source, lineObject, columns, cursorX,
+            selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor, lineSpacing,
+            fontWidth, overflowTop, overflowBottom, renderer);
+        if (cached.textPicture == null) {
+            cached.textPicture = new Picture();
+        }
+        recordPicture(cached.textPicture, true, source, lineObject, columns, cursorX,
+            selx1, selx2, cursorShape, reverseVideo, palette, rawBgColor, lineSpacing,
+            fontWidth, overflowTop, overflowBottom, renderer);
+        cached.columns = columns;
+        cached.cursorX = cursorX;
+        cached.cursorStyle = cursorShape;
+        cached.cursorOverrideColor = cursorOverrideColor;
+        cached.selectionX1 = selx1;
+        cached.selectionX2 = selx2;
+        cached.version = lineObject.getContentGeneration();
+    }
+
+    private static void recordPicture(Picture picture, boolean drawText,
+                                      TerminalRenderSource source, TerminalRow lineObject,
+                                      int columns, int cursorX, int selx1, int selx2,
+                                      int cursorShape, boolean reverseVideo, int[] palette,
+                                      int rawBgColor, float lineSpacing, float fontWidth,
+                                      float overflowTop, float overflowBottom,
+                                      RowRenderer renderer) {
+        final float gridRight = columns * fontWidth;
+        final float clipBottom = overflowTop + lineSpacing + overflowBottom;
+        final int width = Math.max(1, (int) Math.ceil(gridRight));
+        final int height = Math.max(1, (int) Math.ceil(clipBottom));
+        final Canvas pictureCanvas = picture.beginRecording(width, height);
         try {
             // Clip in picture coordinates first: translating before the clip would shift the
             // clip down with the row and leave no overhang above it.
-            pictureCanvas.clipRect(0f, 0f, gridRight, 3f * lineSpacing);
-            pictureCanvas.translate(0f, lineSpacing);
+            pictureCanvas.clipRect(0f, 0f, gridRight, clipBottom);
+            pictureCanvas.translate(0f, overflowTop);
             renderer.render(pictureCanvas, source, lineObject, columns, cursorX, selx1, selx2,
-                    cursorShape, reverseVideo, palette, rawBgColor, lineSpacing, true);
+                    cursorShape, reverseVideo, palette, rawBgColor, lineSpacing, drawText);
         } finally {
-            cached.picture.endRecording();
-            cached.columns = columns;
-            cached.cursorX = cursorX;
-            cached.cursorStyle = cursorShape;
-            cached.cursorOverrideColor = cursorOverrideColor;
-            cached.selectionX1 = selx1;
-            cached.selectionX2 = selx2;
-            cached.version = lineObject.getContentGeneration();
+            picture.endRecording();
         }
     }
     RowPictureCache() {}

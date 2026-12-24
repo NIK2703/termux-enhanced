@@ -41,6 +41,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
 import android.view.accessibility.AccessibilityManager;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
@@ -351,10 +352,11 @@ public final class TerminalView extends View {
     private boolean mFlingDeltaMode;
 
     /**
-     * Bounded grace window that keeps the heavy renderer caches on after the last real scroll
-     * step or over-drag update. It covers the final scroll/fling frame after the producing
-     * state has cleared, and the scroll-bar fade / elastic over-drag tail that keeps
-     * invalidating the whole view after {@link #isFlingActive()} has already turned false.
+     * Bounded grace window that keeps the heavy renderer caches on after the last vertical
+     * gesture scroll step or fling frame. It covers the final frame and the scroll-bar fade
+     * after the producing gesture state has cleared. Only vertical finger drags and their
+     * fling inertia arm it: scrollbar thumb drags, wheel/key scrolls and programmatic jumps
+     * never enable the heavy caches.
      */
     private long mHeavyCacheUntilMs;
     /**
@@ -759,6 +761,27 @@ public final class TerminalView extends View {
      * the pager.
      */
     private final ScrollbarThumbDrawable mScrollbarThumbDrawable = new ScrollbarThumbDrawable();
+    /** Optional scroll-to-bottom button laid over the scrollbar track. */
+    @Nullable private View mScrollToBottomButton;
+    /** Optional input-panel toggle the scroll-to-bottom button shares a horizontal line with. */
+    @Nullable private View mScrollToBottomAnchorView;
+    private final View.OnLayoutChangeListener mScrollToBottomAnchorLayoutListener =
+            (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                    refreshScrollToBottomButtonPosition();
+    /** Whether the scroll-to-bottom button is logically shown (its fade target is 1). */
+    private boolean mScrollToBottomButtonShown;
+    @Nullable private ValueAnimator mScrollToBottomButtonFadeAnimator;
+    @Nullable private GradientDrawable mScrollToBottomButtonBackground;
+    private final int[] mScrollToBottomLocation = new int[2];
+    private final int[] mScrollToBottomParentLocation = new int[2];
+    /** Fade time for the scrollbar's scroll-to-bottom button. */
+    private static final long SCROLL_TO_BOTTOM_BUTTON_FADE_DURATION_MS = 180L;
+    /**
+     * Fallback vertical centre of the input-panel toggle: its 46dp height and 6dp bottom
+     * margin put its centre 29dp above the bottom strip the pager ends on.
+     */
+    private static final float SCROLL_TO_BOTTOM_BUTTON_HEIGHT_DP = 40f;
+    private static final float SCROLL_TO_BOTTOM_ANCHOR_CENTER_DP = 29f;
 
     /** If non-zero, this is the last unicode code point received if that was a combining character. */
     int mCombiningAccent;
@@ -1513,7 +1536,6 @@ public final class TerminalView extends View {
             awakenScrollBars();
         }
         setTopRowDirect(0);
-        armHeavyRendererCacheFrame();
     }
 
     private boolean shouldResetOverdrag() {
@@ -1627,6 +1649,32 @@ public final class TerminalView extends View {
             invalidateScrollbarBand();
             return;
         }
+        // Indic/Bengali shaped clusters can paint into E(r), one row above and below their own
+        // band, and the old overflow has to be cleared when a neighbour changes. Mark the
+        // overflow neighbours of every originally dirty visible row without cascading: the
+        // ascending pass only reaches rows below the scan cursor, the descending pass only rows
+        // above it. Sparse dirty intervals stay sparse.
+        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
+        for (int row = visTop; row <= visBottom; row++) {
+            if (screen.isRowDirty(row)) {
+                for (int d = 1; d <= overflowRows; d++) {
+                    if (row - d >= visTop) {
+                        screen.markRowDirty(row - d);
+                    }
+                }
+            }
+        }
+        for (int row = visBottom; row >= visTop; row--) {
+            if (screen.isRowDirty(row)) {
+                for (int d = 1; d <= overflowRows; d++) {
+                    if (row + d <= visBottom) {
+                        screen.markRowDirty(row + d);
+                    }
+                }
+            }
+        }
+        first = Math.max(visTop, first - overflowRows);
+        last = Math.min(visBottom, last + overflowRows);
         // F2: a moved thumb has to mark its own rows (it is an overlay, and a row the renderer
         // skips as "clean" keeps the thumb's *previous* pixels on top of it).
         // invalidateScrollbarBand() is self-guarding: when the thumb has not moved it
@@ -1712,17 +1760,45 @@ public final class TerminalView extends View {
         }
 
         markRowsIntersectingDirty(top, bottom);
-        invalidate(left, top, getWidth(), bottom);
+        // A row repainted only in the narrow scrollbar strip still has to redraw the glyph
+        // overflow of its neighbours inside that strip, so widen the damage vertically to the
+        // overflow envelope of the rows markRowsIntersectingDirty just marked.
+        int damageTop = top;
+        int damageBottom = bottom;
+        final float rowHeight = visualRowHeight();
+        if (rowHeight > 0f) {
+            final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
+            final float offset = glyphYOffset();
+            final int minRow = Math.max(mTopRow, -mEmulator.getScreen().getActiveTranscriptRows());
+            final int maxRow = mTopRow + mEmulator.mRows - 1;
+            int firstRow = mTopRow + (int) Math.floor((top - offset) / rowHeight) - overflowRows;
+            int lastRow = mTopRow
+                + (int) Math.floor((Math.max(top, bottom - 1) - offset) / rowHeight)
+                + overflowRows;
+            if (firstRow < minRow) {
+                firstRow = minRow;
+            }
+            if (lastRow > maxRow) {
+                lastRow = maxRow;
+            }
+            if (firstRow <= lastRow) {
+                damageTop = Math.max(0, Math.min(getHeight(), rowToPixelTop(firstRow)));
+                damageBottom = Math.max(0, Math.min(getHeight(), rowToPixelTop(lastRow + 1)));
+            }
+        }
+        invalidate(left, damageTop, getWidth(), damageBottom);
     }
 
     /**
      * E2/E3: mark every visible row whose pixel band intersects {@code [yTop, yBottom)} (view
-     * coordinates) dirty, so the next partial repaint re-renders them instead of skipping them as
+     * coordinates), plus the {@link TerminalRenderer#GLYPH_OVERFLOW_ROWS} overflow neighbours,
+     * dirty so the next partial repaint re-renders them instead of skipping them as
      * "content unchanged".
      *
      * <p>Needed for damage that is not caused by a content change: the scrollbar thumb moving,
      * the cursor blinking ({@link #invalidateRowRange(int, int)}). The rows themselves did not
-     * change, but the pixels on top of them did.</p>
+     * change, but the pixels on top of them did — and repainting one row clears the overflow of
+     * its neighbours in that strip.</p>
      */
     private void markRowsIntersectingDirty(int yTop, int yBottom) {
         if (mEmulator == null || mRenderer == null) {
@@ -1736,15 +1812,13 @@ public final class TerminalView extends View {
         final int rows = mEmulator.mRows;
         final float offset = glyphYOffset();
         int first = mTopRow + (int) Math.floor((yTop - offset) / lineSpacing);
-        int last = mTopRow + (int) Math.ceil((yBottom - offset) / lineSpacing);
+        int last = mTopRow
+            + (int) Math.floor((Math.max(yTop, yBottom - 1) - offset) / lineSpacing);
         final int minRow = Math.max(mTopRow, -screen.getActiveTranscriptRows());
         final int maxRow = mTopRow + rows - 1;
-        if (first < minRow) {
-            first = minRow;
-        }
-        if (last > maxRow) {
-            last = maxRow;
-        }
+        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
+        first = Math.max(minRow, first - overflowRows);
+        last = Math.min(maxRow, last + overflowRows);
         for (int row = first; row <= last; row++) {
             screen.markRowDirty(row);
         }
@@ -1760,6 +1834,9 @@ public final class TerminalView extends View {
 
     /** Visual height of one glyph row in view coordinates. */
     private float visualRowHeight() {
+        if (mUseVisualGrid && mRenderer != null) {
+            return mRenderer.scaledRowHeight(mGridScaleY);
+        }
         if (mVisualRowHeight > 0f) {
             return mVisualRowHeight;
         }
@@ -1950,8 +2027,8 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Invalidate the full-width pixel band covering external rows [first, last], clamped to
-     * visible rows.
+     * Invalidate the full-width pixel band covering external rows [first, last] plus their
+     * vertical glyph-overflow envelope, clamped to visible rows.
      *
      * @param markRows F2: when true every row of the band is (re-)marked dirty. That collapses
      *                 the sparse dirty set E2 maintains into its bounding box — the rows *between*
@@ -1971,8 +2048,9 @@ public final class TerminalView extends View {
         if (last < visTop || first > visBottom) {
             return;
         }
-        first = Math.max(first, visTop);
-        last = Math.min(last, visBottom);
+        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
+        first = Math.max(visTop, Math.max(first, visTop) - overflowRows);
+        last = Math.min(visBottom, Math.min(last, visBottom) + overflowRows);
         if (markRows) {
             markRowsDirty(first, last);
         }
@@ -2013,8 +2091,9 @@ public final class TerminalView extends View {
         // rectangle is still only a few cells wide at blink rate.
         int left = (int) Math.floor((col - 1) * cellWidth + mGridOffsetX);
         int right = (int) Math.ceil((col + 2) * cellWidth + mGridOffsetX);
-        int top = rowToPixelTop(extRow);
-        int bottom = rowToPixelTop(extRow + 1);
+        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
+        int top = rowToPixelTop(extRow - overflowRows);
+        int bottom = rowToPixelTop(extRow + 1 + overflowRows);
         left = Math.max(0, left);
         top = Math.max(0, top);
         right = Math.min(right, getWidth());
@@ -2024,7 +2103,12 @@ public final class TerminalView extends View {
         }
         // E2: the cursor is not part of the row's content, so the buffer does not consider it
         // dirty. Without this mark render() would skip the row and the cursor would never blink.
-        mEmulator.getScreen().markRowDirty(extRow);
+        // The same overflow envelope applies to the neighbouring rows whose glyphs may extend
+        // into the cursor's band, so they are repainted along with the cursor row.
+        final int minRow = Math.max(mTopRow, -mEmulator.getScreen().getActiveTranscriptRows());
+        final int maxRow = Math.min(mTopRow + mEmulator.mRows - 1, mEmulator.mRows - 1);
+        markRowsDirty(Math.max(minRow, extRow - overflowRows),
+            Math.min(maxRow, extRow + overflowRows));
         invalidate(left, top, right, bottom);
     }
 
@@ -2926,7 +3010,6 @@ public final class TerminalView extends View {
         mEmulator.setAutoScrollDisabled(mTopRow != 0);
         updateScrollbarThumbView();
         if (resolvedTopRow != oldTopRow) {
-            armHeavyRendererCacheFrame();
             awakenScrollBars();
             invalidate();
         }
@@ -2953,10 +3036,10 @@ public final class TerminalView extends View {
 
     private void doRoutedScroll(MotionEvent event, int rowsDown,
                                 boolean appScrolled, int transcriptRows) {
-        if (rowsDown != 0) {
-            // Every real scroll step (finger drag, wheel, PgUp/PgDn and fling frames) passes
-            // through here. Extend the grace window instead of classifying gestures, covering
-            // the scroll-bar fade frames that outlive the gesture.
+        if (rowsDown != 0 && (mFingerScrollSessionActive || isFlingActive())) {
+            // Only vertical finger drags and their fling inertia extend the grace window,
+            // covering the final frame and scroll-bar fade that outlive the gesture. Wheel,
+            // PgUp/PgDn and other non-gesture scrolls never arm the heavy caches.
             armHeavyRendererCacheFrame();
         }
         notifyUserInteraction();
@@ -3053,9 +3136,6 @@ public final class TerminalView extends View {
             return;
         }
         this.mOverdragPx = px;
-        if (px != 0) {
-            armHeavyRendererCacheFrame();
-        }
         updateScrollbarThumbView();
         invalidate();
     }
@@ -3390,15 +3470,14 @@ public final class TerminalView extends View {
 
     /**
      * Whether this rendered frame should use the renderer's heavy caches (row pictures, shaped
-     * glyph runs and emoji batches). They stay enabled for the whole finger-scroll and
-     * scrollbar-drag sessions, while an elastic over-drag is held, while fling inertia runs, and
-     * until the grace window after the last scroll step / over-drag update expires. Public
-     * render paths never enable them.
+     * glyph runs and emoji batches). They are enabled only for vertical gesture scrolling:
+     * the finger-scroll session, its fling inertia, and the trailing grace window armed by
+     * those steps. Scrollbar thumb drags, wheel/key scrolls and programmatic jumps never
+     * enable them, nor do public render paths.
      */
     private boolean shouldUseHeavyRendererCachesForFrame() {
         if (mEmulator == null
-                || !(mFingerScrollSessionActive || isFlingActive() || mScrollbarDragging
-                    || mOverdragDragging || mOverdragEngaged
+                || !(mFingerScrollSessionActive || isFlingActive()
                     || SystemClock.uptimeMillis() < mHeavyCacheUntilMs)) {
             return false;
         }
@@ -3434,12 +3513,8 @@ public final class TerminalView extends View {
         // transcript grows under us — onScreenUpdated() recomputes mTopRow from the same centre
         // for held, stationary drags. Marks only provide haptic feedback; they never pull the thumb.
         float previousCenterY = mScrollbarDragCenterY;
-        final int previousTopRow = mTopRow;
         mScrollbarDragCenterY = fingerY;
         mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
-        if (mTopRow != previousTopRow) {
-            armHeavyRendererCacheFrame();
-        }
         mScroll.clear();
         performScrollbarMarkFeedback(previousCenterY, mScrollbarDragCenterY);
         // Ask the worker for this viewport before the invalidate below, so the drag can draw the
@@ -4147,7 +4222,6 @@ public final class TerminalView extends View {
 
     private void endScrollbarDrag() {
         mScrollbarDragging = false;
-        armHeavyRendererCacheFrame();
         resetScrollbarMarkFeedback();
         requestParentDisallowIntercept(false);
         animatePromptLabelVisibility(0f);
@@ -4592,6 +4666,14 @@ public final class TerminalView extends View {
     }
 
     @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (changed) {
+            refreshScrollToBottomButtonPosition();
+        }
+    }
+
+    @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         updateSize();
         updateScrollbarThumbView();
@@ -4892,6 +4974,7 @@ public final class TerminalView extends View {
         mScrollbarColorsSet = true;
         // The fill alpha also drives the shadow outline, so the capsule and shadow both change.
         mScrollbarThumbDrawable.coloursChanged();
+        updateScrollToBottomButtonAppearance();
         updateScrollbarThumbView();
         updateScrollbarMarks();
         // The thumb View invalidates itself; only the fallback canvas needs a full repaint.
@@ -4924,6 +5007,263 @@ public final class TerminalView extends View {
     @Nullable
     public View getScrollbarThumbView() {
         return mScrollbarThumbView;
+    }
+
+    /** Returns the scroll-to-bottom button View, or null before the pager binds this page. */
+    @Nullable
+    public View getScrollToBottomButtonView() {
+        return mScrollToBottomButton;
+    }
+
+    /**
+     * Attach the scrollbar's scroll-to-bottom button. The button is a sibling View so it can
+     * share the thumb's elevation shadow; this view owns its position, visibility and tap.
+     */
+    public void setScrollToBottomButtonView(@Nullable View scrollToBottomButton) {
+        if (mScrollToBottomButton == scrollToBottomButton) {
+            return;
+        }
+        cancelScrollToBottomButtonFadeAnimator();
+        if (mScrollToBottomButton != null) {
+            mScrollToBottomButton.setOnClickListener(null);
+            mScrollToBottomButton.setVisibility(View.INVISIBLE);
+            mScrollToBottomButton.setAlpha(0f);
+            mScrollToBottomButton.setClickable(false);
+        }
+        mScrollToBottomButtonShown = false;
+        mScrollToBottomButton = scrollToBottomButton;
+        mScrollToBottomButtonBackground = null;
+        if (scrollToBottomButton != null) {
+            applyScrollToBottomButtonLayoutParams(scrollToBottomButton);
+            GradientDrawable capsule = new GradientDrawable();
+            capsule.setShape(GradientDrawable.RECTANGLE);
+            mScrollToBottomButtonBackground = capsule;
+            scrollToBottomButton.setBackground(capsule);
+            scrollToBottomButton.setVisibility(View.INVISIBLE);
+            scrollToBottomButton.setAlpha(0f);
+            scrollToBottomButton.setFocusable(false);
+            scrollToBottomButton.setOnClickListener(v -> scrollToBottom());
+            scrollToBottomButton.setClickable(false);
+            updateScrollToBottomButtonAppearance();
+        }
+        updateScrollToBottomButton();
+    }
+
+    /**
+     * Anchor the scroll-to-bottom button's vertical centre to {@code anchorView}, so it stays on
+     * the same horizontal line as the input-panel toggle while that control moves.
+     */
+    public void setScrollToBottomAnchorView(@Nullable View anchorView) {
+        if (mScrollToBottomAnchorView == anchorView) {
+            return;
+        }
+        if (mScrollToBottomAnchorView != null) {
+            mScrollToBottomAnchorView.removeOnLayoutChangeListener(
+                    mScrollToBottomAnchorLayoutListener);
+        }
+        mScrollToBottomAnchorView = anchorView;
+        if (anchorView != null && isAttachedToWindow()) {
+            anchorView.addOnLayoutChangeListener(mScrollToBottomAnchorLayoutListener);
+        }
+        updateScrollToBottomButtonPosition();
+    }
+
+    /** Re-align the scroll-to-bottom button after its anchor moved (for example a tab-panel lift). */
+    public void refreshScrollToBottomButtonPosition() {
+        View button = mScrollToBottomButton;
+        if (button != null && button.getVisibility() == View.VISIBLE) {
+            updateScrollToBottomButtonPosition();
+        }
+    }
+
+    private void applyScrollToBottomButtonLayoutParams(@NonNull View button) {
+        int width = Math.max(0, mScrollbarWidth - 4);
+        int height = Math.max(0, Math.round(dpToPx(SCROLL_TO_BOTTOM_BUTTON_HEIGHT_DP, mDensity)));
+        ViewGroup.LayoutParams params = button.getLayoutParams();
+        if (params == null) {
+            button.setLayoutParams(new ViewGroup.LayoutParams(width, height));
+        } else if (params.width != width || params.height != height) {
+            params.width = width;
+            params.height = height;
+            button.setLayoutParams(params);
+        }
+    }
+
+    private void updateScrollToBottomButtonAppearance() {
+        View button = mScrollToBottomButton;
+        GradientDrawable background = mScrollToBottomButtonBackground;
+        if (button == null || background == null) {
+            return;
+        }
+        float width = Math.max(0, mScrollbarWidth - 4);
+        background.setCornerRadius(width / 2f);
+        int fill = mScrollbarColorsSet ? mScrollbarInactiveColor : fallbackScrollbarColor(13);
+        int stroke = mScrollbarColorsSet ? mScrollbarActiveColor : fallbackScrollbarColor(31);
+        int strokePx = Math.max(1, Math.round(mScrollbarThumbStrokePaint.getStrokeWidth()));
+        background.setColor(fill);
+        background.setStroke(strokePx, stroke);
+        button.invalidateOutline();
+    }
+
+    private void updateScrollToBottomButtonPosition() {
+        View button = mScrollToBottomButton;
+        if (button == null || !(button.getParent() instanceof View)
+                || button.getParent() != getParent()) {
+            return;
+        }
+        View parent = (View) button.getParent();
+        if (parent.getWidth() <= 0 || parent.getHeight() <= 0) {
+            return;
+        }
+        // Same horizontal placement as the resting thumb: right inset of the scrollbar track.
+        float x = getX() + getWidth() - mScrollbarWidth + 2f;
+        float centerY = computeScrollToBottomButtonCenterYInParent(parent);
+        int buttonHeight = Math.max(0, Math.round(dpToPx(SCROLL_TO_BOTTOM_BUTTON_HEIGHT_DP, mDensity)));
+        float y = centerY - buttonHeight / 2f;
+        if (button.getX() != x) {
+            button.setX(x);
+        }
+        if (button.getY() != y) {
+            button.setY(y);
+        }
+    }
+
+    /** Centre Y of the scroll-to-bottom button in its parent's coordinates. */
+    private float computeScrollToBottomButtonCenterYInParent(@NonNull View parent) {
+        View anchor = mScrollToBottomAnchorView;
+        if (anchor != null && anchor.getVisibility() != View.GONE
+                && anchor.getHeight() > 0 && parent.isAttachedToWindow()) {
+            anchor.getLocationInWindow(mScrollToBottomLocation);
+            parent.getLocationInWindow(mScrollToBottomParentLocation);
+            return mScrollToBottomLocation[1] + anchor.getHeight() / 2f
+                    - mScrollToBottomParentLocation[1];
+        }
+        float centerY = parent.getHeight()
+                - dpToPx(SCROLL_TO_BOTTOM_ANCHOR_CENTER_DP, mDensity);
+        if (anchor != null) {
+            // A GONE toggle keeps its last resting layout slot; still follow the tab-strip
+            // lift so the button does not sink under the over-terminal strip.
+            centerY += anchor.getTranslationY();
+        }
+        return centerY;
+    }
+
+    /**
+     * Bounds, in this view's coordinates, where the scroll-to-bottom button would sit for a
+     * scroll position, or false when that position keeps the button hidden. Mirrors the live
+     * visibility rule so an overview closing flight can land on a session whose page is not
+     * bound yet.
+     */
+    public boolean computeScrollToBottomButtonBounds(@Nullable TerminalEmulator emulator,
+                                                    int topRow, int savedTranscriptRows,
+                                                    @NonNull Rect out) {
+        out.setEmpty();
+        if (emulator == null || getWidth() <= 0 || getHeight() <= 0
+                || !(getParent() instanceof View)) {
+            return false;
+        }
+        final View parent = (View) getParent();
+        if (parent.getWidth() <= 0 || parent.getHeight() <= 0) {
+            return false;
+        }
+        final RectF thumbRect = new RectF();
+        if (!computeScrollbarThumbBounds(emulator, topRow, savedTranscriptRows, thumbRect)) {
+            return false;
+        }
+        final float thumbHeight = thumbRect.height();
+        if (!(thumbHeight > 0f && getHeight() - thumbRect.bottom > thumbHeight)) {
+            return false;
+        }
+        final int width = Math.max(0, mScrollbarWidth - 4);
+        final int height = Math.max(0, Math.round(dpToPx(SCROLL_TO_BOTTOM_BUTTON_HEIGHT_DP, mDensity)));
+        if (width <= 0 || height <= 0) {
+            return false;
+        }
+        final float left = getX() + getWidth() - mScrollbarWidth + 2f - getLeft();
+        final float top = computeScrollToBottomButtonCenterYInParent(parent)
+                - height / 2f - getTop();
+        out.set(Math.round(left), Math.round(top),
+                Math.round(left) + width, Math.round(top) + height);
+        return !out.isEmpty();
+    }
+
+    private void updateScrollToBottomButton() {
+        View button = mScrollToBottomButton;
+        if (button == null) {
+            return;
+        }
+        boolean show = false;
+        if (mEmulator != null && getWidth() > 0 && getHeight() > 0
+                && getParent() != null && button.getParent() == getParent()) {
+            int range = getScrollbarRange();
+            if (range > 0) {
+                RectF thumbRect = computeThumbRect();
+                float thumbHeight = thumbRect.height();
+                float gapBelowThumb = getHeight() - thumbRect.bottom;
+                show = thumbHeight > 0f && gapBelowThumb > thumbHeight;
+            }
+        }
+        setScrollToBottomButtonShown(show);
+    }
+
+    private void setScrollToBottomButtonShown(boolean show) {
+        if (mScrollToBottomButtonShown == show) {
+            return;
+        }
+        mScrollToBottomButtonShown = show;
+        View button = mScrollToBottomButton;
+        if (button == null) {
+            return;
+        }
+        cancelScrollToBottomButtonFadeAnimator();
+        float start = button.getAlpha();
+        float target = show ? 1f : 0f;
+        if (show) {
+            updateScrollToBottomButtonPosition();
+            button.setVisibility(View.VISIBLE);
+            button.setClickable(true);
+        } else {
+            button.setClickable(false);
+        }
+        if (start == target) {
+            button.setAlpha(target);
+            if (!show) {
+                button.setVisibility(View.INVISIBLE);
+            }
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(start, target);
+        animator.setDuration(SCROLL_TO_BOTTOM_BUTTON_FADE_DURATION_MS);
+        animator.setInterpolator(new DecelerateInterpolator());
+        animator.addUpdateListener(animation -> {
+            if (mScrollToBottomButtonFadeAnimator == animation) {
+                button.setAlpha((float) animation.getAnimatedValue());
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (mScrollToBottomButtonFadeAnimator != animation) {
+                    return;
+                }
+                mScrollToBottomButtonFadeAnimator = null;
+                button.setAlpha(target);
+                if (!mScrollToBottomButtonShown) {
+                    button.setVisibility(View.INVISIBLE);
+                }
+            }
+        });
+        mScrollToBottomButtonFadeAnimator = animator;
+        animator.start();
+    }
+
+    private void cancelScrollToBottomButtonFadeAnimator() {
+        ValueAnimator animator = mScrollToBottomButtonFadeAnimator;
+        if (animator == null) {
+            return;
+        }
+        mScrollToBottomButtonFadeAnimator = null;
+        cancelAnimator(animator);
     }
 
     /** Returns the prompt-mark overlay, or null before the pager binds this terminal page. */
@@ -4993,6 +5333,7 @@ public final class TerminalView extends View {
     }
 
     private void updateScrollbarThumbView() {
+        updateScrollToBottomButton();
         View thumb = this.mScrollbarThumbView;
         if (thumb == null) {
             return;
@@ -5290,6 +5631,25 @@ public final class TerminalView extends View {
         updateScrollbarThumbView();
     }
 
+    /** Jump to the live bottom, re-enable auto-scroll and clear any scroll motion in flight. */
+    public void scrollToBottom() {
+        if (mEmulator == null) {
+            return;
+        }
+        if (mScrollbarDragging) {
+            endScrollbarDrag();
+        }
+        cancelPendingWorkerScroll();
+        stopFlingAndClear();
+        resetOverdrag();
+        setTopRowDirect(0);
+        mEmulator.ensureViewportTopRow(0);
+        mEmulator.setAutoScrollDisabled(false);
+        updateScrollbarThumbView();
+        updateScrollbarMarks();
+        invalidate();
+    }
+
     /** Scrolls to the previous OSC 133 prompt, if the shell reports prompts. */
     public void scrollToPreviousPrompt() {
         scrollToPrompt(-1);
@@ -5321,7 +5681,6 @@ public final class TerminalView extends View {
                 // are painted, not which cells they cover, so do not shift the handles here.
                 cancelPendingWorkerScroll();
                 setTopRowDirect(resolvedTopRow);
-                armHeavyRendererCacheFrame();
                 mEmulator.setAutoScrollDisabled(mTopRow != 0);
                 updateScrollbarThumbView();
                 awakenScrollBars();
@@ -5945,6 +6304,11 @@ public final class TerminalView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
 
+        if (mScrollToBottomAnchorView != null) {
+            mScrollToBottomAnchorView.addOnLayoutChangeListener(
+                    mScrollToBottomAnchorLayoutListener);
+        }
+        updateScrollbarThumbView();
         if (mImageCache != null) {
             mImageCache.addListener(mImageDecodeInvalidation);
         }
@@ -6017,6 +6381,10 @@ public final class TerminalView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (mScrollToBottomAnchorView != null) {
+            mScrollToBottomAnchorView.removeOnLayoutChangeListener(
+                    mScrollToBottomAnchorLayoutListener);
+        }
         stopTerminalCursorBlinker();
         stopFlingAndClear();
         resetOverdrag();
@@ -6041,6 +6409,13 @@ public final class TerminalView extends View {
         mPromptLabelFadeAnimator = null;
         mPromptLabelVisibility = 0f;
         resetPromptLabelEmphasis();
+        cancelScrollToBottomButtonFadeAnimator();
+        mScrollToBottomButtonShown = false;
+        if (mScrollToBottomButton != null) {
+            mScrollToBottomButton.setVisibility(View.INVISIBLE);
+            mScrollToBottomButton.setAlpha(0f);
+            mScrollToBottomButton.setClickable(false);
+        }
         if (this.mRenderer != null) {
             this.mRenderer.trimRendererCaches();
         }

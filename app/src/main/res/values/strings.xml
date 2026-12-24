@@ -46,6 +46,7 @@
     <string name="action_create_named_session_confirm">Create</string>
 
     <string name="action_toggle_text_input">Text input</string>
+    <string name="action_scroll_to_bottom">Scroll to bottom</string>
     <string name="action_input_history">Input history</string>
     <string name="action_input_paste">Paste from clipboard</string>
     <string name="action_input_attach">Attach file</string>

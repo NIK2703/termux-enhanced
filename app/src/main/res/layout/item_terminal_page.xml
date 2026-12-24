@@ -48,6 +48,25 @@
         android:outlineProvider="background"
         android:visibility="invisible" />
 
+    <!-- Scroll-to-bottom button on the scrollbar. 40dp tall, same width and capsule outline as the
+         thumb; TerminalView positions it over the thumb track and fades it in only while the
+         thumb is more than its own height above the live bottom. -->
+    <ImageButton
+        android:id="@+id/terminal_scroll_to_bottom_button"
+        android:layout_width="20dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|start"
+        android:background="@drawable/terminal_scroll_to_bottom_background"
+        android:clickable="false"
+        android:contentDescription="@string/action_scroll_to_bottom"
+        android:focusable="false"
+        android:outlineProvider="background"
+        android:padding="4dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_scroll_to_bottom"
+        android:tint="?attr/colorControlNormal"
+        android:visibility="invisible" />
+
     <!-- Placeholder overlay, only visible on the trailing placeholder page (hidden by default).
          Holds two independent layers:
            - terminal_directory_picker: the directory list of the right-swipe picker, drawn onto

@@ -643,7 +643,15 @@ public final class TerminalRenderer {
      * configurations never allocate its tables.
      */
     private RowPictureCache mRowCache;
-    private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRow;
+    private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRowForPicture;
+
+    /**
+     * Vertical glyph-overflow envelope, in rows, shared by damage expansion in
+     * {@link TerminalView}, per-row text clipping here, and the row-picture clip in
+     * {@link RowPictureCache}. One row on each side matches the historical frame clip and
+     * row-picture overhang; increasing it requires widening damage by the same amount.
+     */
+    static final int GLYPH_OVERFLOW_ROWS = 1;
 
     /**
      * Frame-scoped switch set by {@link #renderForTerminalView} for the duration of one render
@@ -902,8 +910,6 @@ public final class TerminalRenderer {
     private int[] mPendingVisualBgBands = new int[0];
     private int[] mPendingVisualBgScratch = new int[0];
     private int mPendingVisualBgCount;
-    /** Scratch for {@link KittyImageLayer#computeUnderlayBand}: {firstRow, endRow}. */
-    private final int[] mUnderlayBand = new int[2];
     /** Reused per-frame image geometry; only populated on frames that pass a Kitty layer. */
     private final KittyImageGeometry mImageGeometry = new KittyImageGeometry();
     /**
@@ -1834,30 +1840,16 @@ public final class TerminalRenderer {
         }
         final int[] palette = source.getPalette();
 
-        // Underlay placements only cover a band of rows. Rows outside it keep the normal cached
-        // row picture; only the band needs the background/image/text split. When the band covers
-        // the whole viewport there is nothing left to cache, so the split path is used as-is.
-        final boolean bandedUnderlay;
-        if (hasImageUnderlay) {
-            bandedUnderlay = images.computeUnderlayBand(imageGeometry, topRow, endRow - topRow,
-                    mUnderlayBand)
-                && (mUnderlayBand[0] > 0 || mUnderlayBand[1] < endRow - topRow);
-        } else {
-            bandedUnderlay = false;
-        }
-        final boolean splitForOverlay = hasImageUnderlay;
-        final boolean splitNatural = splitForOverlay && !visualGrid && !bandedUnderlay;
-
+        // All cell backgrounds are painted before any glyph, in both grids, like VTE's two
+        // loops in draw_rows(). Split row pictures let cached natural rows replay on both sides
+        // of that order, so there is no need to bypass the cache around image placements.
         if (allowRowCache) {
             // A visual-grid row picture would bake rounded view coordinates into a record that is
             // reused at other scroll offsets. Keep the cache for the natural grid, where those
             // coordinates are offset-independent, and draw the stretched grid directly. Drop the
             // flag before mRowCache.prepare() so a visual frame does not hash the palette and
             // reset a row-picture cache that it will not use.
-            // A row picture bakes backgrounds and glyphs into one display list, which cannot be
-            // replayed on both sides of the underlay. A banded frame caches every row outside the
-            // underlay band and draws only the band itself split.
-            allowRowCache = !visualGrid && (!splitForOverlay || bandedUnderlay);
+            allowRowCache = !visualGrid;
             if (allowRowCache) {
                 if (mRowCache == null) {
                     mRowCache = new RowPictureCache();
@@ -1991,12 +1983,8 @@ public final class TerminalRenderer {
         mVisualTextGridLeft = visualGridLeft;
         mVisualTextGridTop = visualGridTop;
         mVisualTextRowHeight = visualRowHeight;
-        // The visual text pass installs its own matrix, so it cannot reuse the natural-coordinate
-        // row clip. These are the same extents as gridTop/gridBottom, expressed in view pixels:
-        // one line of slack at each end keeps tall glyphs and block art inside the clip.
-        final int visualClipTop = Math.round(visualGridTop - visualRowHeight);
-        final int visualClipBottom = Math.round(visualGridTop
-            + Math.max(0, endRow - topRow) * visualRowHeight + visualRowHeight);
+        // The visual text pass installs its own matrix and clips each row to its own overflow
+        // envelope in view pixels, using these shared horizontal bounds.
         final int visualClipRight = Math.round(Math.max(
             visualGridLeft + columns * visualCellWidth, viewWidth * contentScaleX));
 
@@ -2022,11 +2010,10 @@ public final class TerminalRenderer {
                 renderVisualBaseFill(source, canvas, topRow, endRow, renderStartRow,
                     renderEndRow, dirtyRect, pixelsValid, forceDraw, baseFillPaint);
             }
-        } else if (splitNatural || bandedUnderlay) {
-            final int bandFirstRow = bandedUnderlay ? topRow + mUnderlayBand[0] : topRow;
-            final int bandLastRow = bandedUnderlay ? topRow + mUnderlayBand[1] : endRow;
-            renderNaturalBaseFill(canvas, topRow, endRow, bandFirstRow, bandLastRow,
-                renderStartRow, renderEndRow, dirtyRect, baseFillPaint, viewLeft, viewRight);
+        } else if (dirtyRect != null) {
+            renderNaturalBaseFill(source, canvas, topRow, endRow, renderStartRow,
+                renderEndRow, dirtyRect, pixelsValid, forceDraw, baseFillPaint,
+                viewLeft, viewRight);
         }
 
         // Ghostty draws images below cell backgrounds right after the base fill. The explicit
@@ -2047,15 +2034,11 @@ public final class TerminalRenderer {
                 renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
                 drawSelection, reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid,
                 forceDraw);
-        } else if (splitNatural || bandedUnderlay) {
-            // The natural grid normally interleaves background and glyphs per row. Split it so
-            // negative-z images can sit between the two layers, matching the reference renderer.
-            // A banded frame pre-paints only the rows the underlay covers.
-            final int bandFirstRow = bandedUnderlay ? topRow + mUnderlayBand[0] : topRow;
-            final int bandLastRow = bandedUnderlay ? topRow + mUnderlayBand[1] : endRow;
-            renderNaturalBackgrounds(source, canvas, topRow, endRow, bandFirstRow, bandLastRow,
-                renderStartRow, renderEndRow, columns, cursorRow, cursorVisible, cursorCol,
-                cursorShape, drawSelection, reverseVideo, palette, rawBgColor);
+        } else {
+            renderNaturalBackgrounds(source, canvas, topRow, endRow, renderStartRow,
+                renderEndRow, columns, cursorRow, cursorVisible, cursorCol, cursorShape,
+                drawSelection, reverseVideo, palette, rawBgColor, dirtyRect, pixelsValid,
+                forceDraw, allowRowCache);
         }
 
         if (hasBelowText) {
@@ -2069,11 +2052,9 @@ public final class TerminalRenderer {
         // this frame. Their cached minifont spans are replayed at frame end instead of switching
         // the matrix per row; rows above it keep the immediate text-then-minifont sequence. B3:
         // the background pre-pass already recorded the last such row while it stored the runs.
-        // Every visual text, cursor and minifont draw uses the same visual matrix, and the grid
-        // clip is constant for the frame, so install both once for the whole text pass instead
-        // of save/setMatrix/clip/restore per row. The cursor stays outside the clip so a bar at
-        // column 0 keeps the half of its stroke that spills left of the grid; minifonts lie
-        // inside the row slack, so the shared clip is equivalent for them.
+        // Every visual text, cursor and minifont draw uses the same visual matrix. The cursor
+        // stays outside the per-row glyph clip so a bar at column 0 keeps the half of its stroke
+        // that spills left of the grid; every text and minifont draw is clipped to E(row).
         final int lastVisualTextRow = mVisualGrid ? mVisualLastTextRow : -1;
         final int visualBatchStartIndex = Math.max(0, lastVisualTextRow - topRow);
         if (mVisualGrid) {
@@ -2085,26 +2066,26 @@ public final class TerminalRenderer {
                     && cursorRow >= renderStartRow && cursorRow < renderEndRow) {
                 drawVisualFrameCursor(canvas, cursorRow - topRow);
             }
-            if (dirtyRect != null) {
-                canvas.clipRect(0, visualClipTop, visualClipRight, visualClipBottom);
-            }
             beginVisualMinifontFrame();
         }
 
-        // The split background pass already painted every row band and cell fill; the text half
-        // must not draw them again over the underlay.
-        mDrawRowBackgrounds = !splitNatural;
+        // The background pass already painted every row band, cell fill, selection and explicit
+        // background; the text half must not draw them again over the underlay.
+        mDrawRowBackgrounds = false;
         if (mVisualGrid) {
             // Dedicated visual text loop: the background pre-pass already stored each row's
             // entry and the row range is already clipped to the dirty region, so there is no
-            // need to compute natural row offsets, underlay bands, cursor/selection state or
-            // row-picture cache keys for skipped rows.
+            // need to compute natural row offsets, cursor/selection state or row-picture cache
+            // keys for skipped rows.
             for (int row = renderStartRow; row < renderEndRow; row++) {
                 final int visualRowIndex = row - topRow;
                 final VisualRunCacheEntry entry = mVisualRowEntries[visualRowIndex];
-                if (entry == null) {
+                if (entry == null || (!entry.hasVectorText
+                        && (entry.minifontGlyphCount <= 0 || row >= lastVisualTextRow))) {
                     continue;
                 }
+                canvas.save();
+                clipVisualTextRow(canvas, visualRowIndex, visualClipRight);
                 if (entry.hasVectorText) {
                     mVisualTextBaseline = visualBaseline(
                         mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight,
@@ -2116,6 +2097,7 @@ public final class TerminalRenderer {
                         mVisualRowBoundaries[visualRowIndex],
                         mVisualRowBoundaries[visualRowIndex + 1]);
                 }
+                canvas.restore();
             }
         } else {
             // Partial repaint: visit only rows that intersect the dirty render window.
@@ -2123,44 +2105,23 @@ public final class TerminalRenderer {
             // identical to the whole-viewport loop.
             final int startRow = Math.max(topRow, renderStartRow);
             final int stopRow = Math.min(endRow, renderEndRow);
+            final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
+            final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
+            final float overflow = rowOverflowPx();
             float heightOffset = mRenderLineSpacingAndAscent
                 + (startRow - topRow) * mRenderLineSpacing;
-            // Cached row pictures replay at a fixed offset from rowTop. Consecutive cache hits
-            // share one save/restore and translate only by the pitch advance between pictures,
-            // avoiding two canvas state calls per cached row on a full or sparse frame.
-            boolean cachedBatchOpen = false;
-            float cachedBatchTop = 0f;
-            final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
             for (int row = startRow; row < stopRow; row++) {
                 heightOffset += mRenderLineSpacing;
-                final int viewportRow = row - topRow;
-                final boolean rowInUnderlayBand = bandedUnderlay
-                    && viewportRow >= mUnderlayBand[0] && viewportRow < mUnderlayBand[1];
-
                 // E2: skip rows whose content did not change. The pixels they show are still the
                 // ones from the previous frame, so neither the base fill nor any glyph is needed.
                 // The cursor is not part of the row's content, so the view marks the old and new
                 // cursor rows dirty itself when the cursor moves. A full frame without the
                 // row-picture cache never consults the dirty bit: every visible row is drawn.
-                final boolean rowDirty = (allowRowCache || dirtyRect != null)
-                    && source.isRowDirty(row);
-                if (!splitNatural && dirtyRect != null && pixelsValid && !forceDraw
-                        && !rowDirty) {
+                if (skipCleanRows && !source.isRowDirty(row)) {
                     continue;
                 }
 
                 final float rowTop = heightOffset - mRenderLineSpacing;
-                // F1/F4: full repaints are covered by drawColor(); partial repaints must fill the
-                // whole view band, margins included, before the glyph grid is clipped. The banded
-                // underlay pre-pass already filled its own rows.
-                if (dirtyRect != null && !splitNatural && !rowInUnderlayBand) {
-                    if (cachedBatchOpen) {
-                        canvas.restore();
-                        cachedBatchOpen = false;
-                    }
-                    canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
-                }
-
                 final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
                 int selx1 = drawSelection ? source.getSelectionStartCol(row) : -1;
                 int selx2 = drawSelection ? source.getSelectionEndCol(row) : -1;
@@ -2168,105 +2129,55 @@ public final class TerminalRenderer {
                     selx1 = -1;
                     selx2 = -1;
                 }
-
                 final TerminalRow lineObject = source.getLineOrBlank(row);
                 final boolean blankRow = lineObject.isBlankAndUniform();
-                final long rowCacheKey = allowRowCache && !blankRow && !rowInUnderlayBand
-                    ? RowPictureCache.keyFor(lineObject, columns, cursorX, cursorShape,
-                        cursorOverrideColor, selx1, selx2)
-                    : 0L;
 
-                RowPictureCache.Entry cached = null;
-                if (allowRowCache && !blankRow && !rowDirty && !rowInUnderlayBand) {
-                    cached = mRowCache.get(rowCacheKey);
+                // A cached row's two pictures were recorded (or replayed) in the background
+                // pass. Matching on content generation and row-local inputs lets an overflow
+                // neighbour with unchanged content replay its text picture instead of being
+                // re-recorded just because the dirty bit marks it for repaint.
+                boolean drawnCachedText = false;
+                if (allowRowCache && !blankRow) {
+                    final long rowCacheKey = RowPictureCache.keyFor(lineObject, columns, cursorX,
+                        cursorShape, cursorOverrideColor, selx1, selx2);
+                    final RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                             cursorShape, selx1, selx2, cursorOverrideColor)) {
-                        final float pictureTop = rowTop - mRenderLineSpacing;
-                        if (!cachedBatchOpen) {
-                            // record() shifts the row down by one line so the picture's clip
-                            // starts at y=0 and still leaves a full line of overhang above it.
-                            canvas.save();
-                            canvas.translate(0f, pictureTop);
-                            cachedBatchOpen = true;
-                        } else {
-                            canvas.translate(0f, pictureTop - cachedBatchTop);
-                        }
-                        cachedBatchTop = pictureTop;
-                        mRowCache.drawTranslated(canvas, cached);
-                        continue;
+                        mRowCache.drawText(canvas, cached, rowTop, overflow);
+                        drawnCachedText = true;
                     }
                 }
-                if (cachedBatchOpen) {
+                if (!drawnCachedText) {
+                    canvas.save();
+                    clipNaturalRow(canvas, rowTop, heightOffset, clipRight);
+                    mDrawRowBackgrounds = false;
+                    renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
+                        cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
+                    mDrawRowBackgrounds = true;
                     canvas.restore();
-                    cachedBatchOpen = false;
                 }
 
-                // E2: the dirty bit is dropped only after the row is known to be rendered. On a
+                // E2: the dirty bit is dropped only after the row's text has been painted. On a
                 // full frame the view clears the whole pending set after a successful frame.
                 if (dirtyRect != null) {
                     source.clearRowDirty(row);
                 }
-
-                // N1 cache admission. A dirty row is recorded only while the frame is sparse; when
-                // many rows changed at once, recording all of them would cost more than the direct
-                // draw and would recreate the full-screen cache-fill spike. Clean rows may still
-                // fill the cache, but only up to the per-frame budget. Dirty records are bounded
-                // by the dirty gate, clean records by the budget; together they cap the frame at
-                // 16. A row inside the underlay band is never recorded: its picture would bake the
-                // layer order this frame is drawing around the image.
-                final boolean cacheableRow = allowRowCache && !blankRow && !rowInUnderlayBand;
-                final boolean recordThisRow = cacheableRow && mRowCache.shouldRecordRow(rowDirty);
-
-                // The banded pre-pass painted the band's fills; the text half must not repeat
-                // them.
-                mDrawRowBackgrounds = !splitNatural && !rowInUnderlayBand;
-                if (recordThisRow) {
-                    if (cached == null) {
-                        cached = mRowCache.createEntry();
-                    }
-                    mRowCache.record(cached, source, lineObject, columns, cursorX,
-                            selx1, selx2, cursorShape, cursorOverrideColor, reverseVideo,
-                            palette, rawBgColor, mRenderLineSpacing, mFontWidth,
-                            mRowPictureRenderer);
-                    if (mEmojiBatchSeenInRow) {
-                        // The row holds a pending emoji batch recorded on this frame. Replaying
-                        // its recorded picture once is pixel-equivalent to drawing the row
-                        // again, but the picture must not enter the cache: it froze the legacy
-                        // drawTextRun call and the batch would never promote. Draw it, drop the
-                        // entry, and let the next frame promote the batch before recording.
-                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
-                        mRowCache.remove(rowCacheKey, cached);
-                    } else {
-                        mRowCache.put(rowCacheKey, cached);
-                        mRowCache.draw(canvas, cached, rowTop, mRenderLineSpacing);
-                        mRowCache.onRowRecorded(rowDirty);
-                    }
-                } else {
-                    if (dirtyRect != null) {
-                        canvas.save();
-                        canvas.clipRect(0f, gridTop, clipRight, gridBottom);
-                    }
-                    renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2,
-                            cursorShape, reverseVideo, palette, rawBgColor, heightOffset, true);
-                    if (dirtyRect != null) {
-                        canvas.restore();
-                    }
-                }
-            }
-            if (cachedBatchOpen) {
-                canvas.restore();
             }
         }
 
         mDrawRowBackgrounds = true;
         if (mVisualGrid) {
-            flushVisualMinifontBatch(canvas, visualBatchStartIndex);
+            flushVisualMinifontBatch(canvas, visualBatchStartIndex, visualClipRight);
             releaseVisualFrameEntries();
             endVisualMinifontFrame();
             if (cursorVisible && cursorShape == TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
                     && cursorRow >= topRow && cursorRow < endRow
                     && cursorRow >= renderStartRow && cursorRow < renderEndRow) {
-                drawVisualHollowCursor(canvas, cursorRow - topRow);
+                final int visualRowIndex = cursorRow - topRow;
+                canvas.save();
+                clipVisualTextRow(canvas, visualRowIndex, visualClipRight);
+                drawVisualHollowCursor(canvas, visualRowIndex);
+                canvas.restore();
             }
             canvas.restore();
         }
@@ -2290,30 +2201,35 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Natural-grid half of the image-underlay split: paints explicit cell backgrounds and
-     * selection, but no cursor or glyphs. The main loop then draws the cursor and text.
-     * Base fills ran earlier, before {@code below_background} images.
+     * Natural-grid background half of the two-pass frame: paints every explicit cell background,
+     * selection and mismatch fill for the rows that this frame redraws, before any glyph from any
+     * row. Base fills ran earlier, before {@code below_background} images, and cursor/glyphs run
+     * after {@code below_text} images.
      *
-     * <p>Only rows in {@code [bandFirstRow, bandLastRow)} are painted. A band that covers the
-     * whole viewport passes the full range (the unsplit-underlay frame); a narrower band lets the
-     * other rows keep their cached row pictures.</p>
+     * <p>Cached rows replay their background picture here and their text picture in the text
+     * half; recording a cache miss fills both halves once so the two passes stay aligned.</p>
      */
     private void renderNaturalBackgrounds(TerminalRenderSource source, Canvas canvas, int topRow,
-                                          int endRow, int bandFirstRow, int bandLastRow,
-                                          int renderStartRow, int renderEndRow,
+                                          int endRow, int renderStartRow, int renderEndRow,
                                           int columns, int cursorRow, boolean cursorVisible,
                                           int cursorCol, int cursorShape, boolean drawSelection,
-                                          boolean reverseVideo, int[] palette, int rawBgColor) {
+                                          boolean reverseVideo, int[] palette, int rawBgColor,
+                                          Rect dirtyRect, boolean pixelsValid, boolean forceDraw,
+                                          boolean allowRowCache) {
         mDrawRowBackgrounds = true;
-        // Only the intersection of the dirty render window and the underlay band is
-        // painted. Starting there also keeps the partial-repaint cost proportional to
-        // the damaged rows instead of the viewport height.
-        final int startRow = Math.max(topRow, Math.max(renderStartRow, bandFirstRow));
-        final int stopRow = Math.min(endRow, Math.min(renderEndRow, bandLastRow));
+        final int startRow = Math.max(topRow, renderStartRow);
+        final int stopRow = Math.min(endRow, renderEndRow);
+        final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
+        final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
+        final float overflow = rowOverflowPx();
         float heightOffset = mRenderLineSpacingAndAscent
             + (startRow - topRow) * mRenderLineSpacing;
         for (int row = startRow; row < stopRow; row++) {
             heightOffset += mRenderLineSpacing;
+            if (skipCleanRows && !source.isRowDirty(row)) {
+                continue;
+            }
+            final float rowTop = heightOffset - mRenderLineSpacing;
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = drawSelection ? source.getSelectionStartCol(row) : -1;
             int selx2 = drawSelection ? source.getSelectionEndCol(row) : -1;
@@ -2322,9 +2238,42 @@ public final class TerminalRenderer {
                 selx2 = -1;
             }
             final TerminalRow lineObject = source.getLineOrBlank(row);
+            final boolean blankRow = lineObject.isBlankAndUniform();
+            final boolean rowDirty = source.isRowDirty(row);
+            if (allowRowCache && !blankRow) {
+                final long rowCacheKey = RowPictureCache.keyFor(lineObject, columns, cursorX,
+                    cursorShape, cursorOverrideColor, selx1, selx2);
+                RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
+                if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
+                        cursorShape, selx1, selx2, cursorOverrideColor)) {
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
+                    continue;
+                }
+                // N1: cache admission stays bounded by the frame's record budget. A row with a
+                // pending emoji batch is drawn once from its recorded pictures but never cached,
+                // so the batch can promote on a later frame.
+                if (mRowCache.shouldRecordRow(rowDirty)) {
+                    if (cached == null) {
+                        cached = mRowCache.createEntry();
+                    }
+                    mRowCache.record(cached, source, lineObject, columns, cursorX, selx1, selx2,
+                        cursorShape, cursorOverrideColor, reverseVideo, palette, rawBgColor,
+                        mRenderLineSpacing, mFontWidth, overflow, overflow, mRowPictureRenderer);
+                    final boolean emojiPending = mEmojiBatchSeenInRow;
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
+                    if (emojiPending) {
+                        mRowCache.remove(rowCacheKey, cached);
+                    } else {
+                        mRowCache.put(rowCacheKey, cached);
+                        mRowCache.onRowRecorded(rowDirty);
+                    }
+                    continue;
+                }
+            }
             renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2, cursorShape,
                 reverseVideo, palette, rawBgColor, heightOffset, false);
         }
+        mDrawRowBackgrounds = true;
     }
 
     private void drawImageBand(Canvas canvas, KittyImageLayer images,
@@ -3360,25 +3309,83 @@ public final class TerminalRenderer {
     }
 
     /**
-     * Base-fill the dirty natural rows in the underlay band before {@code below_background}
-     * images are drawn. Full frames already received their base fill from {@code drawColor()}.
+     * Base-fill the rows this partial natural frame will redraw, before
+     * {@code below_background} images are drawn. Full frames already received their base fill
+     * from {@code drawColor()}. Dirty gating matches the background and text halves so the
+     * three passes operate on the exact same row set.
      */
-    private void renderNaturalBaseFill(Canvas canvas, int topRow, int endRow,
-                                       int bandFirstRow, int bandLastRow,
-                                       int renderStartRow, int renderEndRow,
-                                       Rect dirtyRect, Paint baseFillPaint,
+    private void renderNaturalBaseFill(TerminalRenderSource source, Canvas canvas,
+                                       int topRow, int endRow, int renderStartRow,
+                                       int renderEndRow, Rect dirtyRect, boolean pixelsValid,
+                                       boolean forceDraw, Paint baseFillPaint,
                                        float viewLeft, float viewRight) {
         if (dirtyRect == null) {
             return;
         }
-        final int startRow = Math.max(topRow, Math.max(renderStartRow, bandFirstRow));
-        final int stopRow = Math.min(endRow, Math.min(renderEndRow, bandLastRow));
+        final int startRow = Math.max(topRow, renderStartRow);
+        final int stopRow = Math.min(endRow, renderEndRow);
+        final boolean skipCleanRows = pixelsValid && !forceDraw;
         float heightOffset = mRenderLineSpacingAndAscent
             + (startRow - topRow) * mRenderLineSpacing;
         for (int row = startRow; row < stopRow; row++) {
             heightOffset += mRenderLineSpacing;
+            if (skipCleanRows && !source.isRowDirty(row)) {
+                continue;
+            }
             final float rowTop = heightOffset - mRenderLineSpacing;
             canvas.drawRect(viewLeft, rowTop, viewRight, heightOffset, baseFillPaint);
+        }
+    }
+
+    /** Vertical glyph-overflow envelope of one natural row, in renderer coordinates. */
+    private float rowOverflowPx() {
+        return GLYPH_OVERFLOW_ROWS * mRenderLineSpacing;
+    }
+
+    /**
+     * Row pitch of the stretched visual grid for a caller's vertical scale. TerminalView uses
+     * the same value for damage and row bands, so its pixel rectangles and the renderer's
+     * visual row boundaries cannot diverge through a separate rounding of the fill geometry.
+     */
+    float scaledRowHeight(float contentScaleY) {
+        return mRenderLineSpacing * contentScaleY;
+    }
+
+    /** Clip natural text to E(row) while keeping the existing horizontal grid clip. */
+    private void clipNaturalRow(Canvas canvas, float rowTop, float bottom, float clipRight) {
+        final float overflow = rowOverflowPx();
+        canvas.clipRect(0f, rowTop - overflow, clipRight, bottom + overflow);
+    }
+
+    /**
+     * Clip one visual row's text/minifont to E(row) in view coordinates. The boundaries use
+     * the same rounded origin and pitch formula as the frame's visual row boundaries and
+     * TerminalView's damage rects, so clip and damage cannot disagree by one pixel.
+     */
+    private void clipVisualTextRow(Canvas canvas, int visualRowIndex, int clipRight) {
+        final int top = Math.round(mVisualTextGridTop
+            + (visualRowIndex - GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
+        final int bottom = Math.round(mVisualTextGridTop
+            + (visualRowIndex + 1 + GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
+        canvas.clipRect(0, top, clipRight, bottom);
+    }
+
+    /**
+     * Record one row layer into a {@link RowPictureCache} picture: backgrounds only for the
+     * background half, and cursor/glyphs with backgrounds switched off for the text half.
+     */
+    private void renderRowForPicture(Canvas canvas, TerminalRenderSource source,
+                                     TerminalRow lineObject, int columns, int cursorX,
+                                     int selx1, int selx2, int cursorShape, boolean reverseVideo,
+                                     int[] palette, int rawBgColor, float heightOffset,
+                                     boolean drawText) {
+        final boolean previousBackgrounds = mDrawRowBackgrounds;
+        mDrawRowBackgrounds = !drawText;
+        try {
+            renderRow(canvas, source, lineObject, columns, cursorX, selx1, selx2, cursorShape,
+                reverseVideo, palette, rawBgColor, heightOffset, drawText);
+        } finally {
+            mDrawRowBackgrounds = previousBackgrounds;
         }
     }
 
@@ -4806,14 +4813,17 @@ public final class TerminalRenderer {
      * Replay the bottom rows' cached minifont spans; the visual matrix is already installed for
      * the pass, so the entries are read directly without copying their glyph records.
      */
-    private void flushVisualMinifontBatch(Canvas canvas, int firstRowIndex) {
+    private void flushVisualMinifontBatch(Canvas canvas, int firstRowIndex, int clipRight) {
         for (int rowIndex = firstRowIndex; rowIndex < mVisualRunRows; rowIndex++) {
             final VisualRunCacheEntry entry = mVisualRowEntries[rowIndex];
             if (entry == null || entry.minifontGlyphCount <= 0) {
                 continue;
             }
+            canvas.save();
+            clipVisualTextRow(canvas, rowIndex, clipRight);
             drawVisualMinifontRow(canvas, entry,
                 mVisualRowBoundaries[rowIndex], mVisualRowBoundaries[rowIndex + 1]);
+            canvas.restore();
         }
     }
 

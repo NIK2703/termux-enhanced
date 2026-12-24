@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -17,6 +18,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.R;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStripMetrics;
@@ -154,6 +156,33 @@ public final class OverviewGhostStyle {
         shape.setColor(dragging ? stroke : fill);
         shape.setStroke(dragging ? 0 : Math.max(1, Math.round(0.5f * density)), stroke);
         ghost.setBackground(shape);
+        FloatingShadow.apply(ghost, elevationPx, shadowColor);
+        ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
+        return ghost;
+    }
+
+    /**
+     * Build one styled copy of the live scroll-to-bottom button. Alpha and translation are
+     * driven by the flight exactly like the thumb; the resting fill, stroke, icon tint, padding
+     * and shadow match the live button.
+     */
+    public static View scrollToBottomButtonGhost(@NonNull Context context, @NonNull Rect rect,
+                                                 int fill, int stroke, int iconTint,
+                                                 int elevationPx, int shadowColor) {
+        final ImageView ghost = new ImageView(context);
+        ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        final float density = context.getResources().getDisplayMetrics().density;
+        final GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.RECTANGLE);
+        shape.setCornerRadius(rect.width() / 2f);
+        shape.setColor(fill);
+        shape.setStroke(Math.max(1, Math.round(0.5f * density)), stroke);
+        ghost.setBackground(shape);
+        final int padding = Math.round(4f * density);
+        ghost.setPadding(padding, padding, padding, padding);
+        ghost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        ghost.setImageResource(R.drawable.ic_scroll_to_bottom);
+        ghost.setColorFilter(iconTint, PorterDuff.Mode.SRC_ATOP);
         FloatingShadow.apply(ghost, elevationPx, shadowColor);
         ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
         return ghost;

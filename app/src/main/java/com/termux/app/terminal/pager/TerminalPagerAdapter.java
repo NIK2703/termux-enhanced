@@ -627,6 +627,8 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // IME/gesture access (e.g. onCreateInputConnection) with a NullPointerException.
         if (holder.mTerminalView != null) {
             holder.mTerminalView.setTerminalViewClient(mViewClient);
+            holder.mTerminalView.setScrollToBottomAnchorView(
+                    mActivity.findViewById(R.id.toggle_text_input_button));
             // Margins and transparency too, so even the not-yet-bound placeholder page carries
             // the configured inset / alpha (a page created mid-swipe must not appear opaque).
             applyPerPageConfig(holder.mTerminalView);
@@ -1236,6 +1238,8 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
                 mTerminalView.setScrollbarThumbView(scrollbarThumb);
                 mTerminalView.setScrollbarMarksView(
                     itemView.findViewById(R.id.terminal_scrollbar_marks));
+                mTerminalView.setScrollToBottomButtonView(
+                    itemView.findViewById(R.id.terminal_scroll_to_bottom_button));
             }
             mHintContainer = itemView.findViewById(R.id.terminal_placeholder_hint_container);
             mHintPlus = itemView.findViewById(R.id.terminal_placeholder_hint_plus);
