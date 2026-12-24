@@ -403,6 +403,7 @@
     <string name="session_overview_session_selected_description">%1$s, phiên terminal, đã chọn</string>
     <string name="session_overview_close_session_description">Đóng phiên %1$s</string>
     <string name="swipe_rightmost_new_tab_title">Vuốt thẻ ngoài cùng bên phải để tạo phiên mới</string>
+    <string name="tab_strip_scrolls_pager_title">Chuyển giữa các terminal khi vuốt thanh thẻ</string>
     <string name="gesture_directory_history_title">Hiển thị lịch sử thư mục trong thao tác vuốt</string>
     <string name="new_tab_in_active_session_directory_title">Mở thẻ mới trong thư mục của phiên hiện tại</string>
     <string name="new_tab_placeholder_hint">Phiên mới</string>
@@ -532,6 +533,17 @@
 
     <string name="terminal_stretch_glyph_grid_title">Kéo giãn lưới ký tự terminal</string>
     <string name="terminal_stretch_glyph_grid_summary">Lấp đầy vùng vẽ bằng lưới ô trong khi giữ nguyên tỷ lệ tự nhiên của văn bản.</string>
+    <string name="terminal_select_line_on_long_press_title">Chọn toàn bộ dòng khi nhấn giữ</string>
+    <string name="terminal_long_press_drag_action_title">Hành động khi kéo sau thao tác nhấn giữ</string>
+    <string name="terminal_long_press_drag_action_text_selection">Chọn văn bản</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Di chuyển con trỏ chuột khi giữ nút trái</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Gửi phím mũi tên theo hướng kéo</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Bước của cử chỉ mũi tên ngang</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Bước của cử chỉ mũi tên dọc</string>
+    <string name="terminal_haptic_feedback_title">Phản hồi xúc giác</string>
+    <string name="terminal_haptic_overview_card_hover_title">Di chuột qua thẻ terminal trong chế độ tổng quan</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Vượt qua một dấu khi kéo con trượt thanh cuộn</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Bước của cử chỉ mũi tên trong terminal</string>
 
     <string name="bell_character_title">Hành vi chuông</string>
 
@@ -568,6 +580,8 @@
 
 
     <string name="scroll_on_new_output_title">Cuộn khi có đầu ra mới</string>
+    <string name="terminal_fling_velocity_title">Tốc độ cuộn theo quán tính tối đa</string>
+    <string name="terminal_fling_friction_title">Lực cản cuộn theo quán tính</string>
 
     <string name="terminal_onclick_url_open_title">Mở liên kết khi nhấn</string>
     <string name="title_open_url">Mở liên kết?</string>
@@ -898,13 +912,26 @@
     <string name="termux_osc133_filter_mode_statuses">Trạng thái</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Dấu thanh cuộn</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Thông báo, trạng thái</string>
     <string name="termux_osc133_filter_prefix">Tiền tố</string>
     <string name="termux_osc133_filter_prefix_required">Nhập tiền tố</string>
     <string name="termux_osc133_filter_mode_required">Chọn ít nhất một tùy chọn</string>
     <string name="termux_osc133_filter_duplicate">Bộ lọc này đã tồn tại</string>
     <string name="termux_osc133_filter_add">Thêm</string>
     <string name="termux_osc133_filter_save">Lưu</string>
+
+    <!-- Bộ nhớ đệm cuộn và các tiền tố loại trừ nó. -->
+    <string name="termux_scroll_cache_enabled_title">Bộ nhớ đệm cho cuộn đầu ra</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Loại trừ bộ nhớ đệm cuộn cho các thẻ có tiền tố</string>
+    <string name="termux_scroll_cache_summary">Bộ nhớ đệm cuộn cải thiện hiệu suất khi cuộn terminal bằng cử chỉ dọc, nhưng khi các cập nhật của terminal không gắn với dịch chuyển dòng theo chiều dọc thì nó gây thêm tải không cần thiết.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Tiền tố của các thẻ bị loại trừ khỏi bộ nhớ đệm cuộn</string>
+    <string name="termux_scroll_cache_filters_close">Đóng</string>
+    <string name="termux_scroll_cache_filters_empty">Không có bộ lọc</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Bộ lọc</string>
+    <string name="termux_scroll_cache_filter_prefix">Tiền tố</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Nhập tiền tố</string>
+    <string name="termux_scroll_cache_filter_duplicate">Bộ lọc này đã tồn tại</string>
+    <string name="termux_scroll_cache_filter_add">Thêm</string>
+    <string name="termux_scroll_cache_filter_save">Lưu</string>
     <string name="command_notification_success">Thành công</string>
     <string name="command_notification_error">Lỗi</string>
 </resources>

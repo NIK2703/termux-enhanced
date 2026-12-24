@@ -257,6 +257,7 @@
     <string name="session_overview_session_selected_description">%1$s, sessione terminale, selezionata</string>
     <string name="session_overview_close_session_description">Chiudi sessione %1$s</string>
     <string name="swipe_rightmost_new_tab_title">Scorri l\'ultima scheda verso destra per creare una nuova sessione</string>
+    <string name="tab_strip_scrolls_pager_title">Cambia terminale scorrendo il pannello delle schede</string>
     <string name="gesture_directory_history_title">Mostra la cronologia delle directory nel gesto di scorrimento</string>
     <string name="new_tab_in_active_session_directory_title">Apri una nuova scheda nella directory della sessione corrente</string>
     <string name="new_tab_placeholder_hint">Nuova sessione</string>
@@ -326,6 +327,17 @@
     <string name="terminal_cursor_blink_enabled_title">Lampeggio del cursore</string>
     <string name="terminal_stretch_glyph_grid_title">Estendi la griglia dei glifi del terminale</string>
     <string name="terminal_stretch_glyph_grid_summary">Riempie l\'area di disegno con la griglia delle celle mantenendo il testo nelle sue proporzioni naturali.</string>
+    <string name="terminal_select_line_on_long_press_title">Seleziona l\'intera riga con una pressione prolungata</string>
+    <string name="terminal_long_press_drag_action_title">Azione di trascinamento dopo una pressione prolungata</string>
+    <string name="terminal_long_press_drag_action_text_selection">Seleziona testo</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Sposta il cursore del mouse tenendo premuto il tasto sinistro</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Invia i tasti freccia nella direzione del trascinamento</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Passo del gesto con frecce orizzontali</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Passo del gesto con frecce verticali</string>
+    <string name="terminal_haptic_feedback_title">Feedback aptico</string>
+    <string name="terminal_haptic_overview_card_hover_title">Passaggio del cursore su un riquadro del terminale in modalità panoramica</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Superamento di un indicatore mentre si trascina il cursore della barra di scorrimento</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Passo del gesto con frecce nel terminale</string>
     <string name="bell_character_title">Comportamento del campanello</string>
     <string name="terminal_margin_left_title">Margine sinistro</string>
     <string name="terminal_margin_top_title">Margine superiore</string>
@@ -345,6 +357,8 @@
     <string name="enforce_char_based_input_title">Forza l\'input basato su caratteri</string>
     <string name="disable_hardware_keyboard_shortcuts_title">Disabilita scorciatoie della tastiera fisica</string>
     <string name="scroll_on_new_output_title">Scorri quando arriva nuovo output</string>
+    <string name="terminal_fling_velocity_title">Velocità massima di scorrimento inerziale</string>
+    <string name="terminal_fling_friction_title">Resistenza allo scorrimento inerziale</string>
     <string name="terminal_onclick_url_open_title">Apri link al tocco</string>
     <string name="title_open_url">Aprire il link?</string>
     <string name="action_open">Apri</string>
@@ -584,13 +598,26 @@
     <string name="termux_osc133_filter_mode_statuses">Stati</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Indicatori della barra di scorrimento</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notifiche, stati</string>
     <string name="termux_osc133_filter_prefix">Prefisso</string>
     <string name="termux_osc133_filter_prefix_required">Inserisci un prefisso</string>
     <string name="termux_osc133_filter_mode_required">Seleziona almeno un\'opzione</string>
     <string name="termux_osc133_filter_duplicate">Questo filtro esiste già</string>
     <string name="termux_osc133_filter_add">Aggiungi</string>
     <string name="termux_osc133_filter_save">Salva</string>
+
+    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
+    <string name="termux_scroll_cache_enabled_title">Cache dello scorrimento dell\'output</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Escludi la cache dello scorrimento per le schede con prefissi</string>
+    <string name="termux_scroll_cache_summary">La cache dello scorrimento migliora le prestazioni quando si scorre il terminale con gesti verticali, ma, quando gli aggiornamenti del terminale non sono legati agli spostamenti verticali delle righe, comporta un carico non necessario.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Prefissi delle schede escluse dalla cache dello scorrimento</string>
+    <string name="termux_scroll_cache_filters_close">Chiudi</string>
+    <string name="termux_scroll_cache_filters_empty">Nessun filtro</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
+    <string name="termux_scroll_cache_filter_prefix">Prefisso</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Inserisci un prefisso</string>
+    <string name="termux_scroll_cache_filter_duplicate">Questo filtro esiste già</string>
+    <string name="termux_scroll_cache_filter_add">Aggiungi</string>
+    <string name="termux_scroll_cache_filter_save">Salva</string>
     <string name="command_notification_success">Successo</string>
     <string name="command_notification_error">Errore</string>
 

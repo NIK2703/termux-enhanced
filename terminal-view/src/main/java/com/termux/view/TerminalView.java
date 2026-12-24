@@ -333,15 +333,11 @@ public final class TerminalView extends View {
     // velocities). Each frame's displacement goes through the same quantized accumulator as drag
     // and wheel; mTopRow remains the only visible position.
 
-    /** Currently posted fling animation frame. */
-    private Runnable mFlingRunnable;
-
     /**
-     * True from the moment a fling runnable is posted until {@link #stopFlingAnimation()}
-     * clears it. Unlike a scroller-status probe this is not affected by the scroller marking
-     * itself finished on the same frame that still emits the final displacement.
+     * Currently posted fling animation frame. Non-null for the whole fling session, until
+     * {@link #stopFlingAnimation()} clears it, so it is also the authoritative active check.
      */
-    private boolean mFlingSessionActive;
+    private Runnable mFlingRunnable;
 
     /** MotionEvent copy used during fling (for mouse wheel coordinates). */
     private MotionEvent mFlingEvent;
@@ -361,7 +357,14 @@ public final class TerminalView extends View {
      * invalidating the whole view after {@link #isFlingActive()} has already turned false.
      */
     private long mHeavyCacheUntilMs;
-    private static final long HEAVY_CACHE_GRACE_MS = 1000L;
+    /**
+     * Longest trailing animation is the platform scrollbar delay plus fade; the elastic spring
+     * (280 ms) and prompt-label fade (180 ms) are shorter. Keep a small guard on top so the
+     * last fade frame never races the deadline.
+     */
+    private static final long HEAVY_CACHE_GRACE_MS =
+        ViewConfiguration.getScrollDefaultDelay()
+            + ViewConfiguration.getScrollBarFadeDuration() + 100L;
 
     /**
      * True from the first dispatched finger-scroll step until the finger gesture ends, so every
@@ -928,7 +931,7 @@ public final class TerminalView extends View {
             @Override
             public boolean onDown(float x, float y) {
                 // Catch the fling without dropping cache admission: the finger takes over the
-                // active scroll session and the last step's pending frame stays armed.
+                // active scroll session and the trailing grace window stays armed.
                 final boolean caughtActiveFling = isFlingActive();
                 interruptFlingForNewTouch();
                 clearLongPressArrowGesture();
@@ -1510,6 +1513,7 @@ public final class TerminalView extends View {
             awakenScrollBars();
         }
         setTopRowDirect(0);
+        armHeavyRendererCacheFrame();
     }
 
     private boolean shouldResetOverdrag() {
@@ -2432,7 +2436,7 @@ public final class TerminalView extends View {
     // ── Fling / impulse scroll helpers ──
 
     private boolean isFlingActive() {
-        return mFlingSessionActive && mFlingRunnable != null;
+        return mFlingRunnable != null;
     }
 
     private void stopFlingAnimation() {
@@ -2440,7 +2444,6 @@ public final class TerminalView extends View {
             removeCallbacks(mFlingRunnable);
             mFlingRunnable = null;
         }
-        mFlingSessionActive = false;
         mScroller.forceFinished(true);
         mFlingRawVelocity = 0f;
         mFlingDeltaMode = false;
@@ -2665,7 +2668,6 @@ public final class TerminalView extends View {
                 runFlingFrame();
             }
         };
-        mFlingSessionActive = true;
         postOnAnimation(mFlingRunnable);
         return true;
     }
@@ -2924,6 +2926,7 @@ public final class TerminalView extends View {
         mEmulator.setAutoScrollDisabled(mTopRow != 0);
         updateScrollbarThumbView();
         if (resolvedTopRow != oldTopRow) {
+            armHeavyRendererCacheFrame();
             awakenScrollBars();
             invalidate();
         }
@@ -2952,8 +2955,8 @@ public final class TerminalView extends View {
                                 boolean appScrolled, int transcriptRows) {
         if (rowsDown != 0) {
             // Every real scroll step (finger drag, wheel, PgUp/PgDn and fling frames) passes
-            // through here. Arm the next rendered frame instead of classifying gestures, and
-            // cover the scroll-bar fade frames that outlive the gesture.
+            // through here. Extend the grace window instead of classifying gestures, covering
+            // the scroll-bar fade frames that outlive the gesture.
             armHeavyRendererCacheFrame();
         }
         notifyUserInteraction();
@@ -3050,7 +3053,9 @@ public final class TerminalView extends View {
             return;
         }
         this.mOverdragPx = px;
-        armHeavyRendererCacheFrame();
+        if (px != 0) {
+            armHeavyRendererCacheFrame();
+        }
         updateScrollbarThumbView();
         invalidate();
     }
@@ -3385,18 +3390,19 @@ public final class TerminalView extends View {
 
     /**
      * Whether this rendered frame should use the renderer's heavy caches (row pictures, shaped
-     * glyph runs and emoji batches). They stay enabled for the whole finger-scroll session,
-     * while fling or elastic over-drag animators run, and until the grace window after the last
-     * real scroll step / over-drag update expires. Public render paths never enable them.
+     * glyph runs and emoji batches). They stay enabled for the whole finger-scroll and
+     * scrollbar-drag sessions, while an elastic over-drag is held, while fling inertia runs, and
+     * until the grace window after the last scroll step / over-drag update expires. Public
+     * render paths never enable them.
      */
-    private boolean consumeHeavyRendererCacheFrame() {
+    private boolean shouldUseHeavyRendererCachesForFrame() {
         if (mEmulator == null
-                || !(mFingerScrollSessionActive || isFlingActive()
-                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs
-                    || mOverdragSpring != null || mOverdragImpact != null)) {
+                || !(mFingerScrollSessionActive || isFlingActive() || mScrollbarDragging
+                    || mOverdragDragging || mOverdragEngaged
+                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs)) {
             return false;
         }
-        return mClient == null || !mClient.shouldExcludeScrollCaching(mTermSession);
+        return mClient == null || mClient.shouldEnableHeavyScrollCaches(mTermSession);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
@@ -3428,8 +3434,12 @@ public final class TerminalView extends View {
         // transcript grows under us — onScreenUpdated() recomputes mTopRow from the same centre
         // for held, stationary drags. Marks only provide haptic feedback; they never pull the thumb.
         float previousCenterY = mScrollbarDragCenterY;
+        final int previousTopRow = mTopRow;
         mScrollbarDragCenterY = fingerY;
         mTopRow = fingerYtoTopRowCentered(mScrollbarDragCenterY);
+        if (mTopRow != previousTopRow) {
+            armHeavyRendererCacheFrame();
+        }
         mScroll.clear();
         performScrollbarMarkFeedback(previousCenterY, mScrollbarDragCenterY);
         // Ask the worker for this viewport before the invalidate below, so the drag can draw the
@@ -4137,6 +4147,7 @@ public final class TerminalView extends View {
 
     private void endScrollbarDrag() {
         mScrollbarDragging = false;
+        armHeavyRendererCacheFrame();
         resetScrollbarMarkFeedback();
         requestParentDisallowIntercept(false);
         animatePromptLabelVisibility(0f);
@@ -4802,7 +4813,7 @@ public final class TerminalView extends View {
             imageLayer = mKittyImageLayer;
         }
         try {
-            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, consumeHeavyRendererCacheFrame());
+            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, shouldUseHeavyRendererCachesForFrame());
         } finally {
             if (imageLayer != null) {
                 mKittyImageLayer.unbind();
@@ -4959,6 +4970,14 @@ public final class TerminalView extends View {
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
         marks.setMarks(snapshot, scrollbarMarksBaseColor());
+    }
+
+    /** Refresh the mark overlay and repaint any prompt labels currently shown during a drag. */
+    public void refreshScrollbarMarks() {
+        updateScrollbarMarks();
+        if (mPromptLabelVisibility > 0f) {
+            invalidate();
+        }
     }
 
     /**
@@ -5302,6 +5321,7 @@ public final class TerminalView extends View {
                 // are painted, not which cells they cover, so do not shift the handles here.
                 cancelPendingWorkerScroll();
                 setTopRowDirect(resolvedTopRow);
+                armHeavyRendererCacheFrame();
                 mEmulator.setAutoScrollDisabled(mTopRow != 0);
                 updateScrollbarThumbView();
                 awakenScrollBars();

@@ -11,7 +11,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.view.ElasticOverdrag;
-import com.termux.view.FiniteMath;
 
 /**
  * Elastic ("rubber band") over-drag for the horizontal session pager.
@@ -81,8 +80,9 @@ public final class PagerOverscrollController {
     @Nullable
     private OnPagerOverscrollListener mOnPagerOverscroll;
 
-    /** Last displacement reported to the mirror listener, to skip no-op callbacks. */
+    /** Last displacement and cap reported to the mirror listener, to skip no-op callbacks. */
     private float mReportedOverscrollPx;
+    private float mReportedOverscrollMaxPullPx;
     private boolean mReportedOverscrollValid;
 
     private final RecyclerView.OnScrollListener mScrollListener;
@@ -186,19 +186,11 @@ public final class PagerOverscrollController {
             return;
         }
         final float extent = extentPx();
-        final float maxPull = ElasticOverdrag.maxPull(extent);
-        float scaledPx = 0f;
-        if (FiniteMath.isFinite(stripDisplacementPx)
-                && FiniteMath.isFinite(stripMaxPullPx) && stripMaxPullPx > 0f) {
-            float fraction = stripDisplacementPx / stripMaxPullPx;
-            if (fraction > 1f) {
-                fraction = 1f;
-            } else if (fraction < -1f) {
-                fraction = -1f;
-            }
-            if (FiniteMath.isFinite(fraction)) {
-                scaledPx = fraction * maxPull;
-            }
+        final float scaledPx = ElasticOverscrollMath.scaleOverscroll(
+            stripDisplacementPx, stripMaxPullPx, extent);
+        if (scaledPx == 0f) {
+            clearTabStripOverscroll();
+            return;
         }
         if (!mExternalActive) {
             mExternalActive = true;
@@ -306,14 +298,16 @@ public final class PagerOverscrollController {
     }
 
     private void reportPagerOverscroll(float px) {
-        if (mReportedOverscrollValid && mReportedOverscrollPx == px) {
+        final float maxPull = ElasticOverdrag.maxPull(extentPx());
+        if (mReportedOverscrollValid && mReportedOverscrollPx == px
+                && mReportedOverscrollMaxPullPx == maxPull) {
             return;
         }
         mReportedOverscrollPx = px;
+        mReportedOverscrollMaxPullPx = maxPull;
         mReportedOverscrollValid = true;
         if (mOnPagerOverscroll != null) {
-            mOnPagerOverscroll.onPagerOverscroll(
-                    px, ElasticOverdrag.maxPull(extentPx()));
+            mOnPagerOverscroll.onPagerOverscroll(px, maxPull);
         }
     }
 

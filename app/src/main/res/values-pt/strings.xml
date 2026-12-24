@@ -40,6 +40,7 @@
     <string name="action_input_attach">Anexar arquivo</string>
     <string name="attachment_picker_error">Não foi possível anexar o item selecionado</string>
     <string name="attachment_picker_empty">Nenhum dos itens selecionados pôde ser lido</string>
+    <string name="attachment_picker_file_not_local">Este arquivo não está disponível como caminho local</string>
     <string name="attachment_picker_directory_not_local">Este diretório não está disponível como caminho local</string>
     <string name="backup_dialog_run_in_background">Em segundo plano</string>
     <string name="backup_dialog_cancel">Cancelar</string>
@@ -180,6 +181,7 @@
     <string name="tab_program_blocked_auth">O programa precisa de login</string>
     <string name="new_tab_placeholder_hint">Nova sessão</string>
     <string name="swipe_rightmost_new_tab_title">Deslizar a última aba para criar nova sessão</string>
+    <string name="tab_strip_scrolls_pager_title">Percorrer os terminais ao deslizar o painel de abas</string>
     <string name="gesture_directory_history_title">Mostrar histórico de diretórios no gesto de deslizar</string>
     <string name="new_tab_in_active_session_directory_title">Abrir uma nova aba no diretório da sessão atual</string>
     <string name="termux_tab_height_mode_title">Altura da aba</string>
@@ -264,6 +266,7 @@
     
     <string name="locale_override_title">Idioma do aplicativo</string>
     <string name="locale_override_entry_system">Sistema</string>
+    <string name="locale_override_entry_english">Inglês</string>
     
 
     
@@ -443,6 +446,17 @@
     <string name="bell_character_title">Comportamento do sinal sonoro</string>
     <string name="terminal_stretch_glyph_grid_title">Esticar a grade de glifos do terminal</string>
     <string name="terminal_stretch_glyph_grid_summary">Preenche a área de desenho do terminal com a grade de células, mantendo as proporções naturais do texto.</string>
+    <string name="terminal_select_line_on_long_press_title">Selecionar a linha inteira ao pressionar e segurar</string>
+    <string name="terminal_long_press_drag_action_title">Ação ao arrastar após pressionar e segurar</string>
+    <string name="terminal_long_press_drag_action_text_selection">Selecionar texto</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Mover o cursor do mouse com o botão esquerdo pressionado</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Enviar as teclas de seta na direção do arrasto</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Incremento do gesto horizontal de setas</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Incremento do gesto vertical de setas</string>
+    <string name="terminal_haptic_feedback_title">Feedback tátil</string>
+    <string name="terminal_haptic_overview_card_hover_title">Passar o cursor sobre um cartão de terminal na visão geral</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Cruzar uma marca ao arrastar o indicador da barra de rolagem</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Incremento do gesto de setas no terminal</string>
 
     <string name="terminal_margin_left_title">Margem esquerda</string>
     <string name="terminal_margin_top_title">Margem superior</string>
@@ -465,6 +479,8 @@
     <string name="enforce_char_based_input_title">Envio de entrada byte a byte</string>
     <string name="disable_hardware_keyboard_shortcuts_title">Desativar atalhos de teclado físico</string>
     <string name="scroll_on_new_output_title">Rolar ao receber nova saída</string>
+    <string name="terminal_fling_velocity_title">Velocidade máxima da rolagem por inércia</string>
+    <string name="terminal_fling_friction_title">Resistência à rolagem por inércia</string>
     <string name="terminal_onclick_url_open_title">Abrir links ao tocar</string>
     <string name="title_open_url">Abrir link</string>
     <string name="action_open">Abrir</string>
@@ -686,13 +702,26 @@
     <string name="termux_osc133_filter_mode_statuses">Status</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Marcas da barra de rolagem</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notificações, status</string>
     <string name="termux_osc133_filter_prefix">Prefixo</string>
     <string name="termux_osc133_filter_prefix_required">Digite um prefixo</string>
     <string name="termux_osc133_filter_mode_required">Selecione pelo menos uma opção</string>
     <string name="termux_osc133_filter_duplicate">Este filtro já existe</string>
     <string name="termux_osc133_filter_add">Adicionar</string>
     <string name="termux_osc133_filter_save">Salvar</string>
+
+    <!-- Cache de rolagem e prefixos que o excluem. -->
+    <string name="termux_scroll_cache_enabled_title">Cache de rolagem da saída</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Excluir o cache de rolagem para abas com prefixos</string>
+    <string name="termux_scroll_cache_summary">O cache de rolagem melhora o desempenho ao rolar o terminal com gestos verticais, mas quando as atualizações do terminal não estão vinculadas a deslocamentos verticais das linhas, ele adiciona sobrecarga desnecessária.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Prefixos de abas excluídas do cache de rolagem</string>
+    <string name="termux_scroll_cache_filters_close">Fechar</string>
+    <string name="termux_scroll_cache_filters_empty">Nenhum filtro</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
+    <string name="termux_scroll_cache_filter_prefix">Prefixo</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Digite um prefixo</string>
+    <string name="termux_scroll_cache_filter_duplicate">Este filtro já existe</string>
+    <string name="termux_scroll_cache_filter_add">Adicionar</string>
+    <string name="termux_scroll_cache_filter_save">Salvar</string>
     <string name="command_notification_success">Sucesso</string>
     <string name="command_notification_error">Erro</string>
 </resources>

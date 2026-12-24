@@ -37,6 +37,7 @@
     <string name="action_input_attach">Datei anhängen</string>
     <string name="attachment_picker_error">Das ausgewählte Element konnte nicht angehängt werden</string>
     <string name="attachment_picker_empty">Keine lesbaren Elemente ausgewählt</string>
+    <string name="attachment_picker_file_not_local">Diese Datei ist nicht als lokaler Pfad verfügbar</string>
     <string name="attachment_picker_directory_not_local">Dieses Verzeichnis ist nicht als lokaler Pfad verfügbar</string>
     <string name="backup_dialog_run_in_background">Im Hintergrund</string>
     <string name="backup_dialog_cancel">Abbrechen</string>
@@ -128,6 +129,10 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="input_history_clear_all_question">Dadurch werden dauerhaft alle gespeicherten Eingaben gelöscht.</string>
     <string name="input_history_clear_current_only_question">Nur den Verlauf des aktuellen Verzeichnisses löschen?</string>
     <string name="input_history_clear_question">Eingabeverlauf löschen?</string>
+    <string name="input_history_clear_dialog_title">Eingabeverlauf löschen</string>
+    <string name="input_history_clear_confirm_all">Den gesamten Eingabeverlauf löschen? Dies kann nicht rückgängig gemacht werden.</string>
+    <string name="input_history_clear_confirm_current">Alle gespeicherten Eingaben für das aktuelle Verzeichnis löschen? Dies kann nicht rückgängig gemacht werden.</string>
+    <string name="input_history_cleared">Eingabeverlauf gelöscht</string>
     <string name="input_history_empty">Kein Eingabeverlauf</string>
     <string name="input_history_max_title">Maximal gespeicherte Eingaben</string>
     <string name="input_history_max_popup_limit_summary">Im Pop-up für den Eingabeverlauf werden nur die ersten %1$d Einträge angezeigt; der Rest ist über die Autovervollständigung verfügbar.</string>
@@ -158,6 +163,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="session_null_title">null-Sitzung</string>
     <string name="new_tab_placeholder_hint">Neue Sitzung</string>
     <string name="swipe_rightmost_new_tab_title">Letzten Tab nach rechts wischen, um eine neue Sitzung zu öffnen</string>
+    <string name="tab_strip_scrolls_pager_title">Terminals beim Wischen auf der Tableiste durchblättern</string>
     <string name="gesture_directory_history_title">Verzeichnisverlauf in der Wischgeste anzeigen</string>
     <string name="new_tab_in_active_session_directory_title">Neuen Tab im Verzeichnis der aktuellen Sitzung öffnen</string>
     <string name="termux_tab_height_mode_title">Tabhöhe</string>
@@ -255,6 +261,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     
     <string name="locale_override_title">App-Sprache</string>
     <string name="locale_override_entry_system">System</string>
+    <string name="locale_override_entry_english">Englisch</string>
 
 
     
@@ -396,6 +403,17 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
 
     <string name="terminal_stretch_glyph_grid_title">Terminal-Glyphenraster strecken</string>
     <string name="terminal_stretch_glyph_grid_summary">Füllt die Zeichenfläche des Terminals mit dem Zellenraster und behält dabei die natürlichen Proportionen des Textes bei.</string>
+    <string name="terminal_select_line_on_long_press_title">Ganze Zeile bei langem Drücken auswählen</string>
+    <string name="terminal_long_press_drag_action_title">Aktion beim Ziehen nach langem Drücken</string>
+    <string name="terminal_long_press_drag_action_text_selection">Text auswählen</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Mauszeiger bei gedrückter linker Taste bewegen</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Pfeiltasten in Ziehrichtung senden</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Schrittweite der horizontalen Pfeilgeste</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Schrittweite der vertikalen Pfeilgeste</string>
+    <string name="terminal_haptic_feedback_title">Haptisches Feedback</string>
+    <string name="terminal_haptic_overview_card_hover_title">Beim Überfahren einer Terminal-Karte in der Übersicht</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Überschreiten einer Markierung beim Ziehen des Scrollbar-Daumens</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Schrittweite der Pfeilgeste im Terminal</string>
 
     <string name="terminal_margin_left_title">Linker Abstand</string>
     <string name="terminal_margin_top_title">Oberer Abstand</string>
@@ -427,6 +445,8 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
 
 
     <string name="scroll_on_new_output_title">Automatisch bei neuer Ausgabe scrollen</string>
+    <string name="terminal_fling_velocity_title">Maximale Geschwindigkeit beim Trägheitsscrollen</string>
+    <string name="terminal_fling_friction_title">Widerstand beim Trägheitsscrollen</string>
 
     <string name="terminal_onclick_url_open_title">Links durch Antippen öffnen</string>
     <string name="title_open_url">Link öffnen</string>
@@ -760,13 +780,26 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_osc133_filter_mode_statuses">Status</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Scrollbar-Markierungen</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Benachrichtigungen, Status</string>
     <string name="termux_osc133_filter_prefix">Präfix</string>
     <string name="termux_osc133_filter_prefix_required">Präfix eingeben</string>
     <string name="termux_osc133_filter_mode_required">Mindestens eine Option auswählen</string>
     <string name="termux_osc133_filter_duplicate">Dieser Filter existiert bereits</string>
     <string name="termux_osc133_filter_add">Hinzufügen</string>
     <string name="termux_osc133_filter_save">Speichern</string>
+
+    <!-- Scroll-Caching und Präfixe, die es ausschließen. -->
+    <string name="termux_scroll_cache_enabled_title">Scroll-Caching der Ausgabe</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Scroll-Caching für Tabs mit Präfixen ausschließen</string>
+    <string name="termux_scroll_cache_summary">Scroll-Caching verbessert die Leistung beim Scrollen des Terminals mit vertikalen Gesten, aber wenn Terminal-Aktualisierungen nicht an vertikale Zeilenverschiebungen gekoppelt sind, fügt es unnötige Last hinzu.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Präfixe der vom Scroll-Caching ausgeschlossenen Tabs</string>
+    <string name="termux_scroll_cache_filters_close">Schließen</string>
+    <string name="termux_scroll_cache_filters_empty">Keine Filter</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filter</string>
+    <string name="termux_scroll_cache_filter_prefix">Präfix</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Präfix eingeben</string>
+    <string name="termux_scroll_cache_filter_duplicate">Dieser Filter existiert bereits</string>
+    <string name="termux_scroll_cache_filter_add">Hinzufügen</string>
+    <string name="termux_scroll_cache_filter_save">Speichern</string>
     <string name="command_notification_success">Erfolg</string>
     <string name="command_notification_error">Fehler</string>
 </resources>

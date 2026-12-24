@@ -318,10 +318,11 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public void onCoupledCloseProgress(float progress) {
+            public void onCoupledCloseProgress(@androidx.annotation.NonNull View closingTab,
+                                               float progress) {
                 if (mTabsScroll instanceof ElasticHorizontalScrollView) {
                     ((ElasticHorizontalScrollView) mTabsScroll)
-                            .setCoupledCloseProgress(progress);
+                            .setCoupledCloseProgress(closingTab, progress);
                 }
             }
         });

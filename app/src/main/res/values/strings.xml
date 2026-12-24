@@ -927,7 +927,6 @@
     <string name="termux_osc133_filter_mode_statuses">Statuses</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Scrollbar marks</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notifications, statuses</string>
     <string name="termux_osc133_filter_prefix">Prefix</string>
     <string name="termux_osc133_filter_prefix_required">Enter a prefix</string>
     <string name="termux_osc133_filter_mode_required">Select at least one</string>
@@ -935,10 +934,10 @@
     <string name="termux_osc133_filter_add">Add</string>
     <string name="termux_osc133_filter_save">Save</string>
 
-    <!-- Prefix filters that keep the heavy scroll caches disabled for matching tabs. -->
+    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
     <string name="termux_scroll_cache_enabled_title">Output scroll caching</string>
     <string name="termux_scroll_cache_prefix_filters_title">Exclude scroll caching for tabs with prefixes</string>
-    <string name="termux_scroll_cache_prefix_filters_summary">Scroll caching improves performance when scrolling the terminal with vertical gestures, but when terminal updates are not tied to vertical row shifts it adds unnecessary load</string>
+    <string name="termux_scroll_cache_summary">Scroll caching improves performance when scrolling the terminal with vertical gestures, but when terminal updates are not tied to vertical row shifts it adds unnecessary load</string>
     <string name="termux_scroll_cache_filters_dialog_title">Prefixes of tabs excluded from scroll caching</string>
     <string name="termux_scroll_cache_filters_close">Close</string>
     <string name="termux_scroll_cache_filters_empty">No filters</string>

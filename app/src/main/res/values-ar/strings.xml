@@ -40,6 +40,7 @@
     <string name="action_input_attach">إرفاق ملف</string>
     <string name="attachment_picker_error">تعذر إرفاق العنصر المحدد</string>
     <string name="attachment_picker_empty">تعذرت قراءة العناصر المحددة</string>
+    <string name="attachment_picker_file_not_local">هذا الملف غير متاح كمسار محلي</string>
     <string name="attachment_picker_directory_not_local">هذا الدليل غير متاح كمسار محلي</string>
     <string name="backup_dialog_run_in_background">الخلفية</string>
     <string name="backup_dialog_cancel">إلغاء</string>
@@ -189,6 +190,7 @@
     <string name="session_null_title">جلسة فارغة (null)</string>
     <string name="new_tab_placeholder_hint">جلسة جديدة</string>
     <string name="swipe_rightmost_new_tab_title">اسحب علامة التبويب الأخيرة لجلسة جديدة</string>
+    <string name="tab_strip_scrolls_pager_title">التنقل بين الطرفيات عند سحب لوحة علامات التبويب</string>
     <string name="gesture_directory_history_title">إظهار سجل الدليل في إيماءة السحب</string>
     <string name="new_tab_in_active_session_directory_title">فتح علامة تبويب جديدة في دليل الجلسة الحالية</string>
     <string name="shared_user_label">مستخدم Termux</string>
@@ -275,6 +277,7 @@
     
     <string name="locale_override_title">لغة التطبيق</string>
     <string name="locale_override_entry_system">لغة النظام</string>
+    <string name="locale_override_entry_english">الإنجليزية</string>
     
 
     
@@ -409,6 +412,17 @@
     <string name="bell_character_title">سلوك الجرس</string>
     <string name="terminal_stretch_glyph_grid_title">تمديد شبكة محارف الطرفية</string>
     <string name="terminal_stretch_glyph_grid_summary">يملأ منطقة رسم الطرفية بشبكة الخلايا مع الحفاظ على النسب الطبيعية للنص.</string>
+    <string name="terminal_select_line_on_long_press_title">تحديد السطر كاملًا بالضغط المطول</string>
+    <string name="terminal_long_press_drag_action_title">الإجراء عند السحب بعد الضغط المطول</string>
+    <string name="terminal_long_press_drag_action_text_selection">تحديد النص</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">تحريك مؤشر الفأرة مع الاستمرار في الضغط على الزر الأيسر</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">إرسال مفاتيح الأسهم في اتجاه السحب</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">خطوة إيماءة الأسهم الأفقية</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">خطوة إيماءة الأسهم العمودية</string>
+    <string name="terminal_haptic_feedback_title">الاستجابة اللمسية</string>
+    <string name="terminal_haptic_overview_card_hover_title">التحويم فوق بطاقة طرفية في النظرة العامة</string>
+    <string name="terminal_haptic_scrollbar_mark_title">عند عبور علامة أثناء سحب مقبض شريط التمرير</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">خطوة إيماءة الأسهم في الطرفية</string>
 
     <string name="terminal_margin_left_title">الهامش الأيسر</string>
     <string name="terminal_margin_top_title">الهامش العلوي</string>
@@ -431,6 +445,8 @@
     <string name="enforce_char_based_input_title">إرسال الإدخال بايتًا بايتًا</string>
     <string name="disable_hardware_keyboard_shortcuts_title">تعطيل اختصارات لوحة المفاتيح الفعلية</string>
     <string name="scroll_on_new_output_title">التمرير التلقائي عند المخرجات الجديدة</string>
+    <string name="terminal_fling_velocity_title">أقصى سرعة للتمرير بالقصور الذاتي</string>
+    <string name="terminal_fling_friction_title">مقاومة التمرير بالقصور الذاتي</string>
     <string name="terminal_onclick_url_open_title">فتح الروابط عند النقر</string>
     <string name="title_open_url">فتح الرابط</string>
     <string name="action_open">فتح</string>
@@ -724,13 +740,26 @@
     <string name="termux_osc133_filter_mode_statuses">الحالات</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">علامات شريط التمرير</string>
     <string name="termux_osc133_filter_modes_separator">، </string>
-    <string name="termux_osc133_filter_modes_both">الإشعارات، الحالات</string>
     <string name="termux_osc133_filter_prefix">البادئة</string>
     <string name="termux_osc133_filter_prefix_required">أدخل بادئة</string>
     <string name="termux_osc133_filter_mode_required">اختر واحدة على الأقل</string>
     <string name="termux_osc133_filter_duplicate">عامل التصفية هذا موجود بالفعل</string>
     <string name="termux_osc133_filter_add">إضافة</string>
     <string name="termux_osc133_filter_save">حفظ</string>
+
+    <!-- Scroll caching and prefixes that exclude it. -->
+    <string name="termux_scroll_cache_enabled_title">التخزين المؤقت لتمرير المخرجات</string>
+    <string name="termux_scroll_cache_prefix_filters_title">استبعاد علامات التبويب ذات البادئات من التخزين المؤقت للتمرير</string>
+    <string name="termux_scroll_cache_summary">يحسّن التخزين المؤقت للتمرير الأداء عند تمرير الطرفية بإيماءات عمودية، ولكن عندما لا ترتبط تحديثات الطرفية بإزاحات عمودية للصفوف فإنه يضيف عبئًا غير ضروري.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">بادئات علامات التبويب المستبعدة من التخزين المؤقت للتمرير</string>
+    <string name="termux_scroll_cache_filters_close">إغلاق</string>
+    <string name="termux_scroll_cache_filters_empty">لا توجد عوامل تصفية</string>
+    <string name="termux_scroll_cache_filter_dialog_title">عامل تصفية</string>
+    <string name="termux_scroll_cache_filter_prefix">البادئة</string>
+    <string name="termux_scroll_cache_filter_prefix_required">أدخل بادئة</string>
+    <string name="termux_scroll_cache_filter_duplicate">عامل التصفية هذا موجود بالفعل</string>
+    <string name="termux_scroll_cache_filter_add">إضافة</string>
+    <string name="termux_scroll_cache_filter_save">حفظ</string>
     <string name="command_notification_success">نجاح</string>
     <string name="command_notification_error">خطأ</string>
 </resources>

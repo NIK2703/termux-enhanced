@@ -257,6 +257,7 @@
     <string name="session_overview_session_selected_description">%1$s, টার্মিনাল সেশন, নির্বাচিত</string>
     <string name="session_overview_close_session_description">সেশন %1$s বন্ধ করুন</string>
     <string name="swipe_rightmost_new_tab_title">নতুন সেশন তৈরি করতে সবচেয়ে ডানের ট্যাবে সোয়াইপ করুন</string>
+    <string name="tab_strip_scrolls_pager_title">ট্যাব প্যানেল সোয়াইপ করলে টার্মিনালগুলোর মধ্যে নেভিগেট করুন</string>
     <string name="gesture_directory_history_title">সোয়াইপ জেসচারে ডিরেক্টরি ইতিহাস দেখান</string>
     <string name="new_tab_in_active_session_directory_title">বর্তমান সেশনের ডিরেক্টরিতে নতুন ট্যাব খুলুন</string>
     <string name="new_tab_placeholder_hint">নতুন সেশন</string>
@@ -326,6 +327,17 @@
     <string name="terminal_cursor_blink_enabled_title">কার্সর ঝলকানি</string>
     <string name="terminal_stretch_glyph_grid_title">টার্মিনাল গ্লিফ গ্রিড প্রসারিত করুন</string>
     <string name="terminal_stretch_glyph_grid_summary">টেক্সটকে স্বাভাবিক অনুপাতে রেখে অঙ্কন এলাকাটি সেল গ্রিড দিয়ে পূরণ করে।</string>
+    <string name="terminal_select_line_on_long_press_title">দীর্ঘক্ষণ চাপলে পুরো লাইন নির্বাচন করুন</string>
+    <string name="terminal_long_press_drag_action_title">দীর্ঘক্ষণ চাপার পর টানার অ্যাকশন</string>
+    <string name="terminal_long_press_drag_action_text_selection">টেক্সট নির্বাচন করুন</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">বাম বোতাম চেপে ধরে রেখে মাউস কার্সর সরান</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">টানের দিকে তীর কী পাঠান</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">অনুভূমিক তীর জেসচারের ধাপ</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">উল্লম্ব তীর জেসচারের ধাপ</string>
+    <string name="terminal_haptic_feedback_title">হ্যাপটিক ফিডব্যাক</string>
+    <string name="terminal_haptic_overview_card_hover_title">ওভারভিউতে টার্মিনাল কার্ডের উপরে হোভার করলে</string>
+    <string name="terminal_haptic_scrollbar_mark_title">স্ক্রলবারের থাম্ব টানার সময় একটি চিহ্ন অতিক্রম করলে</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">টার্মিনালে তীর জেসচারের ধাপ</string>
     <string name="bell_character_title">বেলের আচরণ</string>
     <string name="terminal_margin_left_title">বাম মার্জিন</string>
     <string name="terminal_margin_top_title">উপরের মার্জিন</string>
@@ -345,6 +357,8 @@
     <string name="enforce_char_based_input_title">অক্ষরভিত্তিক ইনপুট কার্যকর করুন</string>
     <string name="disable_hardware_keyboard_shortcuts_title">হার্ডওয়্যার কীবোর্ড শর্টকাট নিষ্ক্রিয় করুন</string>
     <string name="scroll_on_new_output_title">নতুন আউটপুটে স্ক্রল করুন</string>
+    <string name="terminal_fling_velocity_title">জড়তা স্ক্রলের সর্বোচ্চ গতি</string>
+    <string name="terminal_fling_friction_title">জড়তা স্ক্রলের প্রতিরোধ</string>
     <string name="terminal_onclick_url_open_title">ট্যাপে লিঙ্ক খুলুন</string>
     <string name="title_open_url">লিঙ্ক খুলবেন?</string>
     <string name="action_open">খুলুন</string>
@@ -584,13 +598,26 @@
     <string name="termux_osc133_filter_mode_statuses">স্ট্যাটাস</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">স্ক্রলবার চিহ্ন</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">নোটিফিকেশন, স্ট্যাটাস</string>
     <string name="termux_osc133_filter_prefix">প্রিফিক্স</string>
     <string name="termux_osc133_filter_prefix_required">একটি প্রিফিক্স লিখুন</string>
     <string name="termux_osc133_filter_mode_required">অন্তত একটি নির্বাচন করুন</string>
     <string name="termux_osc133_filter_duplicate">এই ফিল্টার ইতিমধ্যে বিদ্যমান</string>
     <string name="termux_osc133_filter_add">যোগ করুন</string>
     <string name="termux_osc133_filter_save">সংরক্ষণ করুন</string>
+
+    <!-- Scroll caching and prefixes that exclude it. -->
+    <string name="termux_scroll_cache_enabled_title">আউটপুট স্ক্রল ক্যাশিং</string>
+    <string name="termux_scroll_cache_prefix_filters_title">প্রিফিক্সযুক্ত ট্যাবের জন্য স্ক্রল ক্যাশিং বাদ দিন</string>
+    <string name="termux_scroll_cache_summary">উল্লম্ব জেসচারে টার্মিনাল স্ক্রল করার সময় স্ক্রল ক্যাশিং পারফরম্যান্স উন্নত করে, কিন্তু টার্মিনালের আপডেটগুলো সারিগুলোর উল্লম্ব স্থানান্তরের সাথে সম্পর্কিত না হলে এটি অপ্রয়োজনীয় লোড যোগ করে।</string>
+    <string name="termux_scroll_cache_filters_dialog_title">স্ক্রল ক্যাশিং থেকে বাদ দেওয়া ট্যাবের প্রিফিক্স</string>
+    <string name="termux_scroll_cache_filters_close">বন্ধ করুন</string>
+    <string name="termux_scroll_cache_filters_empty">কোনো ফিল্টার নেই</string>
+    <string name="termux_scroll_cache_filter_dialog_title">ফিল্টার</string>
+    <string name="termux_scroll_cache_filter_prefix">প্রিফিক্স</string>
+    <string name="termux_scroll_cache_filter_prefix_required">একটি প্রিফিক্স লিখুন</string>
+    <string name="termux_scroll_cache_filter_duplicate">এই ফিল্টার ইতিমধ্যে বিদ্যমান</string>
+    <string name="termux_scroll_cache_filter_add">যোগ করুন</string>
+    <string name="termux_scroll_cache_filter_save">সংরক্ষণ করুন</string>
     <string name="command_notification_success">সফল</string>
     <string name="command_notification_error">ত্রুটি</string>
 

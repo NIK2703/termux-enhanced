@@ -828,10 +828,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Re-evaluate the OSC 133 tab prefix rules for one session. */
     private void applyOsc133Filters(@NonNull TerminalSession session) {
-        session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
-            this, session, mOsc133Filters, Osc133TabFilter.Effect.STATUSES));
-        session.setOsc133ScrollbarMarksSuppressed(Osc133TabFilter.isExcluded(
-            this, session, mOsc133Filters, Osc133TabFilter.Effect.SCROLLBAR_MARKS));
+        applyOsc133Filters(session, mOsc133Filters);
+    }
+
+    private void applyOsc133Filters(@NonNull TerminalSession session,
+                                    @NonNull List<Osc133TabFilter> filters) {
+        final int excludedEffects =
+            Osc133TabFilter.resolveExcludedEffects(this, session, filters);
+        session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isEffectExcluded(
+            excludedEffects, Osc133TabFilter.Effect.STATUSES));
+        session.setOsc133ScrollbarMarksSuppressed(Osc133TabFilter.isEffectExcluded(
+            excludedEffects, Osc133TabFilter.Effect.SCROLLBAR_MARKS));
     }
 
     /**
@@ -844,13 +851,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mOsc133Filters = filters;
         for (TermuxSession termuxSession : mShellManager.mTermuxSessions) {
             TerminalSession session = termuxSession.getTerminalSession();
-            if (session == null) {
-                continue;
+            if (session != null) {
+                applyOsc133Filters(session, filters);
             }
-            session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
-                this, session, filters, Osc133TabFilter.Effect.STATUSES));
-            session.setOsc133ScrollbarMarksSuppressed(Osc133TabFilter.isExcluded(
-                this, session, filters, Osc133TabFilter.Effect.SCROLLBAR_MARKS));
         }
     }
 

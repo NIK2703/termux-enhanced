@@ -30,6 +30,7 @@
     <string name="action_failsafe_mode">故障安全模式</string>
     <string name="new_tab_placeholder_hint">新增工作階段</string>
     <string name="swipe_rightmost_new_tab_title">滑動最右側分頁以新增工作階段</string>
+    <string name="tab_strip_scrolls_pager_title">滑動分頁面板時捲動切換終端機</string>
     <string name="gesture_directory_history_title">在滑動手勢中顯示工作目錄紀錄</string>
     <string name="new_tab_in_active_session_directory_title">在目前工作階段的目錄中開啟新分頁</string>
     <string name="title_max_terminals_reached">終端機數量已達上限</string>
@@ -45,6 +46,7 @@
     <string name="attachment_picker_error">無法附加所選項目</string>
     <string name="attachment_picker_empty">所選項目皆無法讀取</string>
     <string name="attachment_picker_directory_not_local">此目錄無法作為本機路徑使用</string>
+    <string name="attachment_picker_file_not_local">此檔案無法作為本機路徑使用</string>
     <string name="msg_terminal_panel_enabling">正在啟用終端機面板</string>
     <string name="msg_terminal_panel_disabling">正在停用終端機面板</string>
     <string name="action_select_url">選擇連結</string>
@@ -263,6 +265,7 @@
     
     <string name="locale_override_title">應用程式語言</string>
     <string name="locale_override_entry_system">跟隨系統</string>
+    <string name="locale_override_entry_english">英文</string>
     
 
     
@@ -424,6 +427,17 @@
 
     <string name="terminal_stretch_glyph_grid_title">拉伸終端機字形網格</string>
     <string name="terminal_stretch_glyph_grid_summary">以儲存格網格填滿終端機的繪製區域，同時保持文字的自然比例。</string>
+    <string name="terminal_select_line_on_long_press_title">長按選取整行</string>
+    <string name="terminal_long_press_drag_action_title">長按後拖曳時的動作</string>
+    <string name="terminal_long_press_drag_action_text_selection">選取文字</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">按住滑鼠左鍵移動游標</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">沿拖曳方向傳送方向鍵</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">水平箭頭手勢步進距離</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">垂直箭頭手勢步進距離</string>
+    <string name="terminal_haptic_feedback_title">觸覺回饋</string>
+    <string name="terminal_haptic_overview_card_hover_title">游標停留在總覽中的終端機卡片上</string>
+    <string name="terminal_haptic_scrollbar_mark_title">拖曳捲軸滑塊越過標記時</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">終端機中的箭頭手勢步進距離</string>
 
     <string name="terminal_margin_left_title">左邊距</string>
     <string name="terminal_margin_top_title">上邊距</string>
@@ -457,6 +471,8 @@
 
 
     <string name="scroll_on_new_output_title">新輸出時自動捲動</string>
+    <string name="terminal_fling_velocity_title">最大慣性捲動速度</string>
+    <string name="terminal_fling_friction_title">慣性捲動阻力</string>
 
     <string name="terminal_onclick_url_open_title">輕觸開啟連結</string>
     <string name="title_open_url">開啟連結</string>
@@ -742,13 +758,24 @@
     <string name="termux_osc133_filter_mode_statuses">狀態</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">捲軸標記</string>
     <string name="termux_osc133_filter_modes_separator">、</string>
-    <string name="termux_osc133_filter_modes_both">通知、狀態</string>
     <string name="termux_osc133_filter_prefix">前綴</string>
     <string name="termux_osc133_filter_prefix_required">請輸入前綴</string>
     <string name="termux_osc133_filter_mode_required">請至少選擇一項</string>
     <string name="termux_osc133_filter_duplicate">此篩選條件已存在</string>
     <string name="termux_osc133_filter_add">新增</string>
     <string name="termux_osc133_filter_save">儲存</string>
+    <string name="termux_scroll_cache_enabled_title">終端機輸出捲動快取</string>
+    <string name="termux_scroll_cache_prefix_filters_title">對具有前綴的分頁停用捲動快取</string>
+    <string name="termux_scroll_cache_summary">捲動快取可提升使用垂直手勢捲動終端機時的效能，但若終端機更新與行的垂直位移無關，則會增加不必要的負載。</string>
+    <string name="termux_scroll_cache_filters_dialog_title">已排除捲動快取的分頁前綴</string>
+    <string name="termux_scroll_cache_filters_close">關閉</string>
+    <string name="termux_scroll_cache_filters_empty">沒有篩選條件</string>
+    <string name="termux_scroll_cache_filter_dialog_title">篩選條件</string>
+    <string name="termux_scroll_cache_filter_prefix">前綴</string>
+    <string name="termux_scroll_cache_filter_prefix_required">請輸入前綴</string>
+    <string name="termux_scroll_cache_filter_duplicate">此篩選條件已存在</string>
+    <string name="termux_scroll_cache_filter_add">新增</string>
+    <string name="termux_scroll_cache_filter_save">儲存</string>
     <string name="command_notification_success">成功</string>
     <string name="command_notification_error">錯誤</string>
 </resources>

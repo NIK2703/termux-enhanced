@@ -21,6 +21,9 @@ import com.termux.app.TermuxAppConstants;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * The session tab strip, with the same elastic ("rubber band") over-drag the terminal pager has.
  *
@@ -302,13 +305,22 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     /** Old trailing-end scroll captured when the coupled add pin was armed. */
     private int mEndPinOldMaxScrollX;
 
-    /** Coupled close-scroll tracking while a width-collapsing close drives the row. */
-    private boolean mCoupledCloseTracking;
-    @Nullable private View mCoupledCloseClosingTab;
-    @Nullable private View mCoupledCloseActiveTab;
-    private float mCoupledCloseProgress;
-    /** Initial marker offset from the active tab's centered scroll (zero when already centered). */
-    private float mCoupledCloseDrift;
+    /** Coupled close-scroll runs while width-collapsing closes drive the row. */
+    private final List<CoupledCloseRun> mCoupledCloseRuns = new ArrayList<>();
+
+    /** State for one width-collapsing close; overlapping closes track independently. */
+    private static final class CoupledCloseRun {
+        final View closingTab;
+        final View activeTab;
+        final float drift;
+        float progress;
+
+        CoupledCloseRun(View closingTab, View activeTab, float drift) {
+            this.closingTab = closingTab;
+            this.activeTab = activeTab;
+            this.drift = drift;
+        }
+    }
 
     /**
      * Set by a close animation that clears per-tab translations in the same layout that removes
@@ -443,24 +455,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             clearPagerOverscroll();
             return;
         }
-        final float extent = extentPx();
-        float scaledPx = 0f;
-        boolean valid = false;
-        if (FiniteMath.isFinite(pagerDisplacementPx)
-                && FiniteMath.isFinite(pagerMaxPullPx) && pagerMaxPullPx > 0f) {
-            valid = true;
-            float fraction = pagerDisplacementPx / pagerMaxPullPx;
-            if (fraction > 1f) {
-                fraction = 1f;
-            } else if (fraction < -1f) {
-                fraction = -1f;
-            }
-            if (FiniteMath.isFinite(fraction)) {
-                scaledPx = ElasticOverscrollMath.coerceTranslation(
-                        fraction * ElasticOverdrag.maxPull(extent), extent);
-            }
-        }
-        if (!valid || scaledPx == 0f) {
+        final float scaledPx = ElasticOverscrollMath.scaleOverscroll(
+            pagerDisplacementPx, pagerMaxPullPx, extentPx());
+        if (scaledPx == 0f) {
             mPagerOverscrollSuppressed = false;
             clearPagerOverscroll();
             return;
@@ -785,58 +782,72 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             clearCoupledCloseTracking();
             return;
         }
+        for (int i = mCoupledCloseRuns.size() - 1; i >= 0; i--) {
+            if (mCoupledCloseRuns.get(i).closingTab == closingTab) {
+                mCoupledCloseRuns.remove(i);
+            }
+        }
         final int maxScroll = currentMaxScrollX();
         final int activeCentered = centeredScrollX(activeTab, viewportWidth, maxScroll);
-        mCoupledCloseClosingTab = closingTab;
-        mCoupledCloseActiveTab = activeTab;
-        mCoupledCloseProgress = 0f;
-        mCoupledCloseDrift = activeCentered - getScrollX();
-        mCoupledCloseTracking = true;
+        mCoupledCloseRuns.add(new CoupledCloseRun(closingTab, activeTab,
+                activeCentered - getScrollX()));
     }
 
-    /** Advance the coupled close-scroll interpolation with the width animation. */
-    public void setCoupledCloseProgress(float progress) {
-        if (!mCoupledCloseTracking || !FiniteMath.isFinite(progress)) {
+    /** Advance one closing tab's coupled close-scroll interpolation with its width animation. */
+    public void setCoupledCloseProgress(@Nullable View closingTab, float progress) {
+        if (closingTab == null || !FiniteMath.isFinite(progress)) {
             return;
         }
         progress = Math.max(0f, Math.min(1f, progress));
-        if (mCoupledCloseProgress == progress) {
+        for (int i = 0, n = mCoupledCloseRuns.size(); i < n; i++) {
+            final CoupledCloseRun run = mCoupledCloseRuns.get(i);
+            if (run.closingTab != closingTab) {
+                continue;
+            }
+            if (run.progress == progress) {
+                return;
+            }
+            run.progress = progress;
+            requestLayout();
             return;
         }
-        mCoupledCloseProgress = progress;
-        requestLayout();
     }
 
     private void clearCoupledCloseTracking() {
-        mCoupledCloseTracking = false;
-        mCoupledCloseClosingTab = null;
-        mCoupledCloseActiveTab = null;
-        mCoupledCloseProgress = 0f;
-        mCoupledCloseDrift = 0f;
+        mCoupledCloseRuns.clear();
     }
 
     private void applyCoupledCloseScroll(int contentWidth, int viewportWidth) {
-        if (!mCoupledCloseTracking) {
+        if (mCoupledCloseRuns.isEmpty()) {
             return;
         }
         final View content = getChildCount() > 0 ? getChildAt(0) : null;
-        final View active = mCoupledCloseActiveTab;
-        final View closing = mCoupledCloseClosingTab;
-        if (content == null || active == null || active.getParent() != content) {
+        if (content == null) {
             clearCoupledCloseTracking();
             return;
         }
+        int target = Integer.MIN_VALUE;
         final int maxScroll = Math.max(0, contentWidth - viewportWidth);
-        final int activeCentered = centeredScrollX(active, viewportWidth, maxScroll);
-        final float remaining = 1f - mCoupledCloseProgress;
-        final float targetF = activeCentered - remaining * mCoupledCloseDrift;
-        final int target = Math.round(Math.max(0f, Math.min(maxScroll, targetF)));
-        if (getScrollX() != target) {
-            scrollProgrammatically(target, 0);
+        for (int i = mCoupledCloseRuns.size() - 1; i >= 0; i--) {
+            final CoupledCloseRun run = mCoupledCloseRuns.get(i);
+            if (run.activeTab.getParent() != content) {
+                mCoupledCloseRuns.remove(i);
+                continue;
+            }
+            final boolean closingGone = run.closingTab.getParent() != content;
+            if (run.progress >= 1f && closingGone) {
+                mCoupledCloseRuns.remove(i);
+                continue;
+            }
+            if (target == Integer.MIN_VALUE) {
+                final int activeCentered = centeredScrollX(run.activeTab, viewportWidth, maxScroll);
+                final float remaining = 1f - run.progress;
+                final float targetF = activeCentered - remaining * run.drift;
+                target = Math.round(Math.max(0f, Math.min(maxScroll, targetF)));
+            }
         }
-        final boolean closingGone = closing == null || closing.getParent() != content;
-        if (mCoupledCloseProgress >= 1f && closingGone) {
-            clearCoupledCloseTracking();
+        if (target != Integer.MIN_VALUE && getScrollX() != target) {
+            scrollProgrammatically(target, 0);
         }
     }
 
@@ -860,11 +871,20 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         }
         final ViewGroup row = (ViewGroup) content;
         final int childCount = row.getChildCount();
-        if (childCount < 3) {
+        int addButtonIndex = -1;
+        for (int i = childCount - 1; i >= 0; i--) {
+            if (row.getChildAt(i).getId() == R.id.new_session_tab_button) {
+                addButtonIndex = i;
+                break;
+            }
+        }
+        final int newTabIndex = (addButtonIndex >= 0 ? addButtonIndex : childCount) - 1;
+        final int previousTabIndex = newTabIndex - 1;
+        if (newTabIndex < 1 || previousTabIndex < 0) {
             return maxScroll;
         }
-        final View lastTab = row.getChildAt(childCount - 2);
-        final View previousTab = row.getChildAt(childCount - 3);
+        final View lastTab = row.getChildAt(newTabIndex);
+        final View previousTab = row.getChildAt(previousTabIndex);
         if (lastTab == null || previousTab == null) {
             return maxScroll;
         }
@@ -1307,8 +1327,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             if (mPagerOverscrollActive) {
                 // The finger takes over the strip; ignore the pager's remaining spring frames
                 // until it reaches the boundary again instead of snapping the strip back.
-                mPagerOverscrollSuppressed = true;
                 clearPagerOverscroll();
+                mPagerOverscrollSuppressed = true;
             }
             abortCoupledFlingForTouch();
             mUserTouching = true;

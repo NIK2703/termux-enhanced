@@ -7,8 +7,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewpager2.widget.ViewPager2;
 
-import com.termux.view.FiniteMath;
-
 /**
  * Couples the tab strip's horizontal scroll position to the session pager.
  *
@@ -122,7 +120,6 @@ final class TabStripPagerCoupler {
         }
         if (!enabled) {
             cancelDrive();
-            mHost.clearStripOverscroll();
             mPagerPositionValid = false;
         } else {
             mOverscrollMirrorArmed = true;
@@ -209,11 +206,6 @@ final class TabStripPagerCoupler {
             // The gesture was cancelled; the strip may still spring back on its own.
             return;
         }
-        if (translationPx == 0f || !FiniteMath.isFinite(translationPx)
-                || !(maxPullPx > 0f) || !FiniteMath.isFinite(maxPullPx)) {
-            mHost.clearPagerOverscroll();
-            return;
-        }
         mHost.setPagerOverscroll(translationPx, maxPullPx);
     }
 
@@ -224,11 +216,6 @@ final class TabStripPagerCoupler {
      */
     void onPagerOverscrollChanged(float translationPx, float maxPullPx) {
         if (!mEnabled || isStripDriving()) {
-            mHost.clearStripOverscroll();
-            return;
-        }
-        if (translationPx == 0f || !FiniteMath.isFinite(translationPx)
-                || !(maxPullPx > 0f) || !FiniteMath.isFinite(maxPullPx)) {
             mHost.clearStripOverscroll();
             return;
         }

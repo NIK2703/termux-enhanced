@@ -398,6 +398,7 @@
     <string name="session_overview_session_selected_description">%1$s, sesja terminala, wybrana</string>
     <string name="session_overview_close_session_description">Zamknij sesję %1$s</string>
     <string name="swipe_rightmost_new_tab_title">Przesuń skrajną prawą kartę, aby utworzyć nową sesję</string>
+    <string name="tab_strip_scrolls_pager_title">Przełączaj terminale, przesuwając panel kart</string>
     <string name="gesture_directory_history_title">Pokazuj historię katalogów w geście przesunięcia</string>
     <string name="new_tab_in_active_session_directory_title">Otwórz nową kartę w katalogu bieżącej sesji</string>
     <string name="new_tab_placeholder_hint">Nowa sesja</string>
@@ -518,6 +519,17 @@
 
     <string name="terminal_stretch_glyph_grid_title">Rozciągaj siatkę znaków terminala</string>
     <string name="terminal_stretch_glyph_grid_summary">Wypełnia obszar rysowania siatką komórek, zachowując naturalne proporcje tekstu.</string>
+    <string name="terminal_select_line_on_long_press_title">Zaznaczaj cały wiersz po długim naciśnięciu</string>
+    <string name="terminal_long_press_drag_action_title">Działanie podczas przeciągania po długim naciśnięciu</string>
+    <string name="terminal_long_press_drag_action_text_selection">Zaznaczanie tekstu</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Przesuwanie kursora myszy z wciśniętym lewym przyciskiem</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Wysyłanie klawiszy strzałek w kierunku przeciągania</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Krok gestu strzałkami w poziomie</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Krok gestu strzałkami w pionie</string>
+    <string name="terminal_haptic_feedback_title">Wibracje dotykowe</string>
+    <string name="terminal_haptic_overview_card_hover_title">Najechanie na kafelek terminala w trybie przeglądu</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Przekroczenie znacznika podczas przeciągania uchwytu paska przewijania</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Krok gestu strzałkami w terminalu</string>
 
     <string name="bell_character_title">Działanie dzwonka</string>
 
@@ -553,6 +565,8 @@
     <string name="disable_hardware_keyboard_shortcuts_title">Wyłącz skróty klawiatury fizycznej</string>
 
     <string name="scroll_on_new_output_title">Przewijaj przy nowych danych wyjściowych</string>
+    <string name="terminal_fling_velocity_title">Maksymalna prędkość przewijania z bezwładnością</string>
+    <string name="terminal_fling_friction_title">Opór przewijania z bezwładnością</string>
 
     <string name="terminal_onclick_url_open_title">Otwieraj linki po dotknięciu</string>
     <string name="title_open_url">Otworzyć link?</string>
@@ -878,13 +892,24 @@
     <string name="termux_osc133_filter_mode_statuses">Statusy</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Znaczniki paska przewijania</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Powiadomienia, statusy</string>
     <string name="termux_osc133_filter_prefix">Prefiks</string>
     <string name="termux_osc133_filter_prefix_required">Wprowadź prefiks</string>
     <string name="termux_osc133_filter_mode_required">Wybierz co najmniej jedną opcję</string>
     <string name="termux_osc133_filter_duplicate">Ten filtr już istnieje</string>
     <string name="termux_osc133_filter_add">Dodaj</string>
     <string name="termux_osc133_filter_save">Zapisz</string>
+    <string name="termux_scroll_cache_enabled_title">Buforowanie przewijania danych wyjściowych</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Wykluczaj buforowanie przewijania dla kart z prefiksami</string>
+    <string name="termux_scroll_cache_summary">Buforowanie przewijania poprawia wydajność podczas przewijania terminala gestami pionowymi, ale gdy aktualizacje terminala nie są powiązane z pionowymi przesunięciami wierszy, powoduje niepotrzebne obciążenie.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Prefiksy kart wykluczonych z buforowania przewijania</string>
+    <string name="termux_scroll_cache_filters_close">Zamknij</string>
+    <string name="termux_scroll_cache_filters_empty">Brak filtrów</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtr</string>
+    <string name="termux_scroll_cache_filter_prefix">Prefiks</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Wprowadź prefiks</string>
+    <string name="termux_scroll_cache_filter_duplicate">Ten filtr już istnieje</string>
+    <string name="termux_scroll_cache_filter_add">Dodaj</string>
+    <string name="termux_scroll_cache_filter_save">Zapisz</string>
     <string name="command_notification_success">Sukces</string>
     <string name="command_notification_error">Błąd</string>
 </resources>

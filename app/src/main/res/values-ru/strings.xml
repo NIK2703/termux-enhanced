@@ -897,7 +897,6 @@
     <string name="termux_osc133_filter_mode_statuses">Статусы</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Метки скроллбара</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Уведомления, статусы</string>
     <string name="termux_osc133_filter_prefix">Префикс</string>
     <string name="termux_osc133_filter_prefix_required">Введите префикс</string>
     <string name="termux_osc133_filter_mode_required">Выберите хотя бы один вариант</string>
@@ -905,10 +904,10 @@
     <string name="termux_osc133_filter_add">Добавить</string>
     <string name="termux_osc133_filter_save">Сохранить</string>
 
-    <!-- Prefix filters that keep the heavy scroll caches disabled for matching tabs. -->
+    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
     <string name="termux_scroll_cache_enabled_title">Кеширование прокрутки вывода</string>
     <string name="termux_scroll_cache_prefix_filters_title">Исключить кеширование прокрутки для вкладок с префиксами</string>
-    <string name="termux_scroll_cache_prefix_filters_summary">Кеширование прокрутки повышает производительность при выполнении прокрутки терминала вертикальными жестами, но в случаях, когда при этом обновление терминала не связано с вертикальным смещением строк, вызывает лишнюю нагрузку</string>
+    <string name="termux_scroll_cache_summary">Повышает производительность при выполнении прокрутки терминала вертикальными жестами, но в случаях, когда при этом обновление терминала не связано с вертикальным смещением строк, вызывает лишнюю нагрузку</string>
     <string name="termux_scroll_cache_filters_dialog_title">Префиксы вкладок, исключённых из кеширования прокрутки</string>
     <string name="termux_scroll_cache_filters_close">Закрыть</string>
     <string name="termux_scroll_cache_filters_empty">Нет фильтров</string>

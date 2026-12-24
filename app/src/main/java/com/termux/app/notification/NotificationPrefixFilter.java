@@ -3,12 +3,11 @@ package com.termux.app.notification;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.json.JSONArray;
+import com.termux.app.terminal.shared.PrefixFilterStore;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -21,6 +20,10 @@ public final class NotificationPrefixFilter {
     private static final String JSON_PREFIX = "prefix";
     private static final String MODE_TITLE_KEY = "title";
     private static final String MODE_BODY_KEY = "body";
+
+    private static final PrefixFilterStore<NotificationPrefixFilter> STORE =
+        new PrefixFilterStore<>(NotificationPrefixFilter::fromJson,
+            NotificationPrefixFilter::toJson);
 
     /** Which field of the notification the prefix is compared against. */
     public enum Mode {
@@ -64,7 +67,7 @@ public final class NotificationPrefixFilter {
     /** Whether any stored rule matches the given notification text. */
     public static boolean matchesAny(@Nullable String serialized,
                                      @Nullable CharSequence title, @Nullable CharSequence body) {
-        for (NotificationPrefixFilter filter : parse(serialized)) {
+        for (NotificationPrefixFilter filter : STORE.parseCached(serialized)) {
             if (filter.matches(title, body)) {
                 return true;
             }
@@ -78,46 +81,28 @@ public final class NotificationPrefixFilter {
      */
     @NonNull
     public static List<NotificationPrefixFilter> parse(@Nullable String serialized) {
-        if (serialized == null || serialized.isEmpty() || "[]".equals(serialized))
-        {
-            return Collections.emptyList();
-        }
-
-        List<NotificationPrefixFilter> filters = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(serialized);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject object = array.optJSONObject(i);
-                if (object == null) {
-                    continue;
-                }
-
-                Mode mode = modeFromKey(object.optString(JSON_MODE));
-                String prefix = object.optString(JSON_PREFIX);
-                if (mode == null || prefix.trim().isEmpty()) {
-                    continue;
-                }
-                filters.add(new NotificationPrefixFilter(mode, prefix));
-            }
-        } catch (JSONException e) {
-            // See the method contract.
-        }
-        return filters;
+        return STORE.parse(serialized);
     }
 
     @NonNull
     public static String serialize(@NonNull List<NotificationPrefixFilter> filters) {
-        JSONArray array = new JSONArray();
-        for (NotificationPrefixFilter filter : filters) {
-            try {
-                array.put(new JSONObject()
-                    .put(JSON_MODE, filter.mMode.mKey)
-                    .put(JSON_PREFIX, filter.mPrefix));
-            } catch (JSONException e) {
-                // put() only rejects non-finite numbers, which this object never holds.
-            }
+        return STORE.serialize(filters);
+    }
+
+    @Nullable
+    private static NotificationPrefixFilter fromJson(@NonNull JSONObject object) {
+        Mode mode = modeFromKey(object.optString(JSON_MODE));
+        String prefix = object.optString(JSON_PREFIX);
+        if (mode == null || prefix.trim().isEmpty()) {
+            return null;
         }
-        return array.toString();
+        return new NotificationPrefixFilter(mode, prefix);
+    }
+
+    private static void toJson(@NonNull JSONObject object,
+                               @NonNull NotificationPrefixFilter filter) throws JSONException {
+        object.put(JSON_MODE, filter.mMode.mKey)
+            .put(JSON_PREFIX, filter.mPrefix);
     }
 
     @Nullable

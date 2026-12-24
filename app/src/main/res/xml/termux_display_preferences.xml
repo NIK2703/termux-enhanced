@@ -169,8 +169,7 @@
         <SwitchPreferenceCompat
             app:key="scroll_cache_enabled"
             app:title="@string/termux_scroll_cache_enabled_title"
-            app:summary="@string/termux_scroll_cache_prefix_filters_summary"
-            app:defaultValue="true"
+            app:summary="@string/termux_scroll_cache_summary"
             android:persistent="false"
             app:iconSpaceReserved="false" />
 

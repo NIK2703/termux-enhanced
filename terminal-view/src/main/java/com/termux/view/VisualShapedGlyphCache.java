@@ -83,6 +83,26 @@ abstract class VisualShapedGlyphCache {
     }
 
     /**
+     * Shared admission rule for the shaped glyph caches: an immutable renderer paint whose
+     * shaping is unambiguous. Custom test paints and non-normal typefaces keep the legacy path.
+     */
+    static boolean isShapingSupported(boolean customPaint, Typeface typeface, Paint textPaint) {
+        if (customPaint || textPaint == null || typeface == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return false;
+        }
+        if (typeface.getStyle() != Typeface.NORMAL) {
+            return false;
+        }
+        if (textPaint.isLinearText()) {
+            return false;
+        }
+        return textPaint.getTextAlign() == Paint.Align.LEFT;
+    }
+
+    /**
      * Create the cache only for renderer paints whose shaping is considered unambiguous. The
      * caller passes the renderer's immutable measuring paint; custom test paints and typefaces
      * with a non-normal style keep the legacy path.
@@ -94,19 +114,7 @@ abstract class VisualShapedGlyphCache {
 
     static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
                                                     Paint textPaint, FrontCache sharedFrontCache) {
-        if (customPaint || textPaint == null || typeface == null) {
-            return null;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return null;
-        }
-        if (typeface.getStyle() != Typeface.NORMAL) {
-            return null;
-        }
-        if (textPaint.isLinearText()) {
-            return null;
-        }
-        if (textPaint.getTextAlign() != Paint.Align.LEFT) {
+        if (!isShapingSupported(customPaint, typeface, textPaint)) {
             return null;
         }
         final long configHash = shapingConfigHash(typeface, textPaint);

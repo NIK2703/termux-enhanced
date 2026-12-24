@@ -326,6 +326,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (mDestroyed || !mActivity.isVisible()) {
             return;
         }
+        runOnMain(action);
+    }
+
+    private void runOnMain(java.lang.Runnable action) {
+        if (mDestroyed) {
+            return;
+        }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             action.run();
         } else {
@@ -334,7 +341,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // View hierarchy from a background thread (onTitleChanged → termuxSessionListNotifyUpdated
             // → updateTabs → addView → requestLayout), which is not thread-safe. Always marshal
             // onto the main looper.
-            mMainHandler.post(action);
+            mMainHandler.post(() -> {
+                if (!mDestroyed) {
+                    action.run();
+                }
+            });
         }
     }
 
@@ -627,10 +638,25 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     @Override
     public void onTerminalPromptMarksDisplayChanged(@NonNull TerminalSession session) {
-        forEachBoundTerminalView(view -> {
-            view.updateScrollbarMarks();
-            view.invalidate();
+        runOnMain(() -> {
+            TerminalView view = findBoundTerminalView(session);
+            if (view != null) {
+                view.refreshScrollbarMarks();
+            }
         });
+    }
+
+    @Nullable
+    private TerminalView findBoundTerminalView(@NonNull TerminalSession session) {
+        androidx.viewpager2.widget.ViewPager2 pager = mActivity.getTerminalPager();
+        if (pager != null && pager.getAdapter() instanceof TerminalPagerAdapter) {
+            TerminalView view =
+                ((TerminalPagerAdapter) pager.getAdapter()).getViewForSession(session);
+            if (view != null) {
+                return view;
+            }
+        }
+        return mActivity.getCurrentSession() == session ? mActivity.getTerminalView() : null;
     }
 
     /** Repaint the tab status and the overview card for one OSC 133 transition. */

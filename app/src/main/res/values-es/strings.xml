@@ -38,6 +38,7 @@
     <string name="action_input_attach">Adjuntar archivo</string>
     <string name="attachment_picker_error">No se pudo adjuntar el elemento seleccionado</string>
     <string name="attachment_picker_empty">No hay elementos legibles seleccionados</string>
+    <string name="attachment_picker_file_not_local">Este archivo no está disponible como ruta local</string>
     <string name="attachment_picker_directory_not_local">Este directorio no está disponible como ruta local</string>
     <string name="msg_terminal_panel_enabling">Activando el panel del terminal</string>
     <string name="msg_terminal_panel_disabling">Desactivando el panel del terminal</string>
@@ -185,6 +186,7 @@
     <string name="tab_program_blocked_auth">El programa necesita que inicie sesión</string>
     <string name="new_tab_placeholder_hint">Nueva sesión</string>
     <string name="swipe_rightmost_new_tab_title">Deslizar la última pestaña para crear una nueva sesión</string>
+    <string name="tab_strip_scrolls_pager_title">Desplazarse entre terminales al deslizar el panel de pestañas</string>
     <string name="gesture_directory_history_title">Mostrar el historial de directorios al deslizar</string>
     <string name="new_tab_in_active_session_directory_title">Abrir una nueva pestaña en el directorio de la sesión actual</string>
     <string name="termux_tab_height_mode_title">Altura de la pestaña</string>
@@ -257,6 +259,7 @@
     
     <string name="locale_override_title">Idioma de la aplicación</string>
     <string name="locale_override_entry_system">Sistema</string>
+    <string name="locale_override_entry_english">Inglés</string>
     
 
     
@@ -377,6 +380,8 @@
     <string name="disable_file_view_receiver_title">Desactivar receptor de visualización de archivos</string>
     <string name="disable_hardware_keyboard_shortcuts_title">Desactivar atajos de teclado físico</string>
     <string name="scroll_on_new_output_title">Desplazamiento automático con nueva salida</string>
+    <string name="terminal_fling_velocity_title">Velocidad máxima de desplazamiento inercial</string>
+    <string name="terminal_fling_friction_title">Resistencia al desplazamiento inercial</string>
     <string name="empty_value_summary">No establecido</string>
     <string name="enforce_char_based_input_title">Envío de entrada byte a byte</string>
     <string name="extra_keys_button_margin_title">Espaciado de botones</string>
@@ -428,6 +433,17 @@
     <string name="terminal_cursor_style_underline">Subrayado</string>
     <string name="terminal_stretch_glyph_grid_title">Estirar la cuadrícula de glifos del terminal</string>
     <string name="terminal_stretch_glyph_grid_summary">Rellena el área de dibujo del terminal con la cuadrícula de celdas, manteniendo las proporciones naturales del texto.</string>
+    <string name="terminal_select_line_on_long_press_title">Seleccionar toda la línea con una pulsación larga</string>
+    <string name="terminal_long_press_drag_action_title">Acción al arrastrar tras una pulsación larga</string>
+    <string name="terminal_long_press_drag_action_text_selection">Seleccionar texto</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Mover el cursor del ratón manteniendo pulsado el botón izquierdo</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Enviar las teclas de flecha en la dirección del arrastre</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Incremento del gesto horizontal de flechas</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Incremento del gesto vertical de flechas</string>
+    <string name="terminal_haptic_feedback_title">Respuesta háptica</string>
+    <string name="terminal_haptic_overview_card_hover_title">Al pasar el cursor por una tarjeta de terminal en la vista general</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Al cruzar una marca mientras se arrastra el deslizador de la barra de desplazamiento</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Incremento del gesto de flechas en el terminal</string>
 
     <string name="terminal_margin_left_title">Margen izquierdo</string>
     <string name="terminal_margin_top_title">Margen superior</string>
@@ -702,13 +718,26 @@
     <string name="termux_osc133_filter_mode_statuses">Estados</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Marcas de la barra de desplazamiento</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notificaciones, estados</string>
     <string name="termux_osc133_filter_prefix">Prefijo</string>
     <string name="termux_osc133_filter_prefix_required">Introduzca un prefijo</string>
     <string name="termux_osc133_filter_mode_required">Seleccione al menos una opción</string>
     <string name="termux_osc133_filter_duplicate">Este filtro ya existe</string>
     <string name="termux_osc133_filter_add">Añadir</string>
     <string name="termux_osc133_filter_save">Guardar</string>
+
+    <!-- Almacenamiento en caché del desplazamiento y prefijos que lo excluyen. -->
+    <string name="termux_scroll_cache_enabled_title">Caché del desplazamiento de la salida</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Excluir la caché de desplazamiento para pestañas con prefijos</string>
+    <string name="termux_scroll_cache_summary">La caché de desplazamiento mejora el rendimiento al desplazar el terminal con gestos verticales, pero cuando las actualizaciones del terminal no están vinculadas a desplazamientos verticales de filas, añade carga innecesaria.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Prefijos de pestañas excluidas de la caché de desplazamiento</string>
+    <string name="termux_scroll_cache_filters_close">Cerrar</string>
+    <string name="termux_scroll_cache_filters_empty">Sin filtros</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
+    <string name="termux_scroll_cache_filter_prefix">Prefijo</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Introduzca un prefijo</string>
+    <string name="termux_scroll_cache_filter_duplicate">Este filtro ya existe</string>
+    <string name="termux_scroll_cache_filter_add">Añadir</string>
+    <string name="termux_scroll_cache_filter_save">Guardar</string>
     <string name="command_notification_success">Éxito</string>
     <string name="command_notification_error">Error</string>
 </resources>

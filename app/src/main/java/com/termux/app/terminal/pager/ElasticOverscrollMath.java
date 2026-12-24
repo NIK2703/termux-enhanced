@@ -47,4 +47,28 @@ public final class ElasticOverscrollMath {
         final float max = ElasticOverdrag.maxPull(extentPx);
         return Math.max(-max, Math.min(max, px));
     }
+
+    /**
+     * Map a signed displacement from one surface's cap onto another surface's cap. Invalid or
+     * non-positive source caps yield {@code 0}, so a bad value can never displace the target.
+     */
+    public static float scaleOverscroll(float displacementPx, float sourceMaxPullPx,
+                                        float targetExtentPx) {
+        if (!FiniteMath.isFinite(displacementPx)
+                || !FiniteMath.isFinite(sourceMaxPullPx) || !(sourceMaxPullPx > 0f)) {
+            return 0f;
+        }
+        float fraction = displacementPx / sourceMaxPullPx;
+        if (fraction > 1f) {
+            fraction = 1f;
+        } else if (fraction < -1f) {
+            fraction = -1f;
+        }
+        if (!FiniteMath.isFinite(fraction)) {
+            return 0f;
+        }
+        final float targetMaxPullPx = ElasticOverdrag.maxPull(targetExtentPx);
+        return Math.max(-targetMaxPullPx, Math.min(targetMaxPullPx,
+            fraction * targetMaxPullPx));
+    }
 }

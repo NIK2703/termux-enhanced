@@ -38,6 +38,7 @@
 <string name="action_input_attach">Lampirkan file</string>
 <string name="attachment_picker_error">Tidak dapat melampirkan item yang dipilih</string>
 <string name="attachment_picker_empty">Tidak ada item terpilih yang dapat dibaca</string>
+<string name="attachment_picker_file_not_local">File ini tidak tersedia sebagai jalur lokal</string>
 <string name="attachment_picker_directory_not_local">Direktori ini tidak tersedia sebagai jalur lokal</string>
 <string name="backup_dialog_run_in_background">Jalankan di latar belakang</string>
 <string name="backup_dialog_cancel">Batal</string>
@@ -158,6 +159,7 @@
 <string name="shared_user_label">Pengguna Termux</string>
 <string name="new_tab_placeholder_hint">Sesi baru</string>
 <string name="swipe_rightmost_new_tab_title">Geser tab terakhir untuk sesi baru</string>
+<string name="tab_strip_scrolls_pager_title">Berpindah antar terminal saat menggeser panel tab</string>
 <string name="gesture_directory_history_title">Tampilkan riwayat direktori saat menggeser</string>
 <string name="new_tab_in_active_session_directory_title">Buka tab baru di direktori sesi saat ini</string>
 <string name="termux_tab_height_mode_title">Tinggi tab</string>
@@ -244,6 +246,7 @@
     </plurals>
 <string name="locale_override_title">Bahasa aplikasi</string>
     <string name="locale_override_entry_system">Sistem</string>
+    <string name="locale_override_entry_english">Inggris</string>
 <string name="autocomplete_sentences_enabled_title">Pelengkapan otomatis kalimat</string>
 <string name="autocomplete_sentences_enabled_summary">Tawarkan pelengkapan otomatis kalimat dari riwayat input saat mengetik.</string>
 <string name="suggestions_max_count_title">Jumlah maksimum saran pelengkapan otomatis</string>
@@ -388,6 +391,17 @@
     
     <string name="terminal_stretch_glyph_grid_title">Regangkan grid glif terminal</string>
     <string name="terminal_stretch_glyph_grid_summary">Mengisi area gambar terminal dengan grid sel sambil mempertahankan proporsi alami teks.</string>
+<string name="terminal_select_line_on_long_press_title">Pilih seluruh baris saat tekan lama</string>
+<string name="terminal_long_press_drag_action_title">Tindakan saat menyeret setelah tekan lama</string>
+<string name="terminal_long_press_drag_action_text_selection">Pilih teks</string>
+<string name="terminal_long_press_drag_action_mouse_tracking_selection">Pindahkan kursor mouse sambil menahan tombol kiri</string>
+<string name="terminal_long_press_drag_action_arrow_keys">Kirim tombol panah ke arah seretan</string>
+<string name="terminal_long_press_arrow_gesture_horizontal_step_title">Langkah gestur panah horizontal</string>
+<string name="terminal_long_press_arrow_gesture_vertical_step_title">Langkah gestur panah vertikal</string>
+<string name="terminal_haptic_feedback_title">Umpan balik haptik</string>
+<string name="terminal_haptic_overview_card_hover_title">Saat kursor diarahkan ke kartu terminal dalam mode ringkasan</string>
+<string name="terminal_haptic_scrollbar_mark_title">Melewati tanda saat menyeret pegangan scrollbar</string>
+<string name="terminal_haptic_long_press_arrow_step_title">Langkah gestur panah di terminal</string>
 
     <string name="terminal_margin_left_title">Margin kiri</string>
     <string name="terminal_margin_top_title">Margin atas</string>
@@ -425,6 +439,8 @@
 
     
     <string name="scroll_on_new_output_title">Gulir otomatis saat keluaran baru</string>
+<string name="terminal_fling_velocity_title">Kecepatan maksimum gulir inersia</string>
+<string name="terminal_fling_friction_title">Hambatan gulir inersia</string>
 
     
     <string name="terminal_onclick_url_open_title">Buka URL saat diklik</string>
@@ -778,13 +794,26 @@
     <string name="termux_osc133_filter_mode_statuses">Status</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Tanda scrollbar</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notifikasi, status</string>
     <string name="termux_osc133_filter_prefix">Awalan</string>
     <string name="termux_osc133_filter_prefix_required">Masukkan awalan</string>
     <string name="termux_osc133_filter_mode_required">Pilih setidaknya satu opsi</string>
     <string name="termux_osc133_filter_duplicate">Filter ini sudah ada</string>
     <string name="termux_osc133_filter_add">Tambah</string>
     <string name="termux_osc133_filter_save">Simpan</string>
+
+    <!-- Cache gulir dan awalan yang mengecualikannya. -->
+    <string name="termux_scroll_cache_enabled_title">Cache gulir keluaran</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Kecualikan cache gulir untuk tab dengan awalan</string>
+    <string name="termux_scroll_cache_summary">Cache gulir meningkatkan performa ketika menggulir terminal dengan gestur vertikal, tetapi ketika pembaruan terminal tidak terkait dengan pergeseran baris vertikal, hal ini menambah beban yang tidak perlu.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Awalan tab yang dikecualikan dari cache gulir</string>
+    <string name="termux_scroll_cache_filters_close">Tutup</string>
+    <string name="termux_scroll_cache_filters_empty">Tidak ada filter</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filter</string>
+    <string name="termux_scroll_cache_filter_prefix">Awalan</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Masukkan awalan</string>
+    <string name="termux_scroll_cache_filter_duplicate">Filter ini sudah ada</string>
+    <string name="termux_scroll_cache_filter_add">Tambah</string>
+    <string name="termux_scroll_cache_filter_save">Simpan</string>
     <string name="command_notification_success">Berhasil</string>
     <string name="command_notification_error">Kesalahan</string>
 </resources>

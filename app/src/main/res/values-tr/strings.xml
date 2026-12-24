@@ -41,6 +41,7 @@
     <string name="action_input_attach">Dosya ekle</string>
     <string name="attachment_picker_error">Seçilen öğe eklenemedi</string>
     <string name="attachment_picker_empty">Okunabilir öğe seçilmedi</string>
+    <string name="attachment_picker_file_not_local">Bu dosya yerel bir yol olarak kullanılamıyor</string>
     <string name="attachment_picker_directory_not_local">Bu dizin yerel bir yol olarak kullanılamıyor</string>
 <string name="msg_terminal_panel_enabling">Terminal paneli etkinleştiriliyor</string>
 <string name="msg_terminal_panel_disabling">Terminal paneli devre dışı bırakılıyor</string>
@@ -189,6 +190,7 @@
     <string name="tab_program_blocked_auth">Program oturum açmanızı bekliyor</string>
     <string name="new_tab_placeholder_hint">Yeni oturum</string>
     <string name="swipe_rightmost_new_tab_title">Yeni oturum için en sağdaki sekmeyi sağa kaydırın</string>
+    <string name="tab_strip_scrolls_pager_title">Sekme panelini kaydırırken terminaller arasında geçiş yap</string>
     <string name="gesture_directory_history_title">Kaydırma hareketinde dizin geçmişini göster</string>
     <string name="new_tab_in_active_session_directory_title">Geçerli oturumun dizininde yeni sekme aç</string>
     <string name="termux_tab_height_mode_title">Sekme yüksekliği</string>
@@ -263,6 +265,7 @@
     
     <string name="locale_override_title">Uygulama dili</string>
     <string name="locale_override_entry_system">Sistem dili</string>
+    <string name="locale_override_entry_english">İngilizce</string>
     
 
 
@@ -415,6 +418,17 @@
     
     <string name="terminal_stretch_glyph_grid_title">Terminal glif ızgarasını genişlet</string>
     <string name="terminal_stretch_glyph_grid_summary">Metnin doğal oranlarını koruyarak çizim alanını hücre ızgarasıyla doldurur.</string>
+    <string name="terminal_select_line_on_long_press_title">Uzun basınca tüm satırı seç</string>
+    <string name="terminal_long_press_drag_action_title">Uzun bastıktan sonra sürükleme eylemi</string>
+    <string name="terminal_long_press_drag_action_text_selection">Metin seç</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Sol düğme basılıyken fare imlecini hareket ettir</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Sürükleme yönünde ok tuşlarını gönder</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Yatay ok hareketi adımı</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Dikey ok hareketi adımı</string>
+    <string name="terminal_haptic_feedback_title">Dokunsal geri bildirim</string>
+    <string name="terminal_haptic_overview_card_hover_title">Genel bakış modunda bir terminal kartının üzerine gelindiğinde</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Kaydırma çubuğu tutamacını sürüklerken bir işaret geçildiğinde</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Terminalde ok hareketi adımı</string>
 
     <string name="terminal_margin_left_title">Sol kenar boşluğu</string>
     <string name="terminal_margin_top_title">Üst kenar boşluğu</string>
@@ -452,6 +466,8 @@
 
     
     <string name="scroll_on_new_output_title">Yeni çıktıda otomatik kaydırma</string>
+    <string name="terminal_fling_velocity_title">Eylemsizlikle kaydırmanın maksimum hızı</string>
+    <string name="terminal_fling_friction_title">Eylemsizlikle kaydırma direnci</string>
 
     
     <string name="terminal_onclick_url_open_title">Bağlantılara dokununca aç</string>
@@ -779,13 +795,26 @@
     <string name="termux_osc133_filter_mode_statuses">Durumlar</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Kaydırma çubuğu işaretleri</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Bildirimler, durumlar</string>
     <string name="termux_osc133_filter_prefix">Ön ek</string>
     <string name="termux_osc133_filter_prefix_required">Bir ön ek girin</string>
     <string name="termux_osc133_filter_mode_required">En az bir seçenek seçin</string>
     <string name="termux_osc133_filter_duplicate">Bu filtre zaten var</string>
     <string name="termux_osc133_filter_add">Ekle</string>
     <string name="termux_osc133_filter_save">Kaydet</string>
+
+    <!-- Kaydırma önbelleği ve onu hariç tutan ön ekler. -->
+    <string name="termux_scroll_cache_enabled_title">Çıktı kaydırmasını önbelleğe alma</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Ön ekli sekmeler için kaydırma önbelleğini hariç tut</string>
+    <string name="termux_scroll_cache_summary">Kaydırma önbelleği, terminali dikey hareketlerle kaydırırken performansı artırır, ancak terminal güncellemeleri dikey satır kaymalarıyla ilişkili olmadığında gereksiz yük bindirir.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Kaydırma önbelleğinden hariç tutulan sekmelerin ön ekleri</string>
+    <string name="termux_scroll_cache_filters_close">Kapat</string>
+    <string name="termux_scroll_cache_filters_empty">Filtre yok</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtre</string>
+    <string name="termux_scroll_cache_filter_prefix">Ön ek</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Bir ön ek girin</string>
+    <string name="termux_scroll_cache_filter_duplicate">Bu filtre zaten var</string>
+    <string name="termux_scroll_cache_filter_add">Ekle</string>
+    <string name="termux_scroll_cache_filter_save">Kaydet</string>
     <string name="command_notification_success">Başarılı</string>
     <string name="command_notification_error">Hata</string>
 </resources>

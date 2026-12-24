@@ -268,10 +268,9 @@ public class TextSelectionCursorController implements CursorController {
             && terminalView.mClient.shouldSelectLineOnLongPress()
             ? TerminalEmulator.SELECTION_BEHAVIOR_LINE
             : TerminalEmulator.SELECTION_BEHAVIOR_WORD;
+        resetLineDragState();
         mLineDragState = singleClickBehavior == TerminalEmulator.SELECTION_BEHAVIOR_LINE
             ? LINE_DRAG_PENDING : LINE_DRAG_NONE;
-        mLineDragWhich = LINE_DRAG_SIDE_NONE;
-        mLineDragEdge = 0;
         mLinePressAnchorX = event.getX();
         mLinePressAnchorY = event.getY();
         emulator.selectionPress(column, externalRow, event.getX(), event.getY(),
@@ -321,6 +320,7 @@ public class TextSelectionCursorController implements CursorController {
         cancelPendingPressTimeout();
         mGestureActive = false;
         mGestureDragActive = false;
+        resetLineDragState();
         mPendingPress = false;
         mEmptySelectionContext = false;
         mActionModeKind = ACTION_MODE_KIND_NONE;
@@ -876,12 +876,17 @@ public class TextSelectionCursorController implements CursorController {
                 && externalRow >= -history && externalRow <= rows - 1;
             emulator.selectionRelease(hasPin, column, externalRow);
         }
-        mLineDragState = LINE_DRAG_NONE;
-        mLineDragWhich = LINE_DRAG_SIDE_NONE;
-        mLineDragEdge = 0;
+        resetLineDragState();
         mGestureDragActive = false;
         mGestureActive = false;
         cancelAutoscrollTimer();
+    }
+
+    /** Clear the line-specific long-press drag state on every gesture/selection exit. */
+    private void resetLineDragState() {
+        mLineDragState = LINE_DRAG_NONE;
+        mLineDragWhich = LINE_DRAG_SIDE_NONE;
+        mLineDragEdge = 0;
     }
 
     /** Cancel an in-flight long-press gesture (parent intercept / multi-touch / detach). */
@@ -894,6 +899,7 @@ public class TextSelectionCursorController implements CursorController {
         }
         mGestureActive = false;
         mGestureDragActive = false;
+        resetLineDragState();
         if (hadGesture && mIsSelectingText) {
             closeSelection(false);
             terminalView.onTextSelectionVisibilityChanged();

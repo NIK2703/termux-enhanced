@@ -205,24 +205,12 @@ abstract class EmojiBatchShapedCache {
 
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
                                                    Paint textPaint, FrontCache sharedFrontCache) {
-        if (customPaint || textPaint == null || typeface == null) {
+        if (!VisualShapedGlyphCache.isShapingSupported(customPaint, typeface, textPaint)) {
             return null;
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return null;
-        }
-        if (typeface.getStyle() != Typeface.NORMAL) {
-            return null;
-        }
-        if (textPaint.isLinearText()) {
-            return null;
-        }
-        if (textPaint.getTextAlign() != Paint.Align.LEFT) {
-            return null;
-        }
-        final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, textPaint);
         final Paint shapingPaint = new Paint(textPaint);
         shapingPaint.setLetterSpacing(0f);
+        final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, shapingPaint);
         final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
         return new EmojiBatchShapedCacheV31(configHash, shapingPaint, front);
     }

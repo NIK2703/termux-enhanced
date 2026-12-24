@@ -37,6 +37,7 @@
     <string name="action_input_attach">Joindre un fichier</string>
     <string name="attachment_picker_error">Impossible de joindre l\'élément sélectionné</string>
     <string name="attachment_picker_empty">Aucun des éléments sélectionnés n\'a pu être lu</string>
+    <string name="attachment_picker_file_not_local">Ce fichier n’est pas disponible comme chemin local</string>
     <string name="attachment_picker_directory_not_local">Ce répertoire n\'est pas disponible comme chemin local</string>
     <string name="msg_terminal_panel_enabling">Activation du panneau du terminal</string>
     <string name="msg_terminal_panel_disabling">Désactivation du panneau du terminal</string>
@@ -187,6 +188,7 @@
     <string name="tab_program_blocked_auth">Le programme nécessite que vous vous connectiez</string>
     <string name="new_tab_placeholder_hint">Nouvelle session</string>
     <string name="swipe_rightmost_new_tab_title">Balayer le dernier onglet pour une nouvelle session</string>
+    <string name="tab_strip_scrolls_pager_title">Parcourir les terminaux en balayant le panneau d’onglets</string>
     <string name="gesture_directory_history_title">Afficher l\'historique des répertoires au balayage</string>
     <string name="new_tab_in_active_session_directory_title">Ouvrir un nouvel onglet dans le répertoire de la session actuelle</string>
     <string name="text_input_toggle_button_title">Bouton de bascule du panneau de saisie</string>
@@ -245,6 +247,7 @@
     
     <string name="locale_override_title">Langue de l\'application</string>
     <string name="locale_override_entry_system">Système</string>
+    <string name="locale_override_entry_english">Anglais</string>
     <string name="termux_tab_height_mode_title">Hauteur de l\'onglet</string>
     <string name="termux_tab_height_mode_single">Ligne unique</string>
     <string name="termux_tab_height_mode_double">Deux lignes</string>
@@ -399,6 +402,8 @@
     
 
     <string name="scroll_on_new_output_title">Défilement automatique lors de nouvelles sorties</string>
+    <string name="terminal_fling_velocity_title">Vitesse maximale de défilement par inertie</string>
+    <string name="terminal_fling_friction_title">Résistance au défilement par inertie</string>
 
     
     <string name="empty_value_summary">Non défini</string>
@@ -476,6 +481,17 @@
     
     <string name="terminal_stretch_glyph_grid_title">Étirer la grille de glyphes du terminal</string>
     <string name="terminal_stretch_glyph_grid_summary">Remplit la zone de dessin du terminal avec la grille de cellules tout en conservant les proportions naturelles du texte.</string>
+    <string name="terminal_select_line_on_long_press_title">Sélectionner toute la ligne par appui long</string>
+    <string name="terminal_long_press_drag_action_title">Action lors du glissement après un appui long</string>
+    <string name="terminal_long_press_drag_action_text_selection">Sélectionner du texte</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">Déplacer le curseur de la souris en maintenant le bouton gauche enfoncé</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">Envoyer les touches de direction dans le sens du glissement</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">Incrément du geste horizontal avec les flèches</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">Incrément du geste vertical avec les flèches</string>
+    <string name="terminal_haptic_feedback_title">Retour haptique</string>
+    <string name="terminal_haptic_overview_card_hover_title">Survol d’une carte de terminal dans l’aperçu</string>
+    <string name="terminal_haptic_scrollbar_mark_title">Lors du franchissement d’un repère en faisant glisser le curseur de la barre de défilement</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">Incrément du geste avec les flèches dans le terminal</string>
 
     <string name="terminal_margin_left_title">Marge gauche</string>
     <string name="terminal_margin_top_title">Marge supérieure</string>
@@ -790,13 +806,26 @@
     <string name="termux_osc133_filter_mode_statuses">Statuts</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">Repères de la barre de défilement</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">Notifications, statuts</string>
     <string name="termux_osc133_filter_prefix">Préfixe</string>
     <string name="termux_osc133_filter_prefix_required">Saisir un préfixe</string>
     <string name="termux_osc133_filter_mode_required">Sélectionnez au moins une option</string>
     <string name="termux_osc133_filter_duplicate">Ce filtre existe déjà</string>
     <string name="termux_osc133_filter_add">Ajouter</string>
     <string name="termux_osc133_filter_save">Enregistrer</string>
+
+    <!-- Mise en cache du défilement et préfixes qui l’excluent. -->
+    <string name="termux_scroll_cache_enabled_title">Mise en cache du défilement de la sortie</string>
+    <string name="termux_scroll_cache_prefix_filters_title">Exclure la mise en cache du défilement des onglets par préfixe</string>
+    <string name="termux_scroll_cache_summary">La mise en cache du défilement améliore les performances lors du défilement du terminal avec des gestes verticaux, mais lorsque les mises à jour du terminal ne correspondent pas à des déplacements verticaux des lignes, elle ajoute une charge inutile.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">Préfixes des onglets exclus de la mise en cache du défilement</string>
+    <string name="termux_scroll_cache_filters_close">Fermer</string>
+    <string name="termux_scroll_cache_filters_empty">Aucun filtre</string>
+    <string name="termux_scroll_cache_filter_dialog_title">Filtre</string>
+    <string name="termux_scroll_cache_filter_prefix">Préfixe</string>
+    <string name="termux_scroll_cache_filter_prefix_required">Saisir un préfixe</string>
+    <string name="termux_scroll_cache_filter_duplicate">Ce filtre existe déjà</string>
+    <string name="termux_scroll_cache_filter_add">Ajouter</string>
+    <string name="termux_scroll_cache_filter_save">Enregistrer</string>
     <string name="command_notification_success">Succès</string>
     <string name="command_notification_error">Erreur</string>
 </resources>

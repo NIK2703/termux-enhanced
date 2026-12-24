@@ -398,6 +398,7 @@
     <string name="session_overview_session_selected_description">%1$s، نشست ترمینال، انتخاب‌شده</string>
     <string name="session_overview_close_session_description">بستن نشست %1$s</string>
     <string name="swipe_rightmost_new_tab_title">کشیدن راست‌ترین برگه برای ایجاد نشست جدید</string>
+    <string name="tab_strip_scrolls_pager_title">جابه‌جایی بین ترمینال‌ها هنگام کشیدن انگشت روی پنل برگه‌ها</string>
     <string name="gesture_directory_history_title">نمایش تاریخچه پوشه هنگام کشیدن انگشت</string>
     <string name="new_tab_in_active_session_directory_title">باز کردن برگه جدید در پوشه نشست فعلی</string>
     <string name="new_tab_placeholder_hint">نشست جدید</string>
@@ -514,6 +515,13 @@
 
     <string name="terminal_stretch_glyph_grid_title">کشیده کردن شبکه گلیف ترمینال</string>
     <string name="terminal_stretch_glyph_grid_summary">ناحیه ترسیم را با شبکه سلول‌ها پر می‌کند و در عین حال متن را با نسبت‌های طبیعی خود نگه می‌دارد.</string>
+    <string name="terminal_select_line_on_long_press_title">انتخاب کل سطر با لمس طولانی</string>
+    <string name="terminal_long_press_drag_action_title">عملکرد هنگام کشیدن پس از لمس طولانی</string>
+    <string name="terminal_long_press_drag_action_text_selection">انتخاب متن</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">جابه‌جایی نشانگر ماوس با نگه داشتن دکمه چپ</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">ارسال کلیدهای پیکان در جهت کشیدن</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">گام حرکت اشاره پیکان افقی</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">گام حرکت اشاره پیکان عمودی</string>
     <string name="terminal_haptic_feedback_title">بازخورد لمسی</string>
     <string name="terminal_haptic_overview_card_hover_title">عبور انگشت روی کارت ترمینال در نمای کلی</string>
     <string name="terminal_haptic_scrollbar_mark_title">عبور از یک نشانه هنگام کشیدن دستگیره نوار اسکرول</string>
@@ -553,6 +561,8 @@
     <string name="disable_hardware_keyboard_shortcuts_title">غیرفعال کردن میانبرهای صفحه‌کلید سخت‌افزاری</string>
 
     <string name="scroll_on_new_output_title">اسکرول با خروجی جدید</string>
+    <string name="terminal_fling_velocity_title">حداکثر سرعت اسکرول با اینرسی</string>
+    <string name="terminal_fling_friction_title">مقاومت اسکرول با اینرسی</string>
 
     <string name="terminal_onclick_url_open_title">باز کردن پیوندها با ضربه</string>
     <string name="title_open_url">پیوند باز شود؟</string>
@@ -878,13 +888,26 @@
     <string name="termux_osc133_filter_mode_statuses">وضعیت‌ها</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">نشانه‌های نوار اسکرول</string>
     <string name="termux_osc133_filter_modes_separator">، </string>
-    <string name="termux_osc133_filter_modes_both">اعلان‌ها، وضعیت‌ها</string>
     <string name="termux_osc133_filter_prefix">پیشوند</string>
     <string name="termux_osc133_filter_prefix_required">یک پیشوند وارد کنید</string>
     <string name="termux_osc133_filter_mode_required">حداقل یکی را انتخاب کنید</string>
     <string name="termux_osc133_filter_duplicate">این فیلتر از قبل وجود دارد</string>
     <string name="termux_osc133_filter_add">افزودن</string>
     <string name="termux_osc133_filter_save">ذخیره</string>
+
+    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
+    <string name="termux_scroll_cache_enabled_title">ذخیره‌سازی موقت اسکرول خروجی</string>
+    <string name="termux_scroll_cache_prefix_filters_title">استثنا کردن ذخیره‌سازی موقت اسکرول برای برگه‌های دارای پیشوند</string>
+    <string name="termux_scroll_cache_summary">ذخیره‌سازی موقت اسکرول هنگام اسکرول کردن ترمینال با حرکات عمودی عملکرد را بهبود می‌بخشد، اما وقتی به‌روزرسانی‌های ترمینال به جابه‌جایی عمودی سطرها مربوط نیستند، بار اضافی ایجاد می‌کند.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">پیشوندهای برگه‌های مستثنی‌شده از ذخیره‌سازی موقت اسکرول</string>
+    <string name="termux_scroll_cache_filters_close">بستن</string>
+    <string name="termux_scroll_cache_filters_empty">هیچ فیلتری وجود ندارد</string>
+    <string name="termux_scroll_cache_filter_dialog_title">فیلتر</string>
+    <string name="termux_scroll_cache_filter_prefix">پیشوند</string>
+    <string name="termux_scroll_cache_filter_prefix_required">یک پیشوند وارد کنید</string>
+    <string name="termux_scroll_cache_filter_duplicate">این فیلتر از قبل وجود دارد</string>
+    <string name="termux_scroll_cache_filter_add">افزودن</string>
+    <string name="termux_scroll_cache_filter_save">ذخیره</string>
     <string name="command_notification_success">موفقیت</string>
     <string name="command_notification_error">خطا</string>
 </resources>

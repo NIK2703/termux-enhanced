@@ -56,6 +56,10 @@ public final class SessionPagerManager {
     @Nullable
     private PagerOverscrollController mOverscroll;
 
+    /** Pending/active mirror listener, applied whenever the overscroll controller is installed. */
+    @Nullable
+    private PagerOverscrollController.OnPagerOverscrollListener mPagerOverscrollListener;
+
     /** Adapter backing {@link #mTerminalPager}. */
     private TerminalPagerAdapter mTerminalPagerAdapter;
 
@@ -405,6 +409,7 @@ public final class SessionPagerManager {
     /** Observe the pager's own elastic over-drag so the coupled strip can mirror it. */
     public void setOnPagerOverscrollListener(
             @Nullable PagerOverscrollController.OnPagerOverscrollListener listener) {
+        mPagerOverscrollListener = listener;
         if (mOverscroll != null) {
             mOverscroll.setOnPagerOverscrollListener(listener);
         }
@@ -1115,6 +1120,9 @@ public final class SessionPagerManager {
             // skips absorbGlows() when the mode is NEVER). The stock edge animation cannot come
             // back: the controller installs an EdgeEffect spy that never calls super.onPull().
             mOverscroll = PagerOverscrollController.install(mTerminalPager);
+            if (mOverscroll != null && mPagerOverscrollListener != null) {
+                mOverscroll.setOnPagerOverscrollListener(mPagerOverscrollListener);
+            }
         }
 
         // Apply margins/transparency from the live properties: TermuxActivity.setMargins() runs
@@ -2674,6 +2682,7 @@ public final class SessionPagerManager {
             mOverscroll.destroy();
             mOverscroll = null;
         }
+        mPagerOverscrollListener = null;
         // Unhook the callbacks and finger tracker so nothing outlives the activity.
         if (mPageChangeCallback != null) {
             mTerminalPager.unregisterOnPageChangeCallback(mPageChangeCallback);

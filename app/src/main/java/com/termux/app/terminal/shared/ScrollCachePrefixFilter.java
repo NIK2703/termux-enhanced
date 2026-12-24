@@ -7,12 +7,9 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -24,21 +21,9 @@ public final class ScrollCachePrefixFilter {
 
     private static final String JSON_PREFIX = "prefix";
 
-    private static final class CachedFilters {
-        @Nullable
-        final String serialized;
-        @NonNull
-        final List<ScrollCachePrefixFilter> filters;
-
-        CachedFilters(@Nullable String serialized,
-                      @NonNull List<ScrollCachePrefixFilter> filters) {
-            this.serialized = serialized;
-            this.filters = filters;
-        }
-    }
-
-    private static volatile CachedFilters sCache =
-        new CachedFilters(null, Collections.emptyList());
+    private static final PrefixFilterStore<ScrollCachePrefixFilter> STORE =
+        new PrefixFilterStore<>(ScrollCachePrefixFilter::fromJson,
+            ScrollCachePrefixFilter::toJson);
 
     private final String mPrefix;
 
@@ -79,64 +64,39 @@ public final class ScrollCachePrefixFilter {
         return false;
     }
 
+    @Nullable
+    private static ScrollCachePrefixFilter fromJson(@NonNull JSONObject object) {
+        ScrollCachePrefixFilter filter =
+            new ScrollCachePrefixFilter(object.optString(JSON_PREFIX));
+        return filter.getPrefix().isEmpty() ? null : filter;
+    }
+
+    private static void toJson(@NonNull JSONObject object,
+                               @NonNull ScrollCachePrefixFilter filter) throws JSONException {
+        object.put(JSON_PREFIX, filter.mPrefix);
+    }
+
     /**
      * Read the stored JSON array. Unreadable data means no filters, so a corrupt preference
      * cannot suppress scroll caching.
      */
     @NonNull
     public static List<ScrollCachePrefixFilter> parse(@Nullable String serialized) {
-        if (serialized == null || serialized.isEmpty() || "[]".equals(serialized)) {
-            return Collections.emptyList();
-        }
-
-        List<ScrollCachePrefixFilter> filters = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(serialized);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject object = array.optJSONObject(i);
-                if (object == null) {
-                    continue;
-                }
-                ScrollCachePrefixFilter filter =
-                    new ScrollCachePrefixFilter(object.optString(JSON_PREFIX));
-                if (!filter.getPrefix().isEmpty()) {
-                    filters.add(filter);
-                }
-            }
-        } catch (JSONException e) {
-            // See the method contract.
-        }
-        return filters.isEmpty() ? Collections.emptyList()
-            : Collections.unmodifiableList(filters);
+        return STORE.parse(serialized);
     }
 
     /**
      * Like {@link #parse(String)} but reuses the previous immutable list when the serialized
-     * preference has not changed, which keeps the per-frame render gate allocation-free.
+     * preference has not changed.
      */
     @NonNull
     public static List<ScrollCachePrefixFilter> parseCached(@Nullable String serialized) {
-        final CachedFilters cached = sCache;
-        if (serialized != null ? serialized.equals(cached.serialized)
-                : cached.serialized == null) {
-            return cached.filters;
-        }
-        final List<ScrollCachePrefixFilter> parsed = parse(serialized);
-        sCache = new CachedFilters(serialized, parsed);
-        return parsed;
+        return STORE.parseCached(serialized);
     }
 
     @NonNull
     public static String serialize(@NonNull List<ScrollCachePrefixFilter> filters) {
-        JSONArray array = new JSONArray();
-        for (ScrollCachePrefixFilter filter : filters) {
-            try {
-                array.put(new JSONObject().put(JSON_PREFIX, filter.mPrefix));
-            } catch (JSONException e) {
-                // put() only rejects non-finite numbers, which this object never holds.
-            }
-        }
-        return array.toString();
+        return STORE.serialize(filters);
     }
 
     @Override

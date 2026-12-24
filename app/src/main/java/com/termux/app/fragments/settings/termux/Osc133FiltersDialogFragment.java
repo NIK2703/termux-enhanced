@@ -1,20 +1,14 @@
 package com.termux.app.fragments.settings.termux;
 
 import android.content.Context;
-import android.content.DialogInterface;
 import android.view.View;
-import android.view.WindowManager;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.terminal.shared.Osc133TabFilter;
 import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
@@ -52,6 +46,26 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         return R.string.termux_osc133_filters_close;
     }
 
+    @Override
+    protected int filterDialogTitleRes() {
+        return R.string.termux_osc133_filter_dialog_title;
+    }
+
+    @Override
+    protected int saveButtonRes() {
+        return R.string.termux_osc133_filter_save;
+    }
+
+    @Override
+    protected int prefixRequiredRes() {
+        return R.string.termux_osc133_filter_prefix_required;
+    }
+
+    @Override
+    protected int duplicateFilterRes() {
+        return R.string.termux_osc133_filter_duplicate;
+    }
+
     @NonNull
     @Override
     protected List<Osc133TabFilter> loadFilters(@NonNull TermuxAppSharedPreferences prefs) {
@@ -81,33 +95,31 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
     @NonNull
     @Override
     protected CharSequence modeSummary(@NonNull Osc133TabFilter filter) {
-        if (filter.excludesScrollbarMarks()) {
-            final String separator = getString(R.string.termux_osc133_filter_modes_separator);
-            final String marks = getString(R.string.termux_osc133_filter_mode_scrollbar_marks);
-            if (filter.excludesNotifications() && filter.excludesStatuses()) {
-                return getString(R.string.termux_osc133_filter_modes_both) + separator + marks;
-            }
-            if (filter.excludesNotifications()) {
-                return getString(R.string.termux_osc133_filter_mode_notifications)
-                    + separator + marks;
-            }
-            if (filter.excludesStatuses()) {
-                return getString(R.string.termux_osc133_filter_mode_statuses)
-                    + separator + marks;
-            }
-            return marks;
-        }
-        if (filter.excludesNotifications() && filter.excludesStatuses()) {
-            return getString(R.string.termux_osc133_filter_modes_both);
-        }
-        return getString(filter.excludesNotifications()
-            ? R.string.termux_osc133_filter_mode_notifications
-            : R.string.termux_osc133_filter_mode_statuses);
+        final StringBuilder summary = new StringBuilder();
+        appendMode(summary, filter.excludesNotifications(),
+            R.string.termux_osc133_filter_mode_notifications);
+        appendMode(summary, filter.excludesStatuses(),
+            R.string.termux_osc133_filter_mode_statuses);
+        appendMode(summary, filter.excludesScrollbarMarks(),
+            R.string.termux_osc133_filter_mode_scrollbar_marks);
+        return summary;
     }
 
-    private int indexOfPrefix(@NonNull String prefix) {
+    private void appendMode(@NonNull StringBuilder summary, boolean enabled, int labelRes) {
+        if (!enabled) {
+            return;
+        }
+        if (summary.length() > 0) {
+            summary.append(getString(R.string.termux_osc133_filter_modes_separator));
+        }
+        summary.append(getString(labelRes));
+    }
+
+    @Override
+    protected int findDuplicateIndex(@NonNull Osc133TabFilter filter, int editingPosition) {
+        String prefix = filter.getPrefix();
         for (int i = 0; i < mFilters.size(); i++) {
-            if (mFilters.get(i).getPrefix().equals(prefix)) {
+            if (i != editingPosition && mFilters.get(i).getPrefix().equals(prefix)) {
                 return i;
             }
         }
@@ -132,7 +144,6 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         boolean editing = position >= 0 && position < mFilters.size();
         Osc133TabFilter current = editing ? mFilters.get(position) : null;
 
-        Context context = requireContext();
         View view = getLayoutInflater().inflate(R.layout.dialog_osc133_filter, null);
         CheckBox notificationsBox = view.findViewById(R.id.osc133_filter_notifications);
         CheckBox statusesBox = view.findViewById(R.id.osc133_filter_statuses);
@@ -142,15 +153,6 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
 
         prefillFilter(current, notificationsBox, statusesBox, scrollbarMarksBox, prefixInput);
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(context,
-            R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(R.string.termux_osc133_filter_dialog_title)
-            .setView(view)
-            .setPositiveButton(editing ? R.string.termux_osc133_filter_save
-                : R.string.termux_osc133_filter_add, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create();
-
         notificationsBox.setOnCheckedChangeListener((button, checked) ->
             errorText.setVisibility(View.GONE));
         statusesBox.setOnCheckedChangeListener((button, checked) ->
@@ -158,53 +160,18 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         scrollbarMarksBox.setOnCheckedChangeListener((button, checked) ->
             errorText.setVisibility(View.GONE));
 
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String prefix = prefixInput.getText().toString().trim();
-                if (prefix.isEmpty()) {
-                    prefixInput.setError(getString(R.string.termux_osc133_filter_prefix_required));
-                    return;
-                }
-                boolean notifications = notificationsBox.isChecked();
-                boolean statuses = statusesBox.isChecked();
-                boolean scrollbarMarks = scrollbarMarksBox.isChecked();
-                if (!notifications && !statuses && !scrollbarMarks) {
-                    errorText.setText(R.string.termux_osc133_filter_mode_required);
-                    errorText.setVisibility(View.VISIBLE);
-                    return;
-                }
-                errorText.setVisibility(View.GONE);
-
-                Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses,
-                    scrollbarMarks);
-                int existing = indexOfPrefix(prefix);
-                if (existing >= 0 && existing != position) {
-                    prefixInput.setError(getString(R.string.termux_osc133_filter_duplicate));
-                    return;
-                }
-
-                if (editing) {
-                    mFilters.set(position, filter);
-                } else {
-                    mFilters.add(filter);
-                }
-                saveFilters();
-                notifyFiltersChanged();
-                dialog.dismiss();
-            });
-
-            prefixInput.requestFocus();
-            dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            InputMethodManager imm =
-                (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(prefixInput, InputMethodManager.SHOW_IMPLICIT);
+        showFilterEditorDialog(position, view, prefixInput, prefix -> {
+            boolean notifications = notificationsBox.isChecked();
+            boolean statuses = statusesBox.isChecked();
+            boolean scrollbarMarks = scrollbarMarksBox.isChecked();
+            if (!notifications && !statuses && !scrollbarMarks) {
+                errorText.setText(R.string.termux_osc133_filter_mode_required);
+                errorText.setVisibility(View.VISIBLE);
+                return null;
             }
+            errorText.setVisibility(View.GONE);
+            return new Osc133TabFilter(prefix, notifications, statuses, scrollbarMarks);
         });
-
-        dialog.show();
     }
 
     public Osc133FiltersDialogFragment() {}

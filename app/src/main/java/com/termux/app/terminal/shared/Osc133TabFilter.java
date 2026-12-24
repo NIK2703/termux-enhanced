@@ -7,12 +7,9 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -27,45 +24,39 @@ public final class Osc133TabFilter {
     private static final String JSON_STATUSES = "statuses";
     private static final String JSON_SCROLLBAR_MARKS = "scrollbarMarks";
 
-    /**
-     * Last parsed rules keyed by their serialized preference string. Hot callers (notification
-     * dispatch and status refresh) evaluate the same preference on every event and title change,
-     * so re-parsing JSON each time is avoided while callers that edit rules can still use
-     * {@link #parse(String)} directly.
-     */
-    private static final class CachedFilters {
-        @Nullable
-        final String serialized;
-        @NonNull
-        final List<Osc133TabFilter> filters;
-
-        CachedFilters(@Nullable String serialized, @NonNull List<Osc133TabFilter> filters) {
-            this.serialized = serialized;
-            this.filters = filters;
-        }
-    }
-
-    private static volatile CachedFilters sCache =
-        new CachedFilters(null, Collections.emptyList());
+    private static final PrefixFilterStore<Osc133TabFilter> STORE =
+        new PrefixFilterStore<>(Osc133TabFilter::fromJson, Osc133TabFilter::toJson);
 
     /** Which part of OSC 133 handling the rule suppresses. */
     public enum Effect {
         NOTIFICATIONS,
         STATUSES,
-        SCROLLBAR_MARKS
+        SCROLLBAR_MARKS;
+
+        int bit() {
+            return 1 << ordinal();
+        }
     }
 
+    private static final int ALL_EFFECTS = (1 << Effect.values().length) - 1;
+
     private final String mPrefix;
-    private final boolean mExcludeNotifications;
-    private final boolean mExcludeStatuses;
-    private final boolean mExcludeScrollbarMarks;
+    private final int mExcludedEffects;
 
     public Osc133TabFilter(@NonNull String prefix, boolean excludeNotifications,
                            boolean excludeStatuses, boolean excludeScrollbarMarks) {
         mPrefix = prefix.trim();
-        mExcludeNotifications = excludeNotifications;
-        mExcludeStatuses = excludeStatuses;
-        mExcludeScrollbarMarks = excludeScrollbarMarks;
+        int effects = 0;
+        if (excludeNotifications) {
+            effects |= Effect.NOTIFICATIONS.bit();
+        }
+        if (excludeStatuses) {
+            effects |= Effect.STATUSES.bit();
+        }
+        if (excludeScrollbarMarks) {
+            effects |= Effect.SCROLLBAR_MARKS.bit();
+        }
+        mExcludedEffects = effects;
     }
 
     @NonNull
@@ -74,35 +65,29 @@ public final class Osc133TabFilter {
     }
 
     public boolean excludesNotifications() {
-        return mExcludeNotifications;
+        return isEffectExcluded(mExcludedEffects, Effect.NOTIFICATIONS);
     }
 
     public boolean excludesStatuses() {
-        return mExcludeStatuses;
+        return isEffectExcluded(mExcludedEffects, Effect.STATUSES);
     }
 
     public boolean excludesScrollbarMarks() {
-        return mExcludeScrollbarMarks;
+        return isEffectExcluded(mExcludedEffects, Effect.SCROLLBAR_MARKS);
     }
 
     /** True when the rule carries at least one effect. */
     public boolean isActive() {
-        return !mPrefix.isEmpty() && (mExcludeNotifications || mExcludeStatuses
-            || mExcludeScrollbarMarks);
+        return !mPrefix.isEmpty() && mExcludedEffects != 0;
     }
 
     /** Whether the tab name starts with the prefix and the rule covers the given effect. */
     public boolean matches(@Nullable String tabLabel, @NonNull Effect effect) {
-        if (mPrefix.isEmpty() || tabLabel == null || !tabLabel.startsWith(mPrefix)) {
-            return false;
-        }
-        if (effect == Effect.NOTIFICATIONS) {
-            return mExcludeNotifications;
-        }
-        if (effect == Effect.STATUSES) {
-            return mExcludeStatuses;
-        }
-        return mExcludeScrollbarMarks;
+        return matchesPrefix(tabLabel) && isEffectExcluded(mExcludedEffects, effect);
+    }
+
+    private boolean matchesPrefix(@Nullable String tabLabel) {
+        return !mPrefix.isEmpty() && tabLabel != null && tabLabel.startsWith(mPrefix);
     }
 
     /**
@@ -121,17 +106,43 @@ public final class Osc133TabFilter {
     public static boolean isExcluded(@NonNull Context context, @Nullable TerminalSession session,
                                      @NonNull List<Osc133TabFilter> filters,
                                      @NonNull Effect effect) {
+        return resolveExcludedEffects(context, session, filters, effect.bit()) != 0;
+    }
+
+    /**
+     * Bitmask of all effects excluded by any rule for the session. Resolves the displayed tab
+     * name once and scans the rules once, so callers applying several effects do not repeat the
+     * work. Test bits with {@link #isEffectExcluded(int, Effect)}.
+     */
+    public static int resolveExcludedEffects(@NonNull Context context,
+                                             @Nullable TerminalSession session,
+                                             @NonNull List<Osc133TabFilter> filters) {
+        return resolveExcludedEffects(context, session, filters, ALL_EFFECTS);
+    }
+
+    public static boolean isEffectExcluded(int excludedEffects, @NonNull Effect effect) {
+        return (excludedEffects & effect.bit()) != 0;
+    }
+
+    private static int resolveExcludedEffects(@NonNull Context context,
+                                              @Nullable TerminalSession session,
+                                              @NonNull List<Osc133TabFilter> filters,
+                                              int wantedEffects) {
         if (session == null || filters.isEmpty()) {
-            return false;
+            return 0;
         }
         String tabLabel = SessionTitleUtils.resolveDisplayName(context,
             session.mSessionName, session.getTitle());
+        int excludedEffects = 0;
         for (Osc133TabFilter filter : filters) {
-            if (filter.matches(tabLabel, effect)) {
-                return true;
+            if (filter.matchesPrefix(tabLabel)) {
+                excludedEffects |= filter.mExcludedEffects & wantedEffects;
+                if (excludedEffects == wantedEffects) {
+                    break;
+                }
             }
         }
-        return false;
+        return excludedEffects;
     }
 
     /**
@@ -140,35 +151,7 @@ public final class Osc133TabFilter {
      */
     @NonNull
     public static List<Osc133TabFilter> parse(@Nullable String serialized) {
-        if (serialized == null || serialized.isEmpty() || "[]".equals(serialized)) {
-            return Collections.emptyList();
-        }
-
-        List<Osc133TabFilter> filters = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(serialized);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject object = array.optJSONObject(i);
-                if (object == null) {
-                    continue;
-                }
-
-                String prefix = object.optString(JSON_PREFIX);
-                boolean notifications = object.optBoolean(JSON_NOTIFICATIONS, false);
-                boolean statuses = object.optBoolean(JSON_STATUSES, false);
-                boolean scrollbarMarks = object.optBoolean(JSON_SCROLLBAR_MARKS, false);
-                Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses,
-                    scrollbarMarks);
-                if (!filter.isActive()) {
-                    continue;
-                }
-                filters.add(filter);
-            }
-        } catch (JSONException e) {
-            // See the method contract.
-        }
-        return filters.isEmpty() ? Collections.emptyList()
-            : Collections.unmodifiableList(filters);
+        return STORE.parse(serialized);
     }
 
     /**
@@ -178,31 +161,31 @@ public final class Osc133TabFilter {
      */
     @NonNull
     public static List<Osc133TabFilter> parseCached(@Nullable String serialized) {
-        final CachedFilters cached = sCache;
-        if (serialized != null ? serialized.equals(cached.serialized)
-                : cached.serialized == null) {
-            return cached.filters;
-        }
-        final List<Osc133TabFilter> parsed = parse(serialized);
-        sCache = new CachedFilters(serialized, parsed);
-        return parsed;
+        return STORE.parseCached(serialized);
     }
 
     @NonNull
     public static String serialize(@NonNull List<Osc133TabFilter> filters) {
-        JSONArray array = new JSONArray();
-        for (Osc133TabFilter filter : filters) {
-            try {
-                array.put(new JSONObject()
-                    .put(JSON_PREFIX, filter.mPrefix)
-                    .put(JSON_NOTIFICATIONS, filter.mExcludeNotifications)
-                    .put(JSON_STATUSES, filter.mExcludeStatuses)
-                    .put(JSON_SCROLLBAR_MARKS, filter.mExcludeScrollbarMarks));
-            } catch (JSONException e) {
-                // put() only rejects non-finite numbers, which this object never holds.
-            }
-        }
-        return array.toString();
+        return STORE.serialize(filters);
+    }
+
+    @Nullable
+    private static Osc133TabFilter fromJson(@NonNull JSONObject object) {
+        String prefix = object.optString(JSON_PREFIX);
+        boolean notifications = object.optBoolean(JSON_NOTIFICATIONS, false);
+        boolean statuses = object.optBoolean(JSON_STATUSES, false);
+        boolean scrollbarMarks = object.optBoolean(JSON_SCROLLBAR_MARKS, false);
+        Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses,
+            scrollbarMarks);
+        return filter.isActive() ? filter : null;
+    }
+
+    private static void toJson(@NonNull JSONObject object,
+                               @NonNull Osc133TabFilter filter) throws JSONException {
+        object.put(JSON_PREFIX, filter.mPrefix)
+            .put(JSON_NOTIFICATIONS, filter.excludesNotifications())
+            .put(JSON_STATUSES, filter.excludesStatuses())
+            .put(JSON_SCROLLBAR_MARKS, filter.excludesScrollbarMarks());
     }
 
     @Override
@@ -214,17 +197,12 @@ public final class Osc133TabFilter {
             return false;
         }
         Osc133TabFilter filter = (Osc133TabFilter) other;
-        return mExcludeNotifications == filter.mExcludeNotifications
-            && mExcludeStatuses == filter.mExcludeStatuses
-            && mExcludeScrollbarMarks == filter.mExcludeScrollbarMarks
+        return mExcludedEffects == filter.mExcludedEffects
             && mPrefix.equals(filter.mPrefix);
     }
 
     @Override
     public int hashCode() {
-        int result = mPrefix.hashCode();
-        result = 31 * result + (mExcludeNotifications ? 1 : 0);
-        result = 31 * result + (mExcludeStatuses ? 1 : 0);
-        return 31 * result + (mExcludeScrollbarMarks ? 1 : 0);
+        return 31 * mPrefix.hashCode() + mExcludedEffects;
     }
 }

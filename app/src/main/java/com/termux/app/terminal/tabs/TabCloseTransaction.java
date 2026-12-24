@@ -66,7 +66,7 @@ public final class TabCloseTransaction {
         void beginCoupledClose(@NonNull View closingTab);
 
         /** Advance the coupled strip scroll alongside the width-collapsing close. */
-        void onCoupledCloseProgress(float progress);
+        void onCoupledCloseProgress(@NonNull View closingTab, float progress);
     }
 
     /** One close transaction: its view, its geometry and its completion state. */
@@ -341,12 +341,12 @@ public final class TabCloseTransaction {
                 }
                 lp.width = (int) animation1.getAnimatedValue();
                 tabView.setLayoutParams(lp);
-                mHost.onCoupledCloseProgress(animation1.getAnimatedFraction());
+                mHost.onCoupledCloseProgress(tabView, animation1.getAnimatedFraction());
             });
             collapse.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation1) {
-                    mHost.onCoupledCloseProgress(1f);
+                    mHost.onCoupledCloseProgress(tabView, 1f);
                     finishClose(run, false, false);
                 }
             });

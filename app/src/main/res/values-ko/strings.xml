@@ -25,6 +25,7 @@
     <string name="action_new_session">새 세션</string>
     <string name="new_tab_placeholder_hint">새 세션</string>
     <string name="swipe_rightmost_new_tab_title">마지막 탭을 오른쪽으로 스와이프하여 새 세션 열기</string>
+    <string name="tab_strip_scrolls_pager_title">탭 패널을 스와이프하여 터미널 전환</string>
     <string name="gesture_directory_history_title">스와이프에서 디렉터리 기록 보기</string>
     <string name="new_tab_in_active_session_directory_title">현재 세션의 디렉터리에서 새 탭 열기</string>
     <string name="action_open_help">도움말</string>
@@ -43,6 +44,7 @@
     <string name="action_input_attach">파일 첨부</string>
     <string name="attachment_picker_error">선택한 항목을 첨부할 수 없습니다</string>
     <string name="attachment_picker_empty">읽을 수 있는 항목이 선택되지 않았습니다</string>
+    <string name="attachment_picker_file_not_local">이 파일은 로컬 경로로 사용할 수 없습니다</string>
     <string name="attachment_picker_directory_not_local">이 디렉터리는 로컬 경로로 사용할 수 없습니다</string>
     <string name="backup_dialog_run_in_background">백그라운드 실행</string>
     <string name="backup_dialog_cancel">취소</string>
@@ -259,6 +261,7 @@
     
     <string name="locale_override_title">앱 언어</string>
     <string name="locale_override_entry_system">시스템</string>
+    <string name="locale_override_entry_english">영어</string>
     
 
     
@@ -392,6 +395,17 @@
     
     <string name="terminal_stretch_glyph_grid_title">터미널 글리프 그리드 늘리기</string>
     <string name="terminal_stretch_glyph_grid_summary">텍스트의 자연스러운 비율을 유지하면서 터미널 그리기 영역을 셀 그리드로 채웁니다.</string>
+    <string name="terminal_select_line_on_long_press_title">길게 누르면 줄 전체 선택</string>
+    <string name="terminal_long_press_drag_action_title">길게 누른 후 드래그 시 동작</string>
+    <string name="terminal_long_press_drag_action_text_selection">텍스트 선택</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">마우스 왼쪽 버튼을 누른 채 커서 이동</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">드래그 방향으로 화살표 키 전송</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">좌우 화살표 제스처 이동 거리</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">상하 화살표 제스처 이동 거리</string>
+    <string name="terminal_haptic_feedback_title">햅틱 피드백</string>
+    <string name="terminal_haptic_overview_card_hover_title">개요 모드에서 터미널 카드 위에 커서를 올릴 때</string>
+    <string name="terminal_haptic_scrollbar_mark_title">스크롤바 손잡이를 드래그하는 동안 마크를 지날 때</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">터미널에서 화살표 제스처가 한 단계 진행될 때</string>
 
     <string name="terminal_margin_left_title">왼쪽 여백</string>
     <string name="terminal_margin_top_title">위쪽 여백</string>
@@ -454,6 +468,8 @@
 
     
     <string name="scroll_on_new_output_title">새 출력 시 자동 스크롤</string>
+    <string name="terminal_fling_velocity_title">최대 관성 스크롤 속도</string>
+    <string name="terminal_fling_friction_title">관성 스크롤 저항</string>
 
     
     <string name="hide_soft_keyboard_on_startup_title">시작 시 소프트 키보드 숨기기</string>
@@ -777,13 +793,26 @@
     <string name="termux_osc133_filter_mode_statuses">상태</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">스크롤바 마크</string>
     <string name="termux_osc133_filter_modes_separator">, </string>
-    <string name="termux_osc133_filter_modes_both">알림, 상태</string>
     <string name="termux_osc133_filter_prefix">접두사</string>
     <string name="termux_osc133_filter_prefix_required">접두사를 입력하세요</string>
     <string name="termux_osc133_filter_mode_required">하나 이상 선택하세요</string>
     <string name="termux_osc133_filter_duplicate">이 필터는 이미 존재합니다</string>
     <string name="termux_osc133_filter_add">추가</string>
     <string name="termux_osc133_filter_save">저장</string>
+
+    <!-- 스크롤 캐싱 및 이를 제외하는 접두사 필터. -->
+    <string name="termux_scroll_cache_enabled_title">출력 스크롤 캐싱</string>
+    <string name="termux_scroll_cache_prefix_filters_title">접두사로 시작하는 탭의 스크롤 캐싱 제외</string>
+    <string name="termux_scroll_cache_summary">스크롤 캐싱은 세로 방향 제스처로 터미널을 스크롤할 때 성능을 높이지만, 터미널 업데이트가 세로 방향의 행 이동과 연결되지 않은 경우에는 불필요한 부하를 유발합니다.</string>
+    <string name="termux_scroll_cache_filters_dialog_title">스크롤 캐싱에서 제외된 탭의 접두사</string>
+    <string name="termux_scroll_cache_filters_close">닫기</string>
+    <string name="termux_scroll_cache_filters_empty">필터 없음</string>
+    <string name="termux_scroll_cache_filter_dialog_title">필터</string>
+    <string name="termux_scroll_cache_filter_prefix">접두사</string>
+    <string name="termux_scroll_cache_filter_prefix_required">접두사를 입력하세요</string>
+    <string name="termux_scroll_cache_filter_duplicate">이 필터는 이미 존재합니다</string>
+    <string name="termux_scroll_cache_filter_add">추가</string>
+    <string name="termux_scroll_cache_filter_save">저장</string>
     <string name="command_notification_success">성공</string>
     <string name="command_notification_error">오류</string>
 </resources>

@@ -118,12 +118,12 @@ public interface TerminalViewClient {
     }
 
     /**
-     * Whether the heavy scroll caches (row pictures, shaped glyph runs and emoji batches) must
-     * stay disabled for the given session during vertical scrolling. Returning {@code true}
-     * leaves scrolling itself unchanged and only skips the renderer caches.
+     * Whether the heavy scroll caches (row pictures, shaped glyph runs and emoji batches) may be
+     * used for the given session during vertical scrolling. Returning {@code false} leaves
+     * scrolling itself unchanged and only skips the renderer caches.
      */
-    default boolean shouldExcludeScrollCaching(@Nullable TerminalSession session) {
-        return false;
+    default boolean shouldEnableHeavyScrollCaches(@Nullable TerminalSession session) {
+        return true;
     }
 
     /**

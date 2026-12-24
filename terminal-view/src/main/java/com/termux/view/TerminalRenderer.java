@@ -4307,7 +4307,7 @@ public final class TerminalRenderer {
             buildVisualSlowTextOps(entry, spans, spanCount, line, text);
         }
         buildVisualEmojiBatchPlan(entry, spans, spanCount, text, anyBatchableSpan);
-        entry.slowOpsReadyForDisabledEmoji = !emojiBatchActive;
+        entry.slowOpsReadyForDisabledEmoji = !emojiBatchActive || !anyBatchableSpan;
         entry.minifontGlyphCount = minifontGlyphCount;
         if (anyMinifontDecoration) {
             buildMinifontDecorations(entry);
@@ -4843,11 +4843,11 @@ public final class TerminalRenderer {
         final int[] batches = entry.emojiBatches;
         final int batchCount = entry.emojiBatchCount;
         if (batchCount == 0 || !emojiBatchActive) {
-            if (batchCount > 0) {
+            if (!emojiBatchActive && !entry.slowOpsReadyForDisabledEmoji) {
                 // The row was built while the emoji cache was active, so its batchable spans
                 // skipped compiled slow ops. With the cache bypassed for this frame, restore
-                // those ops once instead of re-measuring their clusters on every frame. The
-                // stale batch plan is then ignored entirely.
+                // those ops once instead of re-measuring their clusters on every frame. This
+                // also covers a heavy-frame plan that produced zero batches.
                 ensureVisualSlowOpsForDisabledEmoji(entry, line, text);
             }
             // Ordinary text rows have no emoji batch plan; skip the per-span batch-index

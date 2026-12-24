@@ -30,6 +30,7 @@
     <string name="action_failsafe_mode">故障安全模式</string>
     <string name="new_tab_placeholder_hint">新建会话</string>
     <string name="swipe_rightmost_new_tab_title">滑动最右侧标签页以新建会话</string>
+    <string name="tab_strip_scrolls_pager_title">滑动标签页面板时滚动切换终端</string>
     <string name="gesture_directory_history_title">在滑动手势中显示工作目录历史</string>
     <string name="new_tab_in_active_session_directory_title">在当前会话的目录中打开新标签页</string>
     <string name="title_max_terminals_reached">终端数量已达上限</string>
@@ -44,6 +45,7 @@
     <string name="action_input_attach">附加文件</string>
     <string name="attachment_picker_error">无法附加所选项目</string>
     <string name="attachment_picker_empty">所选项目均无法读取</string>
+    <string name="attachment_picker_file_not_local">此文件无法用作本地路径</string>
     <string name="attachment_picker_directory_not_local">此目录无法用作本地路径</string>
     <string name="msg_terminal_panel_enabling">正在启用终端面板</string>
     <string name="msg_terminal_panel_disabling">正在禁用终端面板</string>
@@ -263,6 +265,7 @@
     
     <string name="locale_override_title">应用语言</string>
     <string name="locale_override_entry_system">跟随系统</string>
+    <string name="locale_override_entry_english">英语</string>
     
 
     
@@ -424,6 +427,17 @@
 
     <string name="terminal_stretch_glyph_grid_title">拉伸终端字形网格</string>
     <string name="terminal_stretch_glyph_grid_summary">用单元格网格填充终端绘制区域，同时保持文字的自然比例。</string>
+    <string name="terminal_select_line_on_long_press_title">长按选择整行</string>
+    <string name="terminal_long_press_drag_action_title">长按后拖动时的操作</string>
+    <string name="terminal_long_press_drag_action_text_selection">选择文本</string>
+    <string name="terminal_long_press_drag_action_mouse_tracking_selection">按住鼠标左键拖动光标</string>
+    <string name="terminal_long_press_drag_action_arrow_keys">沿拖动方向发送方向键</string>
+    <string name="terminal_long_press_arrow_gesture_horizontal_step_title">水平箭头手势步进距离</string>
+    <string name="terminal_long_press_arrow_gesture_vertical_step_title">垂直箭头手势步进距离</string>
+    <string name="terminal_haptic_feedback_title">触觉反馈</string>
+    <string name="terminal_haptic_overview_card_hover_title">悬停在概览中的终端卡片上</string>
+    <string name="terminal_haptic_scrollbar_mark_title">拖动滚动条滑块越过标记时</string>
+    <string name="terminal_haptic_long_press_arrow_step_title">终端中的箭头手势步进距离</string>
 
     <string name="terminal_margin_left_title">左边距</string>
     <string name="terminal_margin_top_title">上边距</string>
@@ -457,6 +471,9 @@
 
 
     <string name="scroll_on_new_output_title">新输出时自动滚动</string>
+
+    <string name="terminal_fling_velocity_title">最大惯性滚动速度</string>
+    <string name="terminal_fling_friction_title">惯性滚动阻力</string>
 
     <string name="terminal_onclick_url_open_title">点按打开链接</string>
     <string name="title_open_url">打开链接</string>
@@ -742,13 +759,26 @@
     <string name="termux_osc133_filter_mode_statuses">状态</string>
     <string name="termux_osc133_filter_mode_scrollbar_marks">滚动条标记</string>
     <string name="termux_osc133_filter_modes_separator">、</string>
-    <string name="termux_osc133_filter_modes_both">通知、状态</string>
     <string name="termux_osc133_filter_prefix">前缀</string>
     <string name="termux_osc133_filter_prefix_required">请输入前缀</string>
     <string name="termux_osc133_filter_mode_required">请至少选择一项</string>
     <string name="termux_osc133_filter_duplicate">此筛选条件已存在</string>
     <string name="termux_osc133_filter_add">添加</string>
     <string name="termux_osc133_filter_save">保存</string>
+
+    <!-- 滚动缓存开关和用于停用重缓存的标签页前缀排除项。 -->
+    <string name="termux_scroll_cache_enabled_title">终端输出滚动缓存</string>
+    <string name="termux_scroll_cache_prefix_filters_title">对匹配前缀的标签页停用滚动缓存</string>
+    <string name="termux_scroll_cache_summary">滚动缓存可在使用垂直手势滚动终端时提升性能，但若终端更新与行的垂直位移无关，则会增加不必要的负载。</string>
+    <string name="termux_scroll_cache_filters_dialog_title">已排除滚动缓存的标签页前缀</string>
+    <string name="termux_scroll_cache_filters_close">关闭</string>
+    <string name="termux_scroll_cache_filters_empty">没有筛选条件</string>
+    <string name="termux_scroll_cache_filter_dialog_title">筛选条件</string>
+    <string name="termux_scroll_cache_filter_prefix">前缀</string>
+    <string name="termux_scroll_cache_filter_prefix_required">请输入前缀</string>
+    <string name="termux_scroll_cache_filter_duplicate">此筛选条件已存在</string>
+    <string name="termux_scroll_cache_filter_add">添加</string>
+    <string name="termux_scroll_cache_filter_save">保存</string>
     <string name="command_notification_success">成功</string>
     <string name="command_notification_error">错误</string>
 </resources>

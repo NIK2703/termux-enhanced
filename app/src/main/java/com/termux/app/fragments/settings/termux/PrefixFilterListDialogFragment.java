@@ -5,9 +5,13 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
@@ -24,6 +28,7 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Shared list dialog for prefix-based filter rules. Subclasses supply the rule model, its
@@ -50,6 +55,18 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
 
     @StringRes
     protected abstract int closeButtonRes();
+
+    @StringRes
+    protected abstract int filterDialogTitleRes();
+
+    @StringRes
+    protected abstract int saveButtonRes();
+
+    @StringRes
+    protected abstract int prefixRequiredRes();
+
+    @StringRes
+    protected abstract int duplicateFilterRes();
 
     @NonNull
     protected abstract List<T> loadFilters(@NonNull TermuxAppSharedPreferences prefs);
@@ -162,6 +179,76 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
             dialog.getListView().setDividerHeight(0);
         });
         return dialog;
+    }
+
+    /**
+     * Duplicate check for a candidate rule. Defaults to model equality; subclasses whose rules
+     * allow the same prefix with different modes can override by prefix.
+     */
+    protected int findDuplicateIndex(@NonNull T filter, int editingPosition) {
+        int existing = mFilters.indexOf(filter);
+        return existing >= 0 && existing != editingPosition ? existing : -1;
+    }
+
+    /**
+     * Show the prefilled editor view common to prefix rules: validates prefix presence and
+     * duplicates, saves immediately and opens the keyboard on the prefix field.
+     */
+    protected final void showFilterEditorDialog(int position, @NonNull View view,
+                                                @NonNull EditText prefixInput,
+                                                @NonNull Function<String, T> factory) {
+        final boolean editing = position >= 0 && position < mFilters.size();
+        final Context context = requireContext();
+        final AlertDialog dialog = new MaterialAlertDialogBuilder(context,
+            R.style.ThemeOverlay_TermuxActivity_Dialog)
+            .setTitle(filterDialogTitleRes())
+            .setView(view)
+            .setPositiveButton(editing ? saveButtonRes() : addButtonRes(), null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create();
+
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String prefix = prefixInput.getText().toString().trim();
+                if (prefix.isEmpty()) {
+                    prefixInput.setError(getString(prefixRequiredRes()));
+                    return;
+                }
+                T filter = factory.apply(prefix);
+                if (filter == null) {
+                    return;
+                }
+                if (findDuplicateIndex(filter, position) >= 0) {
+                    prefixInput.setError(getString(duplicateFilterRes()));
+                    return;
+                }
+                if (editing) {
+                    mFilters.set(position, filter);
+                } else {
+                    mFilters.add(filter);
+                }
+                saveFilters();
+                notifyFiltersChanged();
+                dialog.dismiss();
+            });
+            prefixInput.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                    return true;
+                }
+                return false;
+            });
+            prefixInput.requestFocus();
+            dialog.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            InputMethodManager imm =
+                (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(prefixInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        dialog.show();
     }
 
     protected final void saveFilters() {

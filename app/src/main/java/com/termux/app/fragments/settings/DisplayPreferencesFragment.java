@@ -275,7 +275,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void configureScrollCachePreferences(@Nullable TermuxAppSharedPreferences prefs) {
         final Preference exceptionsPref = findPreference("scroll_cache_excluded_prefixes");
         if (exceptionsPref != null) {
-            exceptionsPref.setPersistent(false);
             exceptionsPref.setOnPreferenceClickListener(preference -> {
                 new ScrollCacheFiltersDialogFragment()
                     .show(getParentFragmentManager(), ScrollCacheFiltersDialogFragment.TAG);
@@ -290,7 +289,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         final boolean enabled = prefs == null
             ? TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED
             : prefs.isScrollCacheEnabled(false);
-        cacheSwitch.setPersistent(false);
         cacheSwitch.setChecked(enabled);
         if (exceptionsPref != null) {
             exceptionsPref.setEnabled(enabled);
