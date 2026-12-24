@@ -111,6 +111,12 @@
             app:iconSpaceReserved="false" />
 
         <SwitchPreferenceCompat
+            app:key="tab_strip_scrolls_pager"
+            app:title="@string/tab_strip_scrolls_pager_title"
+            app:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
             app:key="swipe_rightmost_new_tab"
             app:title="@string/swipe_rightmost_new_tab_title"
             app:defaultValue="false"
@@ -125,12 +131,6 @@
         <SwitchPreferenceCompat
             app:key="restore_sessions"
             app:title="@string/restore_tabs_title"
-            app:defaultValue="false"
-            app:iconSpaceReserved="false" />
-
-        <SwitchPreferenceCompat
-            app:key="tab_strip_scrolls_pager"
-            app:title="@string/tab_strip_scrolls_pager_title"
             app:defaultValue="false"
             app:iconSpaceReserved="false" />
 

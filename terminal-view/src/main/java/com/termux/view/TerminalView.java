@@ -355,11 +355,13 @@ public final class TerminalView extends View {
     private boolean mFlingDeltaMode;
 
     /**
-     * Armed by each real scroll step in {@link #doRoutedScroll} and consumed by the next
-     * rendered frame, so a final scroll/fling frame remains cached even after the producing
-     * fling state has already been cleared.
+     * Bounded grace window that keeps the heavy renderer caches on after the last real scroll
+     * step or over-drag update. It covers the final scroll/fling frame after the producing
+     * state has cleared, and the scroll-bar fade / elastic over-drag tail that keeps
+     * invalidating the whole view after {@link #isFlingActive()} has already turned false.
      */
-    private boolean mScrollStepFramePending;
+    private long mHeavyCacheUntilMs;
+    private static final long HEAVY_CACHE_GRACE_MS = 1000L;
 
     /**
      * True from the first dispatched finger-scroll step until the finger gesture ends, so every
@@ -2459,8 +2461,8 @@ public final class TerminalView extends View {
     private void stopFlingAndClear() {
         stopFlingAnimation();
         mScroll.clear();
-        mScrollStepFramePending = false;
         mFingerScrollSessionActive = false;
+        mHeavyCacheUntilMs = 0L;
     }
 
     /**
@@ -2950,8 +2952,9 @@ public final class TerminalView extends View {
                                 boolean appScrolled, int transcriptRows) {
         if (rowsDown != 0) {
             // Every real scroll step (finger drag, wheel, PgUp/PgDn and fling frames) passes
-            // through here. Arm the next rendered frame instead of classifying gestures.
-            mScrollStepFramePending = true;
+            // through here. Arm the next rendered frame instead of classifying gestures, and
+            // cover the scroll-bar fade frames that outlive the gesture.
+            armHeavyRendererCacheFrame();
         }
         notifyUserInteraction();
         // Keep the transcript responsive for the common case, then let the worker make the
@@ -3047,6 +3050,7 @@ public final class TerminalView extends View {
             return;
         }
         this.mOverdragPx = px;
+        armHeavyRendererCacheFrame();
         updateScrollbarThumbView();
         invalidate();
     }
@@ -3374,17 +3378,22 @@ public final class TerminalView extends View {
         return (isSelectingText() || event.isFromSource(8194) || event.getPointerCount() != 1) ? false : true;
     }
 
+    /** Extend the heavy-cache grace window for this scroll frame and its trailing animation. */
+    private void armHeavyRendererCacheFrame() {
+        mHeavyCacheUntilMs = SystemClock.uptimeMillis() + HEAVY_CACHE_GRACE_MS;
+    }
+
     /**
-     * Consume whether this rendered frame should use the renderer's heavy caches (row pictures,
-     * shaped glyph runs and emoji batches). They stay enabled for the whole finger-scroll
-     * session, for every frame of active fling inertia and for the last step's trailing frame.
-     * Public render paths never enable them.
+     * Whether this rendered frame should use the renderer's heavy caches (row pictures, shaped
+     * glyph runs and emoji batches). They stay enabled for the whole finger-scroll session,
+     * while fling or elastic over-drag animators run, and until the grace window after the last
+     * real scroll step / over-drag update expires. Public render paths never enable them.
      */
     private boolean consumeHeavyRendererCacheFrame() {
-        final boolean enabled = mEmulator != null
-                && (mFingerScrollSessionActive || mScrollStepFramePending || isFlingActive());
-        mScrollStepFramePending = false;
-        return enabled;
+        return mEmulator != null
+                && (mFingerScrollSessionActive || isFlingActive()
+                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs
+                    || mOverdragSpring != null || mOverdragImpact != null);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
@@ -4718,14 +4727,7 @@ public final class TerminalView extends View {
             return;
         }
         cancelPendingWorkerScroll();
-        if (isFlingActive()) {
-            stopFlingAndClear();
-        } else {
-            stopFlingAnimation();
-            mScroll.clear();
-            mScrollStepFramePending = false;
-            mFingerScrollSessionActive = false;
-        }
+        stopFlingAndClear();
         if (this.mOverdragRawPx != 0.0f || this.mOverdragPx != 0) {
             resetOverdrag();
         }

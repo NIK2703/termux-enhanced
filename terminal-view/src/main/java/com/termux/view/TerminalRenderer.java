@@ -649,7 +649,7 @@ public final class TerminalRenderer {
      * Frame-scoped switch set by {@link #renderForTerminalView} for the duration of one render
      * call. While false the row-picture, shaped-run and emoji-batch caches are bypassed
      * completely. Public render paths (previews, thumbnails) always run with it false; only
-     * the live view enables it while finger scrolling or fling inertia is active.
+     * the live view enables it during active scroll/fling and their trailing animations.
      */
     private boolean mHeavyCachesEnabled;
 
@@ -1694,9 +1694,10 @@ public final class TerminalRenderer {
     /**
      * Render with an explicit row-cache switch.
      *
-     * <p>The live view passes {@code true}; the preview rasterizer keeps the historical overload
-     * above, which passes {@code false}. Preview renderers are thread-local and reused across
-     * different snapshots, so a row picture from one snapshot must never be replayed for another.</p>
+     * <p>Public render paths keep the heavy renderer caches disabled; the live view enables
+     * them through {@link #renderForTerminalView} while scrolling. Preview renderers are
+     * thread-local and reused across different snapshots, so a row picture from one snapshot
+     * must never be replayed for another.</p>
      */
     public final void render(TerminalRenderSource source, Canvas canvas, int topRow,
                              float xOffset, float yOffset, int viewWidth,
@@ -4588,10 +4589,12 @@ public final class TerminalRenderer {
             // every rebuild of an ordinary text row.
             Arrays.fill(entry.emojiFragmentData, null);
         }
+        final boolean batchable = anyBatchableSpan && spanCount > 0 && mEmojiBatchShaping;
         final EmojiBatchShapedCache cache = emojiBatchShapedCacheForFrame();
-        if (!anyBatchableSpan || spanCount <= 0 || !mEmojiBatchShaping || cache == null) {
-            entry.emojiPlanDeferred = anyBatchableSpan && spanCount > 0
-                && mEmojiBatchShaping && mEmojiBatchShapedCache != null;
+        if (!batchable || cache == null) {
+            // Remember batchable rows built while the cache was off so the first enabled
+            // frame can promote their spans without waiting for the row to be rebuilt.
+            entry.emojiPlanDeferred = batchable && mEmojiBatchShapedCache != null;
             return;
         }
         final int fragmentCapacity = spanCount * EmojiBatchShapedCache.FRAGMENT_STRIDE;
@@ -4879,18 +4882,7 @@ public final class TerminalRenderer {
         if (entry.slowOpsReadyForDisabledEmoji) {
             return;
         }
-        final int[] spans = entry.textSpans;
-        final int count = entry.textSpanCount;
-        for (int i = 0; i < count; i++) {
-            final int offset = i * VISUAL_SPAN_STRIDE;
-            final int flags = spans[offset + VISUAL_SPAN_FLAGS];
-            final int charCount = spans[offset + VISUAL_SPAN_CHAR_COUNT];
-            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0 && charCount > 0
-                    && spans[offset + VISUAL_SPAN_SLOW_COUNT] == 0) {
-                buildVisualSlowTextOps(entry, spans, count, line, text);
-                break;
-            }
-        }
+        buildVisualSlowTextOps(entry, entry.textSpans, entry.textSpanCount, line, text);
         entry.slowOpsReadyForDisabledEmoji = true;
     }
 
