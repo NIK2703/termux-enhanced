@@ -546,6 +546,7 @@
 
     <string name="terminal_stretch_glyph_grid_title">Stretch terminal glyph grid</string>
     <string name="terminal_stretch_glyph_grid_summary">Fills the drawing area with the cell grid while keeping text at its natural proportions.</string>
+    <string name="terminal_select_line_on_long_press_title">Select whole line on long press</string>
     <string name="terminal_long_press_drag_action_title">Action on drag after long press</string>
     <string name="terminal_long_press_drag_action_text_selection">Select text</string>
     <string name="terminal_long_press_drag_action_mouse_tracking_selection">Move mouse cursor with left button held</string>

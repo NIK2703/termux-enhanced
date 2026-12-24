@@ -753,6 +753,12 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     @Override
+    public boolean shouldSelectLineOnLongPress() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs != null && prefs.isTerminalSelectLineOnLongPressEnabled();
+    }
+
+    @Override
     public boolean shouldSendArrowsOnLongPressDrag() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs != null

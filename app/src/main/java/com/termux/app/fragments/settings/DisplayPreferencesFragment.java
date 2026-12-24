@@ -321,6 +321,11 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs.isTerminalStretchGlyphGridEnabled(),
             prefs::setTerminalStretchGlyphGridEnabled);
 
+        configureSwitch(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_SELECT_LINE_ON_LONG_PRESS,
+            prefs.isTerminalSelectLineOnLongPressEnabled(),
+            prefs::setTerminalSelectLineOnLongPressEnabled);
+
         configureLongPressDragActionPreference(prefs);
 
         configureSeekBarInt(

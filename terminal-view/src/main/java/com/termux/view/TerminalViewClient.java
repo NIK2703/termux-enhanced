@@ -69,6 +69,14 @@ public interface TerminalViewClient {
     boolean onLongPress(MotionEvent event);
 
     /**
+     * Whether a long press selects the whole line at the pressed cell instead of the word
+     * under the finger.
+     */
+    default boolean shouldSelectLineOnLongPress() {
+        return false;
+    }
+
+    /**
      * Whether dragging the finger after a recognized long press sends arrow keys instead of
      * starting text selection on release. When {@code false}, the long press selects text right
      * away, as it does without this gesture.

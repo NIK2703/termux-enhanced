@@ -1804,12 +1804,16 @@ public final class SessionPagerManager {
 
         // The landing is a positive "this page is now presented" signal. It may be the first time
         // the page can claim after the overview, so grant the claim before reasserting the size.
+        TerminalView claimedView = null;
         if (mTerminalPagerAdapter != null) {
-            mTerminalPagerAdapter.onSessionLanded(selected);
+            claimedView = mTerminalPagerAdapter.onSessionLanded(selected);
         }
         // One comparison when the page was already bound and in the pager's live set; it earns its
         // keep for a session that was not — too far to be bound, or resized by the other window.
-        reassertLandedPageSize(landedView);
+        // Skipped when the claim above already targets this exact view: that already reasserted it.
+        if (landedView != claimedView) {
+            reassertLandedPageSize(landedView);
+        }
 
         // NOTE: no defensive clear of the shared text-input EditText here anymore. The
         // field is bound per-session by restoreTextInputForSession() (converged to the

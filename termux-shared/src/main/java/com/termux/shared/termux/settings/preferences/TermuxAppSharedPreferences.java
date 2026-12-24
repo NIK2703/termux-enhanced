@@ -1147,6 +1147,16 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericBoolean(TERMUX_APP.KEY_TERMINAL_STRETCH_GLYPH_GRID, value);
     }
 
+    /** Whether a long press selects the whole line instead of the word under the finger. */
+    public boolean isTerminalSelectLineOnLongPressEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_SELECT_LINE_ON_LONG_PRESS,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SELECT_LINE_ON_LONG_PRESS);
+    }
+
+    public void setTerminalSelectLineOnLongPressEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_SELECT_LINE_ON_LONG_PRESS, value);
+    }
+
     /**
      * What dragging after a long press does: terminal text selection, mouse-tracking app
      * selection, or arrow keys. Migrates the legacy pair of boolean switches when the new mode

@@ -463,6 +463,7 @@
 
     <string name="terminal_stretch_glyph_grid_title">Растягивать сетку глифов терминала</string>
     <string name="terminal_stretch_glyph_grid_summary">Заполняет область отрисовки терминала сеткой ячеек, сохраняя естественные пропорции текста.</string>
+    <string name="terminal_select_line_on_long_press_title">Выделять всю строку при долгом зажатии</string>
     <string name="terminal_long_press_drag_action_title">Действие по сдвигу пальца после долгого зажатия</string>
     <string name="terminal_long_press_drag_action_text_selection">Выделение текста</string>
     <string name="terminal_long_press_drag_action_mouse_tracking_selection">Перемещение курсора мыши с зажатой левой кнопкой</string>

@@ -206,9 +206,14 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         ensureSizeClaim(session);
     }
 
-    /** Called by the landing path for the session the pager selected. */
-    public void onSessionLanded(@Nullable TerminalSession session) {
-        ensureSizeClaim(session);
+    /**
+     * Called by the landing path for the session the pager selected.
+     *
+     * @return the bound view whose size claim was applied, or null when no page could claim.
+     */
+    @Nullable
+    public TerminalView onSessionLanded(@Nullable TerminalSession session) {
+        return ensureSizeClaim(session);
     }
 
     private void claimEntering(@Nullable TerminalSession session,
@@ -223,21 +228,22 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         ensureSizeClaim(session);
     }
 
-    private void ensureSizeClaim(@Nullable TerminalSession session) {
+    @Nullable
+    private TerminalView ensureSizeClaim(@Nullable TerminalSession session) {
         if (session == null || !shouldClaimSize()) {
-            return;
+            return null;
         }
         if (mPendingClaimSession != null && session != mPendingClaimSession) {
-            return;
+            return null;
         }
         final TerminalView view = mSessionViews.get(session);
         if (view == null) {
-            return;
+            return null;
         }
-        // Rising edge publishes the view's live geometry; reassert covers a page that already
-        // had authority but was resized underneath it by the overview.
-        view.setSizeAuthority(true);
-        view.reassertSessionSize();
+        // One pass covers both cases: a rising edge publishes the view's live geometry, and an
+        // already-authoritative page resized underneath it by the overview is reasserted.
+        view.claimSessionSize();
+        return view;
     }
 
     private boolean isVisibleSession(@Nullable TerminalSession session) {
@@ -546,6 +552,9 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * the visible system status bar. The value is owned here so pages bound later inherit it.
      */
     public void setDrawProgressStrip(boolean draw) {
+        if (mDrawProgressStrip == draw) {
+            return;
+        }
         mDrawProgressStrip = draw;
         forEachPageTerminalView(this::applyTerminalProgressStrip);
     }

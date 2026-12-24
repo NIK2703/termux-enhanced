@@ -128,6 +128,18 @@ public final class TerminalView extends View {
     }
 
     /**
+     * Take size authority and reassert this view's geometry in a single pass.
+     *
+     * <p>Equivalent to {@link #setSizeAuthority(boolean) setSizeAuthority(true)} followed by
+     * {@link #reassertSessionSize()}, but a rising edge runs the geometry pass once instead of
+     * twice. Used on every pager landing, so the duplicate pass is on the swipe's settle frame.
+     */
+    public void claimSessionSize() {
+        mSizeAuthority = true;
+        reassertSessionSize();
+    }
+
+    /**
      * Terminal background transparency in percent: 0 = opaque (the device wallpaper is not
      * shown behind the terminal), 50 = maximum transparency.
      *
@@ -4502,20 +4514,34 @@ public final class TerminalView extends View {
         if (this.mTermSession == null || !this.mSizeAuthority || getWidth() == 0 || getHeight() == 0 || this.mRenderer == null || this.mRenderer.mFontWidth <= 0.0f || this.mRenderer.mFontLineSpacing <= 0) {
             return;
         }
-        updateSize();
+        // Reasserting on every landing only needs to touch the overlay when the geometry really
+        // changed: an unchanged page would otherwise rebuild its scrollbar thumb/marks
+        // synchronously before the pager draws the settled frame.
+        if (!updateSizeInternal(false)) {
+            return;
+        }
         updateScrollbarThumbView();
         updateScrollbarMarks();
     }
 
     public void updateSize() {
+        updateSizeInternal(true);
+    }
+
+    /**
+     * @param refreshMarks refresh the prompt-mark overlay even when the grid did not change;
+     *                     public {@link #updateSize()} keeps its unconditional refresh.
+     * @return true when the session's requested grid or this view's grid geometry changed.
+     */
+    private boolean updateSizeInternal(boolean refreshMarks) {
         int viewWidth = getWidth();
         int viewHeight = getHeight();
         if (!canUpdateSize(viewWidth, viewHeight)) {
-            return;
+            return false;
         }
         RasterMetrics metrics = resolveRasterMetrics();
         if (!hasUsableMetrics(metrics)) {
-            return;
+            return false;
         }
         int newColumns = TerminalGridGeometry.columnsForWidth(viewWidth, metrics.fontWidth);
         int newRows = TerminalGridGeometry.rowsForHeight(viewHeight, metrics.lineSpacing, metrics.lineSpacingAndAscent);
@@ -4533,10 +4559,14 @@ public final class TerminalView extends View {
         int gridChanges = applyGridGeometry(viewWidth, viewHeight, layoutColumns, layoutRows, metrics.fontWidth, metrics.lineSpacing);
         this.mLayoutColumns = layoutColumns;
         this.mLayoutRows = layoutRows;
-        if (sizeClaimsChanged || gridChanges != 0) {
+        final boolean changed = sizeClaimsChanged || gridChanges != 0;
+        if (changed) {
             invalidate();
         }
-        updateScrollbarMarks();
+        if (refreshMarks) {
+            updateScrollbarMarks();
+        }
+        return changed;
     }
 
     private boolean canUpdateSize(int viewWidth, int viewHeight) {

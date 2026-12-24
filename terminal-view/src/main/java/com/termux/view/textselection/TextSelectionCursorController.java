@@ -247,9 +247,13 @@ public class TextSelectionCursorController implements CursorController {
 
         final float cellWidth = terminalView.getVisualCellWidth();
         final double maxDistance = Math.max(1.0, Math.round(cellWidth));
+        final int singleClickBehavior = terminalView.mClient != null
+            && terminalView.mClient.shouldSelectLineOnLongPress()
+            ? TerminalEmulator.SELECTION_BEHAVIOR_LINE
+            : TerminalEmulator.SELECTION_BEHAVIOR_WORD;
         emulator.selectionPress(column, externalRow, event.getX(), event.getY(),
             true, SystemClock.elapsedRealtimeNanos(), maxDistance, mDoubleTapTimeoutNanos,
-            TerminalEmulator.SELECTION_BEHAVIOR_WORD,
+            singleClickBehavior,
             TerminalEmulator.SELECTION_BEHAVIOR_LINE,
             TerminalEmulator.SELECTION_BEHAVIOR_OUTPUT);
         terminalView.invalidate();

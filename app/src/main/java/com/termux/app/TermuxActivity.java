@@ -4083,14 +4083,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             tabsAtBottom, overTerminal, R.id.session_tabs_container, stripId);
 
         RelativeLayout.LayoutParams pagerLp = (RelativeLayout.LayoutParams) pager.getLayoutParams();
-        pagerLp.removeRule(RelativeLayout.ABOVE);
-        pagerLp.addRule(RelativeLayout.ABOVE, bottomAnchors[0]);
-        pager.setLayoutParams(pagerLp);
+        if (setAboveRule(pagerLp, bottomAnchors[0])) {
+            pager.setLayoutParams(pagerLp);
+        }
 
         RelativeLayout.LayoutParams tabsLp = (RelativeLayout.LayoutParams) tabsContainer.getLayoutParams();
-        if (bottomAnchors[1] != BottomStripAnchors.NO_BOTTOM_EDGE) {
-            tabsLp.removeRule(RelativeLayout.ABOVE);
-            tabsLp.addRule(RelativeLayout.ABOVE, bottomAnchors[1]);
+        if (bottomAnchors[1] != BottomStripAnchors.NO_BOTTOM_EDGE
+                && setAboveRule(tabsLp, bottomAnchors[1])) {
             tabsContainer.setLayoutParams(tabsLp);
         }
 
@@ -4146,14 +4145,44 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         final RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) view.getLayoutParams();
+        final boolean anchorVisible = anchor.getVisibility() == View.VISIBLE;
+        final int wantedAbove = anchorVisible ? anchorId : 0;
+        final int wantedBottom = anchorVisible ? 0 : RelativeLayout.TRUE;
+        if (lp.getRule(RelativeLayout.ABOVE) == wantedAbove
+                && lp.getRule(RelativeLayout.ALIGN_PARENT_BOTTOM) == wantedBottom) {
+            return;
+        }
         lp.removeRule(RelativeLayout.ABOVE);
         lp.removeRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-        if (anchor.getVisibility() == View.VISIBLE) {
+        if (anchorVisible) {
             lp.addRule(RelativeLayout.ABOVE, anchorId);
         } else {
             lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
         }
         view.setLayoutParams(lp);
+    }
+
+    /**
+     * Point {@code lp}'s ABOVE rule at {@code anchorId} only when it differs from the current rule.
+     *
+     * <p>Mutating a layout-param rule in place still makes {@code setLayoutParams()} request a new
+     * layout pass, and this runs from every panel visibility apply — i.e. on the settle frame of
+     * every tab switch. Skipping the unchanged write keeps an idempotent switch out of layout.
+     */
+    private static boolean setAboveRule(@NonNull RelativeLayout.LayoutParams lp, int anchorId) {
+        if (anchorId == BottomStripAnchors.NO_BOTTOM_EDGE) {
+            if (lp.getRule(RelativeLayout.ABOVE) == 0) {
+                return false;
+            }
+            lp.removeRule(RelativeLayout.ABOVE);
+            return true;
+        }
+        if (lp.getRule(RelativeLayout.ABOVE) == anchorId) {
+            return false;
+        }
+        lp.removeRule(RelativeLayout.ABOVE);
+        lp.addRule(RelativeLayout.ABOVE, anchorId);
+        return true;
     }
 
     /** Whether the session tabs panel is configured to sit at the bottom of the screen. */
@@ -5003,6 +5032,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Put the toggle button in the state the panel's visibility calls for: gone while the panel
      * is open, back and showing the open glyph once it is closed.
      */
+    private static final int TOGGLE_ICON_SHOW = 1;
+    private static final int TOGGLE_ICON_HIDE = 2;
+    /** Last glyph written to the toggle button, or 0 before the first apply. */
+    private int mToggleTextInputIconState;
+    /** The content description is a constant string; written once on first apply. */
+    private boolean mToggleTextInputDescriptionSet;
+
     public void updateToggleTextInputButtonIcon() {
         final boolean overviewShowing = isSessionOverviewShowing();
         // A session switch can happen while the overview is open (for example when its active
@@ -5035,11 +5071,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         toggleTextInputButton.setVisibility(toggleTextInputVisibility(overviewShowing,
                 panelOwnsTheButtonSpot, morphOwnsPencil, returnMorphOwnsToggle));
         if (!returnMorphOwnsToggle) {
-            toggleTextInputButton.setImageResource(isVisible
-                    ? R.drawable.ic_keyboard_hide
-                    : R.drawable.ic_keyboard_show);
-            toggleTextInputButton.setContentDescription(
-                    getString(R.string.action_toggle_text_input));
+            // setImageResource() rebuilds the drawable and invalidates the button; this runs on
+            // every tab switch although the panel state (and thus the glyph) is usually unchanged.
+            final int wantedIcon = isVisible ? TOGGLE_ICON_HIDE : TOGGLE_ICON_SHOW;
+            if (mToggleTextInputIconState != wantedIcon) {
+                mToggleTextInputIconState = wantedIcon;
+                toggleTextInputButton.setImageResource(isVisible
+                        ? R.drawable.ic_keyboard_hide
+                        : R.drawable.ic_keyboard_show);
+            }
+            if (!mToggleTextInputDescriptionSet) {
+                mToggleTextInputDescriptionSet = true;
+                toggleTextInputButton.setContentDescription(
+                        getString(R.string.action_toggle_text_input));
+            }
         }
         // Over the terminal the pencil is gone; drop its reserved slot so the row ends where the
         // pencil would have.
@@ -5187,11 +5232,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final int wanted = !isSessionOverviewShowing()
                 && isTextInputVisible() && isTextInputPanelOnScreen()
                 && areInputPanelQuickActionsEnabled() ? View.VISIBLE : View.GONE;
-        if (mInputPanelActions.getVisibility() != wanted) {
+        final int previous = mInputPanelActions.getVisibility();
+        if (previous != wanted) {
             mInputPanelActions.setVisibility(wanted);
         }
-        if (wanted == View.VISIBLE) {
-            // Reflect a copy made while the panel was closed.
+        if (wanted == View.VISIBLE && previous != View.VISIBLE) {
+            // Reflect a copy made while the panel was closed. When the row stays visible the
+            // clipboard listener already keeps it current; querying ClipboardManager on every
+            // tab switch is a binder round-trip on the settle frame.
             updatePasteActionButtonVisibility();
         }
     }
@@ -5878,24 +5926,44 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final View decorView = window.getDecorView();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
-                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(Color.TRANSPARENT);
+            // Window flag/colour mutations dispatch WindowManager attribute updates and can
+            // schedule a relayout/insets pass. This runs on every tab switch (through
+            // onSessionPageSelected -> updateBackgroundColor), where the values almost never
+            // change, so only write what is actually different.
+            final WindowManager.LayoutParams attrs = window.getAttributes();
+            final int translucent = WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
+            final int draws = WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
+            final int currentFlags = attrs.flags;
+            final int wantedFlags = (currentFlags & ~translucent) | draws;
+            final int managedMask = translucent | draws;
+            if ((currentFlags & managedMask) != (wantedFlags & managedMask)) {
+                window.setFlags(wantedFlags, managedMask);
+            }
+            if (window.getStatusBarColor() != Color.TRANSPARENT) {
+                window.setStatusBarColor(Color.TRANSPARENT);
+            }
+            if (window.getNavigationBarColor() != Color.TRANSPARENT) {
+                window.setNavigationBarColor(Color.TRANSPARENT);
+            }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && window.getNavigationBarDividerColor() != Color.TRANSPARENT) {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Android 10+ draws a translucent contrast scrim over the bars with gesture
             // navigation, darkening them even when transparent/coloured. Disable it.
-            window.setStatusBarContrastEnforced(false);
-            window.setNavigationBarContrastEnforced(false);
+            if (window.isStatusBarContrastEnforced()) {
+                window.setStatusBarContrastEnforced(false);
+            }
+            if (window.isNavigationBarContrastEnforced()) {
+                window.setNavigationBarContrastEnforced(false);
+            }
         }
 
-        int flags = decorView.getSystemUiVisibility();
-        flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        final int currentVisibility = decorView.getSystemUiVisibility();
+        int flags = currentVisibility | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -5912,7 +5980,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             }
         }
-        decorView.setSystemUiVisibility(flags);
+        if (flags != currentVisibility) {
+            decorView.setSystemUiVisibility(flags);
+        }
     }
 
     /**
@@ -7744,7 +7814,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (container == null) {
             return;
         }
-        container.setVisibility(visible ? View.VISIBLE : View.GONE);
+        final int wantedVisibility = visible ? View.VISIBLE : View.GONE;
+        if (container.getVisibility() != wantedVisibility) {
+            container.setVisibility(wantedVisibility);
+        }
 
         if (isTextInputPanelOverTerminal()) {
             if (visible && mTextInputPanel != null) {

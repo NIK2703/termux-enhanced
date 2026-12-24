@@ -581,6 +581,13 @@ public final class TermuxPreferenceConstants {
          * {@link #VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS} sends arrow keys. Defaults to
          * terminal text selection.
          */
+        /**
+         * Whether a long press selects the whole terminal line instead of the word under
+         * the finger. Defaults to word selection.
+         */
+        public static final String KEY_TERMINAL_SELECT_LINE_ON_LONG_PRESS = "terminal-select-line-on-long-press";
+        public static final boolean DEFAULT_VALUE_TERMINAL_SELECT_LINE_ON_LONG_PRESS = false;
+
         public static final String KEY_TERMINAL_LONG_PRESS_DRAG_ACTION = "terminal-long-press-drag-action";
         public static final String VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION = "text-selection";
         public static final String VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION = "mouse-tracking-selection";

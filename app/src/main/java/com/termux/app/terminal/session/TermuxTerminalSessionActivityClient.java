@@ -136,6 +136,24 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private static final long TYPEFACE_KEY_MAX_AGE_MS = 1000L;
 
     /**
+     * Periodic re-validation of the scheme/font key runs on this single background worker so the
+     * stat() calls and Monet warm-up no longer land inside a pager settle frame. The first key
+     * (and every explicit invalidation) still resolves synchronously; only cache expiry uses it.
+     */
+    private final java.util.concurrent.ExecutorService mSchemeValidationExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "termux-scheme-validation");
+                t.setDaemon(true);
+                return t;
+            });
+    /** Main-thread-only flag: a background validation is queued or running for the current generation. */
+    private boolean mSchemeValidationInFlight;
+    /** Bumped by invalidateAppliedScheme() so results computed before an invalidation are dropped. */
+    private int mSchemeValidationGeneration;
+    /** Forces the next resolveTerminalTypeface() to verify/parse on the calling thread. */
+    private boolean mForceSyncTypeface;
+
+    /**
      * Armed in {@link #onStart()} and consumed by the FIRST
      * {@link #onSessionPageSelected(TerminalSession)} afterwards. Two one-shot effects ride on it:
      * a forced full scheme application after an activity recreate, and the single disk re-read of
@@ -261,6 +279,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void onDestroy() {
         mDestroyed = true;
+        mSchemeValidationExecutor.shutdownNow();
         mMainHandler.removeCallbacksAndMessages(null);
         mTitleRefreshPending = false;
         mPendingEndScrollSession = null;
@@ -1581,7 +1600,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * (a few stat() calls) compared to the application itself (file read + parse, TTF parse,
      * drawable allocation, activity restyle, full terminal repaint).
      */
-    private String buildSchemeKey(boolean isNight) {
+    private static String buildSchemeKey(boolean isNight, @NonNull Context context,
+                                         @Nullable TermuxAppSharedPreferences prefs) {
         File colorsFile = ColorSchemeUtils.getColorSchemeFileForTheme(isNight);
         File fontFile = TermuxConstants.TERMUX_FONT_FILE;
         // WHICH scheme is selected lives in the SharedPreferences, not in a scheme file: switching
@@ -1590,7 +1610,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // after the switch and the new selection would silently never be applied.
         // (It used to be derived from the mtime of ~/.termux/termux.properties, which no longer
         // holds the selection.)
-        String selectedScheme = ColorSchemeUtils.getSelectedSchemeName(mActivity, isNight);
+        String selectedScheme = ColorSchemeUtils.getSelectedSchemeName(context, isNight);
         // Same for the monet-* tunables: they feed the generated palette but have no file of
         // their own, so their signature is folded in explicitly.
         int monetOptions = MonetOptions.load().revision();
@@ -1602,14 +1622,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // without touching any scheme file or the palette, so without it here the "scheme already
         // applied" gate would swallow the change. The element-alpha sliders are deliberately not
         // part of the scheme identity.
-        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        final int transparency = prefs != null ? prefs.getTerminalBackgroundTransparency() : 0;
         return (isNight ? "n1" : "n0")
                 + "|" + (colorsFile == null ? "-" : colorsFile.lastModified() + ":" + colorsFile.length())
                 + "|" + (fontFile == null ? "-" : fontFile.lastModified() + ":" + fontFile.length())
                 + "|s" + selectedScheme
                 + "|o" + monetOptions
                 + "|monet" + monetToken
-                + "|t" + prefs.getTerminalBackgroundTransparency();
+                + "|t" + transparency;
     }
 
     /**
@@ -1621,18 +1641,106 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private String resolveSchemeKey(boolean isNight) {
         final long now = SystemClock.uptimeMillis();
         final String cached = mCachedSchemeKey;
-        if (cached != null && mCachedSchemeKeyIsNight == isNight
-                && now - mCachedSchemeKeyBuiltAtMs < SCHEME_KEY_MAX_AGE_MS) {
+        if (cached != null && mCachedSchemeKeyIsNight == isNight) {
+            if (now - mCachedSchemeKeyBuiltAtMs < SCHEME_KEY_MAX_AGE_MS) {
+                return cached;
+            }
+            // Stale-while-revalidate: keep using the last known key on the UI thread and let a
+            // background worker do the file stat()/Monet refresh. If anything genuinely changed,
+            // its posted result applies the scheme on the main thread.
+            scheduleSchemeValidation(isNight);
             return cached;
         }
+        // No cached key for this night mode (first call, or after invalidateAppliedScheme()):
+        // resolve synchronously so startup/reload applies the right scheme immediately.
         // Generate the Monet palette first so the token folded into the key is the final one and
         // does not change again right after the scheme was applied.
         ColorSchemeUtils.warmUpMonet(mActivity, isNight);
-        final String key = buildSchemeKey(isNight);
+        final String key = buildSchemeKey(isNight, mActivity, mActivity.getPreferences());
         mCachedSchemeKey = key;
         mCachedSchemeKeyIsNight = isNight;
         mCachedSchemeKeyBuiltAtMs = now;
         return key;
+    }
+
+    /**
+     * Queue one background re-validation of the scheme and font file. Only cache expiry calls
+     * this; explicit invalidations clear the cache and take the synchronous path above. Results
+     * are posted back to the main thread and dropped if the generation moved on or the activity
+     * was destroyed.
+     */
+    private void scheduleSchemeValidation(boolean isNight) {
+        if (mDestroyed || mSchemeValidationInFlight) {
+            return;
+        }
+        mSchemeValidationInFlight = true;
+        final int generation = mSchemeValidationGeneration;
+        final Context appContext = mActivity.getApplicationContext();
+        final TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        final String knownTypefaceKey = sCachedTypefaceKey;
+        mSchemeValidationExecutor.execute(() -> {
+            String key = null;
+            String fontKey = null;
+            Typeface newTypeface = null;
+            try {
+                ColorSchemeUtils.warmUpMonet(appContext, isNight);
+                key = buildSchemeKey(isNight, appContext, prefs);
+                final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
+                fontKey = (fontFile == null) ? "-"
+                        : fontFile.lastModified() + ":" + fontFile.length();
+                if (!fontKey.equals(knownTypefaceKey)) {
+                    if (fontFile != null && fontFile.exists() && fontFile.length() > 0) {
+                        try {
+                            newTypeface = Typeface.createFromFile(fontFile);
+                        } catch (Exception e) {
+                            Logger.logStackTraceWithMessage(LOG_TAG,
+                                    "Failed to load terminal font in background", e);
+                            newTypeface = Typeface.MONOSPACE;
+                        }
+                    } else {
+                        newTypeface = Typeface.MONOSPACE;
+                    }
+                }
+            } catch (Exception e) {
+                Logger.logStackTraceWithMessage(LOG_TAG,
+                        "Background scheme validation failed", e);
+            }
+            final String validatedKey = key;
+            final String validatedFontKey = fontKey;
+            final Typeface validatedTypeface = newTypeface;
+            mMainHandler.post(() -> onSchemeValidated(generation, isNight, validatedKey,
+                    validatedFontKey, validatedTypeface));
+        });
+    }
+
+    private void onSchemeValidated(int generation, boolean isNight, @Nullable String key,
+                                   @Nullable String fontKey, @Nullable Typeface newTypeface) {
+        if (mDestroyed || generation != mSchemeValidationGeneration) {
+            return;
+        }
+        mSchemeValidationInFlight = false;
+        if (key == null || fontKey == null) {
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (newTypeface != null) {
+            sCachedTypeface = newTypeface;
+            sCachedTypefaceKey = fontKey;
+        }
+        sCachedTypefaceCheckedAtMs = now;
+        if (TermuxActivity.isNightModeActive() != isNight) {
+            // The theme flipped while the worker ran; the new night mode will resolve its own
+            // key synchronously on the next check.
+            return;
+        }
+        mCachedSchemeKey = key;
+        mCachedSchemeKeyIsNight = isNight;
+        mCachedSchemeKeyBuiltAtMs = now;
+        if (key.equals(mAppliedSchemeKey) && key.equals(mLoadedColorSchemeKey)) {
+            return;
+        }
+        mAppliedSchemeKey = key;
+        applyTerminalColorScheme(isNight, key);
     }
 
     /**
@@ -1650,6 +1758,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // just cleared for and the whole reload would be a no-op.
         mCachedSchemeKey = null;
         sCachedTypefaceCheckedAtMs = 0L;
+        // Drop any in-flight background validation and make the next typeface resolve synchronous
+        // so an explicit reload never shows the previous font/scheme until a worker returns.
+        mSchemeValidationGeneration++;
+        mSchemeValidationInFlight = false;
+        mForceSyncTypeface = true;
     }
 
     /**
@@ -1672,16 +1785,25 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * once per {@link #TYPEFACE_KEY_MAX_AGE_MS} still catches a font dropped in by another app,
      * while an in-app change goes through {@link #invalidateAppliedScheme()}.
      */
-    private static Typeface resolveTerminalTypeface() {
+    private Typeface resolveTerminalTypeface() {
         final long now = SystemClock.uptimeMillis();
-        if (sCachedTypeface != null && now - sCachedTypefaceCheckedAtMs < TYPEFACE_KEY_MAX_AGE_MS) {
-            return sCachedTypeface;
+        if (sCachedTypeface != null) {
+            if (now - sCachedTypefaceCheckedAtMs < TYPEFACE_KEY_MAX_AGE_MS) {
+                return sCachedTypeface;
+            }
+            if (!mForceSyncTypeface) {
+                // Periodic re-check joins the background scheme validation; the cached typeface
+                // is still the current one until that worker finds a different font file.
+                scheduleSchemeValidation(TermuxActivity.isNightModeActive());
+                return sCachedTypeface;
+            }
         }
         final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
         final String key = (fontFile == null) ? "-"
                 : fontFile.lastModified() + ":" + fontFile.length();
         if (sCachedTypeface != null && key.equals(sCachedTypefaceKey)) {
             sCachedTypefaceCheckedAtMs = now;
+            mForceSyncTypeface = false;
             return sCachedTypeface;
         }
         Typeface tf = (fontFile != null && fontFile.exists() && fontFile.length() > 0)
@@ -1689,6 +1811,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         sCachedTypeface = tf;
         sCachedTypefaceKey = key;
         sCachedTypefaceCheckedAtMs = now;
+        mForceSyncTypeface = false;
         return tf;
     }
 
