@@ -740,6 +740,8 @@
     <string name="termux_osc133_filter_dialog_title">筛选条件</string>
     <string name="termux_osc133_filter_mode_notifications">通知</string>
     <string name="termux_osc133_filter_mode_statuses">状态</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">滚动条标记</string>
+    <string name="termux_osc133_filter_modes_separator">、</string>
     <string name="termux_osc133_filter_modes_both">通知、状态</string>
     <string name="termux_osc133_filter_prefix">前缀</string>
     <string name="termux_osc133_filter_prefix_required">请输入前缀</string>

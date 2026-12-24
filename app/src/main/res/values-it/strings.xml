@@ -582,6 +582,8 @@
     <string name="termux_osc133_filter_dialog_title">Filtro</string>
     <string name="termux_osc133_filter_mode_notifications">Notifiche</string>
     <string name="termux_osc133_filter_mode_statuses">Stati</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Indicatori della barra di scorrimento</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Notifiche, stati</string>
     <string name="termux_osc133_filter_prefix">Prefisso</string>
     <string name="termux_osc133_filter_prefix_required">Inserisci un prefisso</string>

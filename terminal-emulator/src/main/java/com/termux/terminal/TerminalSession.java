@@ -187,6 +187,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * tab. The stored status is left untouched.
      */
     volatile boolean mOsc133CommandStatusSuppressed;
+    /**
+     * App-level display filter: hides the OSC 133 scrollbar prompt marks (and their drag labels
+     * and crossing feedback) while a prefix rule matches the tab. The stored prompt-mark
+     * snapshot is left untouched, so removing the rule restores the marks immediately.
+     */
+    volatile boolean mOsc133ScrollbarMarksSuppressed;
     volatile long mGhosttyCommandStartGeneration;
     volatile long mGhosttyCommandStartTimeMillis;
     volatile long mGhosttyLastCommandDurationMillis;
@@ -1030,6 +1036,21 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     /**
+     * Hide or show the OSC 133 scrollbar prompt marks without clearing the stored snapshot.
+     * Used by the tab prefix filters; the view refreshes its marks overlay on the callback.
+     */
+    public void setOsc133ScrollbarMarksSuppressed(boolean suppressed) {
+        if (mOsc133ScrollbarMarksSuppressed == suppressed) {
+            return;
+        }
+        mOsc133ScrollbarMarksSuppressed = suppressed;
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalPromptMarksDisplayChanged(this);
+        }
+    }
+
+    /**
      * Command status for the tab and overview chrome.
      *
      * <p>A running command is hidden while a terminal application owns the screen: alternate
@@ -1803,7 +1824,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /** Last published prompt starts for the scrollbar marks. Never null. */
     @NonNull
     public PromptMarksSnapshot getGhosttyPromptMarks() {
-        return mGhosttyPromptMarks;
+        return mOsc133ScrollbarMarksSuppressed ? PromptMarksSnapshot.empty()
+            : mGhosttyPromptMarks;
     }
 
     /**

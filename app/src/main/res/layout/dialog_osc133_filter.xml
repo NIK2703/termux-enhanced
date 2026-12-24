@@ -19,6 +19,12 @@
         android:layout_height="wrap_content"
         android:text="@string/termux_osc133_filter_mode_statuses" />
 
+    <CheckBox
+        android:id="@+id/osc133_filter_scrollbar_marks"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/termux_osc133_filter_mode_scrollbar_marks" />
+
     <EditText
         android:id="@+id/osc133_filter_prefix"
         android:layout_width="match_parent"

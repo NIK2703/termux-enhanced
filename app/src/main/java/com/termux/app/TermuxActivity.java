@@ -1852,7 +1852,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mIsPaused = false;
 
         // The OSC 133 tab prefix filters may have changed in Settings while this window was away.
-        refreshOsc133StatusFilters();
+        refreshOsc133Filters();
 
         // onResume runs before the window has focus, so report the real flag rather than true.
         publishTerminalWindowState(hasWindowFocus());
@@ -7135,12 +7135,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /**
      * Re-evaluate the OSC 133 tab prefix rules against every session. A changed flag repaints
-     * the tab and the overview through the session client callback.
+     * the tab, overview and scrollbar marks through the session client callback.
      */
-    public void refreshOsc133StatusFilters() {
+    public void refreshOsc133Filters() {
         TermuxService service = getTermuxService();
         if (service != null) {
-            service.refreshOsc133StatusFilters();
+            service.refreshOsc133Filters();
         }
     }
 

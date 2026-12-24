@@ -896,6 +896,8 @@
     <string name="termux_osc133_filter_dialog_title">Bộ lọc</string>
     <string name="termux_osc133_filter_mode_notifications">Thông báo</string>
     <string name="termux_osc133_filter_mode_statuses">Trạng thái</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Dấu thanh cuộn</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Thông báo, trạng thái</string>
     <string name="termux_osc133_filter_prefix">Tiền tố</string>
     <string name="termux_osc133_filter_prefix_required">Nhập tiền tố</string>

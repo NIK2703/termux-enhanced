@@ -582,6 +582,8 @@
     <string name="termux_osc133_filter_dialog_title">ফিল্টার</string>
     <string name="termux_osc133_filter_mode_notifications">নোটিফিকেশন</string>
     <string name="termux_osc133_filter_mode_statuses">স্ট্যাটাস</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">স্ক্রলবার চিহ্ন</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">নোটিফিকেশন, স্ট্যাটাস</string>
     <string name="termux_osc133_filter_prefix">প্রিফিক্স</string>
     <string name="termux_osc133_filter_prefix_required">একটি প্রিফিক্স লিখুন</string>

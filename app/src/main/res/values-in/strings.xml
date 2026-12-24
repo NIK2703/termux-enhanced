@@ -776,6 +776,8 @@
     <string name="termux_osc133_filter_dialog_title">Filter</string>
     <string name="termux_osc133_filter_mode_notifications">Notifikasi</string>
     <string name="termux_osc133_filter_mode_statuses">Status</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Tanda scrollbar</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Notifikasi, status</string>
     <string name="termux_osc133_filter_prefix">Awalan</string>
     <string name="termux_osc133_filter_prefix_required">Masukkan awalan</string>

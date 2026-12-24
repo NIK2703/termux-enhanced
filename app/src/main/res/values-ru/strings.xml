@@ -895,6 +895,8 @@
     <string name="termux_osc133_filter_dialog_title">Фильтр</string>
     <string name="termux_osc133_filter_mode_notifications">Уведомления</string>
     <string name="termux_osc133_filter_mode_statuses">Статусы</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Метки скроллбара</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Уведомления, статусы</string>
     <string name="termux_osc133_filter_prefix">Префикс</string>
     <string name="termux_osc133_filter_prefix_required">Введите префикс</string>

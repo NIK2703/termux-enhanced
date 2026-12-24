@@ -79,6 +79,13 @@ public interface TerminalSessionClient {
      */
     default void onTerminalCommandStatusDisplayChanged(@NonNull TerminalSession session) {}
 
+    /**
+     * The OSC 133 scrollbar prompt marks shown by the terminal view changed without a new
+     * publication. Raised when a tab prefix rule starts or stops hiding the marks; the stored
+     * snapshot is unchanged.
+     */
+    default void onTerminalPromptMarksDisplayChanged(@NonNull TerminalSession session) {}
+
     void onColorsChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);

@@ -622,6 +622,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         refreshCommandStatus(session);
     }
 
+    @Override
+    public void onTerminalPromptMarksDisplayChanged(@NonNull TerminalSession session) {
+        forEachBoundTerminalView(view -> {
+            view.updateScrollbarMarks();
+            view.invalidate();
+        });
+    }
+
     /** Repaint the tab status and the overview card for one OSC 133 transition. */
     private void refreshCommandStatus(@NonNull TerminalSession session) {
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
@@ -1243,7 +1251,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             }
             // The displayed tab name changed, so the OSC 133 tab prefix rule may now match
             // differently.
-            service.refreshOsc133StatusFilters();
+            service.refreshOsc133Filters();
         }
         // Session-name based extra-keys: re-evaluate if the renamed session is the active one.
         if (mActivity.getCurrentSession() == sessionToRename) {

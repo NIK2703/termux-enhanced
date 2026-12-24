@@ -876,6 +876,8 @@
     <string name="termux_osc133_filter_dialog_title">Filtr</string>
     <string name="termux_osc133_filter_mode_notifications">Powiadomienia</string>
     <string name="termux_osc133_filter_mode_statuses">Statusy</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Znaczniki paska przewijania</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Powiadomienia, statusy</string>
     <string name="termux_osc133_filter_prefix">Prefiks</string>
     <string name="termux_osc133_filter_prefix_required">Wprowadź prefiks</string>

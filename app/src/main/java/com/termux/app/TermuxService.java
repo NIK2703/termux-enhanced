@@ -154,7 +154,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
          */
         @Override
         public void onTitleChanged(@NonNull TerminalSession updatedSession) {
-            mService.applyOsc133StatusFilter(updatedSession);
+            mService.applyOsc133Filters(updatedSession);
         }
     }
 
@@ -173,10 +173,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private TermuxShellManager mShellManager;
 
     /**
-     * Parsed OSC 133 tab prefix rules for status suppression. Refreshed when the rules change
-     * rather than read on every shell title update (titles can fire 10-30 times a second).
+     * Parsed OSC 133 tab prefix rules. Refreshed when the rules change rather than read on every
+     * shell title update (titles can fire 10-30 times a second).
      */
-    private volatile List<Osc133TabFilter> mOsc133StatusFilters = Collections.emptyList();
+    private volatile List<Osc133TabFilter> mOsc133Filters = Collections.emptyList();
 
     /** The wake lock and Wi-Fi lock are always acquired and released together. */
     private final WakeLocks mWakeLocks = new WakeLocks();
@@ -307,7 +307,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         mShellManager = TermuxShellManager.getShellManager();
 
-        mOsc133StatusFilters = loadOsc133Filters();
+        mOsc133Filters = loadOsc133Filters();
 
         runStartForeground();
 
@@ -799,8 +799,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         mShellManager.mTermuxSessions.add(newTermuxSession);
 
-        // Set the status display filter before any window builds the new tab from the session.
-        applyOsc133StatusFilter(newTermuxSession.getTerminalSession());
+        // Set the display filters before any window builds the new tab from the session.
+        applyOsc133Filters(newTermuxSession.getTerminalSession());
 
         removePendingPluginExecutionCommand(executionCommand);
 
@@ -826,20 +826,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return Osc133TabFilter.parseCached(serialized);
     }
 
-    /** Re-evaluate the OSC 133 tab prefix status rule for one session. */
-    private void applyOsc133StatusFilter(@NonNull TerminalSession session) {
+    /** Re-evaluate the OSC 133 tab prefix rules for one session. */
+    private void applyOsc133Filters(@NonNull TerminalSession session) {
         session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
-            this, session, mOsc133StatusFilters, Osc133TabFilter.Effect.STATUSES));
+            this, session, mOsc133Filters, Osc133TabFilter.Effect.STATUSES));
+        session.setOsc133ScrollbarMarksSuppressed(Osc133TabFilter.isExcluded(
+            this, session, mOsc133Filters, Osc133TabFilter.Effect.SCROLLBAR_MARKS));
     }
 
     /**
-     * Re-evaluate the OSC 133 tab prefix status rule for every session. Called after the rules
-     * are edited in settings and after a tab rename; a changed flag repaints the tab and
-     * overview through the session client callback.
+     * Re-evaluate the OSC 133 tab prefix rules for every session. Called after the rules
+     * are edited in settings and after a tab rename; a changed flag repaints the tab,
+     * overview and scrollbar marks through the session client callback.
      */
-    public synchronized void refreshOsc133StatusFilters() {
+    public synchronized void refreshOsc133Filters() {
         List<Osc133TabFilter> filters = loadOsc133Filters();
-        mOsc133StatusFilters = filters;
+        mOsc133Filters = filters;
         for (TermuxSession termuxSession : mShellManager.mTermuxSessions) {
             TerminalSession session = termuxSession.getTerminalSession();
             if (session == null) {
@@ -847,6 +849,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             }
             session.setOsc133CommandStatusSuppressed(Osc133TabFilter.isExcluded(
                 this, session, filters, Osc133TabFilter.Effect.STATUSES));
+            session.setOsc133ScrollbarMarksSuppressed(Osc133TabFilter.isExcluded(
+                this, session, filters, Osc133TabFilter.Effect.SCROLLBAR_MARKS));
         }
     }
 
@@ -1554,6 +1558,19 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> client.onTerminalCommandStatusDisplayChanged(session),
                     "onTerminalCommandStatusDisplayChanged");
+            }
+        }
+
+        @Override
+        public void onTerminalPromptMarksDisplayChanged(@NonNull TerminalSession session) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> primary.onTerminalPromptMarksDisplayChanged(session),
+                    "onTerminalPromptMarksDisplayChanged");
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> client.onTerminalPromptMarksDisplayChanged(session),
+                    "onTerminalPromptMarksDisplayChanged");
             }
         }
 

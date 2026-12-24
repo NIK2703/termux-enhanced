@@ -756,6 +756,8 @@
     <string name="termux_osc133_filter_dialog_title">フィルター</string>
     <string name="termux_osc133_filter_mode_notifications">通知</string>
     <string name="termux_osc133_filter_mode_statuses">ステータス</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">スクロールバーのマーク</string>
+    <string name="termux_osc133_filter_modes_separator">、</string>
     <string name="termux_osc133_filter_modes_both">通知、ステータス</string>
     <string name="termux_osc133_filter_prefix">プレフィックス</string>
     <string name="termux_osc133_filter_prefix_required">プレフィックスを入力</string>

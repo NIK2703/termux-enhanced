@@ -775,6 +775,8 @@
     <string name="termux_osc133_filter_dialog_title">필터</string>
     <string name="termux_osc133_filter_mode_notifications">알림</string>
     <string name="termux_osc133_filter_mode_statuses">상태</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">스크롤바 마크</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">알림, 상태</string>
     <string name="termux_osc133_filter_prefix">접두사</string>
     <string name="termux_osc133_filter_prefix_required">접두사를 입력하세요</string>

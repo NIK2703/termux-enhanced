@@ -722,6 +722,8 @@
     <string name="termux_osc133_filter_dialog_title">عامل تصفية</string>
     <string name="termux_osc133_filter_mode_notifications">الإشعارات</string>
     <string name="termux_osc133_filter_mode_statuses">الحالات</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">علامات شريط التمرير</string>
+    <string name="termux_osc133_filter_modes_separator">، </string>
     <string name="termux_osc133_filter_modes_both">الإشعارات، الحالات</string>
     <string name="termux_osc133_filter_prefix">البادئة</string>
     <string name="termux_osc133_filter_prefix_required">أدخل بادئة</string>

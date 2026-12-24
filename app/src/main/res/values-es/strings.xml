@@ -700,6 +700,8 @@
     <string name="termux_osc133_filter_dialog_title">Filtro</string>
     <string name="termux_osc133_filter_mode_notifications">Notificaciones</string>
     <string name="termux_osc133_filter_mode_statuses">Estados</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Marcas de la barra de desplazamiento</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Notificaciones, estados</string>
     <string name="termux_osc133_filter_prefix">Prefijo</string>
     <string name="termux_osc133_filter_prefix_required">Introduzca un prefijo</string>

@@ -709,6 +709,8 @@
     <string name="termux_osc133_filter_dialog_title">फ़िल्टर</string>
     <string name="termux_osc133_filter_mode_notifications">सूचनाएँ</string>
     <string name="termux_osc133_filter_mode_statuses">स्थितियाँ</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">स्क्रॉलबार चिह्न</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">सूचनाएँ, स्थितियाँ</string>
     <string name="termux_osc133_filter_prefix">उपसर्ग</string>
     <string name="termux_osc133_filter_prefix_required">उपसर्ग दर्ज करें</string>

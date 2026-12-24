@@ -213,7 +213,7 @@ public class TermuxActivityBroadcastManager {
             }
 
             if (TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED.equals(action)) {
-                termuxActivity.refreshOsc133StatusFilters();
+                termuxActivity.refreshOsc133Filters();
                 return true;
             }
 

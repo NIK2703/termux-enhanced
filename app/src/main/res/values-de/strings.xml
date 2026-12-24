@@ -758,6 +758,8 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_osc133_filter_dialog_title">Filter</string>
     <string name="termux_osc133_filter_mode_notifications">Benachrichtigungen</string>
     <string name="termux_osc133_filter_mode_statuses">Status</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Scrollbar-Markierungen</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Benachrichtigungen, Status</string>
     <string name="termux_osc133_filter_prefix">Präfix</string>
     <string name="termux_osc133_filter_prefix_required">Präfix eingeben</string>

@@ -925,6 +925,8 @@
     <string name="termux_osc133_filter_dialog_title">Filter</string>
     <string name="termux_osc133_filter_mode_notifications">Notifications</string>
     <string name="termux_osc133_filter_mode_statuses">Statuses</string>
+    <string name="termux_osc133_filter_mode_scrollbar_marks">Scrollbar marks</string>
+    <string name="termux_osc133_filter_modes_separator">, </string>
     <string name="termux_osc133_filter_modes_both">Notifications, statuses</string>
     <string name="termux_osc133_filter_prefix">Prefix</string>
     <string name="termux_osc133_filter_prefix_required">Enter a prefix</string>

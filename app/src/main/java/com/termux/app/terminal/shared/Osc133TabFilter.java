@@ -17,14 +17,15 @@ import java.util.List;
 
 /**
  * A blocklist rule that suppresses OSC 133 handling for tabs whose displayed name starts with
- * the prefix. Notifications and statuses are separate flags, so a rule can silence completion
- * alerts, the tab status ink, or both.
+ * the prefix. Notifications, statuses and scrollbar marks are separate flags, so a rule can
+ * silence completion alerts, the tab status ink, the scrollbar prompt marks, or any combination.
  */
 public final class Osc133TabFilter {
 
     private static final String JSON_PREFIX = "prefix";
     private static final String JSON_NOTIFICATIONS = "notifications";
     private static final String JSON_STATUSES = "statuses";
+    private static final String JSON_SCROLLBAR_MARKS = "scrollbarMarks";
 
     /**
      * Last parsed rules keyed by their serialized preference string. Hot callers (notification
@@ -50,18 +51,21 @@ public final class Osc133TabFilter {
     /** Which part of OSC 133 handling the rule suppresses. */
     public enum Effect {
         NOTIFICATIONS,
-        STATUSES
+        STATUSES,
+        SCROLLBAR_MARKS
     }
 
     private final String mPrefix;
     private final boolean mExcludeNotifications;
     private final boolean mExcludeStatuses;
+    private final boolean mExcludeScrollbarMarks;
 
     public Osc133TabFilter(@NonNull String prefix, boolean excludeNotifications,
-                           boolean excludeStatuses) {
+                           boolean excludeStatuses, boolean excludeScrollbarMarks) {
         mPrefix = prefix.trim();
         mExcludeNotifications = excludeNotifications;
         mExcludeStatuses = excludeStatuses;
+        mExcludeScrollbarMarks = excludeScrollbarMarks;
     }
 
     @NonNull
@@ -77,9 +81,14 @@ public final class Osc133TabFilter {
         return mExcludeStatuses;
     }
 
+    public boolean excludesScrollbarMarks() {
+        return mExcludeScrollbarMarks;
+    }
+
     /** True when the rule carries at least one effect. */
     public boolean isActive() {
-        return !mPrefix.isEmpty() && (mExcludeNotifications || mExcludeStatuses);
+        return !mPrefix.isEmpty() && (mExcludeNotifications || mExcludeStatuses
+            || mExcludeScrollbarMarks);
     }
 
     /** Whether the tab name starts with the prefix and the rule covers the given effect. */
@@ -87,7 +96,13 @@ public final class Osc133TabFilter {
         if (mPrefix.isEmpty() || tabLabel == null || !tabLabel.startsWith(mPrefix)) {
             return false;
         }
-        return effect == Effect.NOTIFICATIONS ? mExcludeNotifications : mExcludeStatuses;
+        if (effect == Effect.NOTIFICATIONS) {
+            return mExcludeNotifications;
+        }
+        if (effect == Effect.STATUSES) {
+            return mExcludeStatuses;
+        }
+        return mExcludeScrollbarMarks;
     }
 
     /**
@@ -141,7 +156,9 @@ public final class Osc133TabFilter {
                 String prefix = object.optString(JSON_PREFIX);
                 boolean notifications = object.optBoolean(JSON_NOTIFICATIONS, false);
                 boolean statuses = object.optBoolean(JSON_STATUSES, false);
-                Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses);
+                boolean scrollbarMarks = object.optBoolean(JSON_SCROLLBAR_MARKS, false);
+                Osc133TabFilter filter = new Osc133TabFilter(prefix, notifications, statuses,
+                    scrollbarMarks);
                 if (!filter.isActive()) {
                     continue;
                 }
@@ -179,7 +196,8 @@ public final class Osc133TabFilter {
                 array.put(new JSONObject()
                     .put(JSON_PREFIX, filter.mPrefix)
                     .put(JSON_NOTIFICATIONS, filter.mExcludeNotifications)
-                    .put(JSON_STATUSES, filter.mExcludeStatuses));
+                    .put(JSON_STATUSES, filter.mExcludeStatuses)
+                    .put(JSON_SCROLLBAR_MARKS, filter.mExcludeScrollbarMarks));
             } catch (JSONException e) {
                 // put() only rejects non-finite numbers, which this object never holds.
             }
@@ -198,6 +216,7 @@ public final class Osc133TabFilter {
         Osc133TabFilter filter = (Osc133TabFilter) other;
         return mExcludeNotifications == filter.mExcludeNotifications
             && mExcludeStatuses == filter.mExcludeStatuses
+            && mExcludeScrollbarMarks == filter.mExcludeScrollbarMarks
             && mPrefix.equals(filter.mPrefix);
     }
 
@@ -205,6 +224,7 @@ public final class Osc133TabFilter {
     public int hashCode() {
         int result = mPrefix.hashCode();
         result = 31 * result + (mExcludeNotifications ? 1 : 0);
-        return 31 * result + (mExcludeStatuses ? 1 : 0);
+        result = 31 * result + (mExcludeStatuses ? 1 : 0);
+        return 31 * result + (mExcludeScrollbarMarks ? 1 : 0);
     }
 }
