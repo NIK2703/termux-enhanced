@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
-public final class ViewportLinkSnapshot {
+public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
 
     public static final int DEFAULT_CAPACITY_BYTES = 256 * 1024;
 

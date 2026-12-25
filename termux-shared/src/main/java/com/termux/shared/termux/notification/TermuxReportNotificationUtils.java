@@ -68,6 +68,43 @@ public final class TermuxReportNotificationUtils {
     }
 
     /**
+     * Send a report notification built from a message and throwable.
+     */
+    public static void sendReportNotification(final Context currentPackageContext, String logTag,
+                                              CharSequence title, String message, Throwable throwable,
+                                              @NonNull ReportType type) {
+        sendReportNotification(currentPackageContext, logTag, title, message,
+            MarkdownUtils.getMarkdownCodeForString(
+                Logger.getMessageAndStackTraceString(message, throwable), true),
+            false, false, true, type);
+    }
+
+    /**
+     * Send a report notification with a caller-supplied notification text.
+     */
+    public static void sendReportNotification(final Context currentPackageContext, String logTag,
+                                              CharSequence title, String notificationTextString,
+                                              String message, @NonNull ReportType type) {
+        sendReportNotification(currentPackageContext, logTag, title, notificationTextString, message,
+            false, false, true, type);
+    }
+
+    /**
+     * Send a report notification with the title prepended to the markdown body.
+     */
+    public static void sendReportNotification(final Context currentPackageContext, String logTag,
+                                              CharSequence title, String notificationTextString,
+                                              String message, boolean forceNotification,
+                                              boolean showToast, boolean addDeviceInfo,
+                                              @NonNull ReportType type) {
+        sendReportNotification(currentPackageContext, logTag, title, notificationTextString,
+            MarkdownUtils.HEADING_PREFIX + title + MarkdownUtils.SECTION_SEPARATOR + message
+                + MarkdownUtils.SECTION_SEPARATOR,
+            forceNotification, showToast, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGE,
+            addDeviceInfo, type, null);
+    }
+
+    /**
      * Send a report notification for a crash or plugin command error.
      *
      * @param packageNameForInfo The package name reported in the app info section, or {@code null}

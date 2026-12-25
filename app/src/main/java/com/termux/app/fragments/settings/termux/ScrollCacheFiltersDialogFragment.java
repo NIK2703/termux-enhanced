@@ -8,9 +8,6 @@ import androidx.annotation.NonNull;
 
 import com.termux.R;
 import com.termux.app.terminal.shared.ScrollCachePrefixFilter;
-import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
-
-import java.util.List;
 
 /**
  * Lists the tab prefix rules that keep the heavy scroll caches disabled and edits one rule.
@@ -22,63 +19,22 @@ public class ScrollCacheFiltersDialogFragment
 
     public static final String TAG = "scroll_cache_filters";
 
-    @Override
-    protected int emptyTextRes() {
-        return R.string.termux_scroll_cache_filters_empty;
-    }
+    private static final DialogStrings STRINGS = new DialogStrings(
+        R.string.termux_scroll_cache_filters_empty,
+        R.string.termux_scroll_cache_filters_dialog_title,
+        R.string.termux_scroll_cache_filter_add,
+        R.string.termux_scroll_cache_filters_close,
+        R.string.termux_scroll_cache_filter_dialog_title,
+        R.string.termux_scroll_cache_filter_save,
+        R.string.termux_scroll_cache_filter_prefix_required,
+        R.string.termux_scroll_cache_filter_duplicate);
 
-    @Override
-    protected int dialogTitleRes() {
-        return R.string.termux_scroll_cache_filters_dialog_title;
-    }
-
-    @Override
-    protected int addButtonRes() {
-        return R.string.termux_scroll_cache_filter_add;
-    }
-
-    @Override
-    protected int closeButtonRes() {
-        return R.string.termux_scroll_cache_filters_close;
-    }
-
-    @Override
-    protected int filterDialogTitleRes() {
-        return R.string.termux_scroll_cache_filter_dialog_title;
-    }
-
-    @Override
-    protected int saveButtonRes() {
-        return R.string.termux_scroll_cache_filter_save;
-    }
-
-    @Override
-    protected int prefixRequiredRes() {
-        return R.string.termux_scroll_cache_filter_prefix_required;
-    }
-
-    @Override
-    protected int duplicateFilterRes() {
-        return R.string.termux_scroll_cache_filter_duplicate;
-    }
-
-    @NonNull
-    @Override
-    protected List<ScrollCachePrefixFilter> loadFilters(
-        @NonNull TermuxAppSharedPreferences prefs) {
-        return ScrollCachePrefixFilter.parse(prefs.getScrollCacheExcludedPrefixes(false));
-    }
-
-    @Override
-    protected void persistFilters(@NonNull TermuxAppSharedPreferences prefs,
-                                  @NonNull List<ScrollCachePrefixFilter> filters) {
-        prefs.setScrollCacheExcludedPrefixes(ScrollCachePrefixFilter.serialize(filters));
-    }
-
-    @NonNull
-    @Override
-    protected String prefixOf(@NonNull ScrollCachePrefixFilter filter) {
-        return filter.getPrefix();
+    public ScrollCacheFiltersDialogFragment() {
+        super(STRINGS,
+            prefs -> ScrollCachePrefixFilter.parse(prefs.getScrollCacheExcludedPrefixes(false)),
+            (prefs, filters) -> prefs.setScrollCacheExcludedPrefixes(
+                ScrollCachePrefixFilter.serialize(filters)),
+            ScrollCachePrefixFilter::getPrefix);
     }
 
     @NonNull
@@ -89,17 +45,12 @@ public class ScrollCacheFiltersDialogFragment
 
     @Override
     protected void openFilterDialog(int position) {
-        boolean editing = position >= 0 && position < mFilters.size();
-        ScrollCachePrefixFilter current = editing ? mFilters.get(position) : null;
+        ScrollCachePrefixFilter current = filterAt(position);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_scroll_cache_filter, null);
         EditText prefixInput = view.findViewById(R.id.scroll_cache_filter_prefix);
-        if (current != null) {
-            prefixInput.setText(current.getPrefix());
-            prefixInput.setSelection(prefixInput.length());
-        }
+        setPrefixInput(prefixInput, current);
         showFilterEditorDialog(position, view, prefixInput, ScrollCachePrefixFilter::new);
     }
 
-    public ScrollCacheFiltersDialogFragment() {}
 }

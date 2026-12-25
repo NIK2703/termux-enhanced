@@ -11,7 +11,6 @@ import com.termux.shared.settings.preferences.SharedPreferenceUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_TASKER_APP;
-import com.termux.shared.logger.Logger;
 
 public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
 
@@ -65,19 +64,13 @@ public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences imple
     }
 
     public int getLogLevel(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getInt(mMultiProcessSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
-        }
+        return TermuxPluginDebuggingPreferences.readLogLevel(readFromFile,
+            mSharedPreferences, mMultiProcessSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL);
     }
 
     public void setLogLevel(Context context, int logLevel, boolean commitToFile) {
-        logLevel = Logger.setLogLevel(context, logLevel);
-        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
+        TermuxPluginDebuggingPreferences.writeLogLevel(context, mSharedPreferences,
+            TERMUX_TASKER_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
     }
 
     public int getLastPendingIntentRequestCode() {

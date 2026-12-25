@@ -11,7 +11,7 @@ import java.nio.ShortBuffer;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
-public final class ScreenSnapshot {
+public final class ScreenSnapshot extends NativeSnapshotBuffer {
 
     public static final int DEFAULT_CAPACITY_BYTES = 2 * 1024 * 1024;
 

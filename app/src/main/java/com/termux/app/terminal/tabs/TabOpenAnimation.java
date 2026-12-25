@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.shared.TabStripMetrics;
 
 /**
  * Expands a newly added tab from width 0 to its stable selected-state width.
@@ -30,17 +31,7 @@ public final class TabOpenAnimation {
     public interface Host {
         ViewGroup tabsContainer();
 
-        void ensureDimens();
-
-        int padStartPx();
-
-        int padEndPx();
-
-        int closeGapPx();
-
-        int closeWidthPx();
-
-        int tabHeightPx();
+        TabStripMetrics metrics();
 
         TabTitleLayoutRenderer titleLayout();
 
@@ -128,8 +119,9 @@ public final class TabOpenAnimation {
             return state.stableWidthPx;
         }
         if (state.titleContentWidthPx >= 0) {
-            return TabWidthPolicy.stableWidth(mHost.padStartPx(), mHost.padEndPx(),
-                    mHost.closeGapPx(), mHost.closeWidthPx(), state.titleContentWidthPx);
+            final TabStripMetrics metrics = mHost.metrics();
+            return TabWidthPolicy.stableWidth(metrics.padStartPx(), metrics.padEndPx(),
+                    metrics.closeGapPx(), metrics.closeWidthPx(), state.titleContentWidthPx);
         }
         return 0;
     }
@@ -139,7 +131,8 @@ public final class TabOpenAnimation {
         if (tabView == null || container == null) {
             return;
         }
-        mHost.ensureDimens();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
         final ViewGroup.LayoutParams lp = tabView.getLayoutParams();
         if (lp == null) {
             return;
@@ -157,7 +150,7 @@ public final class TabOpenAnimation {
 
         final int widthSpec = View.MeasureSpec.makeMeasureSpec(targetWidth,
                 View.MeasureSpec.EXACTLY);
-        final int heightSpec = View.MeasureSpec.makeMeasureSpec(mHost.tabHeightPx(),
+        final int heightSpec = View.MeasureSpec.makeMeasureSpec(metrics.tabHeightPx(),
                 View.MeasureSpec.EXACTLY);
         tabView.measure(widthSpec, heightSpec);
 

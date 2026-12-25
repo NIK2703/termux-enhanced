@@ -4,11 +4,22 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import java.nio.ByteBuffer;
+
 public final class GhosttyTerminalContent implements TerminalContent, AutoCloseable {
 
     private static final int PERF_LOG_INTERVAL_FRAMES = 120;
     private static final long SLOW_SNAPSHOT_FILL_NANOS = 8_000_000L;
     private static final long SLOW_SNAPSHOT_PARSE_NANOS = 4_000_000L;
+
+    private interface NativeSnapshotFiller {
+        int fill(long nativeHandle, ByteBuffer buffer, int capacityBytes);
+    }
+
+    private static final NativeSnapshotFiller FILL_SCREEN_SNAPSHOT =
+        GhosttyNative::nativeFillSnapshotCurrentViewport;
+    private static final NativeSnapshotFiller FILL_VIEWPORT_LINKS =
+        GhosttyNative::nativeFillViewportLinks;
 
     private long mNativeHandle;
     private boolean mCursorBlinkingEnabled;
@@ -756,22 +767,8 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
                 return 0;
             }
             nativeHandle = mNativeHandle;
-            snapshot.getBuffer().clear();
-
-            requiredBytes = GhosttyNative.nativeFillSnapshotCurrentViewport(nativeHandle, snapshot.getBuffer(), snapshot.getCapacityBytes());
-            if (requiredBytes < 0) {
-                GhosttyLog.error("nativeFillSnapshotCurrentViewport failed handle=0x" + Long.toHexString(nativeHandle) + " capacity=" + snapshot.getCapacityBytes());
-                throw new IllegalStateException("nativeFillSnapshotCurrentViewport failed");
-            }
-            if (requiredBytes > snapshot.getCapacityBytes()) {
-                snapshot.ensureCapacity(requiredBytes);
-                snapshot.getBuffer().clear();
-                requiredBytes = GhosttyNative.nativeFillSnapshotCurrentViewport(nativeHandle, snapshot.getBuffer(), snapshot.getCapacityBytes());
-                if (requiredBytes < 0 || requiredBytes > snapshot.getCapacityBytes()) {
-                    GhosttyLog.error("nativeFillSnapshotCurrentViewport buffer too small after resize handle=0x" + Long.toHexString(nativeHandle) + " required=" + requiredBytes + " capacity=" + snapshot.getCapacityBytes());
-                    throw new IllegalStateException("nativeFillSnapshotCurrentViewport buffer too small: required=" + requiredBytes + ", capacity=" + snapshot.getCapacityBytes());
-                }
-            }
+            requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_SCREEN_SNAPSHOT,
+                "nativeFillSnapshotCurrentViewport");
         }
 
         long nativeFillDurationNanos = SystemClock.elapsedRealtimeNanos() - snapshotStartNanos;
@@ -803,26 +800,8 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
                 return 0;
             }
             nativeHandle = mNativeHandle;
-            snapshot.getBuffer().clear();
-
-            requiredBytes = GhosttyNative.nativeFillViewportLinks(nativeHandle, snapshot.getBuffer(), snapshot.getCapacityBytes());
-            if (requiredBytes < 0) {
-                GhosttyLog.error("nativeFillViewportLinks failed handle=0x" + Long.toHexString(nativeHandle)
-                    + " capacity=" + snapshot.getCapacityBytes());
-                throw new IllegalStateException("nativeFillViewportLinks failed");
-            }
-            if (requiredBytes > snapshot.getCapacityBytes()) {
-                snapshot.ensureCapacity(requiredBytes);
-                snapshot.getBuffer().clear();
-                requiredBytes = GhosttyNative.nativeFillViewportLinks(nativeHandle, snapshot.getBuffer(), snapshot.getCapacityBytes());
-                if (requiredBytes < 0 || requiredBytes > snapshot.getCapacityBytes()) {
-                    GhosttyLog.error("nativeFillViewportLinks buffer too small after resize handle=0x"
-                        + Long.toHexString(nativeHandle) + " required=" + requiredBytes
-                        + " capacity=" + snapshot.getCapacityBytes());
-                    throw new IllegalStateException("nativeFillViewportLinks buffer too small: required="
-                        + requiredBytes + ", capacity=" + snapshot.getCapacityBytes());
-                }
-            }
+            requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_VIEWPORT_LINKS,
+                "nativeFillViewportLinks");
         }
 
         try {
@@ -832,6 +811,32 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             throw error;
         }
 
+        return requiredBytes;
+    }
+
+    private static int fillNativeSnapshot(long nativeHandle, NativeSnapshotBuffer snapshot,
+                                          NativeSnapshotFiller filler, String nativeFunction) {
+        snapshot.getBuffer().clear();
+        int capacity = snapshot.getCapacityBytes();
+        int requiredBytes = filler.fill(nativeHandle, snapshot.getBuffer(), capacity);
+        if (requiredBytes < 0) {
+            GhosttyLog.error(nativeFunction + " failed handle=0x" + Long.toHexString(nativeHandle)
+                + " capacity=" + capacity);
+            throw new IllegalStateException(nativeFunction + " failed");
+        }
+        if (requiredBytes > capacity) {
+            snapshot.ensureCapacity(requiredBytes);
+            snapshot.getBuffer().clear();
+            capacity = snapshot.getCapacityBytes();
+            requiredBytes = filler.fill(nativeHandle, snapshot.getBuffer(), capacity);
+            if (requiredBytes < 0 || requiredBytes > capacity) {
+                GhosttyLog.error(nativeFunction + " buffer too small after resize handle=0x"
+                    + Long.toHexString(nativeHandle) + " required=" + requiredBytes
+                    + " capacity=" + capacity);
+                throw new IllegalStateException(nativeFunction + " buffer too small: required="
+                    + requiredBytes + ", capacity=" + capacity);
+            }
+        }
         return requiredBytes;
     }
 

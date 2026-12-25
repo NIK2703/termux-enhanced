@@ -12,9 +12,6 @@ import androidx.annotation.NonNull;
 import com.termux.R;
 import com.termux.app.terminal.shared.Osc133TabFilter;
 import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
-import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
-
-import java.util.List;
 
 /**
  * Lists the tab prefix rules that suppress OSC 133 notifications, the OSC 133 tab status and/or
@@ -26,56 +23,21 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
 
     public static final String TAG = "osc133_filters";
 
-    @Override
-    protected int emptyTextRes() {
-        return R.string.termux_osc133_filters_empty;
-    }
+    private static final DialogStrings STRINGS = new DialogStrings(
+        R.string.termux_osc133_filters_empty,
+        R.string.termux_osc133_filters_dialog_title,
+        R.string.termux_osc133_filter_add,
+        R.string.termux_osc133_filters_close,
+        R.string.termux_osc133_filter_dialog_title,
+        R.string.termux_osc133_filter_save,
+        R.string.termux_osc133_filter_prefix_required,
+        R.string.termux_osc133_filter_duplicate);
 
-    @Override
-    protected int dialogTitleRes() {
-        return R.string.termux_osc133_filters_dialog_title;
-    }
-
-    @Override
-    protected int addButtonRes() {
-        return R.string.termux_osc133_filter_add;
-    }
-
-    @Override
-    protected int closeButtonRes() {
-        return R.string.termux_osc133_filters_close;
-    }
-
-    @Override
-    protected int filterDialogTitleRes() {
-        return R.string.termux_osc133_filter_dialog_title;
-    }
-
-    @Override
-    protected int saveButtonRes() {
-        return R.string.termux_osc133_filter_save;
-    }
-
-    @Override
-    protected int prefixRequiredRes() {
-        return R.string.termux_osc133_filter_prefix_required;
-    }
-
-    @Override
-    protected int duplicateFilterRes() {
-        return R.string.termux_osc133_filter_duplicate;
-    }
-
-    @NonNull
-    @Override
-    protected List<Osc133TabFilter> loadFilters(@NonNull TermuxAppSharedPreferences prefs) {
-        return Osc133TabFilter.parse(prefs.getOsc133PrefixFilters(false));
-    }
-
-    @Override
-    protected void persistFilters(@NonNull TermuxAppSharedPreferences prefs,
-                                  @NonNull List<Osc133TabFilter> filters) {
-        prefs.setOsc133PrefixFilters(Osc133TabFilter.serialize(filters));
+    public Osc133FiltersDialogFragment() {
+        super(STRINGS,
+            prefs -> Osc133TabFilter.parse(prefs.getOsc133PrefixFilters(false)),
+            (prefs, filters) -> prefs.setOsc133PrefixFilters(Osc133TabFilter.serialize(filters)),
+            Osc133TabFilter::getPrefix);
     }
 
     @Override
@@ -84,12 +46,6 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         if (context != null) {
             TermuxActivityBroadcastManager.notifyOsc133FiltersChanged(context);
         }
-    }
-
-    @NonNull
-    @Override
-    protected String prefixOf(@NonNull Osc133TabFilter filter) {
-        return filter.getPrefix();
     }
 
     @NonNull
@@ -126,23 +82,21 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         return -1;
     }
 
-    private static void prefillFilter(Osc133TabFilter current, CheckBox notificationsBox,
-                                      CheckBox statusesBox, CheckBox scrollbarMarksBox,
-                                      EditText prefixInput) {
+    private void prefillFilter(Osc133TabFilter current, CheckBox notificationsBox,
+                               CheckBox statusesBox, CheckBox scrollbarMarksBox,
+                               EditText prefixInput) {
         if (current == null) {
             return;
         }
         notificationsBox.setChecked(current.excludesNotifications());
         statusesBox.setChecked(current.excludesStatuses());
         scrollbarMarksBox.setChecked(current.excludesScrollbarMarks());
-        prefixInput.setText(current.getPrefix());
-        prefixInput.setSelection(prefixInput.length());
+        setPrefixInput(prefixInput, current);
     }
 
     @Override
     protected void openFilterDialog(int position) {
-        boolean editing = position >= 0 && position < mFilters.size();
-        Osc133TabFilter current = editing ? mFilters.get(position) : null;
+        Osc133TabFilter current = filterAt(position);
 
         View view = getLayoutInflater().inflate(R.layout.dialog_osc133_filter, null);
         CheckBox notificationsBox = view.findViewById(R.id.osc133_filter_notifications);
@@ -174,5 +128,4 @@ public class Osc133FiltersDialogFragment extends PrefixFilterListDialogFragment<
         });
     }
 
-    public Osc133FiltersDialogFragment() {}
 }

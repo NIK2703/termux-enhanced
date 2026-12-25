@@ -20,6 +20,7 @@ import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabTitleRenderer;
 import com.termux.app.terminal.shared.TextFade;
@@ -46,23 +47,7 @@ public final class TabStripRenderer {
 
         View.OnTouchListener tabTouchListener();
 
-        void ensureDimens();
-
-        int tabHeightPx();
-
-        /** Left inset of the large status ink (working spinner) inside a tab. */
-        int statusInsetPx();
-
-        /** Radius of the large status ink. */
-        int statusRadiusPx();
-
-        /** Left inset of the smaller finished/error/idle dot. */
-        int finishedStatusInsetPx();
-
-        /** Radius of the smaller finished/error/idle dot. */
-        int finishedStatusRadiusPx();
-
-        boolean singleLineMode();
+        TabStripMetrics metrics();
 
         boolean schemeApplied();
 
@@ -109,8 +94,9 @@ public final class TabStripRenderer {
         View tabView = inflater.inflate(R.layout.item_session_tab, mHost.tabsContainer(), false);
 
         // Apply the configured tab height (compact single-line vs tall two-line).
-        mHost.ensureDimens();
-        applyTabHeight(tabView, mHost.tabHeightPx());
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
+        applyTabHeight(tabView, metrics.tabHeightPx());
 
         // populateTabView() binds the click listeners itself; setting them here would be
         // immediately overwritten anyway.
@@ -127,12 +113,13 @@ public final class TabStripRenderer {
      */
     public void populateTabView(View tabView, TermuxSession termuxSession, int position,
                          boolean isSelected) {
-        mHost.ensureDimens();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
         // The window shape can change between two populate passes (a bubble resize has no
         // configuration callback). ensureDimens() then flips single-line mode / tab height;
         // re-assert the height here so a tab can never keep the previous mode's pill height
         // while its title is re-wrapped for the new line count.
-        applyTabHeight(tabView, mHost.tabHeightPx());
+        applyTabHeight(tabView, metrics.tabHeightPx());
         final boolean freshState = tabView.getTag(R.id.session_tab_render_state_tag) == null;
         State state = State.forView(tabView);
         // Resolved once, in the State constructor — never findViewById again.
@@ -223,7 +210,8 @@ public final class TabStripRenderer {
     private void applySessionStatus(@NonNull View tabView,
                                     @Nullable TerminalSession terminalSession,
                                     boolean selected) {
-        mHost.ensureDimens();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
         final State state = State.forView(tabView);
         final boolean wasVisible = state.tabStatusVisible;
         updateSessionStatusState(state, terminalSession, selected);
@@ -231,8 +219,8 @@ public final class TabStripRenderer {
         if (drawable != null) {
             final boolean running = state.tabStatusRunning;
             drawable.setTabStatus(state.tabStatusColor,
-                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
-                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
+                running ? metrics.statusInsetPx() : metrics.finishedStatusInsetPx(),
+                running ? metrics.statusRadiusPx() : metrics.finishedStatusRadiusPx(),
                 running);
         }
         applyTitleContentDescription(state);
@@ -362,7 +350,7 @@ public final class TabStripRenderer {
     }
 
     private boolean applyDesiredMaxLines(@NonNull TextView titleView, @NonNull State state) {
-        int desiredMaxLines = mHost.singleLineMode() ? 1 : 2;
+        int desiredMaxLines = mHost.metrics().singleLineMode() ? 1 : 2;
         if (state.maxLines == desiredMaxLines) {
             return false;
         }

@@ -5,7 +5,6 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.shared.logger.Logger;
 import com.termux.shared.android.PackageUtils;
 import com.termux.shared.settings.preferences.AppSharedPreferences;
 import com.termux.shared.settings.preferences.SharedPreferenceUtils;
@@ -58,19 +57,13 @@ public class TermuxAPIAppSharedPreferences extends AppSharedPreferences implemen
     }
 
     public int getLogLevel(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getInt(mMultiProcessSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL, Logger.DEFAULT_LOG_LEVEL);
-        }
+        return TermuxPluginDebuggingPreferences.readLogLevel(readFromFile,
+            mSharedPreferences, mMultiProcessSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL);
     }
 
     public void setLogLevel(Context context, int logLevel, boolean commitToFile) {
-        logLevel = Logger.setLogLevel(context, logLevel);
-        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_API_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
+        TermuxPluginDebuggingPreferences.writeLogLevel(context, mSharedPreferences,
+            TERMUX_API_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
     }
 
     public int getLastPendingIntentRequestCode() {

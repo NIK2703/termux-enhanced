@@ -2100,6 +2100,15 @@ final class GhosttySessionWorker extends Thread {
         buildAndPublishSnapshot();
     }
 
+    private boolean selectionChangedAfterRequest(int result, long revisionBefore, String action,
+                                                 int column, int externalRow) {
+        if (result < 0) {
+            GhosttyLog.error("Ghostty selection " + action + " failed session=" + mSession.mHandle
+                + " column=" + column + " row=" + externalRow + " result=" + result);
+        }
+        return mContent.selectionRevision() != revisionBefore;
+    }
+
     private void handleSelectionPress(SelectionPressRequest request) {
         boolean appended = appendQueuedOutputBeforeInput();
         boolean changed = false;
@@ -2109,11 +2118,8 @@ final class GhosttySessionWorker extends Thread {
                 request.xpos, request.ypos, request.hasTime, request.timeNanos,
                 request.maxDistance, request.repeatInterval,
                 request.behavior0, request.behavior1, request.behavior2);
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection press failed session=" + mSession.mHandle
-                    + " column=" + request.column + " row=" + request.externalRow + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
+            changed = selectionChangedAfterRequest(result, before, "press",
+                request.column, request.externalRow);
         }
         publishSelectionUpdate(changed, false, appended);
     }
@@ -2126,11 +2132,8 @@ final class GhosttySessionWorker extends Thread {
             int result = mContent.selectionDrag(request.column, request.externalRow,
                 request.xpos, request.ypos, request.rectangle, request.columns,
                 request.cellWidth, request.paddingLeft, request.screenHeight);
-            if (result < 0) {
-                GhosttyLog.error("Ghostty selection drag failed session=" + mSession.mHandle
-                    + " column=" + request.column + " row=" + request.externalRow + " result=" + result);
-            }
-            changed = mContent.selectionRevision() != before;
+            changed = selectionChangedAfterRequest(result, before, "drag",
+                request.column, request.externalRow);
         }
         publishSelectionUpdate(changed, false, appended);
     }

@@ -18,7 +18,6 @@ import com.termux.shared.data.DataUtils;
 import com.termux.shared.errors.Error;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
-import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.models.ReportInfo;
 import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.TermuxConstants;
@@ -216,10 +215,8 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
      */
     public static void sendCrashReportNotification(final Context currentPackageContext, String logTag,
                                                    CharSequence title, String message, Throwable throwable) {
-        sendCrashReportNotification(currentPackageContext, logTag,
-            title, message,
-            MarkdownUtils.getMarkdownCodeForString(Logger.getMessageAndStackTraceString(message, throwable), true),
-            false, false, true);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, message, throwable, TermuxReportNotificationUtils.ReportType.CRASH);
     }
 
     /**
@@ -235,9 +232,8 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
     public static void sendCrashReportNotification(final Context currentPackageContext, String logTag,
                                                    CharSequence title, String notificationTextString,
                                                    String message) {
-        sendCrashReportNotification(currentPackageContext, logTag,
-            title, notificationTextString, message,
-            false, false, true);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, notificationTextString, message, TermuxReportNotificationUtils.ReportType.CRASH);
     }
 
     /**
@@ -261,9 +257,9 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                                                    String message, boolean forceNotification,
                                                    boolean showToast,
                                                    boolean addDeviceInfo) {
-        sendCrashReportNotification(currentPackageContext, logTag,
-            title, notificationTextString, MarkdownUtils.HEADING_PREFIX + title + MarkdownUtils.SECTION_SEPARATOR + message + MarkdownUtils.SECTION_SEPARATOR,
-            forceNotification, showToast, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGE, addDeviceInfo);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, notificationTextString, message, forceNotification, showToast, addDeviceInfo,
+            TermuxReportNotificationUtils.ReportType.CRASH);
     }
 
     /**

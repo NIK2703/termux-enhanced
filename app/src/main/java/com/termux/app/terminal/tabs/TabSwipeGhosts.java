@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.ImageButton;
 
 import com.termux.R;
+import com.termux.app.terminal.shared.TabStripMetrics;
 
 /**
  * Draws the incoming close icon during a pager swipe.
@@ -25,11 +26,7 @@ public final class TabSwipeGhosts {
     public interface Host {
         Resources resources();
 
-        int closeWidthPx();
-
-        int padEndPx();
-
-        int tabHeightPx();
+        TabStripMetrics metrics();
 
         int tabCount();
 
@@ -73,18 +70,19 @@ public final class TabSwipeGhosts {
         if (ghost == null) {
             return;
         }
-        final int size = mHost.closeWidthPx();
+        final TabStripMetrics metrics = mHost.metrics();
+        final int size = metrics.closeWidthPx();
         if (size <= 0) {
             return;
         }
         final int rootWidth = state.stableWidthPx > 0
                 ? state.stableWidthPx : state.root.getWidth();
         final int rootHeight = state.root.getHeight() > 0
-                ? state.root.getHeight() : mHost.tabHeightPx();
+                ? state.root.getHeight() : metrics.tabHeightPx();
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         final int left = rtl
-                ? mHost.padEndPx()
-                : Math.max(0, rootWidth - mHost.padEndPx() - size);
+                ? metrics.padEndPx()
+                : Math.max(0, rootWidth - metrics.padEndPx() - size);
         final int top = Math.max(0, (rootHeight - size) / 2);
         ghost.setBounds(left, top, left + size, top + size);
         ghost.setAlpha(Math.round(alpha * 255f));
@@ -108,7 +106,7 @@ public final class TabSwipeGhosts {
         if (close == null) {
             return;
         }
-        final int size = mHost.closeWidthPx();
+        final int size = mHost.metrics().closeWidthPx();
         if (size <= 0) {
             return;
         }

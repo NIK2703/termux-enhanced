@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
+import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.shared.TabTitleRenderer;
 import com.termux.app.terminal.shared.TextFade;
 
@@ -29,17 +30,7 @@ public final class TabTitleLayoutRenderer {
 
     /** Metrics and animation gates the layout needs. */
     public interface Host {
-        void ensureDimens();
-
-        int titleMaxWidthPx();
-
-        int closeGapPx();
-
-        int closeWidthPx();
-
-        int padStartPx();
-
-        int padEndPx();
+        TabStripMetrics metrics();
 
         /** False while the overview snapshot or a hidden-selection pass owns the strip. */
         boolean canAnimateLayout();
@@ -77,15 +68,16 @@ public final class TabTitleLayoutRenderer {
         // Any resting layout invalidates the precomputed transition endpoints: the title,
         // widths or line count may have changed since the last frame.
         state.titleTransition = null;
-        mHost.ensureDimens();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
         // setMaxLines() may have run since the view was inflated; re-assert the pre-wrapped
         // fade contract after every line-count change so a platform or theme ellipsis cannot
         // come back and TextView cannot re-wrap a rendered line into a hidden extra line.
         TextFade.applyPreWrappedContract(titleView);
 
-        final int baseMaxWidth = mHost.titleMaxWidthPx();
-        final int gap = mHost.closeGapPx();
-        final int closeWidth = mHost.closeWidthPx();
+        final int baseMaxWidth = metrics.titleMaxWidthPx();
+        final int gap = metrics.closeGapPx();
+        final int closeWidth = metrics.closeWidthPx();
 
         // The base cap keeps the truncation decision stable while the close button toggles.
         final TabTitleRenderer.TitleRender atBase =
@@ -96,7 +88,7 @@ public final class TabTitleLayoutRenderer {
                 : TabTitleRenderer.naturalTitleWidth(titleView, state.title, baseMaxWidth);
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         final TabWidthPolicy.Geometry geometry = TabWidthPolicy.measure(rtl, titleTruncated,
-                naturalWidth, baseMaxWidth, mHost.padStartPx(), mHost.padEndPx(), gap, closeWidth,
+                naturalWidth, baseMaxWidth, metrics.padStartPx(), metrics.padEndPx(), gap, closeWidth,
                 state.tabStatusVisible);
         final int desiredTitleWidth = geometry.desiredTitleWidth(closeVisible);
         // Truncated titles need a maxWidth wider than the base cap in the inactive state;
@@ -354,7 +346,7 @@ public final class TabTitleLayoutRenderer {
     private float transitionTitleTranslation(TabStripRenderer.State state, boolean closeVisible,
                                              int titleWidth) {
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final int padStart = state.padStart >= 0 ? state.padStart : mHost.metrics().padStartPx();
         final int layoutStart = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
                 padStart, transitionGroupOffset(state, closeVisible, titleWidth), titleWidth);
         final int anchorStart = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
@@ -364,10 +356,11 @@ public final class TabTitleLayoutRenderer {
 
     private int transitionGroupOffset(TabStripRenderer.State state, boolean closeVisible,
                                       int titleWidth) {
-        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final TabStripMetrics metrics = mHost.metrics();
+        final int padStart = state.padStart >= 0 ? state.padStart : metrics.padStartPx();
         final int padEnd = state.padEnd >= 0 ? state.padEnd : padStart;
         return TabWidthPolicy.groupOffset(state.stableWidthPx, padStart, padEnd, titleWidth,
-                state.selectedCloseMarginPx, mHost.closeWidthPx(), closeVisible);
+                state.selectedCloseMarginPx, metrics.closeWidthPx(), closeVisible);
     }
 
     /** Keeps the close icon at its final selected position while the wide title is shown. */
@@ -383,8 +376,9 @@ public final class TabTitleLayoutRenderer {
             return;
         }
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
-        final int closeWidth = mHost.closeWidthPx();
+        final TabStripMetrics metrics = mHost.metrics();
+        final int padStart = state.padStart >= 0 ? state.padStart : metrics.padStartPx();
+        final int closeWidth = metrics.closeWidthPx();
         final int margin = Math.max(0, state.selectedCloseMarginPx);
         final int titleLeft = TabWidthPolicy.titleStartFromOffset(rtl, state.stableWidthPx,
                 padStart, transitionGroupOffset(state, true, titleWidth), titleWidth);
@@ -420,17 +414,18 @@ public final class TabTitleLayoutRenderer {
         if (stored >= 0) {
             return stored;
         }
-        mHost.ensureDimens();
-        final int padStart = state.padStart >= 0 ? state.padStart : mHost.padStartPx();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
+        final int padStart = state.padStart >= 0 ? state.padStart : metrics.padStartPx();
         final int padEnd = state.padEnd >= 0
-                ? state.padEnd : (closeVisible ? mHost.padEndPx() : mHost.padStartPx());
+                ? state.padEnd : (closeVisible ? metrics.padEndPx() : metrics.padStartPx());
         if (state.stableWidthPx <= 0) {
             return padStart;
         }
         final int closeMargin = closeVisible ? Math.max(0, state.closeMarginApplied) : 0;
         final boolean rtl = state.root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         return TabWidthPolicy.titleStart(rtl, state.stableWidthPx, padStart, padEnd,
-                Math.max(0, state.titleWidthPx), closeMargin, mHost.closeWidthPx(), closeVisible);
+                Math.max(0, state.titleWidthPx), closeMargin, metrics.closeWidthPx(), closeVisible);
     }
 
     /** Animate the title's translation from its old visual position back to zero. */
@@ -608,22 +603,23 @@ public final class TabTitleLayoutRenderer {
      * close-width bookend and 4dp gap move the title start instead of adding width to the tab.
      */
     public void applySidePadding(View tabView, TabStripRenderer.State state, boolean closeVisible) {
-        mHost.ensureDimens();
+        final TabStripMetrics metrics = mHost.metrics();
+        metrics.ensureDimens();
         final boolean statusVisible = !closeVisible && state.tabStatusVisible;
         final int desiredPadStart;
         final int desiredPadEnd;
         final int desiredGravity;
         if (statusVisible) {
-            desiredPadStart = TabWidthPolicy.statusFootprint(mHost.padEndPx(),
-                    mHost.closeWidthPx(), mHost.closeGapPx());
+            desiredPadStart = TabWidthPolicy.statusFootprint(metrics.padEndPx(),
+                    metrics.closeWidthPx(), metrics.closeGapPx());
             // Keep the same outer inset on the trailing edge as the selected close button. The
             // leading bookend already carries the close side's whole width and gap, so adding
             // padStart here would make a truncated single-line title overflow its frozen tab.
-            desiredPadEnd = mHost.padEndPx();
+            desiredPadEnd = metrics.padEndPx();
             desiredGravity = Gravity.CENTER_VERTICAL | Gravity.START;
         } else {
-            desiredPadStart = mHost.padStartPx();
-            desiredPadEnd = closeVisible ? mHost.padEndPx() : desiredPadStart;
+            desiredPadStart = metrics.padStartPx();
+            desiredPadEnd = closeVisible ? metrics.padEndPx() : desiredPadStart;
             desiredGravity = Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL;
         }
         applyRootGravity(tabView, desiredGravity);
@@ -658,7 +654,7 @@ public final class TabTitleLayoutRenderer {
         if (shouldSkipSwipeAppearance(state)) {
             return;
         }
-        mHost.ensureDimens();
+        mHost.metrics().ensureDimens();
 
         final float fraction = Math.max(0f, Math.min(1f, selectedness));
         if (state.titleTruncated) {
@@ -763,7 +759,7 @@ public final class TabTitleLayoutRenderer {
     private boolean hasSelectedGeometry(TabStripRenderer.State state) {
         final boolean closeReady = state.closeButton != null
                 && state.closeButton.getVisibility() == View.VISIBLE
-                && state.padEnd == mHost.padEndPx();
+                && state.padEnd == mHost.metrics().padEndPx();
         final boolean widthReady = state.selectedTitleWidthPx >= 0
                 && state.selectedCloseMarginPx >= 0
                 && state.titleWidthPx == state.selectedTitleWidthPx;

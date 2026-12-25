@@ -569,18 +569,8 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public int closeWidthPx() {
-                return mMetrics.closeWidthPx();
-            }
-
-            @Override
-            public int padEndPx() {
-                return mMetrics.padEndPx();
-            }
-
-            @Override
-            public int tabHeightPx() {
-                return mMetrics.tabHeightPx();
+            public TabStripMetrics metrics() {
+                return mMetrics;
             }
 
             @Override
@@ -596,33 +586,8 @@ public class TermuxSessionTabsController {
 
         mTitleLayout = new TabTitleLayoutRenderer(new TabTitleLayoutRenderer.Host() {
             @Override
-            public void ensureDimens() {
-                mMetrics.ensureDimens();
-            }
-
-            @Override
-            public int titleMaxWidthPx() {
-                return mMetrics.titleMaxWidthPx();
-            }
-
-            @Override
-            public int closeGapPx() {
-                return mMetrics.closeGapPx();
-            }
-
-            @Override
-            public int closeWidthPx() {
-                return mMetrics.closeWidthPx();
-            }
-
-            @Override
-            public int padStartPx() {
-                return mMetrics.padStartPx();
-            }
-
-            @Override
-            public int padEndPx() {
-                return mMetrics.padEndPx();
+            public TabStripMetrics metrics() {
+                return mMetrics;
             }
 
             @Override
@@ -643,33 +608,8 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public void ensureDimens() {
-                mMetrics.ensureDimens();
-            }
-
-            @Override
-            public int padStartPx() {
-                return mMetrics.padStartPx();
-            }
-
-            @Override
-            public int padEndPx() {
-                return mMetrics.padEndPx();
-            }
-
-            @Override
-            public int closeGapPx() {
-                return mMetrics.closeGapPx();
-            }
-
-            @Override
-            public int closeWidthPx() {
-                return mMetrics.closeWidthPx();
-            }
-
-            @Override
-            public int tabHeightPx() {
-                return mMetrics.tabHeightPx();
+            public TabStripMetrics metrics() {
+                return mMetrics;
             }
 
             @Override
@@ -721,38 +661,8 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public void ensureDimens() {
-                mMetrics.ensureDimens();
-            }
-
-            @Override
-            public int tabHeightPx() {
-                return mMetrics.tabHeightPx();
-            }
-
-            @Override
-            public int statusInsetPx() {
-                return mMetrics.statusInsetPx();
-            }
-
-            @Override
-            public int statusRadiusPx() {
-                return mMetrics.statusRadiusPx();
-            }
-
-            @Override
-            public int finishedStatusInsetPx() {
-                return mMetrics.finishedStatusInsetPx();
-            }
-
-            @Override
-            public int finishedStatusRadiusPx() {
-                return mMetrics.finishedStatusRadiusPx();
-            }
-
-            @Override
-            public boolean singleLineMode() {
-                return mMetrics.singleLineMode();
+            public TabStripMetrics metrics() {
+                return mMetrics;
             }
 
             @Override

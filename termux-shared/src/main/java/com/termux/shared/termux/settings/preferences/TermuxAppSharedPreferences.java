@@ -85,6 +85,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         }
     }
 
+    private static boolean isOneOf(String value, String first, String second, String third) {
+        return first.equals(value) || second.equals(value) || third.equals(value);
+    }
+
+    private static String validOr(String value, String defaultValue,
+                                  String first, String second, String third) {
+        return isOneOf(value, first, second, third) ? value : defaultValue;
+    }
+
     private int getInt(String key, int def) {
         return SharedPreferenceUtils.getInt(mSharedPreferences, key, def);
     }
@@ -910,9 +919,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      */
     public String getFullScreenMode() {
         String mode = getStringByKey(TERMUX_APP.KEY_FULLSCREEN_MODE);
-        if (TERMUX_APP.FULLSCREEN_MODE_OFF.equals(mode)
-                || TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE.equals(mode)
-                || TERMUX_APP.FULLSCREEN_MODE_ON.equals(mode))
+        if (isOneOf(mode, TERMUX_APP.FULLSCREEN_MODE_OFF, TERMUX_APP.FULLSCREEN_MODE_LANDSCAPE,
+                TERMUX_APP.FULLSCREEN_MODE_ON))
         {
             return mode;
         }
@@ -1196,9 +1204,10 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      */
     public String getTerminalLongPressDragAction() {
         String value = getStringByKey(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION);
-        if (TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION.equals(value)
-                || TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION.equals(value)
-                || TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(value))
+        if (isOneOf(value,
+                TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION,
+                TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION,
+                TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS))
         {
             return value;
         }
@@ -1212,12 +1221,10 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public void setTerminalLongPressDragAction(String value) {
-        if (!TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION.equals(value)
-                && !TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION.equals(value)
-                && !TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS.equals(value))
-        {
-            value = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION;
-        }
+        value = validOr(value, TERMUX_APP.DEFAULT_VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION,
+            TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION,
+            TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_MOUSE_TRACKING_SELECTION,
+            TERMUX_APP.VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_ARROW_KEYS);
         setGenericString(TERMUX_APP.KEY_TERMINAL_LONG_PRESS_DRAG_ACTION, value);
     }
 
@@ -1349,23 +1356,18 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * back to the default status-bar mode.
      */
     public String getOsc94ProgressDisplayMode() {
-        String value = getStringByKey(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE);
-        if (TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(value)
-                || TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP.equals(value)
-                || TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(value))
-        {
-            return value;
-        }
-        return TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
+        return validOr(getStringByKey(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE),
+            TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY);
     }
 
     public void setOsc94ProgressDisplayMode(String value) {
-        if (!TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR.equals(value)
-                && !TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP.equals(value)
-                && !TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY.equals(value))
-        {
-            value = TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
-        }
+        value = validOr(value, TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP,
+            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY);
         setGenericString(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE, value);
     }
 

@@ -154,9 +154,9 @@ public final class TerminalFrameSource {
      * Change the glyph pitch used by the next raster. The bitmap stays the same size; only the
      * number of visible cells and their scale change.
      *
-     * <p>The repaint is asynchronous, like every frame after the first one. A raster already in
-     * flight was submitted with the old pitch and may land for one frame; the dirty flag left
-     * here makes the following frame use the new pitch.</p>
+     * <p>Changing the pitch is a render-configuration change, not terminal output. Any raster
+     * already in flight was submitted with the old configuration and is invalidated so it can
+     * never become the front buffer after the hand-off.</p>
      */
     public void setTextSizeDp(int textSizeDp, float density) {
         if (mReleased || textSizeDp == mTextSizeDp && Float.compare(density, mDensity) == 0) {
@@ -164,7 +164,7 @@ public final class TerminalFrameSource {
         }
         mTextSizeDp = textSizeDp;
         mDensity = density;
-        markDirty();
+        onRenderConfigChanged();
     }
 
     /**
@@ -177,14 +177,14 @@ public final class TerminalFrameSource {
             return;
         }
         mStretchToFill = stretchToFill;
-        markDirty();
+        onRenderConfigChanged();
     }
 
     /**
      * Set the card preview raster size used by the card side of a stretched flight. Zero returns
-     * to the full live-terminal raster. A changed size marks the frame dirty; the previous front
-     * keeps its own geometry until the new raster lands, so the flight never shows a cropped or
-     * squashed intermediate frame.
+     * to the full live-terminal raster. A changed size invalidates any raster already in flight
+     * and marks the frame dirty; callers that switch sides mid-flight also request a synchronous
+     * repaint so the new geometry is active before the next animation frame is drawn.
      */
     public void setStretchedPreviewTarget(int targetWidth, int targetHeight) {
         if (mReleased) {
@@ -194,8 +194,23 @@ public final class TerminalFrameSource {
         final int height = mStretchedPreviewTargetHeight;
         setStretchedPreviewTargetSize(targetWidth, targetHeight);
         if (width != mStretchedPreviewTargetWidth || height != mStretchedPreviewTargetHeight) {
-            markDirty();
+            onRenderConfigChanged();
         }
+    }
+
+    /**
+     * Invalidate an in-flight raster after a configuration change and request a repaint.
+     *
+     * <p>The generation bump is separate from {@link #markDirty()} because the dirty flag may
+     * already be set from terminal output while a raster with the previous configuration is
+     * still running. The completion checks the generation and discards that result.</p>
+     */
+    private void onRenderConfigChanged() {
+        if (mReleased) {
+            return;
+        }
+        mGeneration++;
+        markDirty();
     }
 
     private void setStretchedPreviewTargetSize(int targetWidth, int targetHeight) {
@@ -326,6 +341,106 @@ public final class TerminalFrameSource {
         mDirty = false;
     }
 
+    /**
+     * Replace the front raster synchronously using the current configuration.
+     *
+     * <p>Used at the flight's midpoint, where the card-side preview becomes the live terminal
+     * frame (or the reverse on opening). Rendering that switch asynchronously would leave the
+     * previous side's bitmap in front for a frame or more while its intrinsic geometry already
+     * belongs to the other side, which is exactly the stale-card-frame flash. The old generation
+     * is invalidated first, so any raster still in flight is discarded on completion.</p>
+     */
+    public void renderCurrentSynchronously() {
+        if (mReleased) {
+            return;
+        }
+        final TerminalEmulator emulator = mSession.getEmulator();
+        if (emulator == null) {
+            return;
+        }
+        final int topRow = mTopRowProvider.getTopRow();
+        final TerminalRenderSnapshot snapshot;
+        try {
+            snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
+        } catch (RuntimeException ignored) {
+            return;
+        }
+        final Bitmap target = obtainSynchronousTarget();
+        if (target == null) {
+            return;
+        }
+        final boolean targetWasBack = target == mBack;
+        final boolean targetWasSpare = target == mSpare;
+        final boolean targetWasCreated = !targetWasBack && !targetWasSpare;
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        final KittyImageFrame images =
+            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
+        final boolean cardFrame = isCardFrame();
+        final int cardWidth = cardFrame ? mStretchedPreviewTargetWidth : 0;
+        final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
+        final int renderWidth = cardFrame ? cardWidth : mWidth;
+        final int renderHeight = cardFrame ? cardHeight : mHeight;
+        try {
+            TerminalPreviewRenderer.renderDpForFlight(snapshot, target, mTextSizeDp,
+                    mDensity, mTypeface, snapshot.getTopRow(),
+                    mBackgroundTransparencyPercent, mStretchToFill,
+                    cardWidth, cardHeight, images);
+        } catch (RuntimeException ignored) {
+            if (targetWasCreated) {
+                recycleBitmap(target);
+            }
+            return;
+        }
+        // Cancel any raster submitted with the previous configuration before swapping the front.
+        mGeneration++;
+        final Bitmap oldFront = mFront;
+        mFront = target;
+        if (targetWasBack) {
+            mBack = mSpare;
+            mSpare = oldFront;
+        } else {
+            // The in-flight back (if any) stays owned by its job; a spare target is now the front.
+            mSpare = oldFront;
+        }
+        mFrontRenderWidth = renderWidth;
+        mFrontRenderHeight = renderHeight;
+        recordTransientState(emulator, topRow);
+        mDirty = false;
+        final Runnable callback = mInvalidationCallback;
+        if (callback != null) {
+            callback.run();
+        }
+    }
+
+    /**
+     * Choose an offscreen bitmap for the synchronous midpoint raster. Never returns the bitmap
+     * currently displayed or the target of an in-flight job.
+     */
+    @Nullable
+    private Bitmap obtainSynchronousTarget() {
+        if (!mInFlight) {
+            if (isBackReusable() && mBack != mFront) {
+                return mBack;
+            }
+            if (canRecycleBack()) {
+                recycleBitmap(mBack);
+            }
+            mBack = null;
+        }
+        if (mSpare != null && mSpare != mFront && mSpare != mBack) {
+            if (!mSpare.isRecycled() && matchesBackSize(mSpare)) {
+                return mSpare;
+            }
+            recycleBitmap(mSpare);
+            mSpare = null;
+        }
+        try {
+            return Bitmap.createBitmap(mWidth, mHeight, TerminalPreviewRenderer.BITMAP_CONFIG);
+        } catch (OutOfMemoryError ignored) {
+            return null;
+        }
+    }
+
     /** Capture one snapshot on main and hand it to the frame raster lane. */
     private void renderIfDirty() {
         if (!mDirty || mInFlight || mReleased) {
@@ -427,8 +542,22 @@ public final class TerminalFrameSource {
     /** Called on main when the background raster has finished. Rotate buffers and redraw. */
     private void onFrameRendered(@NonNull Bitmap target, int generation,
                                  int renderWidth, int renderHeight) {
-        if (mReleased || generation != mGeneration || mBack != target || mFront == target) {
-            if (target != mFront && target != mSpare) {
+        if (mReleased) {
+            if (target != mFront && target != mSpare && target != mBack) {
+                recycleBitmap(target);
+            }
+            return;
+        }
+        if (generation != mGeneration || mBack != target || mFront == target) {
+            if (target == mBack && mInFlight) {
+                // The in-flight job finished with a superseded configuration or content. Release
+                // the in-flight slot so the latest state can be submitted; the bitmap itself stays
+                // reusable as the back buffer because no front or spare aliases it.
+                mInFlight = false;
+                if (mDirty) {
+                    renderIfDirty();
+                }
+            } else if (target != mFront && target != mSpare && target != mBack) {
                 recycleBitmap(target);
             }
             return;

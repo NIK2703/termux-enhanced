@@ -1704,15 +1704,20 @@ public final class SessionOverviewController {
         mHost.restoreTextInputPanelAfterOverview(!consumedAddButton);
         hideOverlayAndRestoreInsets();
         prepareTabAddFlightForClose(animateAddButton, consumedAddButton);
+        // The overview no longer owns the grid. Restore pty claims only for the session this
+        // close is returning to: the selected card was already moved to the live grid at the
+        // flight midpoint, while every other session must keep the overview grid until the pager
+        // actually exposes its page. Do this while the live content is still transparent so the
+        // reveal below already sees the final geometry.
+        restorePtyClaims(returnTargetSession);
+        // A page hidden under the overview may have missed repaints while it was not in the
+        // pager's render window. Bring its display list up to date before alpha is restored, or
+        // the first visible frame can still show the pre-overview terminal content.
+        prepareLiveTerminalForReveal(returnTargetSession);
         // The overlay is gone, so the live content can paint again. The window background goes
         // back to the scheme colour after the content is restored, never before: a transparent
         // overview over live content would flash the terminal through the grid.
         restoreLiveContent();
-        // The overview no longer owns the grid. Restore pty claims only for the session this
-        // close is returning to: the selected card was already moved to the live grid at the
-        // flight midpoint, while every other session must keep the overview grid until the pager
-        // actually exposes its page.
-        restorePtyClaims(returnTargetSession);
         reassertActiveTerminalSize();
         mHost.showExtraKeysPanelAfterOverview();
         mAnimatedExtraKeysPanel = null;
@@ -1891,6 +1896,31 @@ public final class SessionOverviewController {
         if (activeTerminal != null) {
             activeTerminal.reassertSessionSize();
         }
+    }
+
+    /**
+     * Synchronize the terminal page that is about to become visible before its alpha is restored.
+     *
+     * <p>The overview suspends pty claims and keeps the live pages transparent. A target page
+     * outside the pager's render window therefore receives emulator updates without an
+     * {@code onScreenUpdated()} call, leaving its hardware display list stale; the deferred
+     * landing hand-off that would normally repaint it runs only after the live content is already
+     * visible. Running the same update path here and following it with a full invalidate rebuilds
+     * the display list in the first visible frame.</p>
+     */
+    private void prepareLiveTerminalForReveal(@Nullable TerminalSession returnTargetSession) {
+        final TerminalSession session = returnTargetSession != null
+                ? returnTargetSession : mHost.getCurrentSession();
+        if (session == null) {
+            return;
+        }
+        final TerminalView target = resolveBoundTerminalView(session);
+        if (target == null || !target.isAttachedToWindow()
+                || target.getCurrentSession() != session) {
+            return;
+        }
+        target.onScreenUpdated();
+        target.invalidate();
     }
 
     private void finishAddButtonAfterClose(boolean animateAddButton, boolean consumedAddButton,
@@ -7377,6 +7407,10 @@ public final class SessionOverviewController {
                         card != null ? cardPreviewTargetWidth(card) : 0,
                         card != null ? cardPreviewTargetHeight(card) : 0);
             }
+            // Switch sides in the same frame as the grid/pitch change. Leaving the previous
+            // side's bitmap on screen until an async raster lands would display it with the new
+            // side's mapping (for closing, a card preview stretched across the terminal).
+            transition.frame.renderCurrentSynchronously();
         }
     }
 
@@ -7389,6 +7423,10 @@ public final class SessionOverviewController {
             if (transition.stretchGlyphGrid) {
                 transition.frame.setStretchedPreviewTarget(0, 0);
             }
+            // The closing midpoint must start the terminal side with a terminal-side raster.
+            // Without this the card preview remains front until the async frame worker finishes,
+            // which is visible whenever output arrived during the first half.
+            transition.frame.renderCurrentSynchronously();
         }
     }
 

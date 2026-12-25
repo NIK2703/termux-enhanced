@@ -28,6 +28,7 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /**
@@ -44,44 +45,72 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
     @Nullable
     protected BaseAdapter mAdapter;
 
-    @StringRes
-    protected abstract int emptyTextRes();
+    /** Chrome strings shared by the list dialog and the rule editor. */
+    protected static final class DialogStrings {
+        @StringRes final int emptyText;
+        @StringRes final int dialogTitle;
+        @StringRes final int addButton;
+        @StringRes final int closeButton;
+        @StringRes final int filterDialogTitle;
+        @StringRes final int saveButton;
+        @StringRes final int prefixRequired;
+        @StringRes final int duplicateFilter;
 
-    @StringRes
-    protected abstract int dialogTitleRes();
+        DialogStrings(@StringRes int emptyText, @StringRes int dialogTitle,
+                      @StringRes int addButton, @StringRes int closeButton,
+                      @StringRes int filterDialogTitle, @StringRes int saveButton,
+                      @StringRes int prefixRequired, @StringRes int duplicateFilter) {
+            this.emptyText = emptyText;
+            this.dialogTitle = dialogTitle;
+            this.addButton = addButton;
+            this.closeButton = closeButton;
+            this.filterDialogTitle = filterDialogTitle;
+            this.saveButton = saveButton;
+            this.prefixRequired = prefixRequired;
+            this.duplicateFilter = duplicateFilter;
+        }
+    }
 
-    @StringRes
-    protected abstract int addButtonRes();
+    private final DialogStrings mStrings;
+    private final Function<TermuxAppSharedPreferences, List<T>> mLoader;
+    private final BiConsumer<TermuxAppSharedPreferences, List<T>> mSaver;
+    private final Function<T, String> mPrefixOf;
 
-    @StringRes
-    protected abstract int closeButtonRes();
-
-    @StringRes
-    protected abstract int filterDialogTitleRes();
-
-    @StringRes
-    protected abstract int saveButtonRes();
-
-    @StringRes
-    protected abstract int prefixRequiredRes();
-
-    @StringRes
-    protected abstract int duplicateFilterRes();
+    protected PrefixFilterListDialogFragment(@NonNull DialogStrings strings,
+                                             @NonNull Function<TermuxAppSharedPreferences, List<T>> loader,
+                                             @NonNull BiConsumer<TermuxAppSharedPreferences, List<T>> saver,
+                                             @NonNull Function<T, String> prefixOf) {
+        mStrings = strings;
+        mLoader = loader;
+        mSaver = saver;
+        mPrefixOf = prefixOf;
+    }
 
     @NonNull
-    protected abstract List<T> loadFilters(@NonNull TermuxAppSharedPreferences prefs);
-
-    protected abstract void persistFilters(@NonNull TermuxAppSharedPreferences prefs,
-                                           @NonNull List<T> filters);
-
-    @NonNull
-    protected abstract String prefixOf(@NonNull T filter);
+    protected final String prefixOf(@NonNull T filter) {
+        return mPrefixOf.apply(filter);
+    }
 
     @NonNull
     protected abstract CharSequence modeSummary(@NonNull T filter);
 
     /** Open the editor for the rule at {@code position}, or add one when {@code position < 0}. */
     protected abstract void openFilterDialog(int position);
+
+    /** The rule being edited at {@code position}, or {@code null} when adding a new one. */
+    @Nullable
+    protected final T filterAt(int position) {
+        return position >= 0 && position < mFilters.size() ? mFilters.get(position) : null;
+    }
+
+    /** Fill the prefix field from an existing rule and put the caret at its end. */
+    protected final void setPrefixInput(@NonNull EditText prefixInput, @Nullable T filter) {
+        if (filter == null) {
+            return;
+        }
+        prefixInput.setText(prefixOf(filter));
+        prefixInput.setSelection(prefixInput.length());
+    }
 
     /** Called after the list has been persisted; subclasses may broadcast the change. */
     protected void onFiltersChanged() { }
@@ -92,7 +121,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
         Context context = requireContext();
         mPrefs = TermuxAppSharedPreferences.build(context);
         if (mPrefs != null) {
-            mFilters.addAll(loadFilters(mPrefs));
+            mFilters.addAll(mLoader.apply(mPrefs));
         }
 
         mAdapter = new BaseAdapter() {
@@ -132,7 +161,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
 
                 if (mFilters.isEmpty()) {
                     modeText.setVisibility(View.GONE);
-                    prefixText.setText(emptyTextRes());
+                    prefixText.setText(mStrings.emptyText);
                     prefixText.setGravity(Gravity.CENTER);
                     delete.setVisibility(View.GONE);
                     delete.setOnClickListener(null);
@@ -163,10 +192,10 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
 
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context,
             R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(dialogTitleRes())
+            .setTitle(mStrings.dialogTitle)
             .setAdapter(mAdapter, null)
-            .setPositiveButton(addButtonRes(), null)
-            .setNegativeButton(closeButtonRes(), null);
+            .setPositiveButton(mStrings.addButton, null)
+            .setNegativeButton(mStrings.closeButton, null);
 
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(d -> {
@@ -201,9 +230,9 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
         final Context context = requireContext();
         final AlertDialog dialog = new MaterialAlertDialogBuilder(context,
             R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(filterDialogTitleRes())
+            .setTitle(mStrings.filterDialogTitle)
             .setView(view)
-            .setPositiveButton(editing ? saveButtonRes() : addButtonRes(), null)
+            .setPositiveButton(editing ? mStrings.saveButton : mStrings.addButton, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create();
 
@@ -211,7 +240,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String prefix = prefixInput.getText().toString().trim();
                 if (prefix.isEmpty()) {
-                    prefixInput.setError(getString(prefixRequiredRes()));
+                    prefixInput.setError(getString(mStrings.prefixRequired));
                     return;
                 }
                 T filter = factory.apply(prefix);
@@ -219,7 +248,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
                     return;
                 }
                 if (findDuplicateIndex(filter, position) >= 0) {
-                    prefixInput.setError(getString(duplicateFilterRes()));
+                    prefixInput.setError(getString(mStrings.duplicateFilter));
                     return;
                 }
                 if (editing) {
@@ -253,7 +282,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
 
     protected final void saveFilters() {
         if (mPrefs != null) {
-            persistFilters(mPrefs, mFilters);
+            mSaver.accept(mPrefs, mFilters);
         }
         onFiltersChanged();
     }

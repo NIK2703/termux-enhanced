@@ -34,7 +34,6 @@ import com.termux.shared.models.ReportInfo;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.shell.command.ExecutionCommand;
 import com.termux.shared.data.DataUtils;
-import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.termux.TermuxUtils;
 
 public class TermuxPluginUtils {
@@ -253,10 +252,8 @@ public class TermuxPluginUtils {
      */
     public static void sendPluginCommandErrorNotification(final Context currentPackageContext, String logTag,
                                                          CharSequence title, String message, Throwable throwable) {
-        sendPluginCommandErrorNotification(currentPackageContext, logTag,
-            title, message,
-            MarkdownUtils.getMarkdownCodeForString(Logger.getMessageAndStackTraceString(message, throwable), true),
-            false, false, true);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, message, throwable, TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR);
     }
 
     /**
@@ -272,9 +269,9 @@ public class TermuxPluginUtils {
     public static void sendPluginCommandErrorNotification(final Context currentPackageContext, String logTag,
                                                          CharSequence title, String notificationTextString,
                                                          String message) {
-        sendPluginCommandErrorNotification(currentPackageContext, logTag,
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
             title, notificationTextString, message,
-            false, false, true);
+            TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR);
     }
 
     /**
@@ -298,9 +295,9 @@ public class TermuxPluginUtils {
                                                          String message, boolean forceNotification,
                                                          boolean showToast,
                                                          boolean addDeviceInfo) {
-        sendPluginCommandErrorNotification(currentPackageContext, logTag,
-            title, notificationTextString, MarkdownUtils.HEADING_PREFIX + title + MarkdownUtils.SECTION_SEPARATOR + message + MarkdownUtils.SECTION_SEPARATOR,
-            forceNotification, showToast, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGE, addDeviceInfo, null);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, notificationTextString, message, forceNotification, showToast, addDeviceInfo,
+            TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR);
     }
 
     /**
