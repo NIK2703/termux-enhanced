@@ -913,41 +913,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     }
 
     /**
-     * The IME visibility observed when the current page switch was requested, and whether that
-     * reading is still valid (it is consumed by the first per-session reconcile of the switch).
-     *
-     * <p>Needed because the pager detaches the page it leaves ({@code offscreenPageLimit == 1}), so
-     * the system drops the IME by itself a moment after the switch — which means "do not change the
-     * keyboard state on a tab switch" (the follow-tab-switch toggle OFF) cannot be implemented by
-     * doing nothing: it has to be implemented by restoring exactly this reading.
-     */
-    private boolean mKbVisibleAtSwitchStart = false;
-    private boolean mKbStateAtSwitchStartValid = false;
-
-    /**
-     * Capture the IME state at the moment a page switch is requested. Must be called while the page
-     * being left is still attached (i.e. before the pager's layout pass), otherwise the reading is
-     * the torn "down" of a detach rather than what the user had on screen.
-     */
-    public void captureKeyboardStateForSwitch() {
-        mKbVisibleAtSwitchStart = computeImeVisibility();
-        mKbStateAtSwitchStartValid = true;
-    }
-
-    /**
-     * Read the captured pre-switch IME state and consume it, so it can only ever drive the
-     * reconcile of the switch that captured it. A stale "was visible" would otherwise let a later,
-     * unrelated reconcile resurrect a keyboard the user closed.
-     *
-     * @return true when the keyboard was up at the moment the switch was requested.
-     */
-    private boolean consumeKeyboardVisibleAtSwitchStart() {
-        final boolean visible = mKbStateAtSwitchStartValid && mKbVisibleAtSwitchStart;
-        mKbStateAtSwitchStartValid = false;
-        return visible;
-    }
-
-    /**
      * True for a bounded window while a tab is being CREATED. The adapter rebuild that carries the
      * new session detaches the served IME target, so the system fires an IME HIDE of its own — with
      * the new page already focused and attached, so the {@code systemDrop} heuristic in
@@ -2164,15 +2129,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mPendingKeyboardRestore = false;
         mRestoringKeyboard = false;
         mResumeFocusRestore = false;
-
-        View terminal = mTerminalView;
-        if (terminal != null) {
-            terminal.removeCallbacks(mEndKeyboardRestoreRunnable);
-        }
-        EditText input = getTerminalToolbarTextInput();
-        if (input != null) {
-            input.removeCallbacks(mEndKeyboardRestoreRunnable);
-        }
     }
 
     /**
@@ -2187,10 +2143,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         mPendingKeyboardRestore = false;
         mRestoringKeyboard = false;
-        final TerminalView activeTerminal = getActiveTerminalView();
-        if (activeTerminal != null) {
-            activeTerminal.removeCallbacks(mEndKeyboardRestoreRunnable);
-        }
     }
 
     /**
@@ -2478,7 +2430,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final TerminalSession session = getCurrentSession();
         final boolean panelVisible = isTextInputVisible();
         final boolean focusOnInput = panelVisible && mTextInputState.isFocusOnInput(session);
-        final boolean kbIntent = mKeyboardRestoreIntent;
         final View target = focusOnInput
                 ? getTerminalToolbarTextInput()
                 : getActiveTerminalView();
@@ -2501,36 +2452,25 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             final boolean kbDisabled = KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
                     mPreferences.isSoftKeyboardEnabled(),
                     mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware());
+            // Re-read the live intent: a hide (or show) that landed while this restore was
+            // waiting for layout/focus must win over the snapshot taken in onResume().
+            final boolean kbIntentNow = mKeyboardRestoreIntent
+                    && (session == null || mTextInputState.isSoftKeyboardIntent(session));
 
-            if (kbIntent && !kbDisabled) {
-                // SHOW_IMPLICIT (used by the retry) is ignored while ALWAYS_HIDDEN is set;
-                // a show request is an explicit intent — make the window showable first.
+            if (kbIntentNow && !kbDisabled) {
+                // SHOW_IMPLICIT is ignored while ALWAYS_HIDDEN is set; an explicit show intent
+                // makes the window showable first.
                 KeyboardUtils.setSoftInputModeAdjustResize(this);
                 target.requestFocus();
-                // Probe must use the SAME authoritative signal as the intent capture: a
-                // visible-frame false positive here would make showWithRetry believe the
-                // IME is already up and skip the show entirely.
-                // Release the latch the moment the helper settles (typically 120–240 ms) rather
-                // than parking a blind 800 ms timer. Besides being ~600 ms of needless
-                // suppression, a long latch is actively harmful: while it is up
-                // onImeVisibilityChanged() treats every IME change as "in transition" and refuses
-                // to record the user's own keyboard intent, so hiding the keyboard right after a
-                // restore would not be remembered and it would pop back up on the next resume.
-                target.removeCallbacks(mEndKeyboardRestoreRunnable);
-                com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(target,
-                        this::computeImeVisibility, mEndKeyboardRestoreRunnable);
-                target.postDelayed(mEndKeyboardRestoreRunnable, 800);   // safety net
+                showSoftKeyboardImplicit(target);
             } else {
                 // The user hid the keyboard before backgrounding (or it is disabled): keep it
-                // hidden. Nothing schedules an IME show any more, so the hide below simply sticks.
+                // hidden.
                 target.requestFocus();
                 KeyboardUtils.hideSoftKeyboard(this, target);
-                target.removeCallbacks(mEndKeyboardRestoreRunnable);
-                target.postDelayed(mEndKeyboardRestoreRunnable, 300);
             }
-            // NOTE: attempts intentionally left at 6. They only cost anything while the view is
-            // still unattached/zero-sized, i.e. exactly the slow-layout case where extra patience
-            // is what makes the restore work; trimming them saves nothing in the normal path.
+            mPendingKeyboardRestore = false;
+            mRestoringKeyboard = false;
         }, 6);
     }
 
@@ -2542,14 +2482,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mKeyboardRestoreIntent = true;
         runKeyboardRestore();
     }
-
-    /**
-     * Safety net that releases the keyboard-restore latch. The primary release is the
-     * {@code onSettled} callback handed to {@code SoftKeyboardRestore.showWithRetry()}; this one
-     * only fires if that helper never reports back (e.g. the target view was detached mid-retry),
-     * so the latch can never get stuck. Kept as a field so it can be removed from the queue.
-     */
-    private final Runnable mEndKeyboardRestoreRunnable = () -> mRestoringKeyboard = false;
 
     /** Called by SessionPagerManager.onTerminalPageSelected once a page is live. */
     public void consumePendingKeyboardRestoreIfReady() {
@@ -7573,6 +7505,23 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return isActivityTransitioning() || isUiTransitioning() || systemDrop;
     }
 
+    /**
+     * Whether a HIDE belongs to the platform rather than the user: backgrounded/unfocused
+     * window, temporary overview hide/hand-off, a detached served view, or the tab-create/close
+     * rebuild (where the platform drops the IME as the old page is detached). Unlike
+     * {@link #isImeTransitionInProgress(boolean)} this deliberately ignores the page-switch
+     * latch and restore latches — a user hide during them is still a real intent.
+     */
+    private boolean isImeHideTransitionInProgress() {
+        if (mIsPaused || !hasWindowFocus() || isSessionOverviewShowing()
+                || isSessionOverviewRestoringFocus() || mSessionUiChurn
+                || mKbStateCreateInProgress) {
+            return true;
+        }
+        View focusedNow = getCurrentFocus();
+        return focusedNow == null || !focusedNow.isAttachedToWindow();
+    }
+
     private boolean isActivityTransitioning() {
         return mIsPaused || mJustResumed || mRestoringKeyboard || mPendingKeyboardRestore;
     }
@@ -7619,9 +7568,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 KeyboardUtils.setSoftInputModeAdjustResize(this);
             }
             final boolean inTransition = isImeTransitionInProgress(imeVisible);
-            // Record keyboard INTENT only in honest foreground states — global fallback plus
-            // CURRENT session memory, so returning to a tab re-opens (or hides) its keyboard.
-            recordImeIntentIfHonest(inTransition, imeVisible);
+            // A hide is the user's decision whenever the window is active and the served view is
+            // still attached. Page-switch and restore latches must not swallow it, otherwise the
+            // stale "visible" intent lets a later restore or switch pop the keyboard back up.
+            final boolean intentInTransition = imeVisible
+                    ? inTransition
+                    : isImeHideTransitionInProgress();
+            recordImeIntentIfHonest(intentInTransition, imeVisible);
             if (shouldCollapseTextInput(inTransition, wasVisible, imeVisible)) {
                 dismissAutoCompleteSuggestions();
                 setTextInputVisible(false);
@@ -8320,20 +8273,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             panelVisible = false;
         }
 
-        // Inherited-from-create + toggle OFF: re-assert the open keyboard once the rebuild
-        // settles (adding the session detaches the IME target a moment after this reconcile;
-        // without this, creating a tab with the option OFF left the keyboard closed).
-        if (inheritedFromCreate && !followKbOnSwitch && showKeyboardIfFocused) {
-            scheduleSwitchKeyboardReassert(mTerminalView != null
-                    ? mTerminalView : getTerminalToolbarTextInput());
-        }
-
         // On switch, restore where focus was last for this session:
         // on the panel (with keyboard) or on the terminal.
         if (panelVisible && isFocusOnInputForSession(session)) {
             focusTextInputOnSwitch(showKeyboardIfFocused, followKbOnSwitch);
         } else {
-            focusTerminalOnSwitch(inheritedFromCreate, showKeyboardIfFocused, followKbOnSwitch);
+            focusTerminalOnSwitch(showKeyboardIfFocused, followKbOnSwitch);
         }
     }
 
@@ -8361,19 +8306,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private void applySwitchKeyboardIntent(@NonNull EditText textInput,
                                            boolean showKeyboardIfFocused,
                                            boolean followKbOnSwitch) {
+        if (!followKbOnSwitch) {
+            // Toggle OFF: the keyboard state must not change on a switch. Focus stays where the
+            // panel/terminal hand-off put it; the IME is left alone.
+            return;
+        }
         if (showKeyboardIfFocused) {
+            TerminalSession current = getCurrentSession();
+            if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
+                return;   // user hid it while this switch was waiting for layout
+            }
             // Explicit show intent: ensure the window is not left in
             // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
             KeyboardUtils.setSoftInputModeAdjustResize(this);
             showSoftKeyboardImplicit(textInput);
-            return;
-        }
-        if (!followKbOnSwitch) {
-            // Toggle OFF: the keyboard state must not change — leave the IME
-            // exactly as it is. Usually it is up here (otherwise the panel was
-            // closed above); on a freshly created tab the panel is open with
-            // whatever the IME was doing when the tab was created, which is the
-            // inherited state this branch is meant to preserve.
             return;
         }
         // Keyboard must stay hidden on this session. Nothing schedules IME
@@ -8381,8 +8327,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         KeyboardUtils.hideSoftKeyboard(TermuxActivity.this, textInput);
     }
 
-    private void focusTerminalOnSwitch(boolean inheritedFromCreate,
-                                       boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
+    private void focusTerminalOnSwitch(boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
         // Panel hidden / terminal focused: focus the terminal — UNLESS the panel EditText
         // still holds focus (it is a pager sibling; stealing focus makes a later long-press
         // on the panel bubble the terminal menu instead of selecting a word).
@@ -8393,32 +8338,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mTerminalView.requestFocus();
             }
         }
-        reconcileKeyboardAfterSwitch(currentInput, inheritedFromCreate, showKeyboardIfFocused,
-                followKbOnSwitch);
+        reconcileKeyboardAfterSwitch(currentInput, showKeyboardIfFocused, followKbOnSwitch);
     }
 
     /**
      * Per-session keyboard reconcile (toggle ON). Against the TARGET session's memory:
-     * IME up + target hidden -> hide; IME down + target open -> re-show (the pager rebind
-     * detaches the served view and drops the IME by itself); otherwise leave the IME alone.
-     * Toggle OFF skips the whole reconcile.
+     * IME up + target hidden -> hide; IME down + target open -> show once; otherwise leave the
+     * IME alone. Toggle OFF leaves the IME untouched in every case.
      */
     private void reconcileKeyboardAfterSwitch(@Nullable EditText currentInput,
-                                              boolean inheritedFromCreate,
                                               boolean showKeyboardIfFocused,
                                               boolean followKbOnSwitch) {
         final boolean imeVisibleNow = computeImeVisibility();
         if (!followKbOnSwitch) {
-            // Toggle OFF: restore the keyboard state live when the switch was requested.
-            // Doing nothing is not enough — the pager detaches the left page and the system
-            // drops the IME after this reconcile. Arm the re-assert if the keyboard was UP at
-            // switch start (it is still attached now, so a "!imeVisibleNow" test would never
-            // arm); a keyboard that was DOWN stays down. Skip a freshly CREATED tab: it
-            // inherited the live state and is already re-asserted above — the generic path
-            // would force-show the keyboard on create.
-            if (!inheritedFromCreate && consumeKeyboardVisibleAtSwitchStart()) {
-                scheduleKeyboardReassertOnActiveView(true);
-            }
+            // Toggle OFF: never change the keyboard state on a switch.
             return;
         }
         if (!showKeyboardIfFocused) {
@@ -8430,14 +8363,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         if (!imeVisibleNow) {
             showKeyboardAfterSwitch(currentInput);
-            return;
         }
-        // The IME is up and the landed session wants it up: fine for now, BUT if this
-        // switch came from closing the current tab, the adapter rebuild detaches the
-        // closed page's view (the served IME target) a moment later and the system
-        // drops the IME AFTER this reconcile ran — too late to act. Arm a bounded
-        // re-assert: if the IME ended up down, restore it per the session's memory.
-        scheduleSwitchKeyboardReassert(mTerminalView != null ? mTerminalView : currentInput);
     }
 
     private void showKeyboardAfterSwitch(@Nullable EditText currentInput) {
@@ -8446,96 +8372,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware())) {
             return;
         }
+        TerminalSession current = getCurrentSession();
+        if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
+            return;   // user hid it during the switch
+        }
         // SHOW_IMPLICIT is ignored while SOFT_INPUT_STATE_ALWAYS_HIDDEN is set;
         // an open-intent is an explicit user intent — make the window showable first.
         KeyboardUtils.setSoftInputModeAdjustResize(this);
         final View showTarget = mTerminalView != null ? mTerminalView : currentInput;
         if (showTarget != null) {
-            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(showTarget,
-                    this::computeImeVisibility);
+            showSoftKeyboardImplicit(showTarget);
         }
-    }
-
-    /**
-     * Shared preconditions of both bounded keyboard re-asserts: skip when the activity is going
-     * away, when a cold-start suppression must outlive the re-assert, when the user switched
-     * elsewhere meanwhile, when the session no longer wants a keyboard (unless the caller ignores
-     * that intent), when the IME already survived, or when the keyboard is disabled.
-     */
-    private boolean shouldSkipKeyboardReassert(@Nullable TerminalSession armed, boolean ignoreSessionIntent) {
-        if (isFinishing() || mIsPaused) {
-            return true;
-        }
-        // A cold-start suppression (the "hide keyboard on startup" window, or a bubble's whole
-        // cold start) must outlive this deferred re-assert: re-asserting the keyboard here would
-        // undo it 300 ms later, which is exactly the "the preference looked broken" failure.
-        if (mTermuxTerminalViewClient != null
-                && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending()) {
-            return true;
-        }
-        TerminalSession current = getCurrentSession();
-        if (current == null || current != armed) {
-            return true;
-        }                 // switched elsewhere meanwhile
-        if (!ignoreSessionIntent && !mTextInputState.isSoftKeyboardIntent(current)) {
-            return true;
-        } // user hid it meanwhile
-        if (computeImeVisibility()) {
-            return true;
-        }                              // it survived — nothing to do
-        return KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
-                mPreferences.isSoftKeyboardEnabled(),
-                mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware());
-    }
-
-    /**
-     * Bounded post-switch re-assert: if the IME is still up at reconcile time but a close-tab
-     * rebuild later detaches the served view and drops it, restore it per the session's memory.
-     */
-    private void scheduleSwitchKeyboardReassert(@Nullable View target) {
-        if (target == null) {
-            return;
-        }
-        final TerminalSession armed = getCurrentSession();
-        target.postDelayed(() -> {
-            if (shouldSkipKeyboardReassert(armed, false)) {
-                return;
-            }
-            KeyboardUtils.setSoftInputModeAdjustResize(this);
-            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(target,
-                    this::computeImeVisibility);
-        }, 300);
-    }
-
-    /**
-     * Bounded re-assert that resolves its target when it fires (needed for jumps of 2+ pages:
-     * at reconcile time the destination page does not exist yet).
-     *
-     * @param ignoreSessionIntent true when preserving an OBSERVED keyboard state (toggle OFF)
-     *                            rather than applying the landed session's own memory.
-     */
-    private void scheduleKeyboardReassertOnActiveView(final boolean ignoreSessionIntent) {
-        final TerminalSession armed = getCurrentSession();
-        final View anchor = getActiveTerminalView() != null
-                ? getActiveTerminalView() : getTerminalToolbarTextInput();
-        if (anchor == null) {
-            return;
-        }
-        anchor.postDelayed(() -> {
-            if (shouldSkipKeyboardReassert(armed, ignoreSessionIntent)) {
-                return;
-            }
-            View target = getActiveTerminalView();
-            if (target == null) {
-                target = getTerminalToolbarTextInput();
-            }
-            if (target == null) {
-                return;
-            }
-            KeyboardUtils.setSoftInputModeAdjustResize(this);
-            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(target,
-                    this::computeImeVisibility);
-        }, 300);
     }
 
     private boolean hasFocusedInput() {

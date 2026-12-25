@@ -152,8 +152,6 @@
     <string name="notification_wake_lock_held"> (वेक लॉक सक्रिय)</string>
     <string name="per_directory_input_history_summary">प्रत्येक कार्य निर्देशिका के लिए अलग इनपुट इतिहास रखें। अक्षम होने पर सभी सत्र एक साझा इतिहास का उपयोग करते हैं।</string>
     <string name="per_directory_input_history_title">निर्देशिका-वार इनपुट इतिहास</string>
-    <string name="input_history_absorb_prefixes_title">इनपुट इतिहास में जोड़ते समय छोटे उपसर्ग हटाएँ</string>
-    <string name="input_history_absorb_prefixes_summary">जब इनपुट इतिहास में कोई लंबी प्रविष्टि जोड़ी जाती है, तो उसके छोटे उपसर्ग हटा दिए जाते हैं। उपसर्ग दर्ज करने के लिए इनपुट इतिहास या ऑटोकम्प्लीट विंडो में किसी प्रविष्टि को दाईं ओर स्वाइप करें।</string>
     <string name="permission_run_command_description">Termux वातावरण में कोई भी कमांड चलाना और फ़ाइलों तक पहुँचना</string>
     <string name="permission_run_command_label">Termux वातावरण में कमांड चलाना</string>
     <string name="restore_preference_title">Termux कंटेनर पुनर्स्थापित करें</string>
@@ -407,6 +405,7 @@
     <string name="terminal_haptic_overview_card_hover_title">अवलोकन में टर्मिनल कार्ड पर कर्सर ले जाने पर</string>
     <string name="terminal_haptic_scrollbar_mark_title">स्क्रॉलबार हैंडल खींचते समय चिह्न पार करने पर</string>
     <string name="terminal_haptic_long_press_arrow_step_title">टर्मिनल में तीर जेस्चर की स्टेप दूरी</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">टैब पैनल स्क्रॉल करते समय टर्मिनल बदलें</string>
 
     <string name="terminal_margin_left_title">बायाँ मार्जिन</string>
     <string name="terminal_margin_top_title">ऊपरी मार्जिन</string>

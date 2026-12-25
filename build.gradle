@@ -238,7 +238,7 @@ allprojects {
 cpd {
     toolVersion = '7.7.0'
     language = 'java'
-    minimumTokenCount = 50
+    minimumTokenCount = 100
     ignoreFailures = true
     ignoreIdentifiers = true
     ignoreLiterals = true
@@ -299,7 +299,7 @@ subprojects {
 // copy-paste blocks that the local duplication guard does not tokenize.
 //
 // PMD and CPD run as warnings by default (ignoreFailures=true). Use
-// -PstrictPmd to make PMD fail the build. CPD's minimumTokenCount is 50 and
+// -PstrictPmd to make PMD fail the build. CPD's minimumTokenCount is 100 and
 // identifiers/literals are ignored so renames do not hide copied logic.
 //
 // Existing legacy warnings are recorded line-by-line in

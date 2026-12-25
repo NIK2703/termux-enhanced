@@ -778,7 +778,7 @@ public final class TerminalPreviewRenderer {
                               int backgroundTransparencyPercent,
                               @Nullable KittyImageFrame images) {
         renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, false, false, images);
+                backgroundTransparencyPercent, false, false, 0, 0, images);
     }
 
     /**
@@ -817,7 +817,8 @@ public final class TerminalPreviewRenderer {
                                        int backgroundTransparencyPercent, boolean stretchToFill,
                                        @Nullable KittyImageFrame images) {
         renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent, false, stretchToFill, images);
+                typeface, topRow, backgroundTransparencyPercent, false, stretchToFill,
+                0, 0, images);
     }
 
     /**
@@ -865,7 +866,7 @@ public final class TerminalPreviewRenderer {
                                          int backgroundTransparencyPercent,
                                          boolean stretchToFill) {
         renderDpForFlight(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, stretchToFill, null);
+                backgroundTransparencyPercent, stretchToFill, 0, 0, null);
     }
 
     /** Flight raster with an optional immutable Kitty image frame. */
@@ -875,24 +876,53 @@ public final class TerminalPreviewRenderer {
                                          int backgroundTransparencyPercent,
                                          boolean stretchToFill,
                                          @Nullable KittyImageFrame images) {
+        renderDpForFlight(source, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, stretchToFill, 0, 0, images);
+    }
+
+    /**
+     * Flight raster whose card side paints an exact resting stretched card preview.
+     *
+     * <p>When {@code stretchToFill} is true and both {@code cardPreviewWidth} and
+     * {@code cardPreviewHeight} are positive, the frame is painted into the top-left rectangle of
+     * that size using the resting-preview fit and fill geometry. The flight drawable stretches
+     * that rectangle over the flying card bounds, so at the card endpoint it is shown 1:1 and
+     * matches the resting card preview pixel for pixel. Passing zero paints the whole target with
+     * the requested terminal size, which is the live-terminal side of the flight.</p>
+     */
+    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
+                                         @NonNull Bitmap target, int textSizeDp, float density,
+                                         @NonNull Typeface typeface, int topRow,
+                                         int backgroundTransparencyPercent,
+                                         boolean stretchToFill,
+                                         int cardPreviewWidth,
+                                         int cardPreviewHeight,
+                                         @Nullable KittyImageFrame images) {
         renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
-                typeface, topRow, backgroundTransparencyPercent, true, stretchToFill, images);
+                typeface, topRow, backgroundTransparencyPercent, true, stretchToFill,
+                cardPreviewWidth, cardPreviewHeight, images);
     }
 
     private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
                                      int textSizePx, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent, boolean flight,
                                      boolean stretchToFill,
+                                     int cardPreviewWidth,
+                                     int cardPreviewHeight,
                                      @Nullable KittyImageFrame images) {
         if (!isPreviewTargetUsable(target, source)) {
             return;
         }
-        // A resting stretched preview fits the natural font into the card cells instead of
-        // scaling the finished glyphs. Flights keep the requested size because their target is
-        // the whole terminal view, not the small card rectangle.
-        final int renderTextSizePx = (stretchToFill && !flight)
+        // A stretched card frame is a resting preview fitted to the card rectangle. On a flight
+        // that means painting the card-sized rectangle into the top-left of the larger live
+        // bitmap; the live side keeps its full bitmap and requested terminal ppem.
+        final boolean cardFrame = stretchToFill && flight
+                && cardPreviewWidth > 0 && cardPreviewHeight > 0;
+        final int viewWidth = cardFrame ? cardPreviewWidth : target.getWidth();
+        final int viewHeight = cardFrame ? cardPreviewHeight : target.getHeight();
+        final int renderTextSizePx = (stretchToFill && (!flight || cardFrame))
                 ? fitTextSizeForStretchedPreview(textSizePx, source.getColumns(),
-                        source.getRows(), target.getWidth(), target.getHeight(), typeface)
+                        source.getRows(), viewWidth, viewHeight, typeface)
                 : textSizePx;
         final TerminalRenderer renderer = rendererFor(renderTextSizePx, typeface);
         renderer.setBackgroundTransparencyPercent(backgroundTransparencyPercent);
@@ -901,8 +931,8 @@ public final class TerminalPreviewRenderer {
         if (gridWidth <= 0f || gridHeight <= 0f) {
             return;
         }
-        final PreviewScale scale = computePreviewScale(source, target, renderer,
-                gridWidth, gridHeight, flight, stretchToFill);
+        final PreviewScale scale = computePreviewScale(source, renderer,
+                gridWidth, gridHeight, flight, stretchToFill, viewWidth, viewHeight);
         if (scale == null) {
             return;
         }
@@ -912,14 +942,19 @@ public final class TerminalPreviewRenderer {
         final int clampedTopRow = Math.min(0, Math.max(topRow,
                 -source.getActiveTranscriptRows()));
         final Canvas canvas = new Canvas(target);
+        final boolean clipped = viewWidth != target.getWidth() || viewHeight != target.getHeight();
+        if (clipped) {
+            canvas.save();
+            canvas.clipRect(0, 0, viewWidth, viewHeight);
+        }
         final float xOffset;
         final float yOffset;
         if (stretchToFill || flight) {
             xOffset = 0f;
             yOffset = -renderer.mFontLineSpacingAndAscent;
         } else {
-            xOffset = (target.getWidth() / scaleX - gridWidth) / 2f;
-            yOffset = (target.getHeight() / scaleY - gridHeight) / 2f
+            xOffset = (viewWidth / scaleX - gridWidth) / 2f;
+            yOffset = (viewHeight / scaleY - gridHeight) / 2f
                     - renderer.mFontLineSpacingAndAscent;
         }
         // The renderer owns the scale now: passing contentScale and letting it transform the
@@ -935,11 +970,14 @@ public final class TerminalPreviewRenderer {
         }
         try {
             renderer.render(source, canvas, clampedTopRow,
-                    xOffset, yOffset, Math.max(1, (int) Math.ceil(target.getWidth() / scaleX)),
+                    xOffset, yOffset, Math.max(1, (int) Math.ceil(viewWidth / scaleX)),
                     null, false, false, scaleX, scaleY, stretchToFill, imageLayer, false);
         } finally {
             if (imageLayer != null) {
                 imageLayer.unbind();
+            }
+            if (clipped) {
+                canvas.restore();
             }
         }
     }
@@ -962,7 +1000,7 @@ public final class TerminalPreviewRenderer {
                                        int backgroundTransparencyPercent,
                                        @Nullable KittyImageFrame images) {
         renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, true, false, images);
+                backgroundTransparencyPercent, true, false, 0, 0, images);
     }
 
     private static boolean isPreviewTargetUsable(Bitmap target, TerminalRenderSource source) {
@@ -971,15 +1009,16 @@ public final class TerminalPreviewRenderer {
     }
 
     @Nullable
-    private static PreviewScale computePreviewScale(TerminalRenderSource source, Bitmap target,
+    private static PreviewScale computePreviewScale(TerminalRenderSource source,
                                                     TerminalRenderer renderer, float gridWidth,
                                                     float gridHeight, boolean flight,
-                                                    boolean stretchToFill) {
+                                                    boolean stretchToFill,
+                                                    int viewWidth, int viewHeight) {
         if (stretchToFill) {
             // Same fill mapping as TerminalView.updateSize(); keeping one implementation stops
             // the resting card and the terminal it expands into from drifting apart.
             final TerminalGridGeometry.FillGeometry fill = TerminalGridGeometry.fill(
-                target.getWidth(), target.getHeight(), source.getColumns(), source.getRows(),
+                viewWidth, viewHeight, source.getColumns(), source.getRows(),
                 renderer.mFontWidth, renderer.mFontLineSpacing);
             return fill == null ? null : validatedScale(fill.scaleX, fill.scaleY);
         }
@@ -987,10 +1026,9 @@ public final class TerminalPreviewRenderer {
             // A flight bitmap is wider than the glyph grid. Width-fill + top-pin is the same
             // mapping TopCropImageView applies to the bitmap, so the card-side endpoint is
             // identical to the resting preview.
-            return validatedScale(target.getWidth() / gridWidth, target.getWidth() / gridWidth);
+            return validatedScale(viewWidth / gridWidth, viewWidth / gridWidth);
         }
-        final float uniform = Math.min(target.getWidth() / gridWidth,
-                target.getHeight() / gridHeight);
+        final float uniform = Math.min(viewWidth / gridWidth, viewHeight / gridHeight);
         return validatedScale(uniform, uniform);
     }
 

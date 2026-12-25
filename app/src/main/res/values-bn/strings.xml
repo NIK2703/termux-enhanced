@@ -175,8 +175,6 @@
     <string name="input_history_max_popup_limit_summary">ইনপুট ইতিহাসের পপআপে শুধু প্রথম %1$dটি এন্ট্রি দেখানো হয়; বাকিগুলি অটোকমপ্লিটের মাধ্যমে পাওয়া যায়।</string>
     <string name="per_directory_input_history_title">প্রতি ডিরেক্টরির জন্য আলাদা ইনপুট ইতিহাস</string>
     <string name="per_directory_input_history_summary">প্রতিটি কাজের ডিরেক্টরির জন্য আলাদা ইনপুট ইতিহাস রাখুন। বন্ধ থাকলে সব সেশন একটি সাধারণ গ্লোবাল ইতিহাস ভাগ করে নেবে।</string>
-    <string name="input_history_absorb_prefixes_title">ইনপুট ইতিহাসে যোগ করার সময় ছোট প্রিফিক্স মুছুন</string>
-    <string name="input_history_absorb_prefixes_summary">ইনপুট ইতিহাসে দীর্ঘ এন্ট্রি যোগ করলে তার ছোট প্রিফিক্সগুলি মুছে যায়। প্রিফিক্স লিখতে ইতিহাস বা অটোকমপ্লিট পপআপের কোনো এন্ট্রিতে ডানে স্বাইপ করুন।</string>
     <string name="input_panel_title">ইনপুট প্যানেল</string>
     <string name="text_input_append_enter_title">পাঠানোর সময় Enter যোগ করুন</string>
     <string name="text_input_action_on_send_title">পাঠানোর সময় অ্যাকশন</string>
@@ -338,6 +336,7 @@
     <string name="terminal_haptic_overview_card_hover_title">ওভারভিউতে টার্মিনাল কার্ডের উপরে হোভার করলে</string>
     <string name="terminal_haptic_scrollbar_mark_title">স্ক্রলবারের থাম্ব টানার সময় একটি চিহ্ন অতিক্রম করলে</string>
     <string name="terminal_haptic_long_press_arrow_step_title">টার্মিনালে তীর জেসচারের ধাপ</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">ট্যাব প্যানেল স্ক্রল করার সময় টার্মিনাল পরিবর্তন</string>
     <string name="bell_character_title">বেলের আচরণ</string>
     <string name="terminal_margin_left_title">বাম মার্জিন</string>
     <string name="terminal_margin_top_title">উপরের মার্জিন</string>

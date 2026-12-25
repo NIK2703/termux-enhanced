@@ -149,8 +149,6 @@
 <string name="notification_wake_lock_held"> (wakelock ditahan)</string>
 <string name="per_directory_input_history_summary">Menyimpan riwayat input terpisah untuk setiap direktori kerja. Jika dinonaktifkan, semua sesi berbagi riwayat global.</string>
 <string name="per_directory_input_history_title">Riwayat input per direktori</string>
-<string name="input_history_absorb_prefixes_title">Hapus awalan yang lebih pendek saat menambahkan ke riwayat input</string>
-<string name="input_history_absorb_prefixes_summary">Saat entri yang lebih panjang ditambahkan ke riwayat input, awalan yang lebih pendek akan dihapus. Untuk memasukkan awalan, geser ke kanan pada entri di popup riwayat atau pelengkapan otomatis.</string>
 <string name="permission_run_command_description">menjalankan perintah apa pun di lingkungan Termux dan mengakses file</string>
 <string name="permission_run_command_label">Menjalankan perintah di lingkungan Termux</string>
 <string name="restore_preference_title">Pemulihan kontainer Termux</string>
@@ -402,6 +400,7 @@
 <string name="terminal_haptic_overview_card_hover_title">Saat kursor diarahkan ke kartu terminal dalam mode ringkasan</string>
 <string name="terminal_haptic_scrollbar_mark_title">Melewati tanda saat menyeret pegangan scrollbar</string>
 <string name="terminal_haptic_long_press_arrow_step_title">Langkah gestur panah di terminal</string>
+<string name="terminal_haptic_tab_strip_scroll_title">Berpindah antar terminal saat menggulir panel tab</string>
 
     <string name="terminal_margin_left_title">Margin kiri</string>
     <string name="terminal_margin_top_title">Margin atas</string>

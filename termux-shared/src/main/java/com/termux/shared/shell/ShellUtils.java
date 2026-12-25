@@ -4,6 +4,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.shared.file.FileUtils;
+import com.termux.shared.logger.Logger;
+import com.termux.shared.shell.command.ExecutionCommand;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
@@ -87,5 +89,39 @@ public class ShellUtils {
         return transcriptText;
     }
 
+
+    /**
+     * Finish processing a shell command result and invoke the runner's exit callback, or mark
+     * the command successful when no callback owns completion. Shared by AppShell and
+     * TermuxSession, whose result-handling paths differ only in callback type and label.
+     */
+    public static void processShellResult(@Nullable ExecutionCommand executionCommand,
+                                          @NonNull String logTag, @NonNull String resultLabel,
+                                          @Nullable Runnable onExited) {
+        if (executionCommand == null) {
+            return;
+        }
+
+        if (executionCommand.shouldNotProcessResults()) {
+            Logger.logDebug(logTag, "Ignoring duplicate call to process \"" +
+                executionCommand.getCommandIdAndLabelLogString() + "\" " + resultLabel + " result");
+            return;
+        }
+
+        Logger.logDebug(logTag, "Processing \"" +
+            executionCommand.getCommandIdAndLabelLogString() + "\" " + resultLabel + " result");
+
+        if (onExited != null) {
+            onExited.run();
+        } else {
+            // If a callback is not set and execution command didn't fail, then we set success state now
+            // Otherwise, the callback host can set it himself when its done with the shell
+            if (!executionCommand.isStateFailed()) {
+                executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
+            }
+        }
+    }
+
     private ShellUtils() {}
+
 }

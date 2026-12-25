@@ -1247,12 +1247,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
                 if (mShowSoftKeyboardOnTogglePending) {
                     mShowSoftKeyboardOnTogglePending = false;
-                    // Just back from another app: the window may not be focused yet, so a single
-                    // immediate show can be silently ignored. Ask again while the IME is still down
-                    // instead of parking a blind 500 ms timer (see #2112).
+                    // Just back from another app: the window may not be focused yet, so request
+                    // focus first; one show is issued, with no retry loop.
                     terminalView.requestFocus();
-                    com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(terminalView,
-                            mActivity::computeImeVisibility);
+                    KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
                 } else
                 {
                     KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
@@ -1333,7 +1331,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // recreate): on resume-from-background / recreate the keyboard-restore path
         // (runKeyboardRestore) is the single authority and honours the persisted intent. Forcing
         // SOFT_INPUT_STATE_ALWAYS_HIDDEN here on every resume would fight that restore (the
-        // "hidden on startup vs showWithRetry" conflict).
+        // "hidden on startup vs restore" conflict).
         if (!shouldHideKeyboardOnStartup(isStartup)) {
             return false;
         }
@@ -1383,13 +1381,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 || mActivity.isActivityRecreated();
         terminalView.requestFocus();
         // On resume-after-background / recreate the keyboard RESTORE path (runKeyboardRestore)
-        // is the single authority — no show is requested here. Cold start keeps the historical
-        // always-show (also covers opening a URL via "Select URL" long press and returning:
-        // #2111). Ask immediately and re-ask only while the IME is genuinely still down (the
-        // window may not be focused yet on a cold start): no blind delay.
+        // is the single authority — no show is requested here. Cold start asks once; there is no
+        // retry loop.
         if (!restoreFromState) {
-            com.termux.app.terminal.io.SoftKeyboardRestore.showWithRetry(terminalView,
-                    mActivity::computeImeVisibility);
+            KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
         }
     }
 
@@ -1531,7 +1526,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      * <p>Read by {@link TermuxActivity#applyTextInputVisibilityForSession} to stop the startup
      * per-session IME reconcile from popping the keyboard: a fresh session has no recorded intent,
      * so {@code isSoftKeyboardIntent()} falls back to the default {@code true} and the reconcile
-     * (which runs AFTER the hide) would {@code SoftKeyboardRestore.showWithRetry}.
+     * (which runs AFTER the hide) would show the keyboard.
      *
      * <p>A bubble cold start reports {@code true} too, and it stays true for the whole cold start
      * rather than only until the first "page is live", because the pager re-runs the reconcile while
@@ -1607,6 +1602,12 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     // Fallback for the non-switching case (detached/recycled page losing focus
                     // outside a tracked switch): skip the hide when the losing view is no longer active.
                     Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide on focus change: page no longer active (switched)");
+                    return;
+                }
+                if (!terminalView.isAttachedToWindow()) {
+                    // Pager detach/recycle is not a user action: the page losing focus while being
+                    // torn down must not hide the keyboard.
+                    Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide on focus change: view detached");
                     return;
                 }
                 Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");

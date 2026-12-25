@@ -55,17 +55,19 @@ public final class SessionOverviewRasterizer {
                        @Nullable KittyImageFrame images, int generation,
                        @NonNull Completion completion) {
         submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, false, stretchToFill, images, generation,
+                backgroundTransparencyPercent, false, stretchToFill, 0, 0, images, generation,
                 completion);
     }
 
     public void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                      int textSizeDp, float density, @NonNull Typeface typeface,
                      int backgroundTransparencyPercent, boolean stretchToFill,
+                     int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
                      @Nullable KittyImageFrame images, int generation,
                      @NonNull Completion completion) {
         submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, true, stretchToFill, images, generation,
+                backgroundTransparencyPercent, true, stretchToFill,
+                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, images, generation,
                 completion);
     }
 
@@ -73,7 +75,9 @@ public final class SessionOverviewRasterizer {
                         @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                         int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, boolean flight,
-                        boolean stretchToFill, @Nullable KittyImageFrame images, int generation,
+                        boolean stretchToFill,
+                        int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
+                        @Nullable KittyImageFrame images, int generation,
                         @NonNull Completion completion) {
         if (mReleased) {
             return;
@@ -84,7 +88,8 @@ public final class SessionOverviewRasterizer {
                     if (flight) {
                         TerminalPreviewRenderer.renderDpForFlight(snapshot, target,
                                 textSizeDp, density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent, stretchToFill, images);
+                                backgroundTransparencyPercent, stretchToFill,
+                                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, images);
                     } else {
                         TerminalPreviewRenderer.renderDpPreview(snapshot, target, textSizeDp,
                                 density, typeface, snapshot.getTopRow(),

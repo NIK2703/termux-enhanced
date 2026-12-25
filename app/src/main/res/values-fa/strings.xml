@@ -279,8 +279,6 @@
     <string name="input_history_max_popup_limit_summary">فقط %1$d مورد اول در پنجره تاریخچه ورودی نمایش داده می‌شود؛ بقیه از طریق تکمیل خودکار در دسترس هستند.</string>
     <string name="per_directory_input_history_title">تاریخچه ورودی برای هر پوشه</string>
     <string name="per_directory_input_history_summary">برای هر پوشه کاری یک تاریخچه ورودی جداگانه نگه می‌دارد. وقتی خاموش باشد، همه نشست‌ها از یک تاریخچه سراسری مشترک استفاده می‌کنند.</string>
-    <string name="input_history_absorb_prefixes_title">حذف پیشوندهای کوتاه‌تر هنگام افزودن به تاریخچه ورودی</string>
-    <string name="input_history_absorb_prefixes_summary">وقتی مورد بلندتری به تاریخچه ورودی اضافه می‌شود، پیشوندهای کوتاه‌تر آن حذف می‌شوند. برای وارد کردن یک پیشوند، روی یک مورد در تاریخچه یا پنجره تکمیل خودکار به سمت راست بکشید.</string>
 
     <!-- Text input preferences -->
     <string name="input_panel_title">پنل ورودی</string>
@@ -526,6 +524,7 @@
     <string name="terminal_haptic_overview_card_hover_title">عبور انگشت روی کارت ترمینال در نمای کلی</string>
     <string name="terminal_haptic_scrollbar_mark_title">عبور از یک نشانه هنگام کشیدن دستگیره نوار اسکرول</string>
     <string name="terminal_haptic_long_press_arrow_step_title">گام حرکت اشاره پیکان در ترمینال</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">جابه‌جایی بین ترمینال‌ها هنگام پیمایش پنل برگه‌ها</string>
 
     <string name="bell_character_title">رفتار زنگ</string>
 

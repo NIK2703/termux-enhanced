@@ -10,6 +10,7 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.monet.MonetSchemeStore;
 import com.termux.terminal.TerminalColorScheme;
 import com.termux.terminal.TextStyle;
+import com.termux.view.ColorBlend;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -167,9 +168,6 @@ public final class ColorSchemePreview {
 
     /** Composite {@code from} -> {@code to} by {@code ratio} (0 = from, 1 = to), opaque. */
     public static int blend(int from, int to, float ratio) {
-        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * ratio);
-        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * ratio);
-        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * ratio);
-        return Color.rgb(r, g, b);
+        return 0xFF000000 | ColorBlend.blend(from, to, ratio);
     }
 }

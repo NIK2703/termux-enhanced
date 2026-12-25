@@ -44,7 +44,6 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
      * by the view (or a private cache for public/preview renderers) and not thread-safe;
      * matching still validates the full key because entries from other renderers can share it.
      */
-    private static final int FRONT_MASK = FrontCache.SIZE - 1;
 
     private static final class Entry {
         final long configHash;
@@ -124,11 +123,13 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
      * Shared front entries, owned by the view or a private cache. Entries are immutable, so a
      * front hit replays the exact same glyph data without locking the process-wide table.
      */
-    private final FrontCache mFrontCache;
+    private final int mFrontMask;
+    private final ShapedGlyphFrontCache mFrontCache;
 
-    VisualShapedGlyphCacheV31(long configHash, FrontCache frontCache) {
+    VisualShapedGlyphCacheV31(long configHash, ShapedGlyphFrontCache frontCache) {
         super(configHash);
         mFrontCache = frontCache;
+        mFrontMask = frontCache.capacity() - 1;
     }
 
     private static int bucketIndex(long hash) {
@@ -136,9 +137,9 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         return (int) mixed & BUCKET_MASK;
     }
 
-    private static int frontIndex(long hash) {
+    private int frontIndex(long hash) {
         final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & FRONT_MASK;
+        return (int) mixed & mFrontMask;
     }
 
     /** Search and touch one shared bucket. Caller must hold {@link #TABLE_LOCK}. */

@@ -13,7 +13,7 @@ import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_TASKER_APP;
 import com.termux.shared.logger.Logger;
 
-public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences {
+public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
 
     private  TermuxTaskerAppSharedPreferences(@NonNull Context context) {
         super(context,

@@ -131,8 +131,6 @@
 <string name="input_history_max_popup_limit_summary">Giriş geçmişi açılır penceresinde yalnızca ilk %1$d giriş gösterilir; geri kalanına otomatik tamamlama yoluyla ulaşılabilir.</string>
 <string name="per_directory_input_history_title">Dizin başına giriş geçmişi</string>
 <string name="per_directory_input_history_summary">Her çalışma dizini için ayrı bir giriş geçmişi tutun. Kapalıyken tüm oturumlar ortak bir geçmiş kullanır.</string>
-<string name="input_history_absorb_prefixes_title">Giriş geçmişine eklerken daha kısa ön ekleri kaldır</string>
-<string name="input_history_absorb_prefixes_summary">Giriş geçmişine daha uzun bir öğe eklendiğinde, bu öğenin daha kısa ön ekleri kaldırılır. Bir ön ek girmek için giriş geçmişindeki veya otomatik tamamlama açılır penceresindeki bir öğeyi sağa kaydırın.</string>
 <string name="text_input_append_enter_title">Gönderirken Enter ekle</string>
 <string name="directory_history_max_title">Geçmişte tutulacak en fazla dizin sayısı</string>
 <string name="restore_tabs_title">Başlatıldığında sekmeleri geri yükle</string>
@@ -429,6 +427,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Genel bakış modunda bir terminal kartının üzerine gelindiğinde</string>
     <string name="terminal_haptic_scrollbar_mark_title">Kaydırma çubuğu tutamacını sürüklerken bir işaret geçildiğinde</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Terminalde ok hareketi adımı</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Sekme panelini kaydırırken terminaller arasında geçiş yap</string>
 
     <string name="terminal_margin_left_title">Sol kenar boşluğu</string>
     <string name="terminal_margin_top_title">Üst kenar boşluğu</string>

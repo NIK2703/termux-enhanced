@@ -175,8 +175,6 @@
     <string name="input_history_max_popup_limit_summary">Solo le prime %1$d voci sono mostrate nel popup della cronologia dell\'input; le altre sono disponibili tramite il completamento automatico.</string>
     <string name="per_directory_input_history_title">Cronologia input per directory</string>
     <string name="per_directory_input_history_summary">Mantieni una cronologia dell\'input separata per ogni directory di lavoro. Se disattivato, tutte le sessioni condividono un\'unica cronologia globale.</string>
-    <string name="input_history_absorb_prefixes_title">Rimuovi i prefissi più corti quando aggiungi una voce alla cronologia dell\'input</string>
-    <string name="input_history_absorb_prefixes_summary">Quando una voce più lunga viene aggiunta alla cronologia dell\'input, i suoi prefissi più corti vengono rimossi. Per inserire un prefisso, scorri verso destra su una voce nella cronologia o nel popup di completamento automatico.</string>
     <string name="input_panel_title">Pannello di input</string>
     <string name="text_input_append_enter_title">Aggiungi Invio durante l\'invio</string>
     <string name="text_input_action_on_send_title">Azione durante l\'invio</string>
@@ -338,6 +336,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Passaggio del cursore su un riquadro del terminale in modalità panoramica</string>
     <string name="terminal_haptic_scrollbar_mark_title">Superamento di un indicatore mentre si trascina il cursore della barra di scorrimento</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Passo del gesto con frecce nel terminale</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Cambia terminale scorrendo il pannello delle schede</string>
     <string name="bell_character_title">Comportamento del campanello</string>
     <string name="terminal_margin_left_title">Margine sinistro</string>
     <string name="terminal_margin_top_title">Margine superiore</string>

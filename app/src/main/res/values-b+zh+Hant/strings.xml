@@ -141,8 +141,6 @@
     <string name="input_history_max_popup_limit_summary">輸入紀錄彈出視窗中僅顯示前 %1$d 筆項目，其餘項目可透過自動補全使用。</string>
     <string name="per_directory_input_history_title">依目錄分別儲存輸入紀錄</string>
     <string name="per_directory_input_history_summary">為每個工作目錄分別儲存輸入紀錄。關閉後，所有工作階段共用同一個全域紀錄。</string>
-    <string name="input_history_absorb_prefixes_title">新增至輸入紀錄時刪除較短的前綴</string>
-    <string name="input_history_absorb_prefixes_summary">將較長的項目新增至輸入紀錄時，會刪除其較短的前綴。若要輸入前綴，請在輸入紀錄或自動補全彈出視窗中向右滑動某個項目。</string>
     <string name="text_input_append_enter_title">傳送時附加 Enter</string>
     <string name="directory_history_max_title">工作目錄紀錄的最大項目數</string>
     <string name="restore_tabs_title">啟動時還原分頁</string>
@@ -438,6 +436,7 @@
     <string name="terminal_haptic_overview_card_hover_title">游標停留在總覽中的終端機卡片上</string>
     <string name="terminal_haptic_scrollbar_mark_title">拖曳捲軸滑塊越過標記時</string>
     <string name="terminal_haptic_long_press_arrow_step_title">終端機中的箭頭手勢步進距離</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">捲動分頁面板時切換終端機</string>
 
     <string name="terminal_margin_left_title">左邊距</string>
     <string name="terminal_margin_top_title">上邊距</string>

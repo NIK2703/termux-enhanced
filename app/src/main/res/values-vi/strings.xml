@@ -284,8 +284,6 @@
     <string name="input_history_max_popup_limit_summary">Chỉ %1$d mục đầu tiên được hiển thị trong cửa sổ lịch sử nhập; các mục còn lại có thể truy cập qua tự động hoàn thành.</string>
     <string name="per_directory_input_history_title">Lịch sử nhập theo thư mục</string>
     <string name="per_directory_input_history_summary">Giữ lịch sử nhập riêng cho từng thư mục làm việc. Khi tắt, tất cả các phiên dùng chung một lịch sử toàn cục.</string>
-    <string name="input_history_absorb_prefixes_title">Xóa các tiền tố ngắn hơn khi thêm vào lịch sử nhập</string>
-    <string name="input_history_absorb_prefixes_summary">Khi một mục dài hơn được thêm vào lịch sử nhập, các tiền tố ngắn hơn của nó bị xóa. Để nhập tiền tố, hãy vuốt sang phải trên một mục trong lịch sử hoặc cửa sổ tự động hoàn thành.</string>
 
     <!-- Text input preferences -->
     <string name="input_panel_title">Bảng nhập</string>
@@ -544,6 +542,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Di chuột qua thẻ terminal trong chế độ tổng quan</string>
     <string name="terminal_haptic_scrollbar_mark_title">Vượt qua một dấu khi kéo con trượt thanh cuộn</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Bước của cử chỉ mũi tên trong terminal</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Chuyển giữa các terminal khi cuộn thanh thẻ</string>
 
     <string name="bell_character_title">Hành vi chuông</string>
 

@@ -26,6 +26,7 @@ import com.termux.shared.termux.TermuxConstants.TERMUX_APP;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.models.UserAction;
 import com.termux.shared.termux.notification.TermuxNotificationUtils;
+import com.termux.shared.termux.notification.TermuxReportNotificationUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 
@@ -290,136 +291,11 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                                                    boolean showToast,
                                                    TermuxUtils.AppInfoMode appInfoMode,
                                                    boolean addDeviceInfo) {
-        // Note: Do not change currentPackageContext or termuxPackageContext passed to functions or things will break
-
-        if (currentPackageContext == null) {
-            return;
-        }
-        String currentPackageName = currentPackageContext.getPackageName();
-
-        final Context termuxPackageContext = getTermuxPackageContextForCrashOps(currentPackageContext, "sendCrashReportNotification");
-        if (termuxPackageContext == null) {
-            return;
-        }
-
-        if (!areCrashNotificationsEnabled(termuxPackageContext, true, forceNotification))
-        {
-            return;
-        }
-
-        logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
-
-        if (showToast)
-        {
-            Logger.showToast(currentPackageContext, notificationTextString, true);
-        }
-
-        title = ensureCrashTitle(currentPackageContext, title);
-
-        Logger.logDebug(logTag, "Sending \"" + title + "\" notification.");
-
-        final StringBuilder reportString = new StringBuilder(message);
-        appendAppInfo(reportString, currentPackageContext, currentPackageName, appInfoMode);
-        appendDeviceInfo(reportString, currentPackageContext, addDeviceInfo);
-
-        String userActionName = UserAction.CRASH_REPORT.getName();
-
-        ReportInfo reportInfo = new ReportInfo(userActionName, logTag, title.toString());
-        reportInfo.setReportString(reportString.toString());
-        reportInfo.setReportStringSuffix(MarkdownUtils.SECTION_SEPARATOR + TermuxUtils.getReportIssueMarkdownString(currentPackageContext));
-        reportInfo.setAddReportInfoHeaderToMarkdown(true);
-        reportInfo.setReportSaveFileLabelAndPath(userActionName,
-            Environment.getExternalStorageDirectory() + "/" +
-                FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
-
-        ReportActivity.NewInstanceResult result = ReportActivity.newInstance(termuxPackageContext, reportInfo);
-        if (result.contentIntent == null) {
-            return;
-        }
-
-        postCrashReportNotification(currentPackageContext, termuxPackageContext, title,
-            notificationTextString, result);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, notificationTextString, message, forceNotification, showToast,
+            appInfoMode, addDeviceInfo, TermuxReportNotificationUtils.ReportType.CRASH, null);
     }
 
-    private static CharSequence ensureCrashTitle(Context currentPackageContext,
-                                                 CharSequence title) {
-        if (title != null && !title.toString().isEmpty()) {
-            return title;
-        }
-        return currentPackageContext.getString(
-            com.termux.shared.R.string.title_crash_report, TermuxConstants.TERMUX_APP_NAME);
-    }
-
-    private static void appendAppInfo(StringBuilder reportString, Context currentPackageContext,
-                                      String currentPackageName,
-                                      TermuxUtils.AppInfoMode appInfoMode) {
-        if (appInfoMode == null) {
-            return;
-        }
-        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
-            .append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode, currentPackageName));
-    }
-
-    private static void appendDeviceInfo(StringBuilder reportString, Context currentPackageContext,
-                                         boolean addDeviceInfo) {
-        if (!addDeviceInfo) {
-            return;
-        }
-        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
-            .append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
-    }
-
-    private static void postCrashReportNotification(Context currentPackageContext,
-                                                    Context termuxPackageContext,
-                                                    CharSequence title,
-                                                    String notificationTextString,
-                                                    ReportActivity.NewInstanceResult result) {
-        // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
-        final int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
-
-        final PendingIntent contentIntent = PendingIntent.getActivity(termuxPackageContext, nextNotificationId, result.contentIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-        final PendingIntent deleteIntent = createDeleteIntent(termuxPackageContext, nextNotificationId, result);
-
-        setupCrashReportsNotificationChannel(termuxPackageContext);
-
-        final CharSequence notificationTextCharSequence = MarkdownUtils.getSpannedMarkdownText(termuxPackageContext, notificationTextString);
-
-        final Notification.Builder builder = getCrashReportsNotificationBuilder(currentPackageContext, termuxPackageContext,
-            title, notificationTextCharSequence, notificationTextCharSequence, contentIntent, deleteIntent,
-            NotificationUtils.NOTIFICATION_MODE_VIBRATE);
-        if (builder == null) {
-            return;
-        }
-
-        final NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
-        if (notificationManager != null) {
-            notificationManager.notify(nextNotificationId, builder.build());
-        }
-    }
-
-    private static PendingIntent createDeleteIntent(Context termuxPackageContext,
-                                                    int nextNotificationId,
-                                                    ReportActivity.NewInstanceResult result) {
-        if (result.deleteIntent == null) {
-            return null;
-        }
-        return PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-    }
-
-    /**
-     * Get {@link Notification.Builder} for {@link TermuxConstants#TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_ID}
-     * and {@link TermuxConstants#TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_NAME}.
-     *
-     * @param currentPackageContext The {@link Context} of current package.
-     * @param termuxPackageContext The {@link Context} of termux package.
-     * @param title The title for the notification.
-     * @param notificationText The second line text of the notification.
-     * @param notificationBigText The full text of the notification that may optionally be styled.
-     * @param contentIntent The {@link PendingIntent} which should be sent when notification is clicked.
-     * @param deleteIntent The {@link PendingIntent} which should be sent when notification is deleted.
-     * @param notificationMode The notification mode. It must be one of {@code NotificationUtils.NOTIFICATION_MODE_*}.
-     * @return Returns the {@link Notification.Builder}.
-     */
     @Nullable
     public static Notification.Builder getCrashReportsNotificationBuilder(final Context currentPackageContext,
                                                                           final Context termuxPackageContext,
@@ -429,10 +305,10 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
                                                                           final PendingIntent contentIntent,
                                                                           final PendingIntent deleteIntent,
                                                                           final int notificationMode) {
-        return TermuxNotificationUtils.getTermuxOrPluginAppNotificationBuilder(
+        return TermuxReportNotificationUtils.getNotificationBuilder(
             currentPackageContext, termuxPackageContext,
-            TermuxConstants.TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_ID, Notification.PRIORITY_HIGH,
-            title, notificationText, notificationBigText, contentIntent, deleteIntent, notificationMode);
+            title, notificationText, notificationBigText, contentIntent, deleteIntent,
+            notificationMode, TermuxReportNotificationUtils.ReportType.CRASH);
     }
 
     /**
@@ -442,11 +318,8 @@ public class TermuxCrashUtils implements CrashHandler.CrashHandlerClient {
      * @param context The {@link Context} for operations.
      */
     public static void setupCrashReportsNotificationChannel(final Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
-        NotificationUtils.setupNotificationChannel(context, TermuxConstants.TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_ID,
-            TermuxConstants.TERMUX_CRASH_REPORTS_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH);
+        TermuxReportNotificationUtils.setupNotificationChannel(context,
+            TermuxReportNotificationUtils.ReportType.CRASH);
     }
 
     @Nullable

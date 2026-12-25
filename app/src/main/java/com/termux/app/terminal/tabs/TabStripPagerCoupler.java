@@ -7,6 +7,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.termux.view.TerminalHapticFeedback;
+
 /**
  * Couples the tab strip's horizontal scroll position to the session pager.
  *
@@ -40,6 +42,9 @@ final class TabStripPagerCoupler {
 
         /** True when the pager is not being really dragged and is parked on a real tab. */
         boolean canStartStripDrive();
+
+        /** Whether strip-driven terminal switches should play the shared soft haptic tick. */
+        boolean shouldHapticOnTabStripScroll();
 
         @Nullable
         ViewPager2 pager();
@@ -110,6 +115,15 @@ final class TabStripPagerCoupler {
     /** Incremented on every pager scroll callback to detect a synchronous movement. */
     private int mPagerCallbackSeq;
 
+    /** Last page the strip marker selected for haptic feedback, or -1 before the first sample. */
+    private int mHapticPage = -1;
+
+    /** Strip scrollX at the last tick; -1 when another boundary crossing may tick. */
+    private int mHapticRearmAnchorX = -1;
+
+    /** Same 4 dp deadband as scrollbar marks. */
+    private static final float HAPTIC_REARM_DP = 4f;
+
     TabStripPagerCoupler(@NonNull Host host) {
         mHost = host;
     }
@@ -150,6 +164,8 @@ final class TabStripPagerCoupler {
         }
         // A fresh touch re-enables overscroll mirroring after any earlier cancellation.
         mOverscrollMirrorArmed = true;
+        mHapticPage = -1;
+        mHapticRearmAnchorX = -1;
         // Touching a flinging strip aborted its scroller in the view. Keep any fake drag alive
         // and let the finger take over the drive from the current marker. Preserve movement
         // knowledge from the interrupted fling so a tap still resyncs if no fake drag ran.
@@ -295,6 +311,7 @@ final class TabStripPagerCoupler {
         if (!mFakeDragging && !startFakeDrag(pager)) {
             return;
         }
+        notifyStripScrollHaptic(scroll, target, tabCount);
 
         final float deltaPx = (target - mPagerPosition) * pageWidth;
         if (Math.abs(deltaPx) < 0.5f) {
@@ -331,11 +348,47 @@ final class TabStripPagerCoupler {
         mPagerCallbackSeq++;
     }
 
+    /**
+     * Plays the shared soft tick whenever the marker crosses from one tab's half of the strip
+     * into the next, i.e. when the terminal selected by scrolling the tab panel changes. The
+     * baseline comes from the pager position at gesture start, so a fast first move still ticks;
+     * a 4 dp deadband around the last tick matches scrollbar marks and prevents jitter chatter.
+     */
+    private void notifyStripScrollHaptic(@NonNull HorizontalScrollView scroll, float target,
+                                         int tabCount) {
+        final int page = clampPage(Math.round(target), tabCount);
+        final int previous = mHapticPage >= 0
+                ? mHapticPage
+                : clampPage(Math.round(mPagerPosition), tabCount);
+        final int scrollX = scroll.getScrollX();
+        if (mHapticRearmAnchorX >= 0
+                && Math.abs(scrollX - mHapticRearmAnchorX) >= HAPTIC_REARM_DP
+                        * scroll.getResources().getDisplayMetrics().density) {
+            mHapticRearmAnchorX = -1;
+        }
+        if (page == previous) {
+            mHapticPage = page;
+            return;
+        }
+        mHapticPage = page;
+        if (mHapticRearmAnchorX >= 0 || !mHost.shouldHapticOnTabStripScroll()) {
+            return;
+        }
+        TerminalHapticFeedback.performTick(scroll);
+        mHapticRearmAnchorX = scrollX;
+    }
+
+    private static int clampPage(int page, int tabCount) {
+        return Math.max(0, Math.min(tabCount - 1, page));
+    }
+
     /** Abort any strip-driven pager gesture and restore the pager's placeholder. */
     void cancelDrive() {
         mStripTouchActive = false;
         mStripFlingActive = false;
         mStripMoved = false;
+        mHapticPage = -1;
+        mHapticRearmAnchorX = -1;
         mOverscrollMirrorArmed = false;
         mHost.clearPagerOverscroll();
         mHost.clearStripOverscroll();

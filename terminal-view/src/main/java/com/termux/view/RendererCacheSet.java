@@ -12,8 +12,8 @@ package com.termux.view;
  */
 final class RendererCacheSet {
     final RunAdvanceCache runAdvances = new RunAdvanceCache();
-    final VisualShapedGlyphCache.FrontCache visualFront = new VisualShapedGlyphCache.FrontCache();
-    final EmojiBatchShapedCache.FrontCache emojiFront = new EmojiBatchShapedCache.FrontCache();
+    final ShapedGlyphFrontCache visualFront = new ShapedGlyphFrontCache(512);
+    final ShapedGlyphFrontCache emojiFront = new ShapedGlyphFrontCache(1024);
     final VectorPaintPool vectorPaints = new VectorPaintPool();
 
     /** Drop shaped-run front references that no longer match the active renderer configuration. */

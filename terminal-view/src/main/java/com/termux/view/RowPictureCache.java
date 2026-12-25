@@ -6,7 +6,6 @@ import android.graphics.Picture;
 import com.termux.terminal.TerminalRenderSource;
 import com.termux.terminal.TerminalRow;
 
-import java.util.Arrays;
 
 /**
  * Bounded live-view cache of one display list per unchanged terminal row.
@@ -44,8 +43,6 @@ final class RowPictureCache {
 
     private static final int BUCKET_COUNT = 32;
     private static final int BUCKET_SIZE = 8;
-    private static final int BUCKET_MASK = BUCKET_COUNT - 1;
-    private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
 
     /** One cached row picture pair plus the per-row state that is not part of the row's cells. */
     static final class Entry {
@@ -63,21 +60,7 @@ final class RowPictureCache {
 
     /** Return a reusable row picture record, or allocate one when the small pool is empty. */
     Entry createEntry() {
-        if (mFreeCount > 0) {
-            final Entry recycled = mFreeEntries[--mFreeCount];
-            mFreeEntries[mFreeCount] = null;
-            return recycled;
-        }
-        return new Entry();
-    }
-
-    private void recycle(Entry entry) {
-        if (entry == null) {
-            return;
-        }
-        if (mFreeCount < mFreeEntries.length) {
-            mFreeEntries[mFreeCount++] = entry;
-        }
+        return mTable.createEntry();
     }
 
     /** Paints one row layer into a picture; owned by the renderer, invoked by the cache. */
@@ -127,23 +110,26 @@ final class RowPictureCache {
         RecordBudget() {}
     }
 
-    private final long[] mKeys = new long[SLOT_COUNT];
-    private final Entry[] mValues = new Entry[SLOT_COUNT];
-    private final byte[] mLengths = new byte[BUCKET_COUNT];
     /**
      * Small bounded pool of evicted records. A record keeps its recorded {@link Picture}s; the
      * next miss re-records them instead of allocating another Entry and native display lists.
      * The pool is capped so clearing / palette changes still release most memory.
      */
     private static final int FREE_ENTRY_LIMIT = 16;
-    private final Entry[] mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
-    private int mFreeCount;
+    private static final FixedBucketLruCache.EntryPolicy<Entry> ENTRY_POLICY =
+        new FixedBucketLruCache.EntryPolicy<Entry>() {
+            @Override
+            public Entry create() {
+                return new Entry();
+            }
 
-    private static int bucketOf(long key) {
-        long hash = key * 0x9E3779B97F4A7C15L;
-        hash ^= hash >>> 32;
-        return (int) hash & BUCKET_MASK;
-    }
+            @Override
+            public boolean canRecycle(Entry entry) {
+                return true;
+            }
+        };
+    private final FixedBucketLruCache<Entry> mTable =
+        new FixedBucketLruCache<>(BUCKET_COUNT, BUCKET_SIZE, FREE_ENTRY_LIMIT, ENTRY_POLICY);
 
     /**
      * Composite key: content identity plus the row-local inputs the picture bakes in. Equal
@@ -176,64 +162,11 @@ final class RowPictureCache {
     private final RecordBudget mRecordBudget = new RecordBudget();
 
     Entry get(long key) {
-        final int bucket = bucketOf(key);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            if (mKeys[slot] != key) {
-                continue;
-            }
-            final Entry value = mValues[slot];
-            if (i != length - 1) {
-                // Move the accessed entry to the newest slot; older entries shift down.
-                final int moved = length - 1 - i;
-                System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                mKeys[base + length - 1] = key;
-                mValues[base + length - 1] = value;
-            }
-            return value;
-        }
-        return null;
+        return mTable.get(key);
     }
 
     void put(long key, Entry entry) {
-        final int bucket = bucketOf(key);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            if (mKeys[slot] != key) {
-                continue;
-            }
-            final Entry previous = mValues[slot];
-            if (i != length - 1) {
-                final int moved = length - 1 - i;
-                System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                mKeys[base + length - 1] = key;
-            }
-            mValues[base + length - 1] = entry;
-            if (previous != entry) {
-                recycle(previous);
-            }
-            return;
-        }
-        if (length < BUCKET_SIZE) {
-            mKeys[base + length] = key;
-            mValues[base + length] = entry;
-            mLengths[bucket] = (byte) (length + 1);
-            return;
-        }
-        // Full bucket: evict the least-recently-used entry and append the new one.
-        final int last = BUCKET_SIZE - 1;
-        final Entry evicted = mValues[base];
-        System.arraycopy(mKeys, base + 1, mKeys, base, last);
-        System.arraycopy(mValues, base + 1, mValues, base, last);
-        mKeys[base + last] = key;
-        mValues[base + last] = entry;
-        recycle(evicted);
+        mTable.put(key, entry);
     }
 
     /**
@@ -241,35 +174,12 @@ final class RowPictureCache {
      * present and recycled. Used when a row with a still-unpromoted emoji batch was recorded.
      */
     void remove(long key, Entry entry) {
-        final int bucket = bucketOf(key);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            if (mKeys[slot] != key || mValues[slot] != entry) {
-                continue;
-            }
-            final int moved = length - 1 - i;
-            if (moved > 0) {
-                System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-            }
-            mKeys[base + length - 1] = 0L;
-            mValues[base + length - 1] = null;
-            mLengths[bucket] = (byte) (length - 1);
-            recycle(entry);
-            return;
-        }
-        recycle(entry);
+        mTable.remove(key, entry);
     }
 
     /** Drop every entry and force the next frame to reinitialise the frame-wide inputs. */
     void clear() {
-        Arrays.fill(mKeys, 0L);
-        Arrays.fill(mValues, null);
-        Arrays.fill(mLengths, (byte) 0);
-        Arrays.fill(mFreeEntries, null);
-        mFreeCount = 0;
+        mTable.clear();
         mInitialized = false;
     }
 
@@ -290,9 +200,7 @@ final class RowPictureCache {
                 && paletteHash == mPaletteHash) {
             return;
         }
-        Arrays.fill(mKeys, 0L);
-        Arrays.fill(mValues, null);
-        Arrays.fill(mLengths, (byte) 0);
+        mTable.clearEntries();
         mColumns = columns;
         mReverseVideo = reverseVideo;
         mPaletteHash = paletteHash;

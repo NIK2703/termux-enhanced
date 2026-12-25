@@ -76,30 +76,22 @@ public final class KeyHandler {
         TERMCAP_TO_KEYCODE.put("#4", KEYMOD_SHIFT | KEYCODE_DPAD_LEFT);
         TERMCAP_TO_KEYCODE.put("*7", KEYMOD_SHIFT | KEYCODE_MOVE_END); // Shifted end key
 
-        TERMCAP_TO_KEYCODE.put("k1", KEYCODE_F1);
-        TERMCAP_TO_KEYCODE.put("k2", KEYCODE_F2);
-        TERMCAP_TO_KEYCODE.put("k3", KEYCODE_F3);
-        TERMCAP_TO_KEYCODE.put("k4", KEYCODE_F4);
-        TERMCAP_TO_KEYCODE.put("k5", KEYCODE_F5);
-        TERMCAP_TO_KEYCODE.put("k6", KEYCODE_F6);
-        TERMCAP_TO_KEYCODE.put("k7", KEYCODE_F7);
-        TERMCAP_TO_KEYCODE.put("k8", KEYCODE_F8);
-        TERMCAP_TO_KEYCODE.put("k9", KEYCODE_F9);
+        final int[] functionKeys = {
+            KEYCODE_F1, KEYCODE_F2, KEYCODE_F3, KEYCODE_F4, KEYCODE_F5, KEYCODE_F6,
+            KEYCODE_F7, KEYCODE_F8, KEYCODE_F9, KEYCODE_F10, KEYCODE_F11, KEYCODE_F12
+        };
+        for (int i = 0; i < 9; i++) {
+            TERMCAP_TO_KEYCODE.put("k" + (i + 1), functionKeys[i]);
+        }
         TERMCAP_TO_KEYCODE.put("k;", KEYCODE_F10);
         TERMCAP_TO_KEYCODE.put("F1", KEYCODE_F11);
         TERMCAP_TO_KEYCODE.put("F2", KEYCODE_F12);
-        TERMCAP_TO_KEYCODE.put("F3", KEYMOD_SHIFT | KEYCODE_F1);
-        TERMCAP_TO_KEYCODE.put("F4", KEYMOD_SHIFT | KEYCODE_F2);
-        TERMCAP_TO_KEYCODE.put("F5", KEYMOD_SHIFT | KEYCODE_F3);
-        TERMCAP_TO_KEYCODE.put("F6", KEYMOD_SHIFT | KEYCODE_F4);
-        TERMCAP_TO_KEYCODE.put("F7", KEYMOD_SHIFT | KEYCODE_F5);
-        TERMCAP_TO_KEYCODE.put("F8", KEYMOD_SHIFT | KEYCODE_F6);
-        TERMCAP_TO_KEYCODE.put("F9", KEYMOD_SHIFT | KEYCODE_F7);
-        TERMCAP_TO_KEYCODE.put("FA", KEYMOD_SHIFT | KEYCODE_F8);
-        TERMCAP_TO_KEYCODE.put("FB", KEYMOD_SHIFT | KEYCODE_F9);
-        TERMCAP_TO_KEYCODE.put("FC", KEYMOD_SHIFT | KEYCODE_F10);
-        TERMCAP_TO_KEYCODE.put("FD", KEYMOD_SHIFT | KEYCODE_F11);
-        TERMCAP_TO_KEYCODE.put("FE", KEYMOD_SHIFT | KEYCODE_F12);
+        final String[] shiftedFunctionKeys = {
+            "F3", "F4", "F5", "F6", "F7", "F8", "F9", "FA", "FB", "FC", "FD", "FE"
+        };
+        for (int i = 0; i < shiftedFunctionKeys.length; i++) {
+            TERMCAP_TO_KEYCODE.put(shiftedFunctionKeys[i], KEYMOD_SHIFT | functionKeys[i]);
+        }
 
         TERMCAP_TO_KEYCODE.put("kb", KEYCODE_DEL); // backspace key
 
@@ -334,76 +326,85 @@ public final class KeyHandler {
             case KEYCODE_NUMPAD_DIVIDE:
                 return keypadApplication ? transformForModifiers("\033O", keyMode, 'o') : "/";
             case KEYCODE_NUMPAD_0:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'p') : "0";
-                } else {
-                    // INSERT
-                    return transformForModifiers("\033[2", keyMode, '~');
-                }
+                return numpadDigit(0, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_1:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'q') : "1";
-                } else {
-                    // END
-                    return (keyMode == 0) ? (cursorApp ? "\033OF" : "\033[F") : transformForModifiers("\033[1", keyMode, 'F');
-                }
+                return numpadDigit(1, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_2:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'r') : "2";
-                } else {
-                    // DOWN
-                    return (keyMode == 0) ? (cursorApp ? "\033OB" : "\033[B") : transformForModifiers("\033[1", keyMode, 'B');
-                }
+                return numpadDigit(2, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_3:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 's') : "3";
-                } else {
-                    // PGDN
-                    return "\033[6~";
-                }
+                return numpadDigit(3, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_4:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 't') : "4";
-                } else {
-                    // LEFT
-                    return (keyMode == 0) ? (cursorApp ? "\033OD" : "\033[D") : transformForModifiers("\033[1", keyMode, 'D');
-                }
+                return numpadDigit(4, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_5:
-                return keypadApplication ? transformForModifiers("\033O", keyMode, 'u') : "5";
+                return numpadDigit(5, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_6:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'v') : "6";
-                } else {
-                    // RIGHT
-                    return (keyMode == 0) ? (cursorApp ? "\033OC" : "\033[C") : transformForModifiers("\033[1", keyMode, 'C');
-                }
+                return numpadDigit(6, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_7:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'w') : "7";
-                } else {
-                    // HOME
-                    return (keyMode == 0) ? (cursorApp ? "\033OH" : "\033[H") : transformForModifiers("\033[1", keyMode, 'H');
-                }
+                return numpadDigit(7, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_8:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'x') : "8";
-                } else {
-                    // UP
-                    return (keyMode == 0) ? (cursorApp ? "\033OA" : "\033[A") : transformForModifiers("\033[1", keyMode, 'A');
-                }
+                return numpadDigit(8, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_9:
-                if (numLockOn) {
-                    return keypadApplication ? transformForModifiers("\033O", keyMode, 'y') : "9";
-                } else {
-                    // PGUP
-                    return "\033[5~";
-                }
+                return numpadDigit(9, keyMode, cursorApp, keypadApplication, numLockOn);
             case KEYCODE_NUMPAD_EQUALS:
                 return keypadApplication ? transformForModifiers("\033O", keyMode, 'X') : "=";
             default: break;
         }
 
         return null;
+    }
+
+    private static final char[] NUMPAD_APPLICATION_FINALS = {
+        'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y'
+    };
+
+    private static String numpadDigit(int digit, int keyMode, boolean cursorApp,
+                                      boolean keypadApplication, boolean numLockOn) {
+        if (digit == 5 || numLockOn) {
+            if (keypadApplication) {
+                return transformForModifiers("\033O", keyMode, NUMPAD_APPLICATION_FINALS[digit]);
+            }
+            return String.valueOf(digit);
+        }
+        switch (digit) {
+            case 0:
+                // INSERT
+                return transformForModifiers("\033[2", keyMode, '~');
+            case 1:
+                // END
+                return cursorOrModified(cursorApp, keyMode, "\033OF", "\033[F", "\033[1", 'F');
+            case 2:
+                // DOWN
+                return cursorOrModified(cursorApp, keyMode, "\033OB", "\033[B", "\033[1", 'B');
+            case 3:
+                // PGDN
+                return "\033[6~";
+            case 4:
+                // LEFT
+                return cursorOrModified(cursorApp, keyMode, "\033OD", "\033[D", "\033[1", 'D');
+            case 6:
+                // RIGHT
+                return cursorOrModified(cursorApp, keyMode, "\033OC", "\033[C", "\033[1", 'C');
+            case 7:
+                // HOME
+                return cursorOrModified(cursorApp, keyMode, "\033OH", "\033[H", "\033[1", 'H');
+            case 8:
+                // UP
+                return cursorOrModified(cursorApp, keyMode, "\033OA", "\033[A", "\033[1", 'A');
+            case 9:
+                // PGUP
+                return "\033[5~";
+            default:
+                return null;
+        }
+    }
+
+    private static String cursorOrModified(boolean cursorApp, int keyMode,
+                                           String cursorAppSequence, String normalSequence,
+                                           String modifiedPrefix, char modifiedFinal) {
+        if (keyMode == 0) {
+            return cursorApp ? cursorAppSequence : normalSequence;
+        }
+        return transformForModifiers(modifiedPrefix, keyMode, modifiedFinal);
     }
 
     private static String transformForModifiers(String start, int keymod, char lastChar) {

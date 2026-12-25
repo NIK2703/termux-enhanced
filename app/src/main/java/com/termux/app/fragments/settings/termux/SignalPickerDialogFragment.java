@@ -609,36 +609,9 @@ public class SignalPickerDialogFragment extends DialogFragment {
             editText.selectAll();
         }
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(R.string.extra_keys_editor_custom_text_title)
-            .setView(editText)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel, (d, which) -> hideKeyboard(editText));
-
-        AlertDialog dialog = builder.create();
-        dialog.getWindow().setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        );
-
-        dialog.setOnShowListener(d -> {
-            showKeyboardForDialog(dialog, editText, context);
-
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String text = editText.getText().toString().trim();
-                if (!text.isEmpty() && addOrSetCustomSignal(text)) {
-                    hideKeyboard(editText);
-                    dialog.dismiss();
-                }
-            });
-        });
-
-        dialog.setOnCancelListener(d -> hideKeyboard(editText));
-        dialog.setOnDismissListener(d -> {
-            mEditingCustomIndex = -1;
-            hideKeyboard(editText);
-        });
-        dialog.show();
+        showInputDialog(context, R.string.extra_keys_editor_custom_text_title, editText,
+            () -> mEditingCustomIndex = -1,
+            text -> !text.isEmpty() && addOrSetCustomSignal(text));
     }
 
     private void openDelayInputDialog(String initialValue) {
@@ -649,11 +622,52 @@ public class SignalPickerDialogFragment extends DialogFragment {
         editText.setText(initialValue);
         editText.selectAll();
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(R.string.extra_keys_editor_delay_dialog_title)
-            .setView(editText)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel, (d, which) -> hideKeyboard(editText));
+        showInputDialog(context, R.string.extra_keys_editor_delay_dialog_title, editText,
+            null, text -> {
+                if (text.isEmpty()) {
+                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
+                    return false;
+                }
+                try {
+                    int ms = Integer.parseInt(text);
+                    if (ms < 1 || ms > 1000) {
+                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
+                        return false;
+                    }
+                    if (mEditingDelayIndex < 0 && mSelected.size() >= 8) {
+                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_max_signals), false);
+                        return false;
+                    }
+                    String delayToken = BindingTokenizer.delayToken(ms);
+                    if (mEditingDelayIndex >= 0 && mEditingDelayIndex < mSelected.size()) {
+                        mSelected.set(mEditingDelayIndex, delayToken);
+                        mEditingDelayIndex = -1;
+                    } else {
+                        mSelected.add(delayToken);
+                    }
+                    rebuildChipsWithGrouping();
+                    updateDoneButton();
+                    return true;
+                } catch (NumberFormatException e) {
+                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
+                    return false;
+                }
+            });
+    }
+
+    private interface InputConfirmHandler {
+        boolean onConfirm(String text);
+    }
+
+    private void showInputDialog(@NonNull Context context, int titleRes,
+                                 @NonNull EditText editText, @Nullable Runnable onDismiss,
+                                 @NonNull InputConfirmHandler confirmHandler) {
+        MaterialAlertDialogBuilder builder =
+            new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_TermuxActivity_Dialog)
+                .setTitle(titleRes)
+                .setView(editText)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNegativeButton(android.R.string.cancel, (d, which) -> hideKeyboard(editText));
 
         AlertDialog dialog = builder.create();
         dialog.getWindow().setSoftInputMode(
@@ -666,39 +680,20 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String text = editText.getText().toString().trim();
-                if (text.isEmpty()) {
-                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
-                    return;
-                }
-                try {
-                    int ms = Integer.parseInt(text);
-                    if (ms < 1 || ms > 1000) {
-                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
-                        return;
-                    }
-                    if (mEditingDelayIndex < 0 && mSelected.size() >= 8) {
-                        ToastUtils.showToast(context, getString(R.string.extra_keys_editor_max_signals), false);
-                        return;
-                    }
-                    String delayToken = BindingTokenizer.delayToken(ms);
-                    if (mEditingDelayIndex >= 0 && mEditingDelayIndex < mSelected.size()) {
-                        mSelected.set(mEditingDelayIndex, delayToken);
-                        mEditingDelayIndex = -1;
-                    } else {
-                        mSelected.add(delayToken);
-                    }
+                if (confirmHandler.onConfirm(text)) {
                     hideKeyboard(editText);
                     dialog.dismiss();
-                    rebuildChipsWithGrouping();
-                    updateDoneButton();
-                } catch (NumberFormatException e) {
-                    ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
                 }
             });
         });
 
         dialog.setOnCancelListener(d -> hideKeyboard(editText));
-        dialog.setOnDismissListener(d -> hideKeyboard(editText));
+        dialog.setOnDismissListener(d -> {
+            if (onDismiss != null) {
+                onDismiss.run();
+            }
+            hideKeyboard(editText);
+        });
         dialog.show();
     }
 

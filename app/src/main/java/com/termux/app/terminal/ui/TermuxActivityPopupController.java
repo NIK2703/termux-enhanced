@@ -103,6 +103,8 @@ public final class TermuxActivityPopupController {
     @Nullable private TextView mHistoryClearActionView = null;
     /** Reused per-highlight / per-frame location buffer (avoids int[2] churn). */
     private final int[] mTmpLoc = new int[2];
+    private final HistoryPopupAutoScroller mHistoryAutoScroller =
+            new HistoryPopupAutoScroller(this::isHistoryPopupShowing);
     private int mHistoryHighlightIndex = -1;
     /** The currently highlighted row view (null when none), so a highlight change
      *  repaints only the two affected rows instead of the whole list (P1). */
@@ -119,11 +121,8 @@ public final class TermuxActivityPopupController {
     // Live popup state (mirrors TermuxActivity fields).
     private PopupWindow mHistoryPopup = null;
     private ScrollView mHistoryScroll = null;
-    private boolean mHistoryAutoScrolling = false;
     /** Last finger Y (screen) while the popup is open, for continuous edge auto-scroll. */
-    private float mHistoryFingerY = 0f;
     /** Timestamp of the last auto-scroll tick, for frame-rate-independent velocity. */
-    private long mHistoryLastScrollTimeMs = 0;
     @Nullable private View mHistoryAnchor = null;
     private boolean mHistoryInteractive = false;
     private int mHistoryPopupWidthPx = 0;
@@ -218,6 +217,7 @@ public final class TermuxActivityPopupController {
         // the top/bottom of the box.
         android.widget.ScrollView scroll = createHistoryScroll(content, interactive);
         mHistoryScroll = scroll;
+        mHistoryAutoScroller.attach(scroll);
 
         showHistoryPopup(scroll, content, interactive, anchor, popupWidth);
     }
@@ -306,7 +306,8 @@ public final class TermuxActivityPopupController {
         // Rounded scheme-colour background; opaque so WindowManager derives a valid outline
         // (GradientDrawable.getOutline bails when alpha < 255). Soften the shadow on S+ via
         // outline.setAlpha; 10% visual transparency is applied to the ScrollView instead.
-        mHistoryPopup.setBackgroundDrawable(createHistoryPopupBackground());
+        mHistoryPopup.setBackgroundDrawable(TermuxActivityUtils.createHistoryPopupBackground(
+                mContext, mColorSchemeManager.getHistoryPopupBg()));
         // Content transparency only — keeps the elevation outline valid.
         scroll.setAlpha(TermuxAppConstants.HistoryPopup.CONTENT_ALPHA);
         mHistoryPopup.setClippingEnabled(true);
@@ -367,28 +368,6 @@ public final class TermuxActivityPopupController {
                 scroll.scrollTo(0, child.getHeight());
             }
         });
-    }
-
-    @NonNull
-    private GradientDrawable createHistoryPopupBackground() {
-        GradientDrawable popupBgDrawable = new GradientDrawable() {
-            @Override
-            public void getOutline(@NonNull Outline outline) {
-                super.getOutline(outline);
-                if (!outline.isEmpty()) {
-                    // setAlpha requires API 31+.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
-                    }
-                }
-            }
-        };
-        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
-        popupBgDrawable.setCornerRadius(mContext.getResources().getDimensionPixelSize(
-                R.dimen.history_popup_corner_radius));
-        // Must be opaque for getOutline.
-        popupBgDrawable.setColor(mColorSchemeManager.getHistoryPopupBg());
-        return popupBgDrawable;
     }
 
     /** Wipe message history for ALL directories (per-directory mode only). */
@@ -820,13 +799,13 @@ public final class TermuxActivityPopupController {
 
     /** Update the history highlight based on finger position (raw screen coords). */
     public void updateHistoryHighlight(float rawX, float rawY) {
-        mHistoryFingerY = rawY;
+        mHistoryAutoScroller.setFingerY(rawY);
         if (!isHistoryTracking()) {
-            mHistoryAutoScrolling = false;
+            mHistoryAutoScroller.stop();
         }
         // Kick off the edge auto-scroll loop at most once; the loop reschedules
         // itself. Calling this on every ACTION_MOVE must NOT spawn extra loops.
-        startHistoryAutoScroll();
+        mHistoryAutoScroller.start();
 
         // P1 hit-test: one getLocationOnScreen for the whole scroll container, then derive each
         // row's screen rect from its cached getTop()/getLeft() and the scroll offset — instead of
@@ -903,57 +882,6 @@ public final class TermuxActivityPopupController {
         mHistoryHighlightIndex = -1;
     }
 
-    /**
-     * Start the edge auto-scroll loop only if not already running — must be idempotent:
-     * {@link #updateHistoryHighlight(float, float)} runs on every ACTION_MOVE, and spawning a loop
-     * per call would accumulate them and multiply scroll speed. The running loop reschedules itself
-     * via {@link #autoScrollHistoryNearEdge()}.
-     */
-    private void startHistoryAutoScroll() {
-        if (mHistoryScroll == null || !isHistoryPopupShowing() || mHistoryAutoScrolling) {
-            return;
-        }
-        mHistoryAutoScrolling = true;
-        mHistoryLastScrollTimeMs = SystemClock.uptimeMillis();
-        mHistoryScroll.postOnAnimation(this::autoScrollHistoryNearEdge);
-    }
-
-    /**
-     * Tick of the edge auto-scroll loop. Continuously scrolls the popup's
-     * ScrollView while the finger rests/drags within an edge band at the top or
-     * bottom (like the keyboard-accent popup: it keeps moving even without
-     * finger motion). Driven by a self-rescheduling postDelayed loop that stops
-     * once the finger leaves the band or the popup closes.
-     */
-    private void autoScrollHistoryNearEdge() {
-        if (mHistoryScroll == null || !isHistoryPopupShowing()) {
-            mHistoryAutoScrolling = false;
-            return;
-        }
-        int[] loc = mTmpLoc;
-        mHistoryScroll.getLocationOnScreen(loc);
-        int top = loc[1];
-        int bottom = loc[1] + mHistoryScroll.getHeight();
-        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);
-        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);
-
-        if (!HistoryPopupAutoScroll.inEdgeBand(mHistoryFingerY, top, bottom, band)) {
-            mHistoryAutoScrolling = false;   // left the band; stop the loop
-            return;
-        }
-
-        // Time-based step: scale by actual frame time so scroll speed is
-        // consistent across 60/90/120 Hz displays (Choreographer / postOnAnimation).
-        long now = SystemClock.uptimeMillis();
-        int step = HistoryPopupAutoScroll.step(now, mHistoryLastScrollTimeMs, mHistoryFingerY,
-                top, bottom, band, maxStep);
-        mHistoryLastScrollTimeMs = now;
-
-        mHistoryScroll.scrollBy(0, step);
-
-        // Reschedule on next vsync (Choreographer) for smooth frame-aligned scrolling.
-        mHistoryScroll.postOnAnimation(this::autoScrollHistoryNearEdge);
-    }
     public void dismissMessageHistoryPopup() {
         if (mHistoryInteractive) {
             mHost.cancelHistoryRowWordSwipe();
@@ -968,9 +896,7 @@ public final class TermuxActivityPopupController {
         mHistorySaveActionView = null;
         mHistoryAndActionView = null;
         mHistoryClearActionView = null;
-        mHistoryAutoScrolling = false;   // stop any pending edge-scroll loop
-        mHistoryFingerY = 0f;
-        mHistoryLastScrollTimeMs = 0;
+        mHistoryAutoScroller.detach();
         mHistoryHighlightIndex = -1;
         mActiveHighlightView = null;
         mHistoryAnchor = null;

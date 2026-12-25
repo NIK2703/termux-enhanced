@@ -296,32 +296,15 @@ public class TermuxSession {
      *                          failed to start the process.
      */
     private static void processTermuxSessionResult(final TermuxSession termuxSession, ExecutionCommand executionCommand) {
-        if (termuxSession != null)
-        {
+        if (termuxSession != null) {
             executionCommand = termuxSession.mExecutionCommand;
         }
-
-        if (executionCommand == null) {
-            return;
-        }
-
-        if (executionCommand.shouldNotProcessResults()) {
-            Logger.logDebug(LOG_TAG, "Ignoring duplicate call to process \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession result");
-            return;
-        }
-
-        Logger.logDebug(LOG_TAG, "Processing \"" + executionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession result");
-
-        if (termuxSession != null && termuxSession.mTermuxSessionClient != null) {
-            termuxSession.mTermuxSessionClient.onTermuxSessionExited(termuxSession);
-        } else {
-            // If a callback is not set and execution command didn't fail, then we set success state now
-            // Otherwise, the callback host can set it himself when its done with the termuxSession
-            if (!executionCommand.isStateFailed())
-            {
-                executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
-            }
-        }
+        final TermuxSessionClient client =
+            termuxSession != null ? termuxSession.mTermuxSessionClient : null;
+        final Runnable onExited = client != null
+            ? () -> client.onTermuxSessionExited(termuxSession)
+            : null;
+        ShellUtils.processShellResult(executionCommand, LOG_TAG, "TermuxSession", onExited);
     }
 
     public TerminalSession getTerminalSession() {

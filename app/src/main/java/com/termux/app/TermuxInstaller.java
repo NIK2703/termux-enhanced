@@ -2268,13 +2268,19 @@ public final class TermuxInstaller {
                     }
                     File sharedDir = Environment.getExternalStorageDirectory();
                     Os.symlink(sharedDir.getAbsolutePath(), new File(storageDir, "shared").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getAbsolutePath(), new File(storageDir, "documents").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getAbsolutePath(), new File(storageDir, "downloads").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).getAbsolutePath(), new File(storageDir, "dcim").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).getAbsolutePath(), new File(storageDir, "pictures").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).getAbsolutePath(), new File(storageDir, "music").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).getAbsolutePath(), new File(storageDir, "movies").getAbsolutePath());
-                    Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PODCASTS).getAbsolutePath(), new File(storageDir, "podcasts").getAbsolutePath());
+                    String[][] publicDirs = {
+                        {"documents", Environment.DIRECTORY_DOCUMENTS},
+                        {"downloads", Environment.DIRECTORY_DOWNLOADS},
+                        {"dcim", Environment.DIRECTORY_DCIM},
+                        {"pictures", Environment.DIRECTORY_PICTURES},
+                        {"music", Environment.DIRECTORY_MUSIC},
+                        {"movies", Environment.DIRECTORY_MOVIES},
+                        {"podcasts", Environment.DIRECTORY_PODCASTS},
+                    };
+                    for (String[] dir : publicDirs) {
+                        Os.symlink(Environment.getExternalStoragePublicDirectory(dir[1]).getAbsolutePath(),
+                            new File(storageDir, dir[0]).getAbsolutePath());
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_AUDIOBOOKS).getAbsolutePath(), new File(storageDir, "audiobooks").getAbsolutePath());
                     }

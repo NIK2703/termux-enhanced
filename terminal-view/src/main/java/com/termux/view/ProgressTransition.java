@@ -276,7 +276,7 @@ public final class ProgressTransition {
         final float t = raw * raw * (3f - 2f * raw);
         mStart = mFromStart + (mToStart - mFromStart) * t;
         mEnd = mFromEnd + (mToEnd - mFromEnd) * t;
-        mColor = lerpColor(mFromColor, mToColor, t);
+        mColor = ColorBlend.blend(mFromColor, mToColor, t);
         mAlpha = mFromAlpha + (mToAlpha - mFromAlpha) * t;
         if (raw >= 1f) {
             snapToTarget();
@@ -325,10 +325,4 @@ public final class ProgressTransition {
         }
     }
 
-    private static int lerpColor(int from, int to, float t) {
-        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return (r << 16) | (g << 8) | b;
-    }
 }

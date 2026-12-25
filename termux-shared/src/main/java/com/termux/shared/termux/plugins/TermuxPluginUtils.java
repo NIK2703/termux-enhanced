@@ -20,6 +20,7 @@ import com.termux.shared.errors.Errno;
 import com.termux.shared.errors.Error;
 import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.models.UserAction;
+import com.termux.shared.termux.notification.TermuxReportNotificationUtils;
 import com.termux.shared.termux.notification.TermuxNotificationUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.shell.command.result.ResultSender;
@@ -330,146 +331,12 @@ public class TermuxPluginUtils {
                                                           TermuxUtils.AppInfoMode appInfoMode,
                                                           boolean addDeviceInfo,
                                                           String callingPackageName) {
-        // Note: Do not change currentPackageContext or termuxPackageContext passed to functions or things will break
-
-        if (currentPackageContext == null) {
-            return;
-        }
-        String currentPackageName = currentPackageContext.getPackageName();
-
-        final Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
-        if (termuxPackageContext == null) {
-            Logger.logWarn(LOG_TAG, "Ignoring call to sendPluginCommandErrorNotification() since failed to get \"" + TermuxConstants.TERMUX_PACKAGE_NAME + "\" package context from \"" + currentPackageName + "\" context");
-            return;
-        }
-
-        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(termuxPackageContext);
-        if (preferences == null) {
-            return;
-        }
-
-        // If user has disabled notifications for plugin commands, then just return
-        if (!preferences.arePluginErrorNotificationsEnabled(true) && !forceNotification)
-        {
-            return;
-        }
-
-        logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
-
-        if (showToast)
-        {
-            Logger.showToast(currentPackageContext, notificationTextString, true);
-        }
-
-        title = ensurePluginErrorTitle(currentPackageContext, title);
-
-        Logger.logDebug(logTag, "Sending \"" + title + "\" notification.");
-
-        StringBuilder reportString = new StringBuilder(message);
-        appendAppInfo(reportString, currentPackageContext, appInfoMode,
-            callingPackageName != null ? callingPackageName : currentPackageName);
-        appendDeviceInfo(reportString, currentPackageContext, addDeviceInfo);
-
-        String userActionName = UserAction.PLUGIN_EXECUTION_COMMAND.getName();
-
-        ReportInfo reportInfo = new ReportInfo(userActionName, logTag, title.toString());
-        reportInfo.setReportString(reportString.toString());
-        reportInfo.setReportStringSuffix(MarkdownUtils.SECTION_SEPARATOR + TermuxUtils.getReportIssueMarkdownString(currentPackageContext));
-        reportInfo.setAddReportInfoHeaderToMarkdown(true);
-        reportInfo.setReportSaveFileLabelAndPath(userActionName,
-            Environment.getExternalStorageDirectory() + "/" +
-                FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
-
-        ReportActivity.NewInstanceResult result = ReportActivity.newInstance(termuxPackageContext, reportInfo);
-        if (result.contentIntent == null) {
-            return;
-        }
-
-        postPluginErrorNotification(currentPackageContext, termuxPackageContext, title,
-            notificationTextString, result);
+        TermuxReportNotificationUtils.sendReportNotification(currentPackageContext, logTag,
+            title, notificationTextString, message, forceNotification, showToast,
+            appInfoMode, addDeviceInfo, TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR,
+            callingPackageName);
     }
 
-    private static CharSequence ensurePluginErrorTitle(Context currentPackageContext,
-                                                       CharSequence title) {
-        if (title != null && !title.toString().isEmpty()) {
-            return title;
-        }
-        return currentPackageContext.getString(
-            com.termux.shared.R.string.title_plugin_execution_command_error,
-            TermuxConstants.TERMUX_APP_NAME);
-    }
-
-    private static void appendAppInfo(StringBuilder reportString, Context currentPackageContext,
-                                      TermuxUtils.AppInfoMode appInfoMode,
-                                      String packageNameForInfo) {
-        if (appInfoMode == null) {
-            return;
-        }
-        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
-            .append(TermuxUtils.getAppInfoMarkdownString(currentPackageContext, appInfoMode,
-                packageNameForInfo));
-    }
-
-    private static void appendDeviceInfo(StringBuilder reportString, Context currentPackageContext,
-                                         boolean addDeviceInfo) {
-        if (!addDeviceInfo) {
-            return;
-        }
-        reportString.append(MarkdownUtils.SECTION_SEPARATOR)
-            .append(AndroidUtils.getDeviceInfoMarkdownString(currentPackageContext, true));
-    }
-
-    private static void postPluginErrorNotification(Context currentPackageContext,
-                                                    Context termuxPackageContext,
-                                                    CharSequence title,
-                                                    String notificationTextString,
-                                                    ReportActivity.NewInstanceResult result) {
-        // Must ensure result code for PendingIntents and id for notification are unique otherwise will override previous
-        final int nextNotificationId = TermuxNotificationUtils.getNextNotificationId(termuxPackageContext);
-
-        final PendingIntent contentIntent = PendingIntent.getActivity(termuxPackageContext, nextNotificationId, result.contentIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-        final PendingIntent deleteIntent = createDeleteIntent(termuxPackageContext, nextNotificationId, result);
-
-        setupPluginCommandErrorsNotificationChannel(termuxPackageContext);
-
-        final CharSequence notificationTextCharSequence = MarkdownUtils.getSpannedMarkdownText(termuxPackageContext, notificationTextString);
-
-        final Notification.Builder builder = getPluginCommandErrorsNotificationBuilder(currentPackageContext, termuxPackageContext,
-            title, notificationTextCharSequence, notificationTextCharSequence, contentIntent, deleteIntent,
-            NotificationUtils.NOTIFICATION_MODE_VIBRATE);
-        if (builder == null) {
-            return;
-        }
-
-        final NotificationManager notificationManager = NotificationUtils.getNotificationManager(termuxPackageContext);
-        if (notificationManager != null) {
-            notificationManager.notify(nextNotificationId, builder.build());
-        }
-    }
-
-    private static PendingIntent createDeleteIntent(Context termuxPackageContext,
-                                                    int nextNotificationId,
-                                                    ReportActivity.NewInstanceResult result) {
-        if (result.deleteIntent == null) {
-            return null;
-        }
-        return PendingIntent.getBroadcast(termuxPackageContext, nextNotificationId, result.deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-    }
-
-    /**
-     * Get {@link Notification.Builder} for {@link TermuxConstants#TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_ID}
-     * and {@link TermuxConstants#TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_NAME}.
-     *
-     * @param currentPackageContext The {@link Context} of current package.
-     * @param termuxPackageContext The {@link Context} of termux package.
-     * @param title The title for the notification.
-     * @param notificationText The second line text of the notification.
-     * @param notificationBigText The full text of the notification that may optionally be styled.
-     * @param contentIntent The {@link PendingIntent} which should be sent when notification is clicked.
-     * @param deleteIntent The {@link PendingIntent} which should be sent when notification is deleted.
-     * @param notificationMode The notification mode. It must be one of {@code NotificationUtils.NOTIFICATION_MODE_*}.
-     * @return Returns the {@link Notification.Builder}.
-     */
     @Nullable
     public static Notification.Builder getPluginCommandErrorsNotificationBuilder(final Context currentPackageContext,
                                                                                  final Context termuxPackageContext,
@@ -479,10 +346,10 @@ public class TermuxPluginUtils {
                                                                                  final PendingIntent contentIntent,
                                                                                  final PendingIntent deleteIntent,
                                                                                  final int notificationMode) {
-        return TermuxNotificationUtils.getTermuxOrPluginAppNotificationBuilder(
+        return TermuxReportNotificationUtils.getNotificationBuilder(
             currentPackageContext, termuxPackageContext,
-            TermuxConstants.TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_ID, Notification.PRIORITY_HIGH,
-            title, notificationText, notificationBigText, contentIntent, deleteIntent, notificationMode);
+            title, notificationText, notificationBigText, contentIntent, deleteIntent,
+            notificationMode, TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR);
     }
 
     /**
@@ -492,11 +359,8 @@ public class TermuxPluginUtils {
      * @param context The {@link Context} for operations.
      */
     public static void setupPluginCommandErrorsNotificationChannel(final Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
-        NotificationUtils.setupNotificationChannel(context, TermuxConstants.TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_ID,
-            TermuxConstants.TERMUX_PLUGIN_COMMAND_ERRORS_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH);
+        TermuxReportNotificationUtils.setupNotificationChannel(context,
+            TermuxReportNotificationUtils.ReportType.PLUGIN_ERROR);
     }
 
     /**

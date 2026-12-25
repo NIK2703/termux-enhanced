@@ -126,8 +126,6 @@
     <string name="input_history_max_popup_limit_summary">Seules les %1$d premières entrées sont affichées dans la fenêtre de l’historique de saisie ; les autres sont accessibles via la saisie semi-automatique.</string>
     <string name="per_directory_input_history_title">Historique de saisie par répertoire</string>
     <string name="per_directory_input_history_summary">Conserver un historique de saisie distinct pour chaque répertoire de travail. Lorsque l\'option est désactivée, toutes les sessions partagent un historique commun.</string>
-    <string name="input_history_absorb_prefixes_title">Supprimer les préfixes plus courts lors de l’ajout à l’historique de saisie</string>
-    <string name="input_history_absorb_prefixes_summary">Lorsqu’un élément plus long est ajouté à l’historique de saisie, ses préfixes plus courts sont supprimés. Pour saisir un préfixe, balayez un élément vers la droite dans la fenêtre d’historique ou de saisie semi-automatique.</string>
     <string name="text_input_append_enter_title">Ajouter la touche Entrée lors de l\'envoi</string>
     <string name="directory_history_max_title">Nombre maximal de répertoires de travail dans l\'historique</string>
     <string name="restore_tabs_title">Restaurer les onglets au démarrage</string>
@@ -492,6 +490,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Survol d’une carte de terminal dans l’aperçu</string>
     <string name="terminal_haptic_scrollbar_mark_title">Lors du franchissement d’un repère en faisant glisser le curseur de la barre de défilement</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Incrément du geste avec les flèches dans le terminal</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Changer de terminal en faisant défiler le panneau d’onglets</string>
 
     <string name="terminal_margin_left_title">Marge gauche</string>
     <string name="terminal_margin_top_title">Marge supérieure</string>

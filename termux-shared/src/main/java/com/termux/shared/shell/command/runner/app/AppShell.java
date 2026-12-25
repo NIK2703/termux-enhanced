@@ -329,32 +329,14 @@ public final class AppShell {
      *                          failed to start the process.
      */
     private static void processAppShellResult(final AppShell appShell, ExecutionCommand executionCommand) {
-        if (appShell != null)
-        {
+        if (appShell != null) {
             executionCommand = appShell.mExecutionCommand;
         }
-
-        if (executionCommand == null) {
-            return;
-        }
-
-        if (executionCommand.shouldNotProcessResults()) {
-            Logger.logDebug(LOG_TAG, "Ignoring duplicate call to process \"" + executionCommand.getCommandIdAndLabelLogString() + "\" AppShell result");
-            return;
-        }
-
-        Logger.logDebug(LOG_TAG, "Processing \"" + executionCommand.getCommandIdAndLabelLogString() + "\" AppShell result");
-
-        if (appShell != null && appShell.mAppShellClient != null) {
-            appShell.mAppShellClient.onAppShellExited(appShell);
-        } else {
-            // If a callback is not set and execution command didn't fail, then we set success state now
-            // Otherwise, the callback host can set it himself when its done with the appShell
-            if (!executionCommand.isStateFailed())
-            {
-                executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
-            }
-        }
+        final AppShellClient client = appShell != null ? appShell.mAppShellClient : null;
+        final Runnable onExited = client != null
+            ? () -> client.onAppShellExited(appShell)
+            : null;
+        ShellUtils.processShellResult(executionCommand, LOG_TAG, "AppShell", onExited);
     }
 
     public ExecutionCommand getExecutionCommand() {

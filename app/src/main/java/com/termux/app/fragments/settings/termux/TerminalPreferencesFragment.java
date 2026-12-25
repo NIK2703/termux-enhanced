@@ -173,12 +173,14 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
             final boolean[] checked = {
                 prefs.isTerminalHapticOverviewCardHoverEnabled(),
                 prefs.isTerminalHapticScrollbarMarkEnabled(),
-                prefs.isTerminalHapticLongPressArrowStepEnabled()
+                prefs.isTerminalHapticLongPressArrowStepEnabled(),
+                prefs.isTerminalHapticTabStripScrollEnabled()
             };
             final CharSequence[] labels = {
                 ctx.getString(R.string.terminal_haptic_overview_card_hover_title),
                 ctx.getString(R.string.terminal_haptic_scrollbar_mark_title),
-                ctx.getString(R.string.terminal_haptic_long_press_arrow_step_title)
+                ctx.getString(R.string.terminal_haptic_long_press_arrow_step_title),
+                ctx.getString(R.string.terminal_haptic_tab_strip_scroll_title)
             };
 
             new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_TermuxActivity_Dialog)
@@ -189,6 +191,7 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
                     prefs.setTerminalHapticOverviewCardHoverEnabled(checked[0]);
                     prefs.setTerminalHapticScrollbarMarkEnabled(checked[1]);
                     prefs.setTerminalHapticLongPressArrowStepEnabled(checked[2]);
+                    prefs.setTerminalHapticTabStripScrollEnabled(checked[3]);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

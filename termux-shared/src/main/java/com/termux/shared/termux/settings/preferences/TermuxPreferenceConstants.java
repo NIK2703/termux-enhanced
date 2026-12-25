@@ -667,6 +667,13 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP = false;
 
         /**
+         * Whether switching terminals by scrolling the coupled tab strip plays a soft haptic
+         * tick, like crossing a mark on the scrollbar.
+         */
+        public static final String KEY_TERMINAL_HAPTIC_TAB_STRIP_SCROLL = "terminal-haptic-tab-strip-scroll";
+        public static final boolean DEFAULT_VALUE_TERMINAL_HAPTIC_TAB_STRIP_SCROLL = true;
+
+        /**
          * Where the OSC 9;4 progress bar is displayed outside the tab strip:
          * {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR} (status bar when visible, terminal
          * top in fullscreen), {@link #VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP} (always at

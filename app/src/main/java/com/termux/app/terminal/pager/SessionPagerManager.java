@@ -1938,20 +1938,6 @@ public final class SessionPagerManager {
 
         persistLeavingScrollPosition(selected);
 
-        // Record the keyboard state as it is NOW, while the page being left is still attached and
-        // the IME reading is honest. With "keyboard state follows tab switch" OFF the landed
-        // session's memory must not be used (that is the ON behaviour), yet the pager detaches the
-        // page it leaves and the system then drops the IME by itself — so "the state must not
-        // change" can only be honoured by re-asserting THIS reading afterwards.
-        //
-        // Skipped for a tab CREATE: a freshly-added session inherited the live keyboard state and is
-        // re-asserted by the create path itself. Capturing here would feed the generic switch
-        // re-assert below, which force-shows the keyboard on a create and regresses the pre-fix
-        // behaviour — the create already preserves the state on its own.
-        if (!mActivity.isKbStateCreateInProgress()) {
-            mActivity.captureKeyboardStateForSwitch();
-        }
-
         // Mark a page switch in progress so the per-page focus listener suppresses IME
         // hide/show churn while the old page loses focus and the new one gains it. Without it,
         // the focus listener of the page being left would pop the IME and the freshly-landed

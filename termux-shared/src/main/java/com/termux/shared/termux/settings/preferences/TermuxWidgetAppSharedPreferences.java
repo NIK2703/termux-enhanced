@@ -15,7 +15,7 @@ import com.termux.shared.termux.TermuxConstants;
 
 import java.util.UUID;
 
-public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences {
+public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
 
     private TermuxWidgetAppSharedPreferences(@NonNull Context context) {
         super(context,

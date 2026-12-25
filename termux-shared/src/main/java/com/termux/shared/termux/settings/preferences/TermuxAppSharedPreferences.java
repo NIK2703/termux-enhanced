@@ -1332,6 +1332,19 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     /**
+     * Whether scrolling the coupled tab strip to switch terminals plays a soft haptic tick
+     * whenever the strip marker moves onto another tab.
+     */
+    public boolean isTerminalHapticTabStripScrollEnabled() {
+        return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_TAB_STRIP_SCROLL,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_HAPTIC_TAB_STRIP_SCROLL);
+    }
+
+    public void setTerminalHapticTabStripScrollEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_TERMINAL_HAPTIC_TAB_STRIP_SCROLL, value);
+    }
+
+    /**
      * Where the OSC 9;4 progress bar is displayed outside the tab strip. An unknown value falls
      * back to the default status-bar mode.
      */

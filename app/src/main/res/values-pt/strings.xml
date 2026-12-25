@@ -153,8 +153,6 @@
     <string name="notification_wake_lock_held"> (wakelock ativo)</string>
     <string name="per_directory_input_history_summary">Manter um histórico de entrada separado para cada diretório de trabalho. Quando desativado, todas as sessões compartilham um histórico global.</string>
     <string name="per_directory_input_history_title">Histórico de entrada por diretório</string>
-    <string name="input_history_absorb_prefixes_title">Remover prefixos mais curtos ao adicionar ao histórico de entrada</string>
-    <string name="input_history_absorb_prefixes_summary">Quando um item mais longo é adicionado ao histórico de entrada, seus prefixos mais curtos são removidos. Para inserir um prefixo, deslize para a direita sobre um item na janela do histórico de entrada ou do autocompletar.</string>
     <string name="permission_run_command_description">executar comandos arbitrários no ambiente do Termux e acessar arquivos</string>
     <string name="permission_run_command_label">Executar comandos no ambiente do Termux</string>
     <string name="restore_preference_title">Restauração do contêiner do Termux</string>
@@ -457,6 +455,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Passar o cursor sobre um cartão de terminal na visão geral</string>
     <string name="terminal_haptic_scrollbar_mark_title">Cruzar uma marca ao arrastar o indicador da barra de rolagem</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Incremento do gesto de setas no terminal</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Alternar entre terminais ao rolar o painel de abas</string>
 
     <string name="terminal_margin_left_title">Margem esquerda</string>
     <string name="terminal_margin_top_title">Margem superior</string>

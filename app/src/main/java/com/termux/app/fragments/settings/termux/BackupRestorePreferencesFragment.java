@@ -33,6 +33,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 @Keep
 public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBase {
@@ -241,43 +242,36 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     // ---- Settings export / import (lightweight, no foreground service) ----
 
-    private void runSettingsExport(FragmentActivity activity, Uri uri) {
-        if (mSettingsRunning) {
-            return;
-        }
-        mSettingsRunning = true;
-        showSettingsProgressDialog(activity, R.string.settings_backup_progress);
+    private interface SettingsOperation {
+        void run(@NonNull Context appContext, @NonNull Uri uri, @NonNull String openError,
+                  @NonNull Runnable onDismiss, @NonNull Consumer<Error> callback);
+    }
 
-        final Context appContext = activity.getApplicationContext();
-        SettingsArchiveTask.runExport(appContext, uri,
-            appContext.getString(R.string.backup_error_open_output),
-            this::dismissSettingsDialog, error -> {
-                mSettingsRunning = false;
-                FragmentActivity a = getActivity();
-                if (a == null || a.isFinishing()) {
-                    return;
-                }
-                if (error == null) {
-                    showToast(a, R.string.settings_backup_success);
-                } else if (error == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
-                    showToast(a, R.string.backup_restore_cancelled);
-                } else {
-                    showToast(a, a.getString(R.string.settings_backup_failed)
-                        + ": " + Error.getMinimalErrorString(error));
-                }
-            });
+    private void runSettingsExport(FragmentActivity activity, Uri uri) {
+        runSettingsOperation(activity, uri, R.string.settings_backup_progress,
+            R.string.backup_error_open_output, SettingsArchiveTask::runExport,
+            R.string.settings_backup_success, 0, R.string.settings_backup_failed);
     }
 
     private void runSettingsImport(FragmentActivity activity, Uri uri) {
+        runSettingsOperation(activity, uri, R.string.settings_restore_progress,
+            R.string.error_settings_restore_open_input, SettingsArchiveTask::runImport,
+            R.string.settings_restore_success, R.string.settings_restart_required,
+            R.string.settings_restore_failed);
+    }
+
+    private void runSettingsOperation(@NonNull FragmentActivity activity, @NonNull Uri uri,
+                                      int progressRes, int openErrorRes,
+                                      @NonNull SettingsOperation operation,
+                                      int successRes, int extraSuccessRes, int failureRes) {
         if (mSettingsRunning) {
             return;
         }
         mSettingsRunning = true;
-        showSettingsProgressDialog(activity, R.string.settings_restore_progress);
+        showSettingsProgressDialog(activity, progressRes);
 
         final Context appContext = activity.getApplicationContext();
-        SettingsArchiveTask.runImport(appContext, uri,
-            appContext.getString(R.string.error_settings_restore_open_input),
+        operation.run(appContext, uri, appContext.getString(openErrorRes),
             this::dismissSettingsDialog, error -> {
                 mSettingsRunning = false;
                 FragmentActivity a = getActivity();
@@ -285,12 +279,14 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
                     return;
                 }
                 if (error == null) {
-                    showToast(a, R.string.settings_restore_success);
-                    showToast(a, R.string.settings_restart_required);
+                    showToast(a, successRes);
+                    if (extraSuccessRes != 0) {
+                        showToast(a, extraSuccessRes);
+                    }
                 } else if (error == TermuxSettingsBackupUtils.CANCELLED_ERROR) {
                     showToast(a, R.string.backup_restore_cancelled);
                 } else {
-                    showToast(a, a.getString(R.string.settings_restore_failed)
+                    showToast(a, a.getString(failureRes)
                         + ": " + Error.getMinimalErrorString(error));
                 }
             });
@@ -371,10 +367,6 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
      */
     private static final class SettingsArchiveTask {
 
-        private interface Callback {
-            void onFinished(@Nullable Error error);
-        }
-
         private interface Operation {
             @Nullable
             Error run();
@@ -384,24 +376,24 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
         static void runExport(@NonNull Context appContext, @NonNull Uri uri,
                               @NonNull String openError, @NonNull Runnable onDismiss,
-                              @NonNull Callback callback) {
+                              @NonNull Consumer<Error> callback) {
             start("SettingsExport", () -> export(appContext, uri, openError), onDismiss, callback);
         }
 
         static void runImport(@NonNull Context appContext, @NonNull Uri uri,
                               @NonNull String openError, @NonNull Runnable onDismiss,
-                              @NonNull Callback callback) {
+                              @NonNull Consumer<Error> callback) {
             start("SettingsRestore", () -> importSettings(appContext, uri, openError),
                 onDismiss, callback);
         }
 
         private static void start(@NonNull String threadName, @NonNull Operation operation,
-                                  @NonNull Runnable onDismiss, @NonNull Callback callback) {
+                                  @NonNull Runnable onDismiss, @NonNull Consumer<Error> callback) {
             new Thread(() -> {
                 final Error result = operation.run();
                 Handler handler = new Handler(Looper.getMainLooper());
                 handler.post(onDismiss);
-                handler.post(() -> callback.onFinished(result));
+                handler.post(() -> callback.accept(result));
             }, threadName).start();
         }
 

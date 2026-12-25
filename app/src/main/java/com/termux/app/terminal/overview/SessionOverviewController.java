@@ -134,6 +134,7 @@ public final class SessionOverviewController {
     private final Rect mScratchContentRect = new Rect();
     private final Rect mScratchWindowRect = new Rect();
     private final Rect mScratchScrollToBottomRect = new Rect();
+    private final RectF mScratchScrollToBottomRectF = new RectF();
     private final Rect mScratchHitRect = new Rect();
     private final Rect mScratchVisibleRect = new Rect();
     /** Scrollbar-thumb geometry of a session whose page may not be bound yet. */
@@ -774,251 +775,9 @@ public final class SessionOverviewController {
                     }
                 });
         mAddTabFlight = new OverviewAddTabFlightController(
-                new OverviewAddTabFlightController.Host() {
-                    @Override
-                    public boolean isShowing() {
-                        return mShowing;
-                    }
-                    @Nullable
-                    @Override
-                    public ImageButton addButton() {
-                        return mViews.addButton;
-                    }
-                    @Nullable
-                    @Override
-                    public FrameLayout ghostLayer() {
-                        return mViews.ghostLayer;
-                    }
-                    @Nullable
-                    @Override
-                    public View overlay() {
-                        return mViews.overlay;
-                    }
-                    @NonNull
-                    @Override
-                    public LayoutInflater inflater() {
-                        return mViews.inflater;
-                    }
-                    @NonNull
-                    @Override
-                    public Context context() {
-                        return mHost.getContext();
-                    }
-                    @Override
-                    public boolean isAtSessionLimit() {
-                        return SessionOverviewController.this.isAtSessionLimit();
-                    }
-                    @Override
-                    public boolean isReturnMorphActive() {
-                        return mAddButtonMorph.isReturnMorphActive();
-                    }
-                    @Override
-                    public int floatingButtonFill() {
-                        return mHost.getFloatingButtonFill();
-                    }
-                    @Override
-                    public int floatingButtonStroke() {
-                        return mHost.getFloatingButtonStroke();
-                    }
-                    @NonNull
-                    @Override
-                    public Resources resources() {
-                        return mHost.getResources();
-                    }
-                    @Override
-                    public boolean isCachedSchemeLight() {
-                        return mHost.isCachedSchemeLight();
-                    }
-                    @Nullable
-                    @Override
-                    public TermuxService service() {
-                        return mHost.getTermuxService();
-                    }
-                    @NonNull
-                    @Override
-                    public List<SessionOverviewCardView.Card> cards() {
-                        return mCards;
-                    }
-                    @Nullable
-                    @Override
-                    public TerminalSession currentSession() {
-                        return mHost.getCurrentSession();
-                    }
-                    @Override
-                    public void renderPreviewNow(@NonNull SessionOverviewCardView.Card card) {
-                        mPreviewScheduler.renderNow(card, previewTextSizeDp(), previewTypeface());
-                    }
-                    @Override
-                    public int previewTextSizeDp() {
-                        return SessionOverviewController.this.previewTextSizeDp();
-                    }
-                    @NonNull
-                    @Override
-                    public Typeface previewTypeface() {
-                        return SessionOverviewController.this.previewTypeface();
-                    }
-                    @NonNull
-                    @Override
-                    public OverviewCardTabMetrics cardTabMetrics() {
-                        return mCardTabMetrics;
-                    }
-                    @NonNull
-                    @Override
-                    public OverviewCardBinder cardBinder() {
-                        return mCardBinder;
-                    }
-                    @Override
-                    public int cardWidth() {
-                        return mCardWidth;
-                    }
-                    @Override
-                    public int cardHeight() {
-                        return mCardHeight;
-                    }
-                    @Override
-                    public int cardStrokeWidth() {
-                        return mCardStrokeWidth;
-                    }
-                    @Override
-                    public void finishCardAppearance(@NonNull SessionOverviewCardView.Card card) {
-                        SessionOverviewController.this.finishCardAppearance(card);
-                    }
-                    @Override
-                    public void applyOverviewBackgroundAfterReveal() {
-                        SessionOverviewController.this.applyOverviewBackgroundAfterReveal();
-                    }
-                    @Override
-                    public void scheduleAllPreviews() {
-                        mPreviewScheduler.scheduleAll();
-                    }
-                    @Override
-                    public void showAddButton() {
-                        mAddButtonVisibility.show();
-                    }
-                    @Override
-                    public void hideAddButton() {
-                        mAddButtonVisibility.setVisible(false);
-                    }
-                    @Override
-                    public void cancelHideAddButton() {
-                        mAddButtonVisibility.cancelHide();
-                    }
-                    @Override
-                    public void resetAddButton() {
-                        if (mViews.addButton != null) {
-                            OverviewAppearanceAnimation.reset(mViews.addButton);
-                        }
-                    }
-                });
+                new AddTabFlightHost());
         mTerminalAddFlight = new OverviewTerminalAddFlightController(
-                new OverviewTerminalAddFlightController.Host() {
-                    @Override
-                    public boolean isShowing() {
-                        return mShowing;
-                    }
-                    @Override
-                    public boolean isAtSessionLimit() {
-                        return SessionOverviewController.this.isAtSessionLimit();
-                    }
-                    @Override
-                    public boolean isAddButtonHoverTarget() {
-                        return mAddButtonHover.isTarget();
-                    }
-                    @Override
-                    public void resetAddButtonHover() {
-                        mAddButtonHover.reset();
-                    }
-                    @Nullable
-                    @Override
-                    public ImageButton addButton() {
-                        return mViews.addButton;
-                    }
-                    @Nullable
-                    @Override
-                    public FrameLayout overlay() {
-                        return mViews.overlay;
-                    }
-                    @Nullable
-                    @Override
-                    public int[] contentOrigin(@NonNull int[] out) {
-                        return SessionOverviewController.this.contentOrigin(out);
-                    }
-                    @NonNull
-                    @Override
-                    public Resources resources() {
-                        return mHost.getResources();
-                    }
-                    @Override
-                    public boolean isCachedSchemeLight() {
-                        return mHost.isCachedSchemeLight();
-                    }
-                    @Override
-                    public int floatingButtonFill() {
-                        return mHost.getFloatingButtonFill();
-                    }
-                    @Override
-                    public int floatingButtonStroke() {
-                        return mHost.getFloatingButtonStroke();
-                    }
-                    @NonNull
-                    @Override
-                    public Context context() {
-                        return mHost.getContext();
-                    }
-                    @Nullable
-                    @Override
-                    public TermuxTerminalSessionActivityClient client() {
-                        return mHost.getTermuxTerminalSessionClient();
-                    }
-                    @Override
-                    public int sessionCount() {
-                        final TermuxService service = mHost.getTermuxService();
-                        return service != null ? service.getTermuxSessionsSize() : 0;
-                    }
-                    @NonNull
-                    @Override
-                    public List<SessionOverviewCardView.Card> cards() {
-                        return mCards;
-                    }
-                    @Override
-                    public void finishCardAppearance(@NonNull SessionOverviewCardView.Card card) {
-                        SessionOverviewController.this.finishCardAppearance(card);
-                    }
-                    @Override
-                    public void applyOverviewBackgroundAfterReveal() {
-                        SessionOverviewController.this.applyOverviewBackgroundAfterReveal();
-                    }
-                    @Override
-                    public void scheduleAllPreviews() {
-                        mPreviewScheduler.scheduleAll();
-                    }
-                    @Override
-                    public void showAddButton() {
-                        mAddButtonVisibility.show();
-                    }
-                    @Override
-                    public void hideAddButton() {
-                        mAddButtonVisibility.setVisible(false);
-                    }
-                    @Override
-                    public void cancelHideAddButton() {
-                        mAddButtonVisibility.cancelHide();
-                    }
-                    @Override
-                    public void resetAddButton() {
-                        if (mViews.addButton != null) {
-                            OverviewAppearanceAnimation.reset(mViews.addButton);
-                        }
-                    }
-                    @Override
-                    public void releaseGridHold(boolean settle) {
-                        releaseTerminalAddGridHold(settle);
-                    }
-                    @Override
-                    public boolean isClosingTransitionActive() {
-                        return mClosingTransition != null;
-                    }
-                }, mAddTabFlight);
+                new TerminalAddFlightHost(), mAddTabFlight);
         reloadDimensions();
         updateOverviewBackdropAlpha();
         mAutoScrollBandPx = TermuxActivityUtils.dpToPx(
@@ -3439,7 +3198,7 @@ public final class SessionOverviewController {
             transition.stretchGlyphGrid = stretchGlyphGridEnabled();
             transition.frame = createTerminalFrame(activeSession,
                     terminalContent.width(), terminalContent.height(),
-                    terminalTextSizeDp(), transition.stretchGlyphGrid);
+                    terminalTextSizeDp(), transition.stretchGlyphGrid, 0, 0);
             if (transition.frame == null) {
                 return;
             }
@@ -3895,9 +3654,25 @@ public final class SessionOverviewController {
      * destination before the pager switches pages, so the closing flight can fade the handle in
      * on the terminal it is returning to even when that page is not bound yet.
      */
+    private interface ScrollBoundsComputer {
+        boolean compute(@NonNull TerminalView geometryView, @NonNull TerminalEmulator emulator,
+                        int topRow, int savedTranscriptRows, @NonNull RectF out);
+    }
+
     private boolean resolveScrollbarThumbRect(@NonNull TerminalSession session,
                                               @NonNull int[] origin,
                                               @NonNull Rect out) {
+        return resolveScrollAnchoredRect(session, origin, out, mScratchThumbRect,
+                (geometryView, emulator, topRow, savedTranscriptRows, localOut) ->
+                        geometryView.computeScrollbarThumbBounds(
+                                emulator, topRow, savedTranscriptRows, localOut));
+    }
+
+    private boolean resolveScrollAnchoredRect(@NonNull TerminalSession session,
+                                              @NonNull int[] origin,
+                                              @NonNull Rect out,
+                                              @NonNull RectF localBounds,
+                                              @NonNull ScrollBoundsComputer computer) {
         final TerminalView geometryView = mHost.getActiveTerminalView();
         if (geometryView == null || geometryView.getWidth() <= 0
                 || geometryView.getHeight() <= 0) {
@@ -3918,20 +3693,19 @@ public final class SessionOverviewController {
             savedTranscriptRows = 0;
         } else {
             // The page will restore this stored position when it binds. Use the same values and
-            // let computeScrollbarThumbBounds() apply the proportional transcript remap.
+            // let the bounds computation apply the proportional transcript remap.
             topRow = mHost.getTextInputState().getScrollTopRow(session);
             savedTranscriptRows = mHost.getTextInputState().getScrollTranscriptRows(session);
         }
-        if (!geometryView.computeScrollbarThumbBounds(emulator, topRow, savedTranscriptRows,
-                mScratchThumbRect)) {
+        if (!computer.compute(geometryView, emulator, topRow, savedTranscriptRows, localBounds)) {
             return false;
         }
         final Rect terminalWindow = OverviewGhostGeometry.windowRectOf(geometryView);
         out.set(
-                terminalWindow.left + Math.round(mScratchThumbRect.left),
-                terminalWindow.top + Math.round(mScratchThumbRect.top),
-                terminalWindow.left + Math.round(mScratchThumbRect.right),
-                terminalWindow.top + Math.round(mScratchThumbRect.bottom));
+                terminalWindow.left + Math.round(localBounds.left),
+                terminalWindow.top + Math.round(localBounds.top),
+                terminalWindow.left + Math.round(localBounds.right),
+                terminalWindow.top + Math.round(localBounds.bottom));
         OverviewGhostGeometry.offsetRect(out, origin, out);
         return !out.isEmpty();
     }
@@ -4164,6 +3938,23 @@ public final class SessionOverviewController {
         return true;
     }
 
+    @NonNull
+    private static ValueAnimator createFlightAnimator(
+            @NonNull ValueAnimator.AnimatorUpdateListener updateListener,
+            @NonNull Runnable onFinished) {
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
+        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
+        animator.addUpdateListener(updateListener);
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                onFinished.run();
+            }
+        });
+        return animator;
+    }
+
     private void startTransition(@NonNull Transition transition) {
         if (mTransition != transition || transition.started) {
             return;
@@ -4183,20 +3974,11 @@ public final class SessionOverviewController {
         installOpeningTabFlights(transition);
         applyTransitionProgress(transition, 0f);
 
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation ->
-                applyTransitionProgress(transition,
-                        (float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                finishTransition(transition);
-            }
-        });
-        transition.animator = animator;
-        animator.start();
+        transition.animator = createFlightAnimator(
+                animation -> applyTransitionProgress(transition,
+                        (float) animation.getAnimatedValue()),
+                () -> finishTransition(transition));
+        transition.animator.start();
     }
 
     /**
@@ -4238,24 +4020,33 @@ public final class SessionOverviewController {
         // The scrollbar thumb keeps moving right for the whole flight, but its fade finishes at
         // the midpoint so it does not compete with the terminal frame on the way in. The marks
         // follow the same fade split, staying put while the handle slides away.
-        if (transition.scrollbarMarksGhost != null) {
-            transition.scrollbarMarksGhost.setAlpha(
-                    SessionOverviewTransitionMath.openingScrollbarMarksAlpha(p));
+        applyScrollbarGhostProgress(transition.scrollbarMarksGhost,
+                SessionOverviewTransitionMath.openingScrollbarMarksAlpha(p),
+                transition.scrollbarThumbGhost,
+                transition.scrollToBottomButtonGhost,
+                SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
+                        p, transition.scrollbarThumbShiftPx),
+                SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p),
+                transition.scrollToBottomButtonSourceAlpha);
+    }
+
+    private static void applyScrollbarGhostProgress(@Nullable View marksGhost,
+                                                    float marksAlpha,
+                                                    @Nullable View thumbGhost,
+                                                    @Nullable View scrollToBottomButtonGhost,
+                                                    float thumbTranslation,
+                                                    float thumbAlpha,
+                                                    float buttonAlphaMultiplier) {
+        if (marksGhost != null) {
+            marksGhost.setAlpha(marksAlpha);
         }
-        if (transition.scrollbarThumbGhost != null) {
-            transition.scrollbarThumbGhost.setTranslationX(
-                    SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
-                            p, transition.scrollbarThumbShiftPx));
-            transition.scrollbarThumbGhost.setAlpha(
-                    SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p));
+        if (thumbGhost != null) {
+            thumbGhost.setTranslationX(thumbTranslation);
+            thumbGhost.setAlpha(thumbAlpha);
         }
-        if (transition.scrollToBottomButtonGhost != null) {
-            transition.scrollToBottomButtonGhost.setTranslationX(
-                    SessionOverviewTransitionMath.openingScrollbarThumbTranslation(
-                            p, transition.scrollbarThumbShiftPx));
-            transition.scrollToBottomButtonGhost.setAlpha(
-                    transition.scrollToBottomButtonSourceAlpha
-                            * SessionOverviewTransitionMath.openingScrollbarThumbAlpha(p));
+        if (scrollToBottomButtonGhost != null) {
+            scrollToBottomButtonGhost.setTranslationX(thumbTranslation);
+            scrollToBottomButtonGhost.setAlpha(buttonAlphaMultiplier * thumbAlpha);
         }
     }
 
@@ -4739,9 +4530,11 @@ public final class SessionOverviewController {
         // keeps the flight geometry stable. The frame starts at the overview pitch and switches
         // to the live terminal pitch halfway through the expansion.
         final boolean stretchGlyphGrid = stretchGlyphGridEnabled();
+        final int previewWidth = stretchGlyphGrid ? cardPreviewTargetWidth(card) : 0;
+        final int previewHeight = stretchGlyphGrid ? cardPreviewTargetHeight(card) : 0;
         final TerminalFrameSource frame = createTerminalFrame(card.model.session,
                 terminalTarget.width(), terminalTarget.height(),
-                previewTextSizeDp(), stretchGlyphGrid);
+                previewTextSizeDp(), stretchGlyphGrid, previewWidth, previewHeight);
         if (frame == null) {
             return null;
         }
@@ -4790,11 +4583,14 @@ public final class SessionOverviewController {
     private TerminalFrameSource createTerminalFrame(@NonNull TerminalSession session,
                                                     int width, int height,
                                                     int initialTextSizeDp,
-                                                    boolean stretchGlyphGrid) {
+                                                    boolean stretchGlyphGrid,
+                                                    int stretchedPreviewTargetWidth,
+                                                    int stretchedPreviewTargetHeight) {
         try {
             return new TerminalFrameSource(session, mRasterizer, width, height,
                     initialTextSizeDp, previewDensity(), previewTypeface(),
                     previewBackgroundTransparency(), stretchGlyphGrid,
+                    stretchedPreviewTargetWidth, stretchedPreviewTargetHeight,
                     () -> scrollTopRow(session));
         } catch (RuntimeException ignored) {
             return null;
@@ -5046,38 +4842,15 @@ public final class SessionOverviewController {
     private boolean resolveScrollToBottomButtonRect(@NonNull TerminalSession session,
                                                     @NonNull int[] origin,
                                                     @NonNull Rect out) {
-        final TerminalView geometryView = mHost.getActiveTerminalView();
-        if (geometryView == null || geometryView.getWidth() <= 0
-                || geometryView.getHeight() <= 0) {
-            return false;
-        }
-        final TerminalEmulator emulator = session.getEmulator();
-        if (emulator == null) {
-            return false;
-        }
-        final TerminalView targetView = resolveBoundTerminalView(session);
-        final int topRow;
-        final int savedTranscriptRows;
-        if (targetView != null && targetView.getWidth() > 0 && targetView.getHeight() > 0
-                && targetView.getCurrentSession() == session) {
-            topRow = targetView.getTopRow();
-            savedTranscriptRows = 0;
-        } else {
-            topRow = mHost.getTextInputState().getScrollTopRow(session);
-            savedTranscriptRows = mHost.getTextInputState().getScrollTranscriptRows(session);
-        }
-        if (!geometryView.computeScrollToBottomButtonBounds(emulator, topRow, savedTranscriptRows,
-                mScratchScrollToBottomRect)) {
-            return false;
-        }
-        final Rect terminalWindow = OverviewGhostGeometry.windowRectOf(geometryView);
-        out.set(
-                terminalWindow.left + mScratchScrollToBottomRect.left,
-                terminalWindow.top + mScratchScrollToBottomRect.top,
-                terminalWindow.left + mScratchScrollToBottomRect.right,
-                terminalWindow.top + mScratchScrollToBottomRect.bottom);
-        OverviewGhostGeometry.offsetRect(out, origin, out);
-        return !out.isEmpty();
+        return resolveScrollAnchoredRect(session, origin, out, mScratchScrollToBottomRectF,
+                (geometryView, emulator, topRow, savedTranscriptRows, localOut) -> {
+                    if (!geometryView.computeScrollToBottomButtonBounds(emulator, topRow,
+                            savedTranscriptRows, mScratchScrollToBottomRect)) {
+                        return false;
+                    }
+                    localOut.set(mScratchScrollToBottomRect);
+                    return true;
+                });
     }
 
     /**
@@ -5659,20 +5432,11 @@ public final class SessionOverviewController {
         transition.backgroundTransition = true;
         applyClosingProgress(transition, 0f);
 
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation ->
-                applyClosingProgress(transition,
-                        (float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                finishClosingTransition(transition);
-            }
-        });
-        transition.animator = animator;
-        animator.start();
+        transition.animator = createFlightAnimator(
+                animation -> applyClosingProgress(transition,
+                        (float) animation.getAnimatedValue()),
+                () -> finishClosingTransition(transition));
+        transition.animator.start();
     }
 
     /**
@@ -5728,25 +5492,14 @@ public final class SessionOverviewController {
         // The reverse thumb copy slides back left across the whole expansion and fades in during
         // the second half, landing fully visible as the terminal reaches its final frame. The
         // marks return from full transparency over the same second half.
-        if (transition.scrollbarMarksGhost != null) {
-            transition.scrollbarMarksGhost.setAlpha(
-                    SessionOverviewTransitionMath.closingScrollbarMarksAlpha(p));
-        }
-        if (transition.scrollbarThumbGhost != null) {
-            transition.scrollbarThumbGhost.setTranslationX(
-                    SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
-                            p, transition.scrollbarThumbShiftPx));
-            transition.scrollbarThumbGhost.setAlpha(
-                    SessionOverviewTransitionMath.closingScrollbarThumbAlpha(p));
-        }
-        if (transition.scrollToBottomButtonGhost != null) {
-            transition.scrollToBottomButtonGhost.setTranslationX(
-                    SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
-                            p, transition.scrollbarThumbShiftPx));
-            transition.scrollToBottomButtonGhost.setAlpha(
-                    transition.scrollToBottomButtonTargetAlpha
-                            * SessionOverviewTransitionMath.closingScrollbarThumbAlpha(p));
-        }
+        applyScrollbarGhostProgress(transition.scrollbarMarksGhost,
+                SessionOverviewTransitionMath.closingScrollbarMarksAlpha(p),
+                transition.scrollbarThumbGhost,
+                transition.scrollToBottomButtonGhost,
+                SessionOverviewTransitionMath.closingScrollbarThumbTranslation(
+                        p, transition.scrollbarThumbShiftPx),
+                SessionOverviewTransitionMath.closingScrollbarThumbAlpha(p),
+                transition.scrollToBottomButtonTargetAlpha);
         // The expanding frame owns the selected card's outline for the whole exit flight. The
         // card's own outline stays hidden so the initial frame does not paint the same
         // translucent stroke twice.
@@ -7618,6 +7371,12 @@ public final class SessionOverviewController {
             // The card endpoint uses the same stretched mapping as the preview. With the
             // option off this restores the historical width-fit/top-crop frame.
             transition.frame.setStretchToFill(transition.stretchGlyphGrid);
+            if (transition.stretchGlyphGrid) {
+                final SessionOverviewCardView.Card card = transition.activeCard;
+                transition.frame.setStretchedPreviewTarget(
+                        card != null ? cardPreviewTargetWidth(card) : 0,
+                        card != null ? cardPreviewTargetHeight(card) : 0);
+            }
         }
     }
 
@@ -7627,7 +7386,22 @@ public final class SessionOverviewController {
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
             transition.frame.setStretchToFill(transition.stretchGlyphGrid);
+            if (transition.stretchGlyphGrid) {
+                transition.frame.setStretchedPreviewTarget(0, 0);
+            }
         }
+    }
+
+    /** Resting preview width used to fit the card side of a stretched flight. */
+    private int cardPreviewTargetWidth(@NonNull SessionOverviewCardView.Card card) {
+        final int width = card.views.preview.getWidth();
+        return width > 0 ? width : mCardWidth;
+    }
+
+    /** Resting preview height used to fit the card side of a stretched flight. */
+    private int cardPreviewTargetHeight(@NonNull SessionOverviewCardView.Card card) {
+        final int height = card.views.preview.getHeight();
+        return height > 0 ? height : mCardHeight;
     }
 
     /** Whether hovering over a terminal card in overview plays a soft haptic tick. */
@@ -8216,6 +7990,200 @@ public final class SessionOverviewController {
     }
 
     /** Everything owned by one closing expansion, released as a unit. */
+    /** Shared card-chrome callbacks used by both add-flight controller hosts. */
+    private abstract class CardChromeFlightHost {
+        public boolean isShowing() {
+            return mShowing;
+        }
+
+        public boolean isAtSessionLimit() {
+            return SessionOverviewController.this.isAtSessionLimit();
+        }
+
+        @Nullable
+        public ImageButton addButton() {
+            return mViews.addButton;
+        }
+
+        @Nullable
+        public FrameLayout overlay() {
+            return mViews.overlay;
+        }
+
+        @NonNull
+        public Context context() {
+            return mHost.getContext();
+        }
+
+        @NonNull
+        public Resources resources() {
+            return mHost.getResources();
+        }
+
+        public boolean isCachedSchemeLight() {
+            return mHost.isCachedSchemeLight();
+        }
+
+        public int floatingButtonFill() {
+            return mHost.getFloatingButtonFill();
+        }
+
+        public int floatingButtonStroke() {
+            return mHost.getFloatingButtonStroke();
+        }
+
+        @NonNull
+        public List<SessionOverviewCardView.Card> cards() {
+            return mCards;
+        }
+
+        public void finishCardAppearance(@NonNull SessionOverviewCardView.Card card) {
+            SessionOverviewController.this.finishCardAppearance(card);
+        }
+
+        public void applyOverviewBackgroundAfterReveal() {
+            SessionOverviewController.this.applyOverviewBackgroundAfterReveal();
+        }
+
+        public void scheduleAllPreviews() {
+            mPreviewScheduler.scheduleAll();
+        }
+
+        public void showAddButton() {
+            mAddButtonVisibility.show();
+        }
+
+        public void hideAddButton() {
+            mAddButtonVisibility.setVisible(false);
+        }
+
+        public void cancelHideAddButton() {
+            mAddButtonVisibility.cancelHide();
+        }
+
+        public void resetAddButton() {
+            if (mViews.addButton != null) {
+                OverviewAppearanceAnimation.reset(mViews.addButton);
+            }
+        }
+    }
+
+    private final class AddTabFlightHost extends CardChromeFlightHost
+            implements OverviewAddTabFlightController.Host {
+        @Nullable
+        @Override
+        public FrameLayout ghostLayer() {
+            return mViews.ghostLayer;
+        }
+
+        @NonNull
+        @Override
+        public LayoutInflater inflater() {
+            return mViews.inflater;
+        }
+
+        @Override
+        public boolean isReturnMorphActive() {
+            return mAddButtonMorph.isReturnMorphActive();
+        }
+
+        @Nullable
+        @Override
+        public TermuxService service() {
+            return mHost.getTermuxService();
+        }
+
+        @Nullable
+        @Override
+        public TerminalSession currentSession() {
+            return mHost.getCurrentSession();
+        }
+
+        @Override
+        public void renderPreviewNow(@NonNull SessionOverviewCardView.Card card) {
+            mPreviewScheduler.renderNow(card, previewTextSizeDp(), previewTypeface());
+        }
+
+        @Override
+        public int previewTextSizeDp() {
+            return SessionOverviewController.this.previewTextSizeDp();
+        }
+
+        @NonNull
+        @Override
+        public Typeface previewTypeface() {
+            return SessionOverviewController.this.previewTypeface();
+        }
+
+        @NonNull
+        @Override
+        public OverviewCardTabMetrics cardTabMetrics() {
+            return mCardTabMetrics;
+        }
+
+        @NonNull
+        @Override
+        public OverviewCardBinder cardBinder() {
+            return mCardBinder;
+        }
+
+        @Override
+        public int cardWidth() {
+            return mCardWidth;
+        }
+
+        @Override
+        public int cardHeight() {
+            return mCardHeight;
+        }
+
+        @Override
+        public int cardStrokeWidth() {
+            return mCardStrokeWidth;
+        }
+    }
+
+    private final class TerminalAddFlightHost extends CardChromeFlightHost
+            implements OverviewTerminalAddFlightController.Host {
+        @Override
+        public boolean isAddButtonHoverTarget() {
+            return mAddButtonHover.isTarget();
+        }
+
+        @Override
+        public void resetAddButtonHover() {
+            mAddButtonHover.reset();
+        }
+
+        @Nullable
+        @Override
+        public int[] contentOrigin(@NonNull int[] out) {
+            return SessionOverviewController.this.contentOrigin(out);
+        }
+
+        @Nullable
+        @Override
+        public TermuxTerminalSessionActivityClient client() {
+            return mHost.getTermuxTerminalSessionClient();
+        }
+
+        @Override
+        public int sessionCount() {
+            final TermuxService service = mHost.getTermuxService();
+            return service != null ? service.getTermuxSessionsSize() : 0;
+        }
+
+        @Override
+        public void releaseGridHold(boolean settle) {
+            releaseTerminalAddGridHold(settle);
+        }
+
+        @Override
+        public boolean isClosingTransitionActive() {
+            return mClosingTransition != null;
+        }
+    }
+
     private static final class ClosingTransition {
         final SessionOverviewCardView.Card card;
         final TerminalSession session;
@@ -9044,11 +9012,29 @@ public final class SessionOverviewController {
 
         @NonNull
         private final TerminalFrameSource mSource;
+        private int mIntrinsicWidth;
+        private int mIntrinsicHeight;
         private int mAlpha = 255;
 
         LiveTerminalDrawable(@NonNull TerminalFrameSource source) {
             mSource = source;
-            source.setInvalidationCallback(this::invalidateSelf);
+            mIntrinsicWidth = source.getFrontRenderWidth();
+            mIntrinsicHeight = source.getFrontRenderHeight();
+            source.setInvalidationCallback(this::onSourceChanged);
+        }
+
+        private void onSourceChanged() {
+            final int width = mSource.getFrontRenderWidth();
+            final int height = mSource.getFrontRenderHeight();
+            if (width != mIntrinsicWidth || height != mIntrinsicHeight) {
+                mIntrinsicWidth = width;
+                mIntrinsicHeight = height;
+                final Callback callback = getCallback();
+                if (callback instanceof TopCropImageView) {
+                    ((TopCropImageView) callback).refreshDrawableGeometry();
+                }
+            }
+            invalidateSelf();
         }
 
         @Override
@@ -9058,12 +9044,12 @@ public final class SessionOverviewController {
 
         @Override
         public int getIntrinsicWidth() {
-            return mSource.getWidth();
+            return mIntrinsicWidth;
         }
 
         @Override
         public int getIntrinsicHeight() {
-            return mSource.getHeight();
+            return mIntrinsicHeight;
         }
 
         @Override

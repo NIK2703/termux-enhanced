@@ -13,7 +13,7 @@ import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_API_APP;
 import com.termux.shared.termux.TermuxConstants;
 
-public class TermuxAPIAppSharedPreferences extends AppSharedPreferences {
+public class TermuxAPIAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
 
     private TermuxAPIAppSharedPreferences(@NonNull Context context) {
         super(context,

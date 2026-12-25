@@ -455,32 +455,29 @@ public final class TerminalRenderer {
      * generation is preserved across viewport shifts and changes on cell/style mutations.
      * Allocated lazily on the first stretched-grid frame so natural-grid live and preview
      * renderers never pay for it.
-     */
-    private VisualRunCacheTable mVisualRunCache;
-
-    /**
-     * Fixed-bucket LRU cache keyed by {@link TerminalRow#getContentGeneration()}, mirroring
-     * Ghostty's {@code CacheTable} (power-of-two buckets, a small LRU list per bucket). Every
-     * bucket hit rotates the entry to the newest slot in plain arrays, avoiding the linked-list
-     * node unlink/relink that an access-ordered {@link LinkedHashMap} performs for every visible
-     * row on every frame. The content generation is preserved when a snapshot row shifts into a
-     * different viewport slot during scrolling, so a shifted row reuses its recorded run metadata
-     * instead of re-recording it under the slot's new {@link TerminalRow} object. The 64 buckets
-     * of 8 entries keep active screen rows comfortably below the per-bucket capacity while
-     * bounding memory to 512 entries; old rows are replaced instead of growing the table. Entry
-     * validity is still verified by {@link VisualRunCacheEntry#matches}.
-     */
-    /**
-     * Composite lookup key for a visual-row cache entry.
      *
-     * <p>Content identity alone is no longer unique per screen row: two identical lines share
-     * the same content-addressed generation. Including the row-local render inputs keeps rows
-     * that differ only in cursor or selection in separate slots instead of evicting each other
-     * every frame. Cursor shape and the OSC 12 override are normalized away for rows without the
-     * cursor, matching {@link VisualRunCacheEntry#matches}, so DECSCUSR or a cursor-colour change
-     * re-keys only the one row that owns the cursor. {@code matches()} remains the authoritative
-     * check in case two different inputs mix to the same 64-bit key.</p>
+     * <p>The fixed-bucket LRU layout mirrors Ghostty's {@code CacheTable} and bounds the table to
+     * 512 entries; entry validity is verified by {@link VisualRunCacheEntry#matches}.</p>
      */
+    private FixedBucketLruCache<VisualRunCacheEntry> mVisualRunCache;
+
+    private static final FixedBucketLruCache.EntryPolicy<VisualRunCacheEntry> VISUAL_RUN_CACHE_POLICY =
+        new FixedBucketLruCache.EntryPolicy<VisualRunCacheEntry>() {
+            @Override
+            public VisualRunCacheEntry create() {
+                return new VisualRunCacheEntry();
+            }
+
+            @Override
+            public boolean canRecycle(VisualRunCacheEntry entry) {
+                // A row processed earlier in the current visual frame is still referenced by
+                // mVisualRowEntries until the text pass finishes. Reusing an evicted entry now
+                // would let the next miss overwrite that row's spans and decorations; only
+                // recycle entries no current frame can still read.
+                return !entry.pinned;
+            }
+        };
+
     private long visualRunCacheKey(TerminalRow line, int columns, int cursorX, int cursorShape,
                                    int cursorOverrideColor, int selectionX1, int selectionX2,
                                    boolean reverseVideo, long paletteHash) {
@@ -503,119 +500,6 @@ public final class TerminalRenderer {
 
     private static long mixVisualRunKey(long hash, long value) {
         return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
-    }
-
-    private static final class VisualRunCacheTable {
-        private static final int BUCKET_COUNT = 64;
-        private static final int BUCKET_SIZE = 8;
-        private static final int BUCKET_MASK = BUCKET_COUNT - 1;
-        private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
-
-        private final long[] mKeys = new long[SLOT_COUNT];
-        private final VisualRunCacheEntry[] mValues = new VisualRunCacheEntry[SLOT_COUNT];
-        private final byte[] mLengths = new byte[BUCKET_COUNT];
-        /**
-         * Small pool of evicted entries, reusing their already-grown run/text/minifont arrays
-         * instead of allocating a fresh VisualRunCacheEntry on the next miss.
-         */
-        private static final int FREE_ENTRY_LIMIT = 16;
-        private final VisualRunCacheEntry[] mFreeEntries =
-            new VisualRunCacheEntry[FREE_ENTRY_LIMIT];
-        private int mFreeCount;
-
-        VisualRunCacheEntry createEntry() {
-            if (mFreeCount > 0) {
-                final VisualRunCacheEntry recycled = mFreeEntries[--mFreeCount];
-                mFreeEntries[mFreeCount] = null;
-                return recycled;
-            }
-            return new VisualRunCacheEntry();
-        }
-
-        private void recycle(VisualRunCacheEntry entry) {
-            // A row processed earlier in the current visual frame is still referenced by
-            // mVisualRowEntries until the text pass finishes. Reusing an evicted entry now would
-            // let the next miss overwrite that row's spans and decorations; only recycle entries
-            // no current frame can still read.
-            if (entry != null && !entry.pinned && mFreeCount < mFreeEntries.length) {
-                mFreeEntries[mFreeCount++] = entry;
-            }
-        }
-
-        private static int bucketOf(long key) {
-            long hash = key * 0x9E3779B97F4A7C15L;
-            hash ^= hash >>> 32;
-            return (int) hash & BUCKET_MASK;
-        }
-
-        VisualRunCacheEntry get(long key) {
-            final int bucket = bucketOf(key);
-            final int base = bucket * BUCKET_SIZE;
-            final int length = mLengths[bucket];
-            for (int i = length - 1; i >= 0; i--) {
-                final int slot = base + i;
-                if (mKeys[slot] != key) {
-                    continue;
-                }
-                final VisualRunCacheEntry value = mValues[slot];
-                if (i != length - 1) {
-                    // Move the accessed entry to the newest slot; older entries shift down.
-                    final int moved = length - 1 - i;
-                    System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                    System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                    mKeys[base + length - 1] = key;
-                    mValues[base + length - 1] = value;
-                }
-                return value;
-            }
-            return null;
-        }
-
-        void put(long key, VisualRunCacheEntry value) {
-            final int bucket = bucketOf(key);
-            final int base = bucket * BUCKET_SIZE;
-            final int length = mLengths[bucket];
-            for (int i = length - 1; i >= 0; i--) {
-                final int slot = base + i;
-                if (mKeys[slot] != key) {
-                    continue;
-                }
-                final VisualRunCacheEntry previous = mValues[slot];
-                if (i != length - 1) {
-                    final int moved = length - 1 - i;
-                    System.arraycopy(mKeys, slot + 1, mKeys, slot, moved);
-                    System.arraycopy(mValues, slot + 1, mValues, slot, moved);
-                    mKeys[base + length - 1] = key;
-                }
-                mValues[base + length - 1] = value;
-                if (previous != value) {
-                    recycle(previous);
-                }
-                return;
-            }
-            if (length < BUCKET_SIZE) {
-                mKeys[base + length] = key;
-                mValues[base + length] = value;
-                mLengths[bucket] = (byte) (length + 1);
-                return;
-            }
-            // Full bucket: evict the least-recently-used entry and append the new one.
-            final int last = BUCKET_SIZE - 1;
-            final VisualRunCacheEntry evicted = mValues[base];
-            System.arraycopy(mKeys, base + 1, mKeys, base, last);
-            System.arraycopy(mValues, base + 1, mValues, base, last);
-            mKeys[base + last] = key;
-            mValues[base + last] = value;
-            recycle(evicted);
-        }
-
-        void clear() {
-            Arrays.fill(mKeys, 0L);
-            Arrays.fill(mValues, null);
-            Arrays.fill(mLengths, (byte) 0);
-            Arrays.fill(mFreeEntries, null);
-            mFreeCount = 0;
-        }
     }
 
     /**
@@ -646,12 +530,22 @@ public final class TerminalRenderer {
     private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRowForPicture;
 
     /**
-     * Vertical glyph-overflow envelope, in rows, shared by damage expansion in
-     * {@link TerminalView}, per-row text clipping here, and the row-picture clip in
-     * {@link RowPictureCache}. One row on each side matches the historical frame clip and
-     * row-picture overhang; increasing it requires widening damage by the same amount.
+     * Conservative row-count envelope shared with {@link TerminalView} for dirty-row and damage
+     * expansion. The actual per-row text clip uses the metric-derived VTE envelope below, which
+     * is always contained in one row on each side, so the view's damage remains a safe superset.
      */
     static final int GLYPH_OVERFLOW_ROWS = 1;
+
+    /**
+     * Vertical glyph-overflow envelope of one natural row, in pixels, mirroring VTE's
+     * {@code cell_overflow_top} / {@code cell_overflow_bottom}. VTE expands a row's text clip
+     * into the cell above up to its underline and into the cell below up to its overline, not by
+     * a whole row on each side. A full-row envelope lets a Bengali conjunct such as {@code ন্দু}
+     * paint its lower stem into the neighbouring row's band, which shows up while scrolling one
+     * way and gets clipped by the viewport edge while scrolling the other way.
+     */
+    private final float mGlyphOverflowTopPx;
+    private final float mGlyphOverflowBottomPx;
 
     /**
      * Frame-scoped switch set by {@link #renderForTerminalView} for the duration of one render
@@ -1357,6 +1251,10 @@ public final class TerminalRenderer {
             mRenderLineSpacingAndAscent = lineSpacing + ascent;
             mMetrics = null;
         }
+        final float[] glyphOverflow = new float[2];
+        computeGlyphOverflow(mTextPaint, mRenderLineSpacing, mRenderAscent, glyphOverflow);
+        mGlyphOverflowTopPx = glyphOverflow[0];
+        mGlyphOverflowBottomPx = glyphOverflow[1];
         mTextPaintScaleXBits = Float.floatToRawIntBits(mTextPaint.getTextScaleX());
         mTextPaintSizeBits = Float.floatToRawIntBits(mTextPaint.getTextSize());
         mShapingConfigHash = typeface == null ? 0L
@@ -2107,7 +2005,7 @@ public final class TerminalRenderer {
             final int stopRow = Math.min(endRow, renderEndRow);
             final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
             final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
-            final float overflow = rowOverflowPx();
+            final float overflowTop = rowOverflowTopPx();
             float heightOffset = mRenderLineSpacingAndAscent
                 + (startRow - topRow) * mRenderLineSpacing;
             for (int row = startRow; row < stopRow; row++) {
@@ -2143,7 +2041,7 @@ public final class TerminalRenderer {
                     final RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
                     if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                             cursorShape, selx1, selx2, cursorOverrideColor)) {
-                        mRowCache.drawText(canvas, cached, rowTop, overflow);
+                        mRowCache.drawText(canvas, cached, rowTop, overflowTop);
                         drawnCachedText = true;
                     }
                 }
@@ -2221,7 +2119,8 @@ public final class TerminalRenderer {
         final int stopRow = Math.min(endRow, renderEndRow);
         final boolean skipCleanRows = dirtyRect != null && pixelsValid && !forceDraw;
         final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
-        final float overflow = rowOverflowPx();
+        final float overflowTop = rowOverflowTopPx();
+        final float overflowBottom = rowOverflowBottomPx();
         float heightOffset = mRenderLineSpacingAndAscent
             + (startRow - topRow) * mRenderLineSpacing;
         for (int row = startRow; row < stopRow; row++) {
@@ -2246,7 +2145,7 @@ public final class TerminalRenderer {
                 RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
                 if (cached != null && mRowCache.matches(cached, lineObject, columns, cursorX,
                         cursorShape, selx1, selx2, cursorOverrideColor)) {
-                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflowTop);
                     continue;
                 }
                 // N1: cache admission stays bounded by the frame's record budget. A row with a
@@ -2258,9 +2157,10 @@ public final class TerminalRenderer {
                     }
                     mRowCache.record(cached, source, lineObject, columns, cursorX, selx1, selx2,
                         cursorShape, cursorOverrideColor, reverseVideo, palette, rawBgColor,
-                        mRenderLineSpacing, mFontWidth, overflow, overflow, mRowPictureRenderer);
+                        mRenderLineSpacing, mFontWidth, overflowTop, overflowBottom,
+                        mRowPictureRenderer);
                     final boolean emojiPending = mEmojiBatchSeenInRow;
-                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflowTop);
                     if (emojiPending) {
                         mRowCache.remove(rowCacheKey, cached);
                     } else {
@@ -3337,9 +3237,36 @@ public final class TerminalRenderer {
         }
     }
 
-    /** Vertical glyph-overflow envelope of one natural row, in renderer coordinates. */
-    private float rowOverflowPx() {
-        return GLYPH_OVERFLOW_ROWS * mRenderLineSpacing;
+    /**
+     * Derive the VTE overflow envelope from the paint's vertical metrics.
+     *
+     * <p>VTE splits the cell height into {@code char_spacing.top}, ascent, descent and
+     * {@code char_spacing.bottom}, then allows text to overdraw upward into the cell on top up to
+     * the underline and downward into the cell below up to the overline. Both ends are clamped to
+     * one row so {@link #GLYPH_OVERFLOW_ROWS} remains a safe superset for damage expansion.</p>
+     */
+    static void computeGlyphOverflow(Paint paint, float cellHeight, float ascent,
+                                     float[] outTopAndBottom) {
+        final float charAscent = Math.max(1f, -ascent);
+        final float charDescent = Math.max(1f, paint.descent());
+        final float charHeight = charAscent + charDescent;
+        final float charSpacingTop = Math.max(0f, cellHeight - charHeight) * 0.5f;
+        final float lineThickness = Math.max(1f,
+            Math.min(charDescent * 0.5f, charHeight / 14f));
+        final float underlinePosition = Math.min(charSpacingTop + charAscent + lineThickness,
+            cellHeight - lineThickness);
+        outTopAndBottom[0] = Math.min(cellHeight, Math.max(0f, cellHeight - underlinePosition));
+        outTopAndBottom[1] = Math.min(cellHeight, Math.max(0f, charSpacingTop + lineThickness));
+    }
+
+    /** Vertical glyph-overflow envelope above a natural row, in renderer coordinates. */
+    private float rowOverflowTopPx() {
+        return mGlyphOverflowTopPx;
+    }
+
+    /** Vertical glyph-overflow envelope below a natural row, in renderer coordinates. */
+    private float rowOverflowBottomPx() {
+        return mGlyphOverflowBottomPx;
     }
 
     /**
@@ -3353,8 +3280,8 @@ public final class TerminalRenderer {
 
     /** Clip natural text to E(row) while keeping the existing horizontal grid clip. */
     private void clipNaturalRow(Canvas canvas, float rowTop, float bottom, float clipRight) {
-        final float overflow = rowOverflowPx();
-        canvas.clipRect(0f, rowTop - overflow, clipRight, bottom + overflow);
+        canvas.clipRect(0f, rowTop - mGlyphOverflowTopPx, clipRight,
+            bottom + mGlyphOverflowBottomPx);
     }
 
     /**
@@ -3363,10 +3290,11 @@ public final class TerminalRenderer {
      * TerminalView's damage rects, so clip and damage cannot disagree by one pixel.
      */
     private void clipVisualTextRow(Canvas canvas, int visualRowIndex, int clipRight) {
-        final int top = Math.round(mVisualTextGridTop
-            + (visualRowIndex - GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
-        final int bottom = Math.round(mVisualTextGridTop
-            + (visualRowIndex + 1 + GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
+        final float scaleY = mVisualTextRowHeight / mRenderLineSpacing;
+        final float rowTop = mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight;
+        final int top = Math.round(rowTop - mGlyphOverflowTopPx * scaleY);
+        final int bottom = Math.round(rowTop + mVisualTextRowHeight
+            + mGlyphOverflowBottomPx * scaleY);
         canvas.clipRect(0, top, clipRight, bottom);
     }
 
@@ -3446,9 +3374,10 @@ public final class TerminalRenderer {
         // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
         // once avoids a save/setMatrix/restore pair for every row's background and selection.
         if (mVisualRunCache == null) {
-            mVisualRunCache = new VisualRunCacheTable();
+            mVisualRunCache = new FixedBucketLruCache<>(64, 8, 16,
+                VISUAL_RUN_CACHE_POLICY);
         }
-        final VisualRunCacheTable visualRunCache = mVisualRunCache;
+        final FixedBucketLruCache<VisualRunCacheEntry> visualRunCache = mVisualRunCache;
         final long paletteHash = source.getPaletteHash(0);
         final int cursorOverrideColor = source.getCursorOverrideColor();
         canvas.save();
@@ -3523,7 +3452,7 @@ public final class TerminalRenderer {
 
     private VisualRunCacheEntry paintRowBackgrounds(Canvas canvas, TerminalRenderSource source,
                                                     TerminalRow lineObject,
-                                                    VisualRunCacheTable visualRunCache,
+                                                    FixedBucketLruCache<VisualRunCacheEntry> visualRunCache,
                                                     VisualRunCacheEntry cachedRuns,
                                                     long cacheKey, int columns,
                                                     int cursorX, int cursorShape,
@@ -4080,6 +4009,10 @@ public final class TerminalRenderer {
     private static final int VISUAL_SPAN_BATCHABLE = 1 << 5;
     /** Span is a block-fill run, drawn with SRC_ATOP on a translucent terminal. */
     private static final int VISUAL_SPAN_BLOCK_FILL = 1 << 6;
+    /** Result bits returned by {@link #finalizeVisualSpan}. */
+    private static final int VISUAL_SPAN_STATE_SLOW = 1;
+    private static final int VISUAL_SPAN_STATE_STYLED = 1 << 1;
+    private static final int VISUAL_SPAN_STATE_BATCHABLE = 1 << 2;
     /** Batch descriptor layout in {@link VisualRunCacheEntry#emojiBatches}. */
     private static final int VISUAL_BATCH_FIRST_SPAN = 0;
     private static final int VISUAL_BATCH_SPAN_END = 1;
@@ -4101,6 +4034,33 @@ public final class TerminalRenderer {
      * cache miss. The merge rules are exactly those of {@link #canMergeVisualTextInto}; doing
      * them here keeps the per-frame text pass to field reads and one draw call per span.
      */
+    /**
+     * Store a new or extended span's flags and derived metadata. Returns which draw-list
+     * categories the span contributes to ({@link #VISUAL_SPAN_STATE_SLOW}, etc.).
+     */
+    private static int finalizeVisualSpan(int[] spans, int offset, int flags, int effect,
+                                          boolean emojiBatchActive) {
+        spans[offset + VISUAL_SPAN_FLAGS] = flags;
+        // A new or merged span invalidates any shaped-run hash for the old range.
+        spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
+        spans[offset + VISUAL_SPAN_SHAPED_HASH_HIGH] = 0;
+        int state = 0;
+        if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0) {
+            if ((flags & VISUAL_SPAN_BATCHABLE) != 0 && emojiBatchActive) {
+                spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
+                spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
+            } else {
+                state |= VISUAL_SPAN_STATE_SLOW;
+            }
+        } else if ((effect & VISUAL_STYLED_MASK) != 0) {
+            state |= VISUAL_SPAN_STATE_STYLED;
+        }
+        if ((flags & VISUAL_SPAN_BATCHABLE) != 0) {
+            state |= VISUAL_SPAN_STATE_BATCHABLE;
+        }
+        return state;
+    }
+
     private void buildVisualDrawLists(VisualRunCacheEntry entry, int[] runs,
                                       int runCount, TerminalRow line, char[] text,
                                       int backgroundAlpha) {
@@ -4220,23 +4180,11 @@ public final class TerminalRenderer {
                 if (runs[base + RUN_ALL_SINGLE_COLUMN] == 0) {
                     flags &= ~VISUAL_SPAN_ALL_SINGLE_COLUMN;
                 }
-                spans[offset + VISUAL_SPAN_FLAGS] = flags;
-                // The merged span covers more text; drop any hash cached for the old range.
-                spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
-                spans[offset + VISUAL_SPAN_SHAPED_HASH_HIGH] = 0;
-                if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0) {
-                    if ((flags & VISUAL_SPAN_BATCHABLE) != 0 && emojiBatchActive) {
-                        spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
-                        spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
-                    } else {
-                        anyCompiledSlowSpan = true;
-                    }
-                } else if ((effect & VISUAL_STYLED_MASK) != 0) {
-                    anyStyledUniformSpan = true;
-                }
-                if ((flags & VISUAL_SPAN_BATCHABLE) != 0) {
-                    anyBatchableSpan = true;
-                }
+                final int spanState = finalizeVisualSpan(spans, offset, flags, effect,
+                    emojiBatchActive);
+                anyCompiledSlowSpan |= (spanState & VISUAL_SPAN_STATE_SLOW) != 0;
+                anyStyledUniformSpan |= (spanState & VISUAL_SPAN_STATE_STYLED) != 0;
+                anyBatchableSpan |= (spanState & VISUAL_SPAN_STATE_BATCHABLE) != 0;
                 activeEndChar = endChar;
                 activeEndColumn = endColumn;
                 continue;
@@ -4271,22 +4219,11 @@ public final class TerminalRenderer {
             if (runs[base + RUN_BLOCK_FILL] != 0) {
                 flags |= VISUAL_SPAN_BLOCK_FILL;
             }
-            spans[offset + VISUAL_SPAN_FLAGS] = flags;
-            spans[offset + VISUAL_SPAN_SHAPED_HASH_LOW] = 0;
-            spans[offset + VISUAL_SPAN_SHAPED_HASH_HIGH] = 0;
-            if ((flags & VISUAL_SPAN_ALL_SINGLE_COLUMN) == 0) {
-                if ((flags & VISUAL_SPAN_BATCHABLE) != 0 && emojiBatchActive) {
-                    spans[offset + VISUAL_SPAN_SLOW_OFFSET] = 0;
-                    spans[offset + VISUAL_SPAN_SLOW_COUNT] = 0;
-                } else {
-                    anyCompiledSlowSpan = true;
-                }
-            } else if ((effect & VISUAL_STYLED_MASK) != 0) {
-                anyStyledUniformSpan = true;
-            }
-            if ((flags & VISUAL_SPAN_BATCHABLE) != 0) {
-                anyBatchableSpan = true;
-            }
+            final int spanState = finalizeVisualSpan(spans, offset, flags, effect,
+                emojiBatchActive);
+            anyCompiledSlowSpan |= (spanState & VISUAL_SPAN_STATE_SLOW) != 0;
+            anyStyledUniformSpan |= (spanState & VISUAL_SPAN_STATE_STYLED) != 0;
+            anyBatchableSpan |= (spanState & VISUAL_SPAN_STATE_BATCHABLE) != 0;
             spanCount++;
             activeSpan = offset;
             activeFirstBase = base;

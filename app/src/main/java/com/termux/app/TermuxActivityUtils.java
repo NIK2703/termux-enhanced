@@ -6,6 +6,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.database.ContentObserver;
+import android.graphics.Outline;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -13,6 +16,7 @@ import android.provider.Settings;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.R;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.shared.activity.ActivityUtils;
 import com.termux.shared.logger.Logger;
@@ -257,6 +261,32 @@ public final class TermuxActivityUtils {
     /**
      * Convert dp to pixels, rounded to the nearest pixel.
      */
+    /**
+     * Rounded history-popup background. It must stay opaque so WindowManager can derive a valid
+     * outline; the shadow opacity is applied through the outline on API 31+.
+     */
+    @NonNull
+    public static GradientDrawable createHistoryPopupBackground(@NonNull Context context,
+                                                                int backgroundColor) {
+        GradientDrawable popupBgDrawable = new GradientDrawable() {
+            @Override
+            public void getOutline(@NonNull Outline outline) {
+                super.getOutline(outline);
+                if (!outline.isEmpty()) {
+                    // setAlpha requires API 31+.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
+                    }
+                }
+            }
+        };
+        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
+        popupBgDrawable.setCornerRadius(context.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_corner_radius));
+        popupBgDrawable.setColor(backgroundColor);
+        return popupBgDrawable;
+    }
+
     public static int dpToPx(@NonNull Context context, int dp) {
         return dpToPx(context, (float) dp);
     }

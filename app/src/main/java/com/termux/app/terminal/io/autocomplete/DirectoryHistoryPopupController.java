@@ -2,10 +2,6 @@ package com.termux.app.terminal.io.autocomplete;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.Outline;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
-import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -91,13 +87,8 @@ public final class DirectoryHistoryPopupController {
      *  ViewOutlineProvider (P2 — getOutline runs on every resize). */
     private final int mOutlineRadiusPx;
 
-    /** Last finger Y (screen) while the popup is open, for continuous edge scroll. */
-    private float mFingerY = 0f;
-
-    /** True while the edge auto-scroll loop is scheduled/running. */
-    private boolean mAutoScrolling = false;
-    /** Timestamp of the last auto-scroll tick, for frame-rate-independent velocity. */
-    private long mLastScrollTimeMs = 0;
+    private final HistoryPopupAutoScroller mAutoScroller =
+            new HistoryPopupAutoScroller(this::isShowing);
 
     @Nullable private View mAnchor;
 
@@ -183,87 +174,21 @@ public final class DirectoryHistoryPopupController {
         int padH = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_row_padding_horizontal);
         int padV = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_row_padding_vertical);
 
-        if (mInverted) {
-            // Newest at the TOP: iterate FORWARD so index 0 (newest) ends first.
-            for (int i = 0; i < mDirCtrl.getHistoryList().size(); i++) {
-                final String directory = mDirCtrl.getHistoryList().get(i);
-                FadeTextView tv = new FadeTextView(mContext);
-                tv.setMaxLines(2);
-                tv.setText(directory);
-                tv.setTextColor(mColorScheme.getHistoryTextColor());
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-                tv.setPadding(padH, padV, padH, padV);
-                tv.setClickable(true);
-                tv.setTag(i);
-                content.addView(tv, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-                mItemViews.add(tv);
-            }
-
-            // Synthetic "CLEAR HISTORY…" row pinned at the BOTTOM of the popup,
-            // with a separator ABOVE it (between the last history item and clear row).
-            if (!mDirCtrl.getHistoryList().isEmpty()) {
-                View sep = new View(mContext);
-                sep.setBackgroundColor(mColorScheme.getHistoryPopupSepColor());
-                content.addView(sep, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
-
-                TextView tv = new TextView(mContext);
-                tv.setText(mContext.getString(R.string.input_history_clear_all));
-                tv.setGravity(Gravity.CENTER);
-                tv.setAllCaps(true);
-                tv.setTextColor(mColorScheme.getHistoryTextColor());
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-                tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
-                tv.setPadding(padH, padV, padH, padV);
-                tv.setClickable(true);
-                tv.setTag(CLEAR_ALL_TAG);
-                content.addView(tv, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-                mItemViews.add(tv);
-            }
-        } else {
+        if (!mInverted) {
             // Synthetic "CLEAR HISTORY…" row pinned at the TOP of the popup.
-            if (!mDirCtrl.getHistoryList().isEmpty()) {
-                TextView tv = new TextView(mContext);
-                tv.setText(mContext.getString(R.string.input_history_clear_all));
-                tv.setGravity(Gravity.CENTER);
-                tv.setAllCaps(true);
-                tv.setTextColor(mColorScheme.getHistoryTextColor());
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-                tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
-                tv.setPadding(padH, padV, padH, padV);
-                tv.setClickable(true);
-                tv.setTag(CLEAR_ALL_TAG);
-                content.addView(tv, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-                mItemViews.add(tv);
-
-                View sep = new View(mContext);
-                sep.setBackgroundColor(mColorScheme.getHistoryPopupSepColor());
-                content.addView(sep, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
-            }
-
-            // Newest at the BOTTOM: iterate REVERSE so index 0 (newest) ends last.
-            for (int i = mDirCtrl.getHistoryList().size() - 1; i >= 0; i--) {
-                final String directory = mDirCtrl.getHistoryList().get(i);
-                FadeTextView tv = new FadeTextView(mContext);
-                tv.setMaxLines(2);
-                tv.setText(directory);
-                tv.setTextColor(mColorScheme.getHistoryTextColor());
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
-                tv.setPadding(padH, padV, padH, padV);
-                tv.setClickable(true);
-                tv.setTag(i);
-                content.addView(tv, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-                mItemViews.add(tv);
-            }
+            addClearAllRow(content, padH, padV);
+            addSeparator(content);
+        }
+        // Inverted: newest at the TOP, iterate forward. Otherwise newest at the BOTTOM, reverse.
+        final int historySize = mDirCtrl.getHistoryList().size();
+        for (int n = 0; n < historySize; n++) {
+            final int index = mInverted ? n : historySize - 1 - n;
+            addHistoryRow(content, mDirCtrl.getHistoryList().get(index), index, padH, padV);
+        }
+        if (mInverted) {
+            // Synthetic "CLEAR HISTORY…" row pinned at the BOTTOM, with a separator above it.
+            addSeparator(content);
+            addClearAllRow(content, padH, padV);
         }
 
         int popupWidth = Math.min(
@@ -276,6 +201,7 @@ public final class DirectoryHistoryPopupController {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         mScroll = scroll;
+        mAutoScroller.attach(scroll);
         // Clip children to the popup's rounded corners so highlights/separators near the
         // edges don't spill outside. Guard against 0 dims during WRAP_CONTENT resize: leave
         // the outline empty (no clipping) instead of clipping to nothing.
@@ -296,22 +222,8 @@ public final class DirectoryHistoryPopupController {
         mPopup.setElevation(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_elevation));
         // Rounded rect, fully opaque scheme colour; getOutline() overrides outline.setAlpha()
         // so shadow opacity can differ from elevation size.
-        GradientDrawable popupBgDrawable = new GradientDrawable() {
-            @Override
-            public void getOutline(@NonNull Outline outline) {
-                super.getOutline(outline);
-                if (!outline.isEmpty()) {
-                    // setAlpha requires API 31+.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
-                    }
-                }
-            }
-        };
-        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
-        popupBgDrawable.setCornerRadius(mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_corner_radius));
-        popupBgDrawable.setColor(mColorScheme.getHistoryPopupBg()); // must be opaque for getOutline
-        mPopup.setBackgroundDrawable(popupBgDrawable);
+        mPopup.setBackgroundDrawable(TermuxActivityUtils.createHistoryPopupBackground(
+                mContext, mColorScheme.getHistoryPopupBg()));
         // 10% visual transparency on content only (not the background, so the outline stays valid).
         scroll.setAlpha(TermuxAppConstants.HistoryPopup.CONTENT_ALPHA);
         mPopup.setClippingEnabled(true);
@@ -367,8 +279,7 @@ public final class DirectoryHistoryPopupController {
         }
         mItemViews.clear();
         mScroll = null;
-        mAutoScrolling = false;   // stop any pending edge-scroll loop
-        mLastScrollTimeMs = 0;
+        mAutoScroller.detach();
         mHighlightIndex = -1;
         mActiveHighlightView = null;
         mAnchor = null;
@@ -396,8 +307,8 @@ public final class DirectoryHistoryPopupController {
 
         // Remember the finger position so the continuous edge auto-scroll keeps
         // running even when the finger rests (no ACTION_MOVE) on the edge band.
-        mFingerY = rawY;
-        autoScrollNearEdge();
+        mAutoScroller.setFingerY(rawY);
+        mAutoScroller.start();
 
         // P1 hit-test: one getLocationOnScreen, then derive each row's screen rect from
         // getTop()/getLeft() + scroll offset — not a hierarchy walk per row (~12k/sec).
@@ -442,34 +353,45 @@ public final class DirectoryHistoryPopupController {
         return null;
     }
 
-    /** Scroll continuously while the finger rests/drags in a 36dp edge band (postOnAnimation loop). */
-    private void autoScrollNearEdge() {
-        if (mScroll == null || !isShowing()) {
-            mAutoScrolling = false;
-            return;
-        }
-        mScroll.getLocationOnScreen(mTmpLoc);
-        int top = mTmpLoc[1];
-        int bottom = mTmpLoc[1] + mScroll.getHeight();
-        int band = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_band);
-        int maxStep = mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_autoscroll_max_step);
+    private void addHistoryRow(LinearLayout content, String directory, int index,
+                               int padH, int padV) {
+        FadeTextView tv = new FadeTextView(mContext);
+        tv.setMaxLines(2);
+        tv.setText(directory);
+        tv.setTextColor(mColorScheme.getHistoryTextColor());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
+        tv.setPadding(padH, padV, padH, padV);
+        tv.setClickable(true);
+        tv.setTag(index);
+        content.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        mItemViews.add(tv);
+    }
 
-        if (!HistoryPopupAutoScroll.inEdgeBand(mFingerY, top, bottom, band)) {
-            mAutoScrolling = false;
-            return;
-        }
+    private void addClearAllRow(LinearLayout content, int padH, int padV) {
+        TextView tv = new TextView(mContext);
+        tv.setText(mContext.getString(R.string.input_history_clear_all));
+        tv.setGravity(Gravity.CENTER);
+        tv.setAllCaps(true);
+        tv.setTextColor(mColorScheme.getHistoryTextColor());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, mContext.getResources().getDimension(R.dimen.history_popup_text_size));
+        tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+        tv.setPadding(padH, padV, padH, padV);
+        tv.setClickable(true);
+        tv.setTag(CLEAR_ALL_TAG);
+        content.addView(tv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        mItemViews.add(tv);
+    }
 
-        // Time-based step so speed is consistent across 60/90/120 Hz displays.
-        long now = SystemClock.uptimeMillis();
-        int step = HistoryPopupAutoScroll.step(now, mLastScrollTimeMs, mFingerY,
-                top, bottom, band, maxStep);
-        mLastScrollTimeMs = now;
-
-        mScroll.scrollBy(0, step);
-
-        // Keep the loop alive; reschedule on next vsync for smooth scrolling.
-        mAutoScrolling = true;
-        mScroll.postOnAnimation(this::autoScrollNearEdge);
+    private void addSeparator(LinearLayout content) {
+        View sep = new View(mContext);
+        sep.setBackgroundColor(mColorScheme.getHistoryPopupSepColor());
+        content.addView(sep, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
     }
 
     /**

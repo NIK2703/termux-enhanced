@@ -13,6 +13,7 @@ import android.graphics.drawable.Drawable;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.ColorBlend;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.ProgressTransition;
 
@@ -271,17 +272,11 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         // wallpaper still shows through at exactly the same rate as in the unfilled band.
         final int alpha = Color.alpha(mBaseColor);
         final int target = progressFillColor(progress.color());
-        final int color = blendColor(mBaseColor, target, visibility);
+        final int color = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((color & 0x00FFFFFF) | (alpha << 24));
         canvas.drawRect(left, top, right, bottom, mPaint);
     }
 
-    private static int blendColor(int from, int to, float t) {
-        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return (r << 16) | (g << 8) | b;
-    }
 
     /**
      * Mute the progress ink by averaging it with the terminal background.

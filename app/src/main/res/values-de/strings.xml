@@ -153,8 +153,6 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="notification_wake_lock_held"> (Wakelock aktiv)</string>
     <string name="per_directory_input_history_summary">Für jedes Arbeitsverzeichnis einen separaten Eingabeverlauf führen. Wenn deaktiviert, verwenden alle Sitzungen einen gemeinsamen Verlauf.</string>
     <string name="per_directory_input_history_title">Eingabeverlauf pro Verzeichnis</string>
-    <string name="input_history_absorb_prefixes_title">Kürzere Präfixe beim Hinzufügen zum Eingabeverlauf entfernen</string>
-    <string name="input_history_absorb_prefixes_summary">Beim Hinzufügen eines längeren Eintrags zum Eingabeverlauf werden seine kürzeren Präfixe entfernt. Um ein Präfix einzugeben, wischen Sie im Pop-up für den Eingabeverlauf oder die Autovervollständigung einen Eintrag nach rechts.</string>
     <string name="permission_run_command_description">beliebige Befehle in der Termux-Umgebung ausführen und auf Dateien zugreifen</string>
     <string name="permission_run_command_label">Befehle in der Termux-Umgebung ausführen</string>
     <string name="restore_preference_title">Termux-Container wiederherstellen</string>
@@ -414,6 +412,7 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="terminal_haptic_overview_card_hover_title">Beim Überfahren einer Terminal-Karte in der Übersicht</string>
     <string name="terminal_haptic_scrollbar_mark_title">Überschreiten einer Markierung beim Ziehen des Scrollbar-Daumens</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Schrittweite der Pfeilgeste im Terminal</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Terminalwechsel beim Scrollen der Tableiste</string>
 
     <string name="terminal_margin_left_title">Linker Abstand</string>
     <string name="terminal_margin_top_title">Oberer Abstand</string>

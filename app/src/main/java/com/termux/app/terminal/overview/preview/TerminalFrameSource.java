@@ -3,6 +3,7 @@ package com.termux.app.terminal.overview.preview;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 
 import androidx.annotation.NonNull;
@@ -55,6 +56,13 @@ public final class TerminalFrameSource {
     private final TerminalImageCache mImageCache;
     /** True on the live-terminal side of a flight, where the grid fills the whole bitmap. */
     private boolean mStretchToFill;
+    /**
+     * Card preview raster size used on the card side of a stretched flight. A positive value
+     * makes the frame paint a resting card preview into the top-left rectangle of that size;
+     * zero keeps the full live-terminal raster.
+     */
+    private int mStretchedPreviewTargetWidth;
+    private int mStretchedPreviewTargetHeight;
 
     /** Bitmap currently handed to Canvas; only main reads it, RenderThread may still sample it. */
     @Nullable
@@ -65,6 +73,13 @@ public final class TerminalFrameSource {
     /** Retired front, reused as the next back buffer once RenderThread has moved on. */
     @Nullable
     private Bitmap mSpare;
+    /**
+     * Render viewport dimensions of the content currently in {@link #mFront}. They change when
+     * a card-side raster lands, independently of the fixed bitmap allocation size.
+     */
+    private int mFrontRenderWidth;
+    private int mFrontRenderHeight;
+    private final Rect mDrawRect = new Rect();
     @NonNull
     private final Paint mAlphaPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
 
@@ -87,6 +102,7 @@ public final class TerminalFrameSource {
                         int width, int height,
                         int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, boolean stretchToFill,
+                        int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
                         @NonNull TopRowProvider topRowProvider) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Terminal frame must have a positive size");
@@ -100,12 +116,15 @@ public final class TerminalFrameSource {
         mTypeface = typeface;
         mBackgroundTransparencyPercent = backgroundTransparencyPercent;
         mStretchToFill = stretchToFill;
+        setStretchedPreviewTargetSize(stretchedPreviewTargetWidth, stretchedPreviewTargetHeight);
         mTopRowProvider = topRowProvider;
         mImageCache = TerminalImageCache.forSession(session);
         // Flight frames use the same 8-bit format as resting cards: RGB_565 would tint their
         // light greys green and the colour would pop when the frame lands.
         mFront = Bitmap.createBitmap(width, height, TerminalPreviewRenderer.BITMAP_CONFIG);
         mBack = Bitmap.createBitmap(width, height, TerminalPreviewRenderer.BITMAP_CONFIG);
+        mFrontRenderWidth = currentRenderWidth();
+        mFrontRenderHeight = currentRenderHeight();
         renderFirstFrameSynchronously();
     }
 
@@ -115,6 +134,20 @@ public final class TerminalFrameSource {
 
     public int getHeight() {
         return mHeight;
+    }
+
+    /**
+     * Geometry of the content currently in the front buffer. It is the card preview rectangle on
+     * the card side of a stretched flight and the full live frame on the terminal side. The
+     * drawable reports this as its intrinsic size so the image view maps exactly that rectangle
+     * into the flight bounds without resampling the card preview through the larger allocation.
+     */
+    public int getFrontRenderWidth() {
+        return mFrontRenderWidth;
+    }
+
+    public int getFrontRenderHeight() {
+        return mFrontRenderHeight;
     }
 
     /**
@@ -145,6 +178,45 @@ public final class TerminalFrameSource {
         }
         mStretchToFill = stretchToFill;
         markDirty();
+    }
+
+    /**
+     * Set the card preview raster size used by the card side of a stretched flight. Zero returns
+     * to the full live-terminal raster. A changed size marks the frame dirty; the previous front
+     * keeps its own geometry until the new raster lands, so the flight never shows a cropped or
+     * squashed intermediate frame.
+     */
+    public void setStretchedPreviewTarget(int targetWidth, int targetHeight) {
+        if (mReleased) {
+            return;
+        }
+        final int width = mStretchedPreviewTargetWidth;
+        final int height = mStretchedPreviewTargetHeight;
+        setStretchedPreviewTargetSize(targetWidth, targetHeight);
+        if (width != mStretchedPreviewTargetWidth || height != mStretchedPreviewTargetHeight) {
+            markDirty();
+        }
+    }
+
+    private void setStretchedPreviewTargetSize(int targetWidth, int targetHeight) {
+        final boolean usable = targetWidth > 0 && targetHeight > 0;
+        mStretchedPreviewTargetWidth = usable ? targetWidth : 0;
+        mStretchedPreviewTargetHeight = usable ? targetHeight : 0;
+    }
+
+    /** True while the requested raster is a resting card preview rather than the live view. */
+    private boolean isCardFrame() {
+        return mStretchToFill
+                && mStretchedPreviewTargetWidth > 0 && mStretchedPreviewTargetHeight > 0;
+    }
+
+    /** Render width of the requested frame; the bitmap allocation always stays live-sized. */
+    private int currentRenderWidth() {
+        return isCardFrame() ? mStretchedPreviewTargetWidth : mWidth;
+    }
+
+    private int currentRenderHeight() {
+        return isCardFrame() ? mStretchedPreviewTargetHeight : mHeight;
     }
 
     /** True while the frame paints the live-terminal fill mapping instead of width-fit. */
@@ -215,7 +287,12 @@ public final class TerminalFrameSource {
         // downscaled glyphs would visibly change at the opening and closing hand-offs.
         final Bitmap front = mFront;
         mAlphaPaint.setAlpha(alpha);
-        canvas.drawBitmap(front, 0f, 0f, mAlphaPaint);
+        // A card-side raster occupies only the top-left preview rectangle of the live-sized
+        // allocation. Draw that rectangle 1:1 at the drawable origin; the drawable reports the
+        // same dimensions as its intrinsic size, so TopCropImageView maps it directly into the
+        // flight bounds and the card endpoint uses an identity matrix with no second resample.
+        mDrawRect.set(0, 0, mFrontRenderWidth, mFrontRenderHeight);
+        canvas.drawBitmap(front, mDrawRect, mDrawRect, mAlphaPaint);
     }
 
     /**
@@ -223,6 +300,13 @@ public final class TerminalFrameSource {
      * cheap enough to do inline; every later repaint is asynchronous.
      */
     private void renderFirstFrameSynchronously() {
+        final boolean cardFrame = isCardFrame();
+        final int cardWidth = cardFrame ? mStretchedPreviewTargetWidth : 0;
+        final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
+        final int renderWidth = cardFrame ? cardWidth : mWidth;
+        final int renderHeight = cardFrame ? cardHeight : mHeight;
+        mFrontRenderWidth = renderWidth;
+        mFrontRenderHeight = renderHeight;
         final TerminalEmulator emulator = mSession.getEmulator();
         if (emulator == null || mFront == null) {
             return;
@@ -234,7 +318,7 @@ public final class TerminalFrameSource {
         try {
             TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
                     mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
-                    mStretchToFill, images);
+                    mStretchToFill, cardWidth, cardHeight, images);
         } catch (RuntimeException ignored) {
             // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
         }
@@ -272,9 +356,16 @@ public final class TerminalFrameSource {
         mDirty = false;
         mInFlight = true;
         final int generation = ++mGeneration;
+        final boolean cardFrame = isCardFrame();
+        final int cardWidth = cardFrame ? mStretchedPreviewTargetWidth : 0;
+        final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
+        final int renderWidth = cardFrame ? cardWidth : mWidth;
+        final int renderHeight = cardFrame ? cardHeight : mHeight;
         mRasterizer.submitFrame(snapshot, target, mTextSizeDp, mDensity, mTypeface,
-                mBackgroundTransparencyPercent, mStretchToFill, images, generation,
-                completedGeneration -> onFrameRendered(target, completedGeneration));
+                mBackgroundTransparencyPercent, mStretchToFill,
+                cardWidth, cardHeight, images, generation,
+                completedGeneration -> onFrameRendered(target, completedGeneration,
+                        renderWidth, renderHeight));
     }
 
     /** Select an offscreen buffer that is neither the bitmap on screen nor already in flight. */
@@ -334,7 +425,8 @@ public final class TerminalFrameSource {
     }
 
     /** Called on main when the background raster has finished. Rotate buffers and redraw. */
-    private void onFrameRendered(@NonNull Bitmap target, int generation) {
+    private void onFrameRendered(@NonNull Bitmap target, int generation,
+                                 int renderWidth, int renderHeight) {
         if (mReleased || generation != mGeneration || mBack != target || mFront == target) {
             if (target != mFront && target != mSpare) {
                 recycleBitmap(target);
@@ -343,6 +435,8 @@ public final class TerminalFrameSource {
         }
         final Bitmap oldFront = mFront;
         mFront = target;
+        mFrontRenderWidth = renderWidth;
+        mFrontRenderHeight = renderHeight;
         mBack = mSpare;
         mSpare = oldFront;
         mInFlight = false;

@@ -32,6 +32,7 @@ import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabStripMetrics;
+import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
 public class TermuxSessionTabsController {
 
@@ -1036,6 +1037,12 @@ public class TermuxSessionTabsController {
                         && pager.getAdapter() != null
                         && pager.getScrollState() != ViewPager2.SCROLL_STATE_DRAGGING
                         && pager.getCurrentItem() < getTabCount();
+            }
+
+            @Override
+            public boolean shouldHapticOnTabStripScroll() {
+                TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+                return prefs == null || prefs.isTerminalHapticTabStripScrollEnabled();
             }
 
             @Override

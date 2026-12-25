@@ -160,8 +160,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      * {@link #TABLE_LOCK}. Direct-mapped and bounded; a collision falls through to the shared
      * table.
      */
-    private static final int FRONT_MASK = FrontCache.SIZE - 1;
-    private final FrontCache mFrontCache;
+    private final int mFrontMask;
+    private final ShapedGlyphFrontCache mFrontCache;
 
     private static final int WORKER_QUEUE_LIMIT = 1024;
     private static final ArrayBlockingQueue<Entry> WORKER_QUEUE =
@@ -176,10 +176,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static final int MAX_CANONICAL_FONTS = 64;
     private static final HashMap<Font, Font> sCanonicalFonts = new HashMap<>();
 
-    EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint, FrontCache frontCache) {
+    EmojiBatchShapedCacheV31(long configHash, Paint shapingPaint,
+                            ShapedGlyphFrontCache frontCache) {
         super(configHash);
         mShapeProfile = new ShapingProfile(shapingPaint);
         mFrontCache = frontCache;
+        mFrontMask = frontCache.capacity() - 1;
     }
 
     private static void ensureWorkerStarted() {
@@ -229,9 +231,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         return (int) mixed & BUCKET_MASK;
     }
 
-    private static int frontIndex(long hash) {
+    private int frontIndex(long hash) {
         final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & FRONT_MASK;
+        return (int) mixed & mFrontMask;
     }
 
     /** Return an equal shared Font instance when one is known, bounded by MAX_CANONICAL_FONTS. */

@@ -14,7 +14,7 @@ import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_FLOAT_APP;
 import com.termux.shared.termux.TermuxConstants;
 
-public class TermuxFloatAppSharedPreferences extends AppSharedPreferences {
+public class TermuxFloatAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
 
     private int mMinFontsize;
     private int mMaxFontsize;

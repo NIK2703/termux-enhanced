@@ -175,8 +175,6 @@
     <string name="notification_wake_lock_held"> (قفل الاستيقاظ مفعّل)</string>
     <string name="per_directory_input_history_summary">الاحتفاظ بسجل إدخال منفصل لكل دليل عمل. عند الإيقاف، تشارك جميع الجلسات سجلًا واحدًا عامًا.</string>
     <string name="per_directory_input_history_title">سجل الإدخال حسب الدليل</string>
-    <string name="input_history_absorb_prefixes_title">حذف البادئات الأقصر عند الإضافة إلى سجل الإدخال</string>
-    <string name="input_history_absorb_prefixes_summary">عند إضافة عنصر أطول إلى سجل الإدخال، تُحذف بادئاته الأقصر. لإدخال بادئة، اسحب عنصرًا إلى اليمين في نافذة سجل الإدخال أو الإكمال التلقائي.</string>
     <string name="permission_run_command_description">تنفيذ أوامر اعتباطية داخل بيئة Termux والوصول إلى الملفات</string>
     <string name="permission_run_command_label">تشغيل الأوامر في بيئة Termux</string>
     <string name="restore_preference_title">استعادة حاوية Termux</string>
@@ -423,6 +421,7 @@
     <string name="terminal_haptic_overview_card_hover_title">التحويم فوق بطاقة طرفية في النظرة العامة</string>
     <string name="terminal_haptic_scrollbar_mark_title">عند عبور علامة أثناء سحب مقبض شريط التمرير</string>
     <string name="terminal_haptic_long_press_arrow_step_title">خطوة إيماءة الأسهم في الطرفية</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">التنقل بين الطرفيات أثناء تمرير لوحة علامات التبويب</string>
 
     <string name="terminal_margin_left_title">الهامش الأيسر</string>
     <string name="terminal_margin_top_title">الهامش العلوي</string>

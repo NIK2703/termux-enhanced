@@ -279,8 +279,6 @@
     <string name="input_history_max_popup_limit_summary">W oknie historii wprowadzania wyświetlanych jest tylko pierwszych %1$d wpisów; pozostałe są dostępne przez autouzupełnianie.</string>
     <string name="per_directory_input_history_title">Historia wprowadzania według katalogów</string>
     <string name="per_directory_input_history_summary">Utrzymuj osobną historię wprowadzania dla każdego katalogu roboczego. Po wyłączeniu wszystkie sesje współdzielą jedną historię globalną.</string>
-    <string name="input_history_absorb_prefixes_title">Usuwaj krótsze prefiksy przy dodawaniu do historii wprowadzania</string>
-    <string name="input_history_absorb_prefixes_summary">Gdy do historii wprowadzania zostanie dodany dłuższy wpis, jego krótsze prefiksy są usuwane. Aby wprowadzić prefiks, przesuń w prawo po wpisie w historii lub w oknie autouzupełniania.</string>
 
     <!-- Text input preferences -->
     <string name="input_panel_title">Panel wprowadzania</string>
@@ -530,6 +528,7 @@
     <string name="terminal_haptic_overview_card_hover_title">Najechanie na kafelek terminala w trybie przeglądu</string>
     <string name="terminal_haptic_scrollbar_mark_title">Przekroczenie znacznika podczas przeciągania uchwytu paska przewijania</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Krok gestu strzałkami w terminalu</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">Przełączanie terminali podczas przewijania panelu kart</string>
 
     <string name="bell_character_title">Działanie dzwonka</string>
 

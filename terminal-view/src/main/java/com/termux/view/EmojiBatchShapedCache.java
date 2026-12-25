@@ -133,37 +133,6 @@ abstract class EmojiBatchShapedCache {
     /** Immutable shaping configuration shared by every draw of this renderer. */
     final long configHash;
 
-    /**
-     * API-neutral, lazily allocated array of recent shaped-fragment entries owned by a
-     * {@link TerminalView} and shared by its renderers. Not thread-safe.
-     */
-    static final class FrontCache {
-        static final int SIZE = 1024;
-        private Object[] mEntries;
-
-        Object get(int index) {
-            return mEntries == null ? null : mEntries[index];
-        }
-
-        void put(int index, Object entry) {
-            if (mEntries == null) {
-                mEntries = new Object[SIZE];
-            }
-            mEntries[index] = entry;
-        }
-
-        void clear() {
-            if (mEntries != null) {
-                java.util.Arrays.fill(mEntries, null);
-            }
-        }
-
-        /** Drop the table itself under memory pressure; a later put reallocates it lazily. */
-        void release() {
-            mEntries = null;
-        }
-    }
-
     EmojiBatchShapedCache(long configHash) {
         this.configHash = configHash;
     }
@@ -204,14 +173,15 @@ abstract class EmojiBatchShapedCache {
     }
 
     static EmojiBatchShapedCache createIfSupported(boolean customPaint, Typeface typeface,
-                                                   Paint textPaint, FrontCache sharedFrontCache) {
+                                                   Paint textPaint, ShapedGlyphFrontCache sharedFrontCache) {
         if (!VisualShapedGlyphCache.isShapingSupported(customPaint, typeface, textPaint)) {
             return null;
         }
         final Paint shapingPaint = new Paint(textPaint);
         shapingPaint.setLetterSpacing(0f);
         final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, shapingPaint);
-        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
+        final ShapedGlyphFrontCache front = sharedFrontCache != null
+            ? sharedFrontCache : new ShapedGlyphFrontCache(1024);
         return new EmojiBatchShapedCacheV31(configHash, shapingPaint, front);
     }
 

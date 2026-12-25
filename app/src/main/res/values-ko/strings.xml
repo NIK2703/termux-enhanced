@@ -164,8 +164,6 @@
     </plurals>
     <string name="per_directory_input_history_summary">각 디렉터리마다 별도의 입력 기록을 유지합니다. 비활성화하면 모든 세션이 하나의 전역 기록을 공유합니다.</string>
     <string name="per_directory_input_history_title">디렉터리별 입력 기록</string>
-    <string name="input_history_absorb_prefixes_title">입력 기록에 추가할 때 더 짧은 접두사 삭제</string>
-    <string name="input_history_absorb_prefixes_summary">더 긴 항목을 입력 기록에 추가하면 해당 항목의 더 짧은 접두사가 삭제됩니다. 접두사를 입력하려면 입력 기록 또는 자동 완성 팝업에서 항목을 오른쪽으로 스와이프하세요.</string>
     <string name="permission_run_command_description">Termux 환경에서 임의의 명령을 실행하고 파일에 접근할 수 있습니다</string>
     <string name="permission_run_command_label">Termux 환경에서 명령 실행</string>
     <string name="restore_preference_title">Termux 컨테이너 복원</string>
@@ -406,6 +404,7 @@
     <string name="terminal_haptic_overview_card_hover_title">개요 모드에서 터미널 카드 위에 커서를 올릴 때</string>
     <string name="terminal_haptic_scrollbar_mark_title">스크롤바 손잡이를 드래그하는 동안 마크를 지날 때</string>
     <string name="terminal_haptic_long_press_arrow_step_title">터미널에서 화살표 제스처가 한 단계 진행될 때</string>
+    <string name="terminal_haptic_tab_strip_scroll_title">탭 패널을 스크롤하여 터미널 전환</string>
 
     <string name="terminal_margin_left_title">왼쪽 여백</string>
     <string name="terminal_margin_top_title">위쪽 여백</string>

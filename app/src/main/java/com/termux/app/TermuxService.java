@@ -1347,6 +1347,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      */
     private static final class MuxClient extends TermuxTerminalSessionClientBase {
 
+        @FunctionalInterface
+        private interface ClientAction {
+            void run(@NonNull TerminalSessionClient client);
+        }
+
         private static final String LOG_TAG = "TermuxTerminalSessionClientMux";
 
         @Nullable
@@ -1374,72 +1379,55 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             mSecondaries.remove(client);
         }
 
+        /** Run a callback on the primary delegate and every registered secondary surface. */
+        private void fanOut(@NonNull String callback, @NonNull ClientAction action) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> action.run(primary), callback);
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                guard(() -> action.run(client), callback);
+            }
+        }
+
+        /** Run a callback only on the primary delegate. */
+        private void primaryOnly(@NonNull String callback, @NonNull ClientAction action) {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                guard(() -> action.run(primary), callback);
+            }
+        }
+
         // ── TerminalSessionClient fan-out ──
 
         @Override
         public void onTextChanged(@NonNull TerminalSession changedSession) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTextChanged(changedSession), "onTextChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTextChanged(changedSession), "onTextChanged");
-            }
+            fanOut("onTextChanged", client -> client.onTextChanged(changedSession));
         }
 
         @Override
         public void onTitleChanged(@NonNull TerminalSession updatedSession) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTitleChanged(updatedSession), "onTitleChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTitleChanged(updatedSession), "onTitleChanged");
-            }
+            fanOut("onTitleChanged", client -> client.onTitleChanged(updatedSession));
         }
 
         @Override
         public void onSessionFinished(@NonNull TerminalSession finishedSession) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onSessionFinished(finishedSession), "onSessionFinished");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onSessionFinished(finishedSession), "onSessionFinished");
-            }
+            fanOut("onSessionFinished", client -> client.onSessionFinished(finishedSession));
         }
 
         @Override
         public void onCopyTextToClipboard(@NonNull TerminalSession session, String text) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onCopyTextToClipboard(session, text), "onCopyTextToClipboard");
-            }
+            fanOut("onCopyTextToClipboard", client -> client.onCopyTextToClipboard(session, text));
         }
 
         @Override
         public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onPasteTextFromClipboard(session), "onPasteTextFromClipboard");
-            }
+            fanOut("onPasteTextFromClipboard", client -> client.onPasteTextFromClipboard(session));
         }
 
         @Override
         public void onBell(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onBell(session), "onBell");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onBell(session), "onBell");
-            }
+            fanOut("onBell", client -> client.onBell(session));
         }
 
         /**
@@ -1448,166 +1436,67 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
          */
         @Override
         public void onNotification(@NonNull TerminalSession session, @NonNull TerminalNotification notification) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onNotification(session, notification), "onNotification");
-            }
+            primaryOnly("onNotification", client -> client.onNotification(session, notification));
         }
 
         @Override
-        public void onTerminalProtocolNotification(@NonNull TerminalSession session,
-                                                   @Nullable String title,
-                                                   @Nullable String body) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalProtocolNotification(session, title, body),
-                    "onTerminalProtocolNotification");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalProtocolNotification(session, title, body),
-                    "onTerminalProtocolNotification");
-            }
+        public void onTerminalProtocolNotification(@NonNull TerminalSession session, @Nullable String title, @Nullable String body) {
+            fanOut("onTerminalProtocolNotification", client -> client.onTerminalProtocolNotification(session, title, body));
         }
 
         @Override
         public void onTerminalProgressChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalProgressChanged(session),
-                    "onTerminalProgressChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalProgressChanged(session),
-                    "onTerminalProgressChanged");
-            }
+            fanOut("onTerminalProgressChanged", client -> client.onTerminalProgressChanged(session));
         }
 
         @Override
         public void onTerminalProgramStatusChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalProgramStatusChanged(session),
-                    "onTerminalProgramStatusChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalProgramStatusChanged(session),
-                    "onTerminalProgramStatusChanged");
-            }
+            fanOut("onTerminalProgramStatusChanged", client -> client.onTerminalProgramStatusChanged(session));
         }
 
         @Override
         public void onTerminalCwdChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCwdChanged(session), "onTerminalCwdChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCwdChanged(session), "onTerminalCwdChanged");
-            }
+            fanOut("onTerminalCwdChanged", client -> client.onTerminalCwdChanged(session));
         }
 
         @Override
-        public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
-                                              long generation, @Nullable String commandLine,
-                                              @Nullable String error) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCommandFinished(
-                        session, exitCode, generation, commandLine, error),
-                    "onTerminalCommandFinished");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCommandFinished(
-                        session, exitCode, generation, commandLine, error),
-                    "onTerminalCommandFinished");
-            }
+        public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode, long generation, @Nullable String commandLine, @Nullable String error) {
+            fanOut("onTerminalCommandFinished", client -> client.onTerminalCommandFinished(session, exitCode, generation, commandLine, error));
         }
 
         @Override
-        public void onTerminalCommandStarted(@NonNull TerminalSession session, long generation,
-                                             long startedAtMillis) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCommandStarted(
-                        session, generation, startedAtMillis),
-                    "onTerminalCommandStarted");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCommandStarted(session, generation, startedAtMillis),
-                    "onTerminalCommandStarted");
-            }
+        public void onTerminalCommandStarted(@NonNull TerminalSession session, long generation, long startedAtMillis) {
+            fanOut("onTerminalCommandStarted", client -> client.onTerminalCommandStarted(session, generation, startedAtMillis));
         }
 
         @Override
         public void onTerminalCommandStatusReset(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCommandStatusReset(session),
-                    "onTerminalCommandStatusReset");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCommandStatusReset(session),
-                    "onTerminalCommandStatusReset");
-            }
+            fanOut("onTerminalCommandStatusReset", client -> client.onTerminalCommandStatusReset(session));
         }
 
         @Override
         public void onTerminalCommandStatusDisplayChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCommandStatusDisplayChanged(session),
-                    "onTerminalCommandStatusDisplayChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCommandStatusDisplayChanged(session),
-                    "onTerminalCommandStatusDisplayChanged");
-            }
+            fanOut("onTerminalCommandStatusDisplayChanged", client -> client.onTerminalCommandStatusDisplayChanged(session));
         }
 
         @Override
         public void onTerminalPromptMarksDisplayChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalPromptMarksDisplayChanged(session),
-                    "onTerminalPromptMarksDisplayChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalPromptMarksDisplayChanged(session),
-                    "onTerminalPromptMarksDisplayChanged");
-            }
+            fanOut("onTerminalPromptMarksDisplayChanged", client -> client.onTerminalPromptMarksDisplayChanged(session));
         }
 
         @Override
         public void onColorsChanged(@NonNull TerminalSession session) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onColorsChanged(session), "onColorsChanged");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onColorsChanged(session), "onColorsChanged");
-            }
+            fanOut("onColorsChanged", client -> client.onColorsChanged(session));
         }
 
         @Override
         public void onTerminalCursorStateChange(boolean state) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.onTerminalCursorStateChange(state), "onTerminalCursorStateChange");
-            }
+            fanOut("onTerminalCursorStateChange", client -> client.onTerminalCursorStateChange(state));
         }
 
         @Override
         public void setTerminalShellPid(@NonNull TerminalSession session, int pid) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> primary.setTerminalShellPid(session, pid), "setTerminalShellPid");
-            }
-            for (TerminalSessionClient client : mSecondaries) {
-                guard(() -> client.setTerminalShellPid(session, pid), "setTerminalShellPid");
-            }
+            fanOut("setTerminalShellPid", client -> client.setTerminalShellPid(session, pid));
         }
 
         /**

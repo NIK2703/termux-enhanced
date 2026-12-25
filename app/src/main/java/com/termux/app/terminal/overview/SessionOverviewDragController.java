@@ -685,6 +685,10 @@ public final class SessionOverviewDragController {
         if (!card.isAttachedToWindow()) {
             return;
         }
+        animateCardToRest(card);
+    }
+
+    private static void animateCardToRest(@NonNull SessionOverviewCardView card) {
         card.animate().cancel();
         final float fromZ = card.getTranslationZ();
         final float fromShadow = card.getShadowAlphaFraction();
@@ -839,7 +843,6 @@ public final class SessionOverviewDragController {
             if (!child.isAttachedToWindow()) {
                 continue;
             }
-            child.animate().cancel();
             final float baseX = child.getLeft() + child.getWidth() / 2f;
             final float baseY = child.getTop() + child.getHeight() / 2f;
             child.setTranslationX(mSettleFromCenterXs[i] - baseX);
@@ -855,27 +858,7 @@ public final class SessionOverviewDragController {
                 child.setAlpha(1f);
                 child.setTranslationZ(0f);
             }
-            final float fromZ = child.getTranslationZ();
-            final float fromShadow = child.getShadowAlphaFraction();
-            final ViewPropertyAnimator animator = child.animate()
-                    .translationX(0f)
-                    .translationY(0f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .alpha(1f)
-                    .translationZ(0f)
-                    .setDuration(TermuxAppConstants.Overview.SETTLE_DURATION_MS)
-                    .setInterpolator(SessionOverviewMotion.DECELERATE);
-            if (fromZ > 0f) {
-                animator.setUpdateListener(animation -> child.setShadowAlphaFraction(
-                        fromShadow * Math.max(0f,
-                                Math.min(1f, child.getTranslationZ() / fromZ))));
-                animator.withEndAction(() -> {
-                    child.setTranslationZ(0f);
-                    child.restoreShadowColor();
-                });
-            }
-            animator.start();
+            animateCardToRest(child);
         }
 
         // The animations run independently from here on. A new long-press needs at least the

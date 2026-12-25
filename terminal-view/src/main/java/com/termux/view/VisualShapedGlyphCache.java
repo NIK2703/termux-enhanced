@@ -29,38 +29,6 @@ abstract class VisualShapedGlyphCache {
     /** Immutable shaping configuration shared by every run of this renderer. */
     final long configHash;
 
-    /**
-     * API-neutral, lazily allocated array of recent shaped-run entries owned by a
-     * {@link TerminalView} and shared by its renderers. Not thread-safe: only the owner's UI
-     * thread may touch it.
-     */
-    static final class FrontCache {
-        static final int SIZE = 512;
-        private Object[] mEntries;
-
-        Object get(int index) {
-            return mEntries == null ? null : mEntries[index];
-        }
-
-        void put(int index, Object entry) {
-            if (mEntries == null) {
-                mEntries = new Object[SIZE];
-            }
-            mEntries[index] = entry;
-        }
-
-        void clear() {
-            if (mEntries != null) {
-                java.util.Arrays.fill(mEntries, null);
-            }
-        }
-
-        /** Drop the table itself under memory pressure; a later put reallocates it lazily. */
-        void release() {
-            mEntries = null;
-        }
-    }
-
     VisualShapedGlyphCache(long configHash) {
         this.configHash = configHash;
     }
@@ -113,12 +81,13 @@ abstract class VisualShapedGlyphCache {
     }
 
     static VisualShapedGlyphCache createIfSupported(boolean customPaint, Typeface typeface,
-                                                    Paint textPaint, FrontCache sharedFrontCache) {
+                                                    Paint textPaint, ShapedGlyphFrontCache sharedFrontCache) {
         if (!isShapingSupported(customPaint, typeface, textPaint)) {
             return null;
         }
         final long configHash = shapingConfigHash(typeface, textPaint);
-        final FrontCache front = sharedFrontCache != null ? sharedFrontCache : new FrontCache();
+        final ShapedGlyphFrontCache front = sharedFrontCache != null
+            ? sharedFrontCache : new ShapedGlyphFrontCache(512);
         return new VisualShapedGlyphCacheV31(configHash, front);
     }
 

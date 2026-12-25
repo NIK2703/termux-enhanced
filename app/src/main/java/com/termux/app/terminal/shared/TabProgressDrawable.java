@@ -22,6 +22,7 @@ import android.view.animation.PathInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.ColorBlend;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.ProgressTransition;
 
@@ -390,7 +391,7 @@ public final class TabProgressDrawable extends Drawable {
         // ink averaged with that same fill. Only the RGB moves — the alpha stays at the tab
         // fill's value, exactly like the status-bar band keeps its surface alpha.
         final int target = progressFillColor(mTransition.color(), mBaseColor);
-        final int fillColor = blendColor(mBaseColor, target, visibility);
+        final int fillColor = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((fillColor & 0x00FFFFFF) | (baseAlpha << 24));
         canvas.drawRect(left, bounds.top, right, bounds.bottom, mPaint);
 
@@ -511,12 +512,6 @@ public final class TabProgressDrawable extends Drawable {
         return (r << 16) | (g << 8) | b;
     }
 
-    private static int blendColor(int from, int to, float t) {
-        final int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        final int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        final int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return (r << 16) | (g << 8) | b;
-    }
 
     @Override
     public void setAlpha(int alpha) {
