@@ -130,16 +130,19 @@ final class TabSwipeController {
 
         // 2. Interpolate background tints. This must run even after onPageSelected() committed
         //    the landing at the start of the drag; otherwise the solid tint applied there makes
-        //    the background switch in one frame instead of following the pager.
-        mBackground.applySwipeTint(leftTab, rightTab, positionOffset);
+        //    the background switch in one frame instead of following the pager. Without an
+        //    applied scheme palette the strip still follows the finger, but the XML theme
+        //    backgrounds stay untouched rather than flashing palette defaults.
+        if (mHost.schemeApplied()) {
+            mBackground.applySwipeTint(leftTab, rightTab, positionOffset);
+        }
 
         applyGhostTransition(leftIdx, rightIdx, positionOffset);
     }
 
     private boolean canRenderSwipe() {
         return mTabsContainer != null
-                && !mHost.overviewFrozen() && mHost.stripReady()
-                && mHost.schemeApplied() && !mHost.pinActive();
+                && !mHost.overviewFrozen() && mHost.stripReady() && !mHost.pinActive();
     }
 
     private boolean isBeyondBlendRange(int leftIdx, int rightIdx, int childCount) {

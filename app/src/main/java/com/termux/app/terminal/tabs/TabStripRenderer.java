@@ -473,10 +473,12 @@ public final class TabStripRenderer {
         state.exitStatus = exitStatus;
         state.errorColor = isErrorTab;
         state.textColorApplied = schemeTextColor;
-        // Red for finished-with-error sessions, otherwise scheme foreground.
+        final int errorColor = androidx.core.content.ContextCompat.getColor(
+                activity, com.termux.shared.R.color.terminal_tab_text_error);
+        // Red for finished-with-error sessions, otherwise scheme foreground. Before a scheme
+        // palette has been pushed to this controller, keep the theme-derived title color from
+        // the inflated layout instead of overwriting it with the palette's black default.
         if (isErrorTab) {
-            int errorColor = androidx.core.content.ContextCompat.getColor(
-                    activity, com.termux.shared.R.color.terminal_tab_text_error);
             titleView.setTextColor(errorColor);
         } else if (mHost.schemeApplied()) {
             titleView.setTextColor(schemeTextColor);
@@ -485,11 +487,11 @@ public final class TabStripRenderer {
         if (closeButton != null && mHost.schemeApplied()) {
             closeButton.setColorFilter(schemeTextColor, android.graphics.PorterDuff.Mode.SRC_ATOP);
         }
-        // Strike through for finished sessions.
+        // Strike through for finished sessions. Use the layout's own default title color until
+        // the scheme palette is installed so an unapplied palette cannot turn labels black.
         SessionAppearanceUtils.applyFinishedSessionStyling(titleView, sessionRunning,
-                exitStatus,
-                androidx.core.content.ContextCompat.getColor(activity, com.termux.shared.R.color.terminal_tab_text_error),
-                schemeTextColor);
+                exitStatus, errorColor,
+                mHost.schemeApplied() ? schemeTextColor : state.defaultTitleColor);
     }
 
     private static boolean needsColorRefresh(@NonNull State state, boolean freshState,
@@ -782,6 +784,8 @@ public final class TabStripRenderer {
         public boolean running = true;
         public int exitStatus;
         public boolean errorColor;
+        /** Theme-derived title color captured when the tab was inflated, before any scheme pass. */
+        public final int defaultTitleColor;
         public int textColorApplied = 0;
         public TabProgressDrawable bgDrawable;
         @Nullable public ValueAnimator titleShiftAnimator;
@@ -801,6 +805,7 @@ public final class TabStripRenderer {
             root = tabView;
             titleView = tabView.findViewById(R.id.session_tab_title);
             closeButton = tabView.findViewById(R.id.session_tab_close);
+            defaultTitleColor = titleView != null ? titleView.getCurrentTextColor() : 0;
             if (titleView != null) {
                 TextFade.applyPreWrappedContract(titleView);
             }

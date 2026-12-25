@@ -3185,6 +3185,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     public void setTermuxSessionsListView() {
         mTermuxSessionTabsController = new TermuxSessionTabsController(this);
+        // The controller is created when the service connects, after the initial theme pass has
+        // already run (and whose checkForFontAndColors() now early-returns on the same key).
+        // Push the cached scheme colors into the fresh controller so tabs and pager swipes do
+        // not start from the palette defaults (black text, no scheme background).
+        if (mTermuxTerminalSessionActivityClient != null) {
+            mTermuxTerminalSessionActivityClient.applyPanelColorsForCurrentScheme();
+        }
 
         ImageButton newSessionTabButton = findViewById(R.id.new_session_tab_button);
         if (newSessionTabButton != null) {
