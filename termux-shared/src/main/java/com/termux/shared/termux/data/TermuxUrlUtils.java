@@ -6,6 +6,15 @@ import java.util.regex.Pattern;
 
 public class TermuxUrlUtils {
 
+    /** URL scheme alternatives, each terminated with {@code |} except the last. */
+    private static final String[] URL_SCHEMES = {
+        "dav|", "dict|", "dns|", "file|", "finger|", "ftp(?:s?)|", "git|", "gemini|",
+        "gopher|", "http(?:s?)|", "imap(?:s?)|", "irc(?:[6s]?)|", "ip[fn]s|", "ldap(?:s?)|",
+        "pop3(?:s?)|", "redis(?:s?)|", "rsync|", "rtsp(?:[su]?)|", "sftp|", "smb(?:s?)|",
+        "smtp(?:s?)|", "svn(?:(?:\\+ssh)?)|", "tcp|", "telnet|", "tftp|", "udp|", "vnc|",
+        "ws(?:s?)"
+    };
+
     public static Pattern urlMatchRegex;
 
     public static Pattern getUrlMatchRegex() {
@@ -17,34 +26,9 @@ public class TermuxUrlUtils {
 
         regexSb.append("(");                       // Begin first matching group.
         regexSb.append("(?:");                     // Begin scheme group.
-        regexSb.append("dav|");                    // The DAV proto.
-        regexSb.append("dict|");                   // The DICT proto.
-        regexSb.append("dns|");                    // The DNS proto.
-        regexSb.append("file|");                   // File path.
-        regexSb.append("finger|");                 // The Finger proto.
-        regexSb.append("ftp(?:s?)|");              // The FTP proto.
-        regexSb.append("git|");                    // The Git proto.
-        regexSb.append("gemini|");                 // The Gemini proto.
-        regexSb.append("gopher|");                 // The Gopher proto.
-        regexSb.append("http(?:s?)|");             // The HTTP proto.
-        regexSb.append("imap(?:s?)|");             // The IMAP proto.
-        regexSb.append("irc(?:[6s]?)|");           // The IRC proto.
-        regexSb.append("ip[fn]s|");                // The IPFS proto.
-        regexSb.append("ldap(?:s?)|");             // The LDAP proto.
-        regexSb.append("pop3(?:s?)|");             // The POP3 proto.
-        regexSb.append("redis(?:s?)|");            // The Redis proto.
-        regexSb.append("rsync|");                  // The Rsync proto.
-        regexSb.append("rtsp(?:[su]?)|");          // The RTSP proto.
-        regexSb.append("sftp|");                   // The SFTP proto.
-        regexSb.append("smb(?:s?)|");              // The SAMBA proto.
-        regexSb.append("smtp(?:s?)|");             // The SMTP proto.
-        regexSb.append("svn(?:(?:\\+ssh)?)|");     // The Subversion proto.
-        regexSb.append("tcp|");                    // The TCP proto.
-        regexSb.append("telnet|");                 // The Telnet proto.
-        regexSb.append("tftp|");                   // The TFTP proto.
-        regexSb.append("udp|");                    // The UDP proto.
-        regexSb.append("vnc|");                    // The VNC proto.
-        regexSb.append("ws(?:s?)");                // The Websocket proto.
+        for (String scheme : URL_SCHEMES) {
+            regexSb.append(scheme);
+        }
         regexSb.append(")://");                    // End scheme group.
         regexSb.append(")");                       // End first matching group.
 

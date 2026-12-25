@@ -18,6 +18,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
+import com.termux.app.terminal.overview.SessionOverviewMotion;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
 
@@ -59,7 +60,7 @@ import java.util.List;
  * Observation now lives in {@code TermuxDebugCommandReceiver} ({@code tabs} /
  * {@code tabs watch}) via public {@link android.view.View} API.
  */
-public class ElasticHorizontalScrollView extends HorizontalScrollView {
+public class ElasticHorizontalScrollView extends HorizontalScrollView implements ElasticOverscrollState.Surface {
 
     /** Stateless curve shared by the centring and handoff animations. */
     private static final AccelerateDecelerateInterpolator ACCELERATE_DECELERATE =
@@ -107,7 +108,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(new Surface());
+            new ElasticOverscrollState(this);
+    private final ElasticOverscrollState.FlingFrameSink mFlingFrameSink = this::onFlingFrame;
 
     // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
     // One flag per hole in "a fling ran into the end of the list":
@@ -381,14 +383,22 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         return mCoupledFlingActive;
     }
 
-    /** Abort the coupled-mode inertial fling, if any, and notify the listener once. */
-    public void stopTabStripFling() {
+    /** Abort the coupled fling if one is active; returns whether it was running. */
+    private boolean abortCoupledFling() {
         if (!mCoupledFlingActive) {
-            return;
+            return false;
         }
         mCoupledFlingActive = false;
         if (mCoupledScroller != null) {
             mCoupledScroller.abortAnimation();
+        }
+        return true;
+    }
+
+    /** Abort the coupled-mode inertial fling, if any, and notify the listener once. */
+    public void stopTabStripFling() {
+        if (!abortCoupledFling()) {
+            return;
         }
         if (mOnStripFlingEnd != null) {
             mOnStripFlingEnd.run();
@@ -1157,26 +1167,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
                                    int maxOverScrollX, int maxOverScrollY, boolean isTouchEvent) {
         if (!mPagerOverscrollActive && deltaX != 0
                 && (scrollRangeX > 0 || mCenterContentWhenFits)) {
-            final int wanted = scrollX + deltaX;
-            final int clamped = Math.max(0, Math.min(scrollRangeX, wanted));
-            // Where the list will actually stop. The difference is finger travel it had nowhere
-            // to put — the over-pull — and the rest is travel it absorbed, i.e. real scroll.
-            final int unconsumedPx = Math.abs(wanted - clamped);
-            final int consumedPx = Math.abs(deltaX) - unconsumedPx;
-            // Direction from the delta (direction of travel), not from where the frame ends up:
-            // a clamped fling finishes with `wanted` exactly on an end (class doc §3), and a
-            // sign test on `wanted` would read a fling into the left end as a right-end pull.
-            final int direction = deltaX < 0 ? DIRECTION_LEFT : DIRECTION_RIGHT;
-            if (isTouchEvent) {
-                if (unconsumedPx > 0) {
-                    onDragDelta(direction, consumedPx, unconsumedPx);
-                }
-                else {
-                    mOverscroll.bleed(consumedPx);
-                }
-            } else {
-                onFlingFrame(direction, Math.abs(deltaX), consumedPx, clamped, scrollRangeX);
-            }
+            mOverscroll.overScrollFrame(deltaX < 0, deltaX, scrollX, scrollRangeX,
+                isTouchEvent, mFlingFrameSink);
         }
         return super.overScrollBy(deltaX, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY,
                 maxOverScrollX, maxOverScrollY, isTouchEvent);
@@ -1215,23 +1207,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         return super.onInterceptTouchEvent(ev);
     }
 
-    /**
-     * One drag frame that ran past an end.
-     *
-     * <p>A frame can do both at once — the last of the scroll and the first of the pull — when the
-     * finger crosses the boundary mid-frame. The scroll half is handed back first, so the pull the
-     * frame leaves behind is measured from the boundary rather than from the frame's start; doing
-     * it the other way round would leave the pull holding travel the scroll had already spent.
-     */
-    private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) {
-            mOverscroll.bleed(consumedPx);
-        }
-        if (unconsumedPx > 0) {
-            mOverscroll.pull(direction == DIRECTION_LEFT, unconsumedPx);
-        }
-    }
-
     private boolean isFlingImpactBlocked() {
         return mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed;
     }
@@ -1268,7 +1243,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      *                        here would give the <em>old</em> position, not the one this frame
      *                        is about to write.
      */
-    private void onFlingFrame(int direction, int requestedPx, int consumedPx,
+    private void onFlingFrame(boolean firstEdge, int requestedPx, int consumedPx,
                               int clampedPosition, int scrollRangeX) {
         mFlingFrameSeen = true;
         armFlingLifetime();
@@ -1299,11 +1274,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
             return;
         }
 
-        final float velocity = mFlingArrivalPxPerSec > 0f
-                ? mFlingArrivalPxPerSec
-                : Math.abs(mFlingLaunchVelocityPx);
         mFlingImpactSpent = true;
-        mOverscroll.absorb(direction == DIRECTION_LEFT, velocity);
+        mOverscroll.absorbFlingImpact(firstEdge, mFlingArrivalPxPerSec, mFlingLaunchVelocityPx);
     }
 
     /**
@@ -1465,23 +1437,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
 
     /** Abort the strip fling silently at touch-down; the new touch gesture owns the drive. */
     private void abortCoupledFlingForTouch() {
-        if (!mCoupledFlingActive) {
-            return;
-        }
-        mCoupledFlingActive = false;
-        if (mCoupledScroller != null) {
-            mCoupledScroller.abortAnimation();
-        }
+        abortCoupledFling();
     }
 
     /** The coupled scroller reached its end normally; tell the coupler to settle the pager. */
     private void finishCoupledFling() {
-        if (!mCoupledFlingActive) {
+        if (!abortCoupledFling()) {
             return;
-        }
-        mCoupledFlingActive = false;
-        if (mCoupledScroller != null) {
-            mCoupledScroller.abortAnimation();
         }
         if (mOnStripFlingEnd != null) {
             mOnStripFlingEnd.run();
@@ -1568,7 +1530,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * (an invalid RenderNode transform stops the whole subtree being drawn, and hit-testing
      * inverts a NaN matrix, turning every touch coordinate into NaN).
      */
-    private void setTranslation(float px, float widthPx) {
+    @Override
+    public void setTranslation(float px, float widthPx) {
         px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // An unchanged displacement must not dirty the RenderNode. Every settle/reset ends here,
         // and most of them are writing a 0 that is already there.
@@ -1653,12 +1616,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private void cancelHandoffAnimation() {
         ValueAnimator animator = mHandoffAnimator;
         mHandoffAnimator = null;
-        if (animator == null) {
-            return;
-        }
-        animator.removeAllUpdateListeners();
-        animator.removeAllListeners();
-        animator.cancel();
+        SessionOverviewMotion.cancel(animator);
     }
 
     /** Drop the visual handoff immediately. Used for viewport changes and detach. */
@@ -1733,12 +1691,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
     private void cancelCenterAnimation() {
         ValueAnimator animator = mCenterAnimator;
         mCenterAnimator = null;
-        if (animator == null) {
-            return;
-        }
-        animator.removeAllUpdateListeners();
-        animator.removeAllListeners();
-        animator.cancel();
+        SessionOverviewMotion.cancel(animator);
     }
 
     /**
@@ -1747,15 +1700,22 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
      * changes reflow the physics. The strip has no quantum to snap to (unlike the transcript's
      * glyph rows), so plain {@link ElasticOverdrag} entry points are used.
      */
-    private float extentPx() {
+    @Override
+    public float extentPx() {
         return Math.max(1f, getWidth());
+    }
+
+    @Override
+    public float translationPx() {
+        return mTranslationPx;
     }
 
     /**
      * The display density, read on demand so a move to another display is picked up. Only the
      * impulse needs it — the band itself is scale-free.
      */
-    private float density() {
+    @Override
+    public float density() {
         return getResources().getDisplayMetrics().density;
     }
 
@@ -1804,27 +1764,4 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView {
         mFlingFrameSeen = false;
     }
 
-    /** Adapter from the shared elastic state to this strip's view. */
-    private final class Surface implements ElasticOverscrollState.Surface {
-        @Override
-        public float extentPx() {
-            return ElasticHorizontalScrollView.this.extentPx();
-        }
-
-        @Override
-        public float density() {
-            return ElasticHorizontalScrollView.this.density();
-        }
-
-        @Override
-        public float translationPx() {
-            return mTranslationPx;
-        }
-
-        @Override
-        public void setTranslation(float px, float extentPx) {
-            ElasticHorizontalScrollView.this.setTranslation(px, extentPx);
-        }
-        private Surface() {}
-    }
 }

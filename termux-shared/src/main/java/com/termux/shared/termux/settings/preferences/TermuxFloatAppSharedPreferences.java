@@ -6,25 +6,19 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.shared.data.DataUtils;
-import com.termux.shared.android.PackageUtils;
-import com.termux.shared.settings.preferences.AppSharedPreferences;
 import com.termux.shared.settings.preferences.SharedPreferenceUtils;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_FLOAT_APP;
 import com.termux.shared.termux.TermuxConstants;
 
-public class TermuxFloatAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
+public class TermuxFloatAppSharedPreferences extends TermuxPluginAppSharedPreferences {
 
     private int mMinFontsize;
     private int mMaxFontsize;
     private int mDefaultFontsize;
 
     private TermuxFloatAppSharedPreferences(@NonNull Context context) {
-        super(context,
-            SharedPreferenceUtils.getPrivateSharedPreferences(context,
-                TermuxConstants.TERMUX_FLOAT_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION),
-            SharedPreferenceUtils.getPrivateAndMultiProcessSharedPreferences(context,
-                TermuxConstants.TERMUX_FLOAT_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION));
+        super(context, TermuxConstants.TERMUX_FLOAT_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION, TERMUX_FLOAT_APP.KEY_LOG_LEVEL);
 
         setFontVariables(context);
     }
@@ -36,15 +30,8 @@ public class TermuxFloatAppSharedPreferences extends AppSharedPreferences implem
      */
     @Nullable
     public static TermuxFloatAppSharedPreferences build(@NonNull final Context context) {
-        Context termuxFloatPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_FLOAT_PACKAGE_NAME);
-        if (termuxFloatPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxFloatAppSharedPreferences(termuxFloatPackageContext);
-        }
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_FLOAT_PACKAGE_NAME,
+            false, TermuxFloatAppSharedPreferences::new);
     }
 
     /**
@@ -54,15 +41,8 @@ public class TermuxFloatAppSharedPreferences extends AppSharedPreferences implem
      * @return the prefs, or {@code null} if the package context could not be obtained.
      */
     public static TermuxFloatAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
-        Context termuxFloatPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_FLOAT_PACKAGE_NAME, exitAppOnError);
-        if (termuxFloatPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxFloatAppSharedPreferences(termuxFloatPackageContext);
-        }
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_FLOAT_PACKAGE_NAME,
+            exitAppOnError, TermuxFloatAppSharedPreferences::new);
     }
 
     public void setFontVariables(Context context) {
@@ -91,25 +71,10 @@ public class TermuxFloatAppSharedPreferences extends AppSharedPreferences implem
         setFontSize(fontSize);
     }
 
-    public int getLogLevel(boolean readFromFile) {
-        return TermuxPluginDebuggingPreferences.readLogLevel(readFromFile,
-            mSharedPreferences, mMultiProcessSharedPreferences, TERMUX_FLOAT_APP.KEY_LOG_LEVEL);
-    }
-
-    public void setLogLevel(Context context, int logLevel, boolean commitToFile) {
-        TermuxPluginDebuggingPreferences.writeLogLevel(context, mSharedPreferences,
-            TERMUX_FLOAT_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
-    }
-
     public boolean isTerminalViewKeyLoggingEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_FLOAT_APP.KEY_TERMINAL_VIEW_KEY_LOGGING_ENABLED, TERMUX_FLOAT_APP.DEFAULT_VALUE_TERMINAL_VIEW_KEY_LOGGING_ENABLED);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_FLOAT_APP.KEY_TERMINAL_VIEW_KEY_LOGGING_ENABLED, TERMUX_FLOAT_APP.DEFAULT_VALUE_TERMINAL_VIEW_KEY_LOGGING_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_FLOAT_APP.KEY_TERMINAL_VIEW_KEY_LOGGING_ENABLED,
+            TERMUX_FLOAT_APP.DEFAULT_VALUE_TERMINAL_VIEW_KEY_LOGGING_ENABLED);
     }
 
     public void setTerminalViewKeyLoggingEnabled(boolean value, boolean commitToFile) {

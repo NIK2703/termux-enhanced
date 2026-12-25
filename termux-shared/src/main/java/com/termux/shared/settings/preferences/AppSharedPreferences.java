@@ -24,4 +24,12 @@ public class AppSharedPreferences {
         mMultiProcessSharedPreferences = multiProcessSharedPreferences;
     }
 
+    /**
+     * Pick the store to read a preference from: the multi-process one when a fresh read is
+     * required, otherwise the in-process cache.
+     */
+    protected SharedPreferences getSharedPreferences(boolean readFromFile) {
+        return readFromFile ? mMultiProcessSharedPreferences : mSharedPreferences;
+    }
+
 }

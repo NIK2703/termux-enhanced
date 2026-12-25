@@ -49,7 +49,7 @@ import com.termux.view.ElasticOverdrag;
  * {@code damp()} cannot overflow; never displaced while idle, any leftover is
  * <em>animating</em> to 0 ({@link #ensureSettled()}) so enforcing it is never itself the jerk.
  */
-public final class PagerOverscrollController {
+public final class PagerOverscrollController implements ElasticOverscrollState.Surface {
 
     // The absorb cap and fling threshold live in the shared model (ElasticOverdrag, dp/s) вЂ” a px/s
     // value would retune the bounce per display density. Same numbers on both surfaces, every device.
@@ -72,7 +72,7 @@ public final class PagerOverscrollController {
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(new Surface());
+            new ElasticOverscrollState(this);
 
     private boolean mEnabled = true;
 
@@ -288,7 +288,8 @@ public final class PagerOverscrollController {
      * the view hosting every page, so it must always be finite and bounded; anything else is
      * coerced to 0 rather than allowed to poison the transform.
      */
-    private void setTranslation(float px, float widthPx) {
+    @Override
+    public void setTranslation(float px, float widthPx) {
         px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         mInternalTranslationPx = px;
         if (!mExternalActive) {
@@ -328,15 +329,22 @@ public final class PagerOverscrollController {
      * effect is a fraction of it (the cap is 20 %). Read on demand, not cached, so rotation or a
      * split-screen resize reflows the physics instead of keeping a stale pixel value.
      */
-    private float extentPx() {
+    @Override
+    public float extentPx() {
         return Math.max(1f, mRecyclerView.getWidth());
+    }
+
+    @Override
+    public float translationPx() {
+        return mInternalTranslationPx;
     }
 
     /**
      * The display density, read on demand so a move to another display is picked up. Only the
      * impulse needs it ({@code ElasticOverdrag} В§0b) вЂ” the band itself is scale-free.
      */
-    private float density() {
+    @Override
+    public float density() {
         return mRecyclerView.getResources().getDisplayMetrics().density;
     }
 
@@ -368,29 +376,6 @@ public final class PagerOverscrollController {
         mOverscroll.settleNow();
     }
 
-    /** Adapter from the shared elastic state to this controller's view. */
-    private final class Surface implements ElasticOverscrollState.Surface {
-        @Override
-        public float extentPx() {
-            return PagerOverscrollController.this.extentPx();
-        }
-
-        @Override
-        public float density() {
-            return PagerOverscrollController.this.density();
-        }
-
-        @Override
-        public float translationPx() {
-            return mInternalTranslationPx;
-        }
-
-        @Override
-        public void setTranslation(float px, float extentPx) {
-            PagerOverscrollController.this.setTranslation(px, extentPx);
-        }
-        private Surface() {}
-    }
 
     // ---- the edge-effect spy ----
 

@@ -1,5 +1,7 @@
 package com.termux.view.graphics;
 
+import com.termux.view.FiniteMath;
+
 /**
  * Pure integer geometry for the procedural VTE-style local-graphic glyphs.
  *
@@ -308,10 +310,10 @@ public final class MinifontGeometry {
     public static int[] boxBoundaries(int size, int light, int heavy) {
         final int half = size / 2;
         final int b0 = 0;
-        final int b1 = clamp(half - heavy / 2, 0, size);
-        final int b2 = clamp(half - light / 2, b1, size);
-        final int b3 = clamp(half - light / 2 + light, b2, size);
-        final int b4 = clamp(half - heavy / 2 + heavy, b3, size);
+        final int b1 = FiniteMath.clamp(half - heavy / 2, 0, size);
+        final int b2 = FiniteMath.clamp(half - light / 2, b1, size);
+        final int b3 = FiniteMath.clamp(half - light / 2 + light, b2, size);
+        final int b4 = FiniteMath.clamp(half - heavy / 2 + heavy, b3, size);
         return new int[]{b0, b1, b2, b3, b4, size};
     }
 
@@ -376,15 +378,5 @@ public final class MinifontGeometry {
             return 1;
         }
         return Math.max(Math.round(fontWidth), 1);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        if (value < min) {
-            return min;
-        }
-        if (value > max) {
-            return max;
-        }
-        return value;
     }
 }

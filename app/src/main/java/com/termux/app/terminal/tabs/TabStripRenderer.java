@@ -584,6 +584,27 @@ public final class TabStripRenderer {
         return wantShift || keepShift;
     }
 
+    private interface TabAction {
+        void apply(@NonNull View tabView, @NonNull State state, int index);
+    }
+
+    /** Run {@code action} over the tab views, excluding the trailing add button. */
+    private boolean forEachTab(@NonNull TabAction action) {
+        final ViewGroup container = mHost.tabsContainer();
+        if (container == null) {
+            return false;
+        }
+        final int tabCount = container.getChildCount() - 1;
+        for (int i = 0; i < tabCount; i++) {
+            final View tabView = container.getChildAt(i);
+            if (tabView == null) {
+                continue;
+            }
+            action.apply(tabView, State.forView(tabView), i);
+        }
+        return true;
+    }
+
     /**
      * Applies selection, close visibility and background state to every tab.
      *
@@ -592,17 +613,7 @@ public final class TabStripRenderer {
      * leftover swipe shift and recolours the (+) button.</p>
      */
     public void applySelection(int index, boolean pagerOwnsVisuals, boolean animateSelection) {
-        final ViewGroup container = mHost.tabsContainer();
-        if (container == null) {
-            return;
-        }
-        final int tabCount = container.getChildCount() - 1;
-        for (int i = 0; i < tabCount; i++) {
-            final View tabView = container.getChildAt(i);
-            if (tabView == null) {
-                continue;
-            }
-            final State state = State.forView(tabView);
+        if (!forEachTab((tabView, state, i) -> {
             if (pagerOwnsVisuals) {
                 TabBackgroundRenderer.cancel(state);
             }
@@ -619,6 +630,8 @@ public final class TabStripRenderer {
                 }
             }
             applySessionStatus(tabView, state.session, i == index);
+        })) {
+            return;
         }
         if (pagerOwnsVisuals) {
             return;
@@ -626,31 +639,15 @@ public final class TabStripRenderer {
 
         // A cancelled swipe can leave a sub-pixel translation on a tab whose selection did not
         // change. The selection loop above only re-lays out changed tabs, so clear the rest.
-        for (int i = 0; i < tabCount; i++) {
-            final View tabView = container.getChildAt(i);
-            if (tabView == null) {
-                continue;
-            }
-            mTitleLayout.clearSwipeShift(State.forView(tabView));
-        }
+        forEachTab((tabView, state, i) -> mTitleLayout.clearSwipeShift(state));
         mHost.applyAddButtonSchemeBackground();
     }
 
     /** Re-apply height, max-lines, side padding and title layout to existing tabs. */
     public void applyHeightMode(int heightPx, boolean singleLine) {
-        final ViewGroup container = mHost.tabsContainer();
-        if (container == null) {
-            return;
-        }
-        final int tabCount = container.getChildCount() - 1;
-        for (int i = 0; i < tabCount; i++) {
-            final View tabView = container.getChildAt(i);
-            if (tabView == null) {
-                continue;
-            }
+        forEachTab((tabView, state, i) -> {
             applyTabHeight(tabView, heightPx);
             mBackground.applyCornerRadius(tabView);
-            final State state = State.forView(tabView);
             final boolean closeVisible = state.closeButton != null
                     && state.closeButton.getVisibility() == View.VISIBLE;
             mTitleLayout.applySidePadding(tabView, state, closeVisible);
@@ -672,7 +669,7 @@ public final class TabStripRenderer {
                 }
                 mTitleLayout.applyTitleLayoutWithShift(state, closeVisible, false);
             }
-        }
+        });
     }
 
     public static void applyTabHeight(@androidx.annotation.NonNull View tabView, int heightPx) {

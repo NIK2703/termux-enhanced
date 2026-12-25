@@ -15,7 +15,9 @@ import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -211,6 +213,20 @@ public final class TermuxActivityUtils {
         final Intent intent = new Intent(from, SettingsActivity.class);
         intent.putExtra(EXTRA_IN_BUBBLE_WINDOW, from.isBubbleWindow());
         return intent;
+    }
+
+    /**
+     * Show the backup/restore confirmation warning dialog used before destructive settings actions.
+     */
+    public static void showBackupRestoreConfirmDialog(@NonNull Activity activity,
+                                                      @StringRes int messageRes,
+                                                      @NonNull Runnable onConfirm) {
+        new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
+            .setTitle(R.string.backup_restore_dialog_title)
+            .setMessage(messageRes)
+            .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run())
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
     }
 
     /**

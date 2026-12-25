@@ -123,23 +123,16 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
      * Shared front entries, owned by the view or a private cache. Entries are immutable, so a
      * front hit replays the exact same glyph data without locking the process-wide table.
      */
-    private final int mFrontMask;
     private final ShapedGlyphFrontCache mFrontCache;
 
     VisualShapedGlyphCacheV31(long configHash, ShapedGlyphFrontCache frontCache) {
         super(configHash);
         mFrontCache = frontCache;
-        mFrontMask = frontCache.capacity() - 1;
     }
 
     private static int bucketIndex(long hash) {
         final long mixed = hash ^ (hash >>> 32);
         return (int) mixed & BUCKET_MASK;
-    }
-
-    private int frontIndex(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & mFrontMask;
     }
 
     /** Search and touch one shared bucket. Caller must hold {@link #TABLE_LOCK}. */
@@ -206,7 +199,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
             : VisualShapedGlyphCache.hash(text, start, count, configHash,
                 skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
         final int bucket = bucketIndex(hash);
-        final int frontSlot = frontIndex(hash);
+        final int frontSlot = mFrontCache.indexFor(hash);
         final long shapeKey = pairKey(skewBits, scaleXBits);
         final long sizeKey = pairKey(textSizeBits, spacingBits);
         final int flags = (fakeBold ? 1 : 0) | (drawText ? 2 : 0);

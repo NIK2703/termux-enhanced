@@ -390,7 +390,7 @@ public final class TabProgressDrawable extends Drawable {
         // At the start of a fade the slice is the tab's own fill; at the end it is the progress
         // ink averaged with that same fill. Only the RGB moves — the alpha stays at the tab
         // fill's value, exactly like the status-bar band keeps its surface alpha.
-        final int target = progressFillColor(mTransition.color(), mBaseColor);
+        final int target = ColorBlend.averageRgb(mTransition.color(), mBaseColor);
         final int fillColor = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((fillColor & 0x00FFFFFF) | (baseAlpha << 24));
         canvas.drawRect(left, bounds.top, right, bounds.bottom, mPaint);
@@ -503,15 +503,6 @@ public final class TabProgressDrawable extends Drawable {
             bounds.right - inset, bounds.bottom - inset,
             Math.max(0f, radius - inset), Math.max(0f, radius - inset), mPaint);
     }
-
-    /** Mute the progress ink by averaging it with the tab fill, matching the status-bar rule. */
-    private static int progressFillColor(int color, int baseColor) {
-        final int r = (Color.red(color) + Color.red(baseColor)) / 2;
-        final int g = (Color.green(color) + Color.green(baseColor)) / 2;
-        final int b = (Color.blue(color) + Color.blue(baseColor)) / 2;
-        return (r << 16) | (g << 8) | b;
-    }
-
 
     @Override
     public void setAlpha(int alpha) {

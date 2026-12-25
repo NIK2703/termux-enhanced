@@ -102,12 +102,7 @@ final class SuggestionDismissals {
         if (id <= 0 || bit < 0 || bit > MAX_BIT) {
             return false;
         }
-        ensureLoaded();
-        BitSet bits = mBits.get(id);
-        if (bits == null) {
-            bits = new BitSet();
-            mBits.put(id, bits);
-        }
+        BitSet bits = bitsFor(id);
         if (bits.get(bit)) {
             return false;
         }

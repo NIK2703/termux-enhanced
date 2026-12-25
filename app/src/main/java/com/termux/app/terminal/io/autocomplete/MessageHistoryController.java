@@ -532,10 +532,7 @@ public final class MessageHistoryController {
         changed |= pending.changed;
 
         mStore.useDirectory(cwd);
-        List<HistoryEntry> removed = mStore.trimCurrent(mMessageHistoryMax);
-        if (!removed.isEmpty()) {
-            dropSpans(removed);
-            mDismissals.retainIds(mStore.allIds());
+        if (trimCurrent()) {
             changed = true;
         }
         return changed;
@@ -558,10 +555,7 @@ public final class MessageHistoryController {
             changed |= legacy.changed;
         }
         mStore.usePending();
-        List<HistoryEntry> removed = mStore.trimCurrent(mMessageHistoryMax);
-        if (!removed.isEmpty()) {
-            dropSpans(removed);
-            mDismissals.retainIds(mStore.allIds());
+        if (trimCurrent()) {
             changed = true;
         }
         return changed;
@@ -576,40 +570,52 @@ public final class MessageHistoryController {
      * @param cwd      For per-directory mode — the current CWD when the command
      *                 was sent (used for cross-directory detection).
      */
-    public void addToMessageHistory(@NonNull String message, @Nullable String cwd) {
-        String normalized = trimMessage(message);
+    @Nullable
+    private String prepareCurrentMessage(@NonNull String message, @Nullable String cwd) {
+        final String normalized = trimMessage(message);
         if (normalized.isEmpty()) {
+            return null;
+        }
+        ensureLoaded(cwd);
+        snapshotCurrentDirectoryIfChanged(cwd);
+        return normalized;
+    }
+
+    @NonNull
+    private List<HistoryEntry> removeCurrentPrefixes(@NonNull String normalized) {
+        return mAbsorbPrefixes
+                ? mStore.removeCurrentPrefixes(normalized)
+                : Collections.<HistoryEntry>emptyList();
+    }
+
+    public void addToMessageHistory(@NonNull String message, @Nullable String cwd) {
+        final String normalized = prepareCurrentMessage(message, cwd);
+        if (normalized == null) {
             return;
         }
 
-        ensureLoaded(cwd);
-        snapshotCurrentDirectoryIfChanged(cwd);
-
-        List<HistoryEntry> absorbed = mAbsorbPrefixes
-                ? mStore.removeCurrentPrefixes(normalized)
-                : Collections.<HistoryEntry>emptyList();
+        final List<HistoryEntry> absorbed = removeCurrentPrefixes(normalized);
         boolean changed = mStore.addCurrent(normalized);
         dropSpans(absorbed);
         cacheSpans(normalized);
         boolean trimmed = trimCurrent();
-        if (!changed && !trimmed && absorbed.isEmpty()) {
-            return;
-        }
-
-        if (!absorbed.isEmpty() && !trimmed) {
-            mDismissals.retainIds(mStore.allIds());
-        }
-        schedulePersist();
-        mHistoryVersion++;
+        finishAdd(changed, trimmed, absorbed);
     }
 
     private boolean isCurrentDirectory(@Nullable String cwd) {
         return !mPerDirectoryMessageHistory || cwd == null || cwd.equals(mStore.currentCwd());
     }
 
-    private static boolean hasNoChanges(boolean changed, boolean trimmed,
-                                        @NonNull List<HistoryEntry> absorbed) {
-        return !changed && !trimmed && absorbed.isEmpty();
+    private void finishAdd(boolean changed, boolean trimmed,
+                           @NonNull List<HistoryEntry> absorbed) {
+        if (!changed && !trimmed && absorbed.isEmpty()) {
+            return;
+        }
+        if (!absorbed.isEmpty() && !trimmed) {
+            mDismissals.retainIds(mStore.allIds());
+        }
+        schedulePersist();
+        mHistoryVersion++;
     }
 
     /**
@@ -636,15 +642,7 @@ public final class MessageHistoryController {
         dropSpans(absorbed);
         cacheSpans(normalized);
         boolean trimmed = trimDirectory(cwd);
-        if (hasNoChanges(changed, trimmed, absorbed)) {
-            return;
-        }
-
-        if (!absorbed.isEmpty() && !trimmed) {
-            mDismissals.retainIds(mStore.allIds());
-        }
-        schedulePersist();
-        mHistoryVersion++;
+        finishAdd(changed, trimmed, absorbed);
     }
 
     /**
@@ -653,17 +651,12 @@ public final class MessageHistoryController {
      * keeps its exact position.
      */
     public void addNewOnTop(@NonNull String message, @Nullable String cwd) {
-        String normalized = trimMessage(message);
-        if (normalized.isEmpty()) {
+        final String normalized = prepareCurrentMessage(message, cwd);
+        if (normalized == null) {
             return;
         }
 
-        ensureLoaded(cwd);
-        snapshotCurrentDirectoryIfChanged(cwd);
-
-        List<HistoryEntry> absorbed = mAbsorbPrefixes
-                ? mStore.removeCurrentPrefixes(normalized)
-                : Collections.<HistoryEntry>emptyList();
+        final List<HistoryEntry> absorbed = removeCurrentPrefixes(normalized);
         boolean added = mStore.addNewOnTopCurrent(normalized);
         if (!added && absorbed.isEmpty()) {
             return;
@@ -736,26 +729,19 @@ public final class MessageHistoryController {
     }
 
     private boolean trimCurrent() {
-        List<HistoryEntry> removed = mStore.trimCurrent(mMessageHistoryMax);
-        dropSpans(removed);
-        if (!removed.isEmpty()) {
-            mDismissals.retainIds(mStore.allIds());
-        }
-        return !removed.isEmpty();
+        return applyTrim(mStore.trimCurrent(mMessageHistoryMax));
     }
 
     private boolean trimDirectory(@NonNull String cwd) {
-        List<HistoryEntry> removed = mStore.trimDirectory(cwd, mMessageHistoryMax);
-        dropSpans(removed);
-        if (!removed.isEmpty()) {
-            mDismissals.retainIds(mStore.allIds());
-        }
-        return !removed.isEmpty();
+        return applyTrim(mStore.trimDirectory(cwd, mMessageHistoryMax));
     }
 
     /** Apply the retention limit to every list. */
     private boolean trimAll() {
-        List<HistoryEntry> removed = mStore.trimAll(mMessageHistoryMax);
+        return applyTrim(mStore.trimAll(mMessageHistoryMax));
+    }
+
+    private boolean applyTrim(@NonNull List<HistoryEntry> removed) {
         dropSpans(removed);
         if (!removed.isEmpty()) {
             mDismissals.retainIds(mStore.allIds());

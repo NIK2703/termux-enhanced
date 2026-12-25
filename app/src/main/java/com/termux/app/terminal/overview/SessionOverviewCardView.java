@@ -320,19 +320,23 @@ public class SessionOverviewCardView extends FrameLayout {
     /** Cancel any drag or settle animation and put the card back in its resting state. */
     public void resetSwipeState() {
         clearSettleAnimator();
-        mTracking = false;
-        mDragging = false;
         mSettling = false;
-        mDismissThresholdPassed = false;
-        mMovedPastTapSlop = false;
-        mActivePointerId = MotionEvent.INVALID_POINTER_ID;
-        releaseVelocityTracker();
-        setPressed(false);
+        clearSwipeTracking();
         resetVisual(this);
         final android.view.ViewParent parent = getParent();
         if (parent != null) {
             parent.requestDisallowInterceptTouchEvent(false);
         }
+    }
+
+    private void clearSwipeTracking() {
+        mTracking = false;
+        mDragging = false;
+        mDismissThresholdPassed = false;
+        mMovedPastTapSlop = false;
+        mActivePointerId = MotionEvent.INVALID_POINTER_ID;
+        releaseVelocityTracker();
+        setPressed(false);
     }
 
     /**
@@ -341,13 +345,7 @@ public class SessionOverviewCardView extends FrameLayout {
      * transform immediately afterwards.
      */
     public void cancelSwipeGesture() {
-        mTracking = false;
-        mDragging = false;
-        mDismissThresholdPassed = false;
-        mMovedPastTapSlop = false;
-        mActivePointerId = MotionEvent.INVALID_POINTER_ID;
-        releaseVelocityTracker();
-        setPressed(false);
+        clearSwipeTracking();
     }
 
     /** @return true while the card is flying out or springing back from a swipe. */

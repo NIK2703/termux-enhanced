@@ -100,6 +100,19 @@ public final class ProgressTransition {
             return;
         }
 
+        setTargetSnapshot(state, value, nextColor, nextVisible);
+
+        if (sameValues()) {
+            snapToTarget();
+            return;
+        }
+        mDurationMs = Math.max(0L, durationMs);
+        mStartTime = now;
+        mAnimating = true;
+        postFrame();
+    }
+
+    private void setTargetSnapshot(int state, int value, int nextColor, boolean nextVisible) {
         mTargetState = state;
         mTargetValue = value;
         mTargetColor = nextColor;
@@ -114,15 +127,6 @@ public final class ProgressTransition {
         } else {
             setHiddenTarget();
         }
-
-        if (sameValues()) {
-            snapToTarget();
-            return;
-        }
-        mDurationMs = Math.max(0L, durationMs);
-        mStartTime = now;
-        mAnimating = true;
-        postFrame();
     }
 
     private boolean sameTarget(int state, int value, int color, boolean visible) {
@@ -195,20 +199,7 @@ public final class ProgressTransition {
         final boolean nextVisible = visible
             && state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
         final int nextColor = nextVisible ? color & 0x00FFFFFF : mColor;
-        mTargetState = state;
-        mTargetValue = value;
-        mTargetColor = nextColor;
-        mTargetVisible = nextVisible;
-
-        mFromStart = mStart;
-        mFromEnd = mEnd;
-        mFromColor = mColor;
-        mFromAlpha = mAlpha;
-        if (nextVisible) {
-            setVisibleTarget(state, value, nextColor);
-        } else {
-            setHiddenTarget();
-        }
+        setTargetSnapshot(state, value, nextColor, nextVisible);
         snapToTarget();
         mInvalidate.run();
     }

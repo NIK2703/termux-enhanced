@@ -160,7 +160,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      * {@link #TABLE_LOCK}. Direct-mapped and bounded; a collision falls through to the shared
      * table.
      */
-    private final int mFrontMask;
     private final ShapedGlyphFrontCache mFrontCache;
 
     private static final int WORKER_QUEUE_LIMIT = 1024;
@@ -181,7 +180,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         super(configHash);
         mShapeProfile = new ShapingProfile(shapingPaint);
         mFrontCache = frontCache;
-        mFrontMask = frontCache.capacity() - 1;
     }
 
     private static void ensureWorkerStarted() {
@@ -229,11 +227,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static int bucketIndex(long hash) {
         final long mixed = hash ^ (hash >>> 32);
         return (int) mixed & BUCKET_MASK;
-    }
-
-    private int frontIndex(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & mFrontMask;
     }
 
     /** Return an equal shared Font instance when one is known, bounded by MAX_CANONICAL_FONTS. */
@@ -595,7 +588,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     if (data != null) {
                         resolvedFragments[resolvedIndex] = data;
                         if (!pending.cancelled) {
-                            mFrontCache.put(frontIndex(pending.hash), pending);
+                            mFrontCache.put(mFrontCache.indexFor(pending.hash), pending);
                         }
                         shapes[f] = data;
                         if (data.rejected) {
@@ -623,7 +616,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 final int start = b.textStart + fragments[offset + FRAGMENT_START];
                 final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
                 final long hash = b.fragmentHashes[fragmentBase + f];
-                final Entry front = (Entry) mFrontCache.get(frontIndex(hash));
+                final Entry front = (Entry) mFrontCache.get(mFrontCache.indexFor(hash));
                 if (front != null && front.hash == hash) {
                     final ShapedData data = front.data;
                     if (data != null
@@ -674,7 +667,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                             resolvedFragments[fragmentBase + f] = entry;
                         }
                     } else {
-                        mFrontCache.put(frontIndex(hash), entry);
+                        mFrontCache.put(mFrontCache.indexFor(hash), entry);
                         if (data.rejected) {
                             anyRejected = true;
                         }
@@ -751,7 +744,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final int start = b.fragmentStarts[f];
             final int count = b.fragmentCharCounts[f];
             final long hash = hashes[f];
-            final Entry front = (Entry) mFrontCache.get(frontIndex(hash));
+            final Entry front = (Entry) mFrontCache.get(mFrontCache.indexFor(hash));
             if (front != null && front.hash == hash) {
                 final ShapedData data = front.data;
                 if (data != null && matches(front, configHash, mode, b.text, start, count)) {
@@ -786,7 +779,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                     if (data == null) {
                         pendingEntries[pendingCount++] = entry;
                     } else {
-                        mFrontCache.put(frontIndex(hash), entry);
+                        mFrontCache.put(mFrontCache.indexFor(hash), entry);
                         if (data.rejected) {
                             anyRejected = true;
                         }

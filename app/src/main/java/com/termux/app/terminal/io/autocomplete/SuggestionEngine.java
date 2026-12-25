@@ -135,22 +135,30 @@ final class SuggestionEngine {
             if (!matchesFull(snap, e, foldedLine, lineLen)) {
                 continue;
             }
-            // Dedup keys are shared by both tiers.
-            if (!seen.add(new String(snap.fold(e)))) {
-                continue;
-            }
-            out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
-                    0, windowEnd));
-            if (out.size() >= maxCount) {
-                pos.entry = e + 1;
-                pos.sentence = 0;
-                pos.atEnd = false;
+            if (!appendFullCandidate(snap, e, entries, seen, maxCount, out, pos, windowEnd)) {
                 return false;
             }
         }
         pos.tier = 1;
         pos.entry = 0;
         pos.sentence = 0;
+        return true;
+    }
+
+    private static boolean appendFullCandidate(@NonNull HistorySnapshot snap, int e,
+            @NonNull String[] entries, @NonNull Set<String> seen, int maxCount,
+            @NonNull List<Candidate> out, @NonNull ScanPos pos, int windowEnd) {
+        // Dedup keys are shared by both tiers.
+        if (!seen.add(new String(snap.fold(e)))) {
+            return true;
+        }
+        out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1, 0, windowEnd));
+        if (out.size() >= maxCount) {
+            pos.entry = e + 1;
+            pos.sentence = 0;
+            pos.atEnd = false;
+            return false;
+        }
         return true;
     }
 
@@ -286,15 +294,7 @@ final class SuggestionEngine {
                 continue;
             }
             if (matchesFull(snap, e, foldedLine, lineLen)) {
-                if (!seen.add(new String(snap.fold(e)))) {
-                    continue;
-                }
-                out.add(new Candidate(entries[e], Kind.FULL, e, snap.entryId(e), -1,
-                        0, windowEnd));
-                if (out.size() >= maxCount) {
-                    pos.entry = e + 1;
-                    pos.sentence = 0;
-                    pos.atEnd = false;
+                if (!appendFullCandidate(snap, e, entries, seen, maxCount, out, pos, windowEnd)) {
                     return;
                 }
             }

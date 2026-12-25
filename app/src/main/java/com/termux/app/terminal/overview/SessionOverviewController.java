@@ -2320,14 +2320,19 @@ public final class SessionOverviewController {
         com.termux.app.terminal.overview.SessionOverviewCardView.Card card = this.mClosingCardAnimation;
         this.mCardCloseAnimator = null;
         this.mClosingCardAnimation = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
+        SessionOverviewMotion.cancel(animator);
         if (card != null) {
             restoreCardAfterCloseAnimation(card);
         }
+    }
+
+    @Nullable
+    private static com.termux.terminal.TerminalSession terminalSessionOf(
+            @Nullable com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession) {
+        if (termuxSession == null) {
+            return null;
+        }
+        return termuxSession.getTerminalSession();
     }
 
     /** True when every card matches the next non-null session in the same order. */
@@ -2336,10 +2341,7 @@ public final class SessionOverviewController {
             @androidx.annotation.NonNull java.util.List<com.termux.shared.termux.shell.command.runner.terminal.TermuxSession> sessions) {
         int cardIndex = 0;
         for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            if (termuxSession == null) {
-                continue;
-            }
-            final com.termux.terminal.TerminalSession session = termuxSession.getTerminalSession();
+            final com.termux.terminal.TerminalSession session = terminalSessionOf(termuxSession);
             if (session == null) {
                 continue;
             }
@@ -2365,10 +2367,7 @@ public final class SessionOverviewController {
         int oldIndex = 0;
         int newCount = 0;
         for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            if (termuxSession == null) {
-                continue;
-            }
-            final com.termux.terminal.TerminalSession session = termuxSession.getTerminalSession();
+            final com.termux.terminal.TerminalSession session = terminalSessionOf(termuxSession);
             if (session == null) {
                 continue;
             }
@@ -3336,27 +3335,22 @@ public final class SessionOverviewController {
      */
     private boolean cardChildTarget(@NonNull SessionOverviewCardView.Card card, @NonNull View child,
                                     @NonNull int[] origin, @NonNull Rect out) {
-        final ViewParent parent = card.views.root.getParent();
-        if (parent instanceof View) {
+        final View root = card.views.root;
+        final float left;
+        final float top;
+        final ViewParent parent = root.getParent();
+        if (parent instanceof View
+                && localRect((View) parent, origin, mScratchLocation, out)) {
             final View parentView = (View) parent;
-            if (localRect(parentView, origin, mScratchLocation, out)) {
-                final float left = out.left - parentView.getScrollX()
-                        + card.views.root.getLeft();
-                final float top = out.top - parentView.getScrollY()
-                        + card.views.root.getTop();
-                out.set(
-                        Math.round(left + child.getLeft()),
-                        Math.round(top + child.getTop()),
-                        Math.round(left + child.getRight()),
-                        Math.round(top + child.getBottom()));
-                return true;
+            left = out.left - parentView.getScrollX() + root.getLeft();
+            top = out.top - parentView.getScrollY() + root.getTop();
+        } else {
+            if (!localRect(root, origin, mScratchLocation, out) || out.isEmpty()) {
+                return false;
             }
+            left = out.left - root.getTranslationX();
+            top = out.top - root.getTranslationY();
         }
-        if (!localRect(card.views.root, origin, mScratchLocation, out) || out.isEmpty()) {
-            return false;
-        }
-        final float left = out.left - card.views.root.getTranslationX();
-        final float top = out.top - card.views.root.getTranslationY();
         out.set(
                 Math.round(left + child.getLeft()),
                 Math.round(top + child.getTop()),
@@ -3972,16 +3966,9 @@ public final class SessionOverviewController {
     private static ValueAnimator createFlightAnimator(
             @NonNull ValueAnimator.AnimatorUpdateListener updateListener,
             @NonNull Runnable onFinished) {
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(updateListener);
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                onFinished.run();
-            }
-        });
+        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
+                SessionOverviewTransitionMath.DURATION_MS);
+        SessionOverviewMotion.bindProgressAnimator(animator, updateListener, onFinished);
         return animator;
     }
 
@@ -4369,7 +4356,7 @@ public final class SessionOverviewController {
         // wants to keep the live terminal grid it already has.
         clearOpeningGridHandoff(transition.session);
         cancelTransitionCallbacks(transition);
-        cancelAnimator(transition.animator);
+        SessionOverviewMotion.cancel(transition.animator);
         transition.animator = null;
         restoreHiddenChrome(transition);
         resetCardVisuals();
@@ -4389,17 +4376,6 @@ public final class SessionOverviewController {
         if (mViews.overlay != null && transition.startFallback != null) {
             mViews.overlay.removeCallbacks(transition.startFallback);
             transition.startFallback = null;
-        }
-    }
-
-    private static void cancelAnimator(@Nullable ValueAnimator animator) {
-        if (animator == null) {
-            return;
-        }
-        animator.removeAllUpdateListeners();
-        animator.removeAllListeners();
-        if (animator.isRunning()) {
-            animator.cancel();
         }
     }
 
@@ -6059,7 +6035,7 @@ public final class SessionOverviewController {
             return;
         }
         mClosingTransition = null;
-        cancelAnimator(transition.animator);
+        SessionOverviewMotion.cancel(transition.animator);
         transition.animator = null;
         restoreClosingCardChrome(transition);
         restoreClosingTabGhosts(transition);
@@ -7407,10 +7383,8 @@ public final class SessionOverviewController {
                         card != null ? cardPreviewTargetWidth(card) : 0,
                         card != null ? cardPreviewTargetHeight(card) : 0);
             }
-            // Switch sides in the same frame as the grid/pitch change. Leaving the previous
-            // side's bitmap on screen until an async raster lands would display it with the new
-            // side's mapping (for closing, a card preview stretched across the terminal).
-            transition.frame.renderCurrentSynchronously();
+            // The new side is rasterized on the frame lane. Until it lands, the old front keeps
+            // its own render geometry, so this callback never blocks the animation thread.
         }
     }
 
@@ -7423,10 +7397,9 @@ public final class SessionOverviewController {
             if (transition.stretchGlyphGrid) {
                 transition.frame.setStretchedPreviewTarget(0, 0);
             }
-            // The closing midpoint must start the terminal side with a terminal-side raster.
-            // Without this the card preview remains front until the async frame worker finishes,
-            // which is visible whenever output arrived during the first half.
-            transition.frame.renderCurrentSynchronously();
+            // Repaint the terminal side on the frame lane. The old card raster stays mapped to
+            // its card geometry until the new raster swaps in, so no synchronous render runs
+            // inside the animation callback.
         }
     }
 
@@ -8720,12 +8693,7 @@ public final class SessionOverviewController {
         private void cancelAnimator() {
             final ValueAnimator animator = mAnimator;
             mAnimator = null;
-            if (animator == null) {
-                return;
-            }
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
+            SessionOverviewMotion.cancel(animator);
         }
     }
 
@@ -8794,11 +8762,7 @@ public final class SessionOverviewController {
             mAnimator = null;
             mHiding = false;
             mHideForOverview = false;
-            if (animator != null) {
-                animator.removeAllUpdateListeners();
-                animator.removeAllListeners();
-                animator.cancel();
-            }
+            SessionOverviewMotion.cancel(animator);
             final ImageButton button = mHost.button();
             if (button != null) {
                 OverviewAppearanceAnimation.reset(button);

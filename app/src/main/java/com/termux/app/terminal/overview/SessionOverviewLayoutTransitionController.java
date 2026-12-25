@@ -306,11 +306,7 @@ public final class SessionOverviewLayoutTransitionController {
         }
         final ValueAnimator animator = mAnimator;
         mAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
+        SessionOverviewMotion.cancel(animator);
         mSeeded = false;
         mCards.clear();
         mFromX = new float[0];

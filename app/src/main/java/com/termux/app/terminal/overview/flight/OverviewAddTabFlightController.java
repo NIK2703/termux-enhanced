@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview.flight;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.Resources;
@@ -343,11 +341,7 @@ public final class OverviewAddTabFlightController {
         mButtonRevealed = false;
         final ValueAnimator animator = mAnimator;
         mAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
+        SessionOverviewMotion.cancel(animator);
         removeTimeout();
 
         final SessionOverviewCardView.Card card = mCard;
@@ -429,21 +423,16 @@ public final class OverviewAddTabFlightController {
         // outline. The preview keeps the same emulator raster the real card already owns.
         ghost.setCardContent(createCardGhostContent(card));
 
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
+                AddTabMath.FLIGHT_DURATION_MS);
         mAnimator = animator;
-        animator.setDuration(AddTabMath.FLIGHT_DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation ->
-                applyProgress((float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) {
-                    return;
-                }
-                finish();
-            }
-        });
+        SessionOverviewMotion.bindProgressAnimator(animator,
+                animation -> applyProgress((float) animation.getAnimatedValue()),
+                () -> {
+                    if (mAnimator == animator) {
+                        finish();
+                    }
+                });
         applyProgress(0f);
         animator.start();
     }

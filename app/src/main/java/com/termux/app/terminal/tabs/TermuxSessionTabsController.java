@@ -1259,10 +1259,7 @@ public class TermuxSessionTabsController {
         if (mTabsContainer == null) {
             return;
         }
-        if (mOverviewBridge.isFrozen()) {
-            // Keep the last model for one reconciliation after the overlay is gone. The strip
-            // itself is already in the final state the closing snapshot captured.
-            mOverviewBridge.deferSessions(sessions);
+        if (deferSessionsWhileOverviewFrozen(sessions)) {
             return;
         }
 
@@ -1389,12 +1386,21 @@ public class TermuxSessionTabsController {
      * would re-add it. Does NOT scroll: only the scroller clamp keeps the active tab revealed,
      * and the pager/session snapshot are untouched.
      */
+    /** Keep the last model for one reconciliation after the overlay is gone. */
+    private boolean deferSessionsWhileOverviewFrozen(List<TermuxSession> sessions) {
+        if (!mOverviewBridge.isFrozen()) {
+            return false;
+        }
+        // The strip itself is already in the final state the closing snapshot captured.
+        mOverviewBridge.deferSessions(sessions);
+        return true;
+    }
+
     void refreshTabAppearance(List<TermuxSession> sessions) {
         if (mTabsContainer == null) {
             return;
         }
-        if (mOverviewBridge.isFrozen()) {
-            mOverviewBridge.deferSessions(sessions);
+        if (deferSessionsWhileOverviewFrozen(sessions)) {
             return;
         }
         // A title change can resize a tab; defer it until the drag releases the strip.
@@ -1499,14 +1505,24 @@ public class TermuxSessionTabsController {
      * is one-shot and expires after the reflow window; {@code onTimeout} lets a caller clear its
      * own pending marker when no live frame arrives.</p>
      */
+    /** Live tabs container observer, or null when the strip is gone or its observer is stale. */
+    @Nullable
+    private ViewTreeObserver liveTabsObserver() {
+        if (mTabsContainer == null) {
+            return null;
+        }
+        final ViewTreeObserver observer = mTabsContainer.getViewTreeObserver();
+        return observer.isAlive() ? observer : null;
+    }
+
     private void runWhenTabLayoutLive(@androidx.annotation.NonNull Runnable action,
                                       @Nullable Runnable onTimeout) {
         if (mTabsContainer == null || isTabLayoutLive()) {
             action.run();
             return;
         }
-        final ViewTreeObserver observer = mTabsContainer.getViewTreeObserver();
-        if (!observer.isAlive()) {
+        final ViewTreeObserver observer = liveTabsObserver();
+        if (observer == null) {
             action.run();
             return;
         }
@@ -1816,12 +1832,8 @@ public class TermuxSessionTabsController {
 
     /** Run once after the next layout pass, with a short fallback if no layout is scheduled. */
     private void runAfterNextLayout(@androidx.annotation.NonNull Runnable action) {
-        if (mTabsContainer == null) {
-            action.run();
-            return;
-        }
-        final ViewTreeObserver observer = mTabsContainer.getViewTreeObserver();
-        if (!observer.isAlive()) {
+        final ViewTreeObserver observer = liveTabsObserver();
+        if (observer == null) {
             action.run();
             return;
         }

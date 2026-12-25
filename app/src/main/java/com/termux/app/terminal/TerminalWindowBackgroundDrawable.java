@@ -271,28 +271,13 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         // Same alpha as the base: the fill replaces the base colour in this band, so the
         // wallpaper still shows through at exactly the same rate as in the unfilled band.
         final int alpha = Color.alpha(mBaseColor);
-        final int target = progressFillColor(progress.color());
+        // Mute the progress ink by averaging it with the window base, matching the tab rule.
+        final int target = ColorBlend.averageRgb(progress.color(), mBaseColor);
         final int color = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((color & 0x00FFFFFF) | (alpha << 24));
         canvas.drawRect(left, top, right, bottom, mPaint);
     }
 
-
-    /**
-     * Mute the progress ink by averaging it with the terminal background.
-     *
-     * <p>The status bar is window chrome, not part of the terminal grid. A fully saturated
-     * foreground, error red or pause grey reads there as a concentrated block, especially at
-     * full bar height. A 50/50 RGB mix keeps the state recognisable while staying in the
-     * terminal's own colour family. Alpha is handled by the caller so the fill keeps exactly
-     * the same wallpaper transparency as the unfilled band.</p>
-     */
-    private int progressFillColor(int color) {
-        final int r = (Color.red(color) + Color.red(mBaseColor)) / 2;
-        final int g = (Color.green(color) + Color.green(mBaseColor)) / 2;
-        final int b = (Color.blue(color) + Color.blue(mBaseColor)) / 2;
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
-    }
 
     @Override
     public void setAlpha(int alpha) {

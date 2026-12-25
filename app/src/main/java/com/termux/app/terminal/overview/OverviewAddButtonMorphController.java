@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -493,29 +491,26 @@ public final class OverviewAddButtonMorphController {
             mHost.releaseOverviewOpeningLift();
         }
 
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
+                SessionOverviewTransitionMath.DURATION_MS);
         mAnimator = animator;
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation -> applyFlightProgress(addButton, ghost, returning,
-                toggle, returnTargetSession, startTranslationX, startTranslationY,
-                endTranslationX, endTranslationY, plusStartAlpha,
-                (float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) {
-                    return;
-                }
-                final float finalEndTranslationX = resolveTargetTranslationX(addButton, returning,
-                        toggle, returnTargetSession, endTranslationX);
-                final float finalEndTranslationY = resolveTargetTranslationY(addButton, returning,
-                        toggle, endTranslationY);
-                finish(addButton, ghost,
-                        finalEndTranslationX, finalEndTranslationY, returning,
-                        returnTargetSession);
-            }
-        });
+        SessionOverviewMotion.bindProgressAnimator(animator,
+                animation -> applyFlightProgress(addButton, ghost, returning,
+                    toggle, returnTargetSession, startTranslationX, startTranslationY,
+                    endTranslationX, endTranslationY, plusStartAlpha,
+                    (float) animation.getAnimatedValue()),
+                () -> {
+                    if (mAnimator != animator) {
+                        return;
+                    }
+                    final float finalEndTranslationX = resolveTargetTranslationX(addButton,
+                            returning, toggle, returnTargetSession, endTranslationX);
+                    final float finalEndTranslationY = resolveTargetTranslationY(addButton,
+                            returning, toggle, endTranslationY);
+                    finish(addButton, ghost,
+                            finalEndTranslationX, finalEndTranslationY, returning,
+                            returnTargetSession);
+                });
         animator.start();
     }
 
@@ -673,11 +668,7 @@ public final class OverviewAddButtonMorphController {
     private void releaseAnimator() {
         final ValueAnimator animator = mAnimator;
         mAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
+        SessionOverviewMotion.cancel(animator);
     }
 
     private void releaseGhost() {

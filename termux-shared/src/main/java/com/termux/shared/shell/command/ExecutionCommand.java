@@ -414,27 +414,27 @@ public class ExecutionCommand {
 
         if (executionCommand.mPid != -1)
         {
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Pid", executionCommand.mPid, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Pid", executionCommand.mPid, CommonValues.EMPTY_VALUE_PLACEHOLDER);
         }
 
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Previous State", executionCommand.previousState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Current State", executionCommand.currentState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Previous State", executionCommand.previousState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Current State", executionCommand.currentState.getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
 
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Executable", executionCommand.executable, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Executable", executionCommand.executable, CommonValues.EMPTY_VALUE_PLACEHOLDER);
         markdownString.append("\n").append(getArgumentsMarkdownString("Arguments", executionCommand.arguments));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Working Directory", executionCommand.workingDirectory, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Runner", executionCommand.runner, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("isFailsafe", executionCommand.isFailsafe, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Working Directory", executionCommand.workingDirectory, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Runner", executionCommand.runner, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "isFailsafe", executionCommand.isFailsafe, CommonValues.EMPTY_VALUE_PLACEHOLDER);
 
         appendAppShellMarkdown(markdownString, executionCommand);
 
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Session Action", executionCommand.sessionAction, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Session Action", executionCommand.sessionAction, CommonValues.EMPTY_VALUE_PLACEHOLDER);
 
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Shell Name", executionCommand.shellName, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Shell Create Mode", executionCommand.shellCreateMode, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Set Shell Command Shell Environment", executionCommand.setShellCommandShellEnvironment, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Shell Name", executionCommand.shellName, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Shell Create Mode", executionCommand.shellCreateMode, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Set Shell Command Shell Environment", executionCommand.setShellCommandShellEnvironment, CommonValues.EMPTY_VALUE_PLACEHOLDER);
 
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("isPluginExecutionCommand", executionCommand.isPluginExecutionCommand, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "isPluginExecutionCommand", executionCommand.isPluginExecutionCommand, CommonValues.EMPTY_VALUE_PLACEHOLDER);
 
         markdownString.append(MarkdownUtils.SECTION_SEPARATOR).append(ResultConfig.getResultConfigMarkdownString(executionCommand.resultConfig));
 
@@ -455,7 +455,7 @@ public class ExecutionCommand {
             markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry("Stdin", executionCommand.stdin, CommonValues.EMPTY_VALUE_PLACEHOLDER));
         }
         if (executionCommand.backgroundCustomLogLevel != null) {
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Background Custom Log Level", executionCommand.backgroundCustomLogLevel, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Background Custom Log Level", executionCommand.backgroundCustomLogLevel, CommonValues.EMPTY_VALUE_PLACEHOLDER);
         }
     }
 

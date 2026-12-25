@@ -323,16 +323,7 @@ public final class TerminalImageCache {
             if (node == mHead) {
                 return;
             }
-            if (node.prev != null) {
-                node.prev.next = node.next;
-            } else {
-                mHead = node.next;
-            }
-            if (node.next != null) {
-                node.next.prev = node.prev;
-            } else {
-                mTail = node.prev;
-            }
+            unlinkLru(node);
             linkHead(node);
         }
 

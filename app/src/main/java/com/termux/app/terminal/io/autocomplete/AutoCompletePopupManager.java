@@ -85,7 +85,6 @@ final class AutoCompletePopupManager {
                              @NonNull AutoCompleteDataProvider data,
                              @NonNull TermuxColorSchemeManager colorSchemeManager,
                              int popupCornerRadiusPx, int popupElevationPx,
-                             int popupItemPadHPx, int popupItemPadVPx,
                              int popupMinWidthPx, int popupWidthMarginPx,
                              float popupWidthFraction, int popupXOffsetPx,
                              int popupEdgeMarginPx, int popupYOffsetPx,
@@ -458,10 +457,7 @@ final class AutoCompletePopupManager {
                 mHistoryContent = null;
                 // Drop the cached geometry even when the system dismisses the window without
                 // going through dismissAutoCompleteSuggestions().
-                mLastPopupWidth = 0;
-                mLastPopupX = 0;
-                mLastPopupY = 0;
-                mLastPopupHeight = 0;
+                resetPopupGeometry();
             }
         });
         return popup;
@@ -562,6 +558,13 @@ final class AutoCompletePopupManager {
         mHistoryPopup.update(x, y, w, h);
         mLastPopupX = x;
         mLastPopupY = y;
+    }
+
+    private void resetPopupGeometry() {
+        mLastPopupWidth = 0;
+        mLastPopupX = 0;
+        mLastPopupY = 0;
+        mLastPopupHeight = 0;
     }
 
     // ── Content update (Path B) ──
@@ -683,15 +686,10 @@ final class AutoCompletePopupManager {
         if (mHistoryPopup == null) {
             return;
         }
-        if (mHistoryPopup != null) {
-            try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
-            mHistoryPopup = null;
-        }
+        try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
+        mHistoryPopup = null;
         mHistoryContent = null;
-        mLastPopupWidth = 0;
-        mLastPopupX = 0;
-        mLastPopupY = 0;
-        mLastPopupHeight = 0;
+        resetPopupGeometry();
         if (mSuggestionsLayoutListener != null) {
             if (mLayoutListenerTarget != null) {
                 mLayoutListenerTarget.removeOnLayoutChangeListener(mSuggestionsLayoutListener);

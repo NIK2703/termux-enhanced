@@ -16,6 +16,10 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         int fill(long nativeHandle, ByteBuffer buffer, int capacityBytes);
     }
 
+    private interface NativeIntGetter {
+        int get(long nativeHandle);
+    }
+
     private static final NativeSnapshotFiller FILL_SCREEN_SNAPSHOT =
         GhosttyNative::nativeFillSnapshotCurrentViewport;
     private static final NativeSnapshotFiller FILL_VIEWPORT_LINKS =
@@ -28,6 +32,10 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     private long mSnapshotNativeFillTotalNanos;
     private long mSnapshotParseTotalNanos;
     private long mSnapshotTotalNanos;
+
+    private int nativeInt(NativeIntGetter getter) {
+        return mNativeHandle == 0 ? 0 : getter.get(mNativeHandle);
+    }
 
     public GhosttyTerminalContent(int columns, int rows, int transcriptRows, int cellWidthPixels, int cellHeightPixels) {
         if (!GhosttyNative.isLibraryLoaded()) {
@@ -102,10 +110,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized int getViewportTopRow() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetViewportTopRow(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetViewportTopRow);
     }
 
     /**
@@ -248,10 +253,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
      * an escape-sequence disambiguation timeout on a lone ESC.
      */
     public synchronized int getKittyKeyboardFlags() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetKittyKeyboardFlags(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetKittyKeyboardFlags);
     }
 
     /**
@@ -441,17 +443,11 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized int getProgressState() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetProgressState(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetProgressState);
     }
 
     public synchronized int getProgressValue() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetProgressValue(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetProgressValue);
     }
 
     public synchronized long getProgressGeneration() {
@@ -515,41 +511,26 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     @Override
     public synchronized int getColumns() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetColumns(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetColumns);
     }
 
     @Override
     public synchronized int getRows() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetRows(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetRows);
     }
 
     @Override
     public synchronized int getActiveRows() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetActiveRows(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetActiveRows);
     }
 
     @Override
     public synchronized int getActiveTranscriptRows() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetActiveTranscriptRows(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetActiveTranscriptRows);
     }
 
     public synchronized int getModeBits() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetModeBits(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetModeBits);
     }
 
     /**
@@ -598,34 +579,22 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     /** Explicit OSC 12 cursor colour override, or 0 when none is active. */
     public synchronized int getCursorOverrideColor() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetCursorOverrideColor(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetCursorOverrideColor);
     }
 
     @Override
     public synchronized int getCursorRow() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetCursorRow(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetCursorRow);
     }
 
     @Override
     public synchronized int getCursorCol() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetCursorCol(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetCursorCol);
     }
 
     @Override
     public synchronized int getCursorStyle() {
-        if (mNativeHandle == 0) {
-            return 0;
-        }
-        return GhosttyNative.nativeGetCursorStyle(mNativeHandle);
+        return nativeInt(GhosttyNative::nativeGetCursorStyle);
     }
 
     @Override

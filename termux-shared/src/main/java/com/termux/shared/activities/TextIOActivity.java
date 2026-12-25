@@ -24,6 +24,7 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 
+import com.termux.shared.activity.ActivityUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.interact.SchemeDialogTheme;
 import com.termux.shared.logger.Logger;
@@ -86,16 +87,7 @@ public class TextIOActivity extends AppCompatActivity {
         // Colour the toolbar + status bar with the active Termux:Style scheme (no red leak).
         SchemeDialogTheme.applyToToolbar(this);
 
-        mBundle = null;
-        Intent intent = getIntent();
-        if (intent != null)
-        {
-            mBundle = intent.getExtras();
-        }
-        else if (savedInstanceState != null)
-        {
-            mBundle = savedInstanceState;
-        }
+        mBundle = ActivityUtils.getIntentExtrasOrSavedState(getIntent(), savedInstanceState);
 
         updateUI();
     }

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat;
 
 import com.google.common.base.Strings;
 import com.termux.shared.R;
+import com.termux.shared.logger.Logger;
 
 import org.commonmark.ext.gfm.strikethrough.Strikethrough;
 import org.commonmark.node.BlockQuote;
@@ -160,6 +161,20 @@ public class MarkdownUtils {
         {
             return "**" + label + "**: " + def + "\n";
         }
+    }
+
+    /** Append a newline and a single-line markdown entry to {@code builder}. */
+    public static void appendSingleLineMarkdownStringEntry(StringBuilder builder, String label,
+                                                           Object object, String def) {
+        builder.append("\n").append(getSingleLineMarkdownStringEntry(label, object, def));
+    }
+
+    /** Append a newline and either the markdown or log single-line entry for a label/value pair. */
+    public static void appendSingleLineStringEntry(StringBuilder builder, boolean markdown,
+                                                   String label, Object object, String def) {
+        builder.append("\n").append(markdown
+            ? getSingleLineMarkdownStringEntry(label, object, def)
+            : Logger.getSingleLineLogStringEntry(label, object, def));
     }
 
     public static String getLinkMarkdownString(String label, String url) {

@@ -139,6 +139,14 @@ public final class OverviewGhostStyle {
         FloatingShadow.apply(view, elevationPx, shadowColor);
     }
 
+    @NonNull
+    private static GradientDrawable newRoundedGhostShape(@NonNull Rect rect) {
+        final GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.RECTANGLE);
+        shape.setCornerRadius(rect.width() / 2f);
+        return shape;
+    }
+
     /**
      * Build one styled copy of the terminal scrollbar thumb. Alpha and translation are driven
      * by the flight; the fill, stroke and shadow match the live handle, including the brighter
@@ -150,9 +158,7 @@ public final class OverviewGhostStyle {
         final View ghost = new View(context);
         ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         final float density = context.getResources().getDisplayMetrics().density;
-        final GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.RECTANGLE);
-        shape.setCornerRadius(rect.width() / 2f);
+        final GradientDrawable shape = newRoundedGhostShape(rect);
         shape.setColor(dragging ? stroke : fill);
         shape.setStroke(dragging ? 0 : Math.max(1, Math.round(0.5f * density)), stroke);
         ghost.setBackground(shape);
@@ -172,9 +178,7 @@ public final class OverviewGhostStyle {
         final ImageView ghost = new ImageView(context);
         ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         final float density = context.getResources().getDisplayMetrics().density;
-        final GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.RECTANGLE);
-        shape.setCornerRadius(rect.width() / 2f);
+        final GradientDrawable shape = newRoundedGhostShape(rect);
         shape.setColor(fill);
         shape.setStroke(Math.max(1, Math.round(0.5f * density)), stroke);
         ghost.setBackground(shape);

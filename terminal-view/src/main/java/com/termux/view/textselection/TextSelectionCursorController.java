@@ -18,6 +18,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.view.FiniteMath;
 import com.termux.view.R;
 import com.termux.view.TerminalView;
 
@@ -165,7 +166,7 @@ public class TextSelectionCursorController implements CursorController {
             if (columns <= 0 || rows <= 0) {
                 return;
             }
-            int column = clamp(terminalView.getColumnForX(mLastX), 0, columns - 1);
+            int column = FiniteMath.clamp(terminalView.getColumnForX(mLastX), 0, columns - 1);
             int viewportY = direction == ScreenSnapshot.SELECTION_AUTOSCROLL_DOWN
                 ? rows - 1 : 0;
             emulator.selectionAutoscrollTick(column, viewportY, mLastX, mLastY, false,
@@ -520,10 +521,10 @@ public class TextSelectionCursorController implements CursorController {
         }
 
         final int viewBottomRow = topRow + rows - 1;
-        final int clampedStartRow = clamp(startRow, topRow, viewBottomRow);
-        final int clampedEndRow = clamp(endRow, topRow, viewBottomRow);
-        final int clampedStartCol = clamp(startCol, 0, columns - 1);
-        final int clampedEndCol = clamp(endCol + 1, 0, columns);
+        final int clampedStartRow = FiniteMath.clamp(startRow, topRow, viewBottomRow);
+        final int clampedEndRow = FiniteMath.clamp(endRow, topRow, viewBottomRow);
+        final int clampedStartCol = FiniteMath.clamp(startCol, 0, columns - 1);
+        final int clampedEndCol = FiniteMath.clamp(endCol + 1, 0, columns);
 
         mStartHandle.positionAtCursor(clampedStartCol, clampedStartRow, topRow, false);
         mEndHandle.positionAtCursor(clampedEndCol, clampedEndRow, topRow, false);
@@ -735,8 +736,8 @@ public class TextSelectionCursorController implements CursorController {
             return;
         }
         final int topRow = terminalView.getRenderedTopRow();
-        final int cellColumn = clamp(column, 0, columns - 1);
-        final int cellRow = clamp(externalRow, topRow, topRow + rows - 1);
+        final int cellColumn = FiniteMath.clamp(column, 0, columns - 1);
+        final int cellRow = FiniteMath.clamp(externalRow, topRow, topRow + rows - 1);
         final int x1 = terminalView.getPointX(cellColumn);
         final int x2 = terminalView.getPointX(cellColumn + 1);
         final int terminalBottom = terminalView.getBottom();
@@ -775,7 +776,7 @@ public class TextSelectionCursorController implements CursorController {
         if (columns <= 0 || rows <= 0) {
             return;
         }
-        final int column = clamp(terminalView.getColumnForX(xpos), 0, columns - 1);
+        final int column = FiniteMath.clamp(terminalView.getColumnForX(xpos), 0, columns - 1);
         final int externalRow = terminalView.getExternalRowForY(ypos);
         final boolean beforePress = externalRow < mPressRow
             || (externalRow == mPressRow && column < mPressColumn);
@@ -843,9 +844,9 @@ public class TextSelectionCursorController implements CursorController {
         final int topRow = terminalView.getRenderedTopRow();
         final int rawColumn = terminalView.getColumnForX(xpos);
         final int viewportRow = terminalView.getExternalRowForY(ypos) - topRow;
-        final int column = clamp(rawColumn, 0, columns - 1);
+        final int column = FiniteMath.clamp(rawColumn, 0, columns - 1);
         final int history = emulator.getScreen().getActiveTranscriptRows();
-        final int externalRow = clamp(topRow + clamp(viewportRow, 0, rows - 1),
+        final int externalRow = FiniteMath.clamp(topRow + FiniteMath.clamp(viewportRow, 0, rows - 1),
             -history, rows - 1);
         emulator.selectionDrag(column, externalRow, xpos, ypos, false,
             columns, cellWidthPx(terminalView), gridOffsetXPx(terminalView),
@@ -1090,16 +1091,6 @@ public class TextSelectionCursorController implements CursorController {
 
     public ActionMode getActionMode() {
         return mActionMode;
-    }
-
-    private static int clamp(int value, int min, int max) {
-        if (value < min) {
-            return min;
-        }
-        if (value > max) {
-            return max;
-        }
-        return value;
     }
 
     private static int cellWidthPx(TerminalView view) {

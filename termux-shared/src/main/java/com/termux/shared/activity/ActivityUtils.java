@@ -3,6 +3,7 @@ package com.termux.shared.activity;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.annotation.NonNull;
@@ -22,6 +23,18 @@ public class ActivityUtils {
             error.logErrorAndShowToast(showErrorMessage ? context : null, LOG_TAG);
         }
         return error;
+    }
+
+    /**
+     * Return the intent extras when an intent is present, otherwise the saved instance state.
+     */
+    @Nullable
+    public static Bundle getIntentExtrasOrSavedState(@Nullable Intent intent,
+                                                     @Nullable Bundle savedInstanceState) {
+        if (intent != null) {
+            return intent.getExtras();
+        }
+        return savedInstanceState;
     }
 
     /**

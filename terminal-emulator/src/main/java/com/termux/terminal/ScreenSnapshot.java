@@ -196,8 +196,6 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
 
     private static final AtomicLong NEXT_ROW_GENERATION = new AtomicLong(1);
 
-    private ByteBuffer mBuffer;
-    private ByteBuffer mCachedBuffer;
     private final int[] mPalette = new int[TextStyle.NUM_INDEXED_COLORS];
     private RowSnapshot[] mRowsData = EMPTY_ROWS;
     private int[] mDirtyRows = EMPTY_INTS;
@@ -255,11 +253,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
     }
 
     public ScreenSnapshot(int capacityBytes) {
-        if (capacityBytes <= 0) {
-            throw new IllegalArgumentException("capacityBytes must be > 0");
-        }
-
-        mBuffer = ByteBuffer.allocateDirect(capacityBytes).order(ByteOrder.nativeOrder());
+        super(capacityBytes);
     }
 
     /**
@@ -267,10 +261,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
      * snapshot is no longer readable (a closed session/worker), never on a live frame.
      */
     void release() {
-        // Allocate a private empty buffer rather than sharing one static mutable ByteBuffer:
-        // callers may still clear()/duplicate the buffer of a released snapshot.
-        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
-        mCachedBuffer = null;
+        releaseBuffer();
         mRowsData = EMPTY_ROWS;
         mDirtyRows = EMPTY_INTS;
         mBacking = BACKING_NONE;
@@ -282,14 +273,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mDirtyRowCount = 0;
         mMetadataFlags = 0;
         mFrameSequence = 0;
-        mSelectionRevision = 0;
-        mSelectionFlags = 0;
-        mSelectionGestureState = 0;
-        mSelectionAnchorCol = -1;
-        mSelectionAnchorRow = -1;
-        mSelectionFocusCol = -1;
-        mSelectionFocusRow = -1;
-        mSelectionRowCount = 0;
+        resetSelectionState();
         mSelectionStartCols = EMPTY_INTS;
         mSelectionEndCols = EMPTY_INTS;
         mImageCount = 0;
@@ -305,20 +289,15 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mPayloadStore = null;
     }
 
-    public void ensureCapacity(int minCapacity) {
-        if (minCapacity <= 0) {
-            throw new IllegalArgumentException("minCapacity must be > 0");
-        }
-        if (mBuffer.capacity() >= minCapacity) {
-            return;
-        }
-        int newCapacity = Math.max(minCapacity, mBuffer.capacity() * 2);
-        mBuffer = ByteBuffer.allocateDirect(newCapacity).order(ByteOrder.nativeOrder());
-        mCachedBuffer = null;
-    }
-
-    ByteBuffer getBuffer() {
-        return mBuffer;
+    private void resetSelectionState() {
+        mSelectionRevision = 0;
+        mSelectionFlags = 0;
+        mSelectionGestureState = 0;
+        mSelectionAnchorCol = -1;
+        mSelectionAnchorRow = -1;
+        mSelectionFocusCol = -1;
+        mSelectionFocusRow = -1;
+        mSelectionRowCount = 0;
     }
 
     void beginJavaSnapshot(int topRow, int rows, int columns) {
@@ -339,14 +318,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mDirtyRowCount = 0;
         mMetadataFlags = 0;
         mFrameSequence = 0;
-        mSelectionRevision = 0;
-        mSelectionFlags = 0;
-        mSelectionGestureState = 0;
-        mSelectionAnchorCol = -1;
-        mSelectionAnchorRow = -1;
-        mSelectionFocusCol = -1;
-        mSelectionFocusRow = -1;
-        mSelectionRowCount = 0;
+        resetSelectionState();
     }
 
     void finishJavaSnapshot() {
@@ -647,8 +619,9 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         return mRequiredBytes;
     }
 
+    @Override
     public int getCapacityBytes() {
-        return mBuffer.capacity();
+        return super.getCapacityBytes();
     }
 
     public boolean isFullRebuild() {
@@ -721,11 +694,9 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         return true;
     }
 
+    @Override
     public ByteBuffer duplicateBuffer() {
-        if (mCachedBuffer == null) {
-            mCachedBuffer = mBuffer.duplicate().order(ByteOrder.nativeOrder());
-        }
-        return mCachedBuffer;
+        return super.duplicateBuffer();
     }
 
     void setFrameSequence(long frameSequence) {
@@ -749,14 +720,18 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         }
 
         System.arraycopy(source.mPalette, 0, mPalette, 0, mPalette.length);
+        copyCursorStateFrom(source);
+        mModeBits = source.mModeBits;
+        copySelectionFrom(source);
+    }
+
+    private void copyCursorStateFrom(ScreenSnapshot source) {
         mCursorCol = source.mCursorCol;
         mCursorRow = source.mCursorRow;
         mCursorEnabled = source.mCursorEnabled;
         mCursorVisible = source.mCursorVisible;
         mCursorStyle = source.mCursorStyle;
         mReverseVideo = source.mReverseVideo;
-        mModeBits = source.mModeBits;
-        copySelectionFrom(source);
     }
 
     private void copySelectionFrom(ScreenSnapshot source) {
@@ -787,13 +762,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mSelectionEndCols = new int[count];
     }
 
-    void copyFrameStateFrom(ScreenSnapshot source) {
-        if (source == null) {
-            throw new IllegalArgumentException("source must not be null");
-        }
-
-        ensureRowCapacity(source.mRows);
-        copyDirtyRowsMetadataFrom(source);
+    private void copyFrameHeaderFrom(ScreenSnapshot source) {
         mBacking = source.mBacking;
         mTopRow = source.mTopRow;
         mRows = source.mRows;
@@ -801,17 +770,22 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mRequiredBytes = 0;
         mFrameSequence = source.mFrameSequence;
         mMetadataFlags = source.mMetadataFlags;
+    }
+
+    void copyFrameStateFrom(ScreenSnapshot source) {
+        if (source == null) {
+            throw new IllegalArgumentException("source must not be null");
+        }
+
+        ensureRowCapacity(source.mRows);
+        copyDirtyRowsMetadataFrom(source);
+        copyFrameHeaderFrom(source);
 
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_PALETTE) != 0) {
             System.arraycopy(source.mPalette, 0, mPalette, 0, mPalette.length);
         }
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_RENDER) != 0) {
-            mCursorCol = source.mCursorCol;
-            mCursorRow = source.mCursorRow;
-            mCursorEnabled = source.mCursorEnabled;
-            mCursorVisible = source.mCursorVisible;
-            mCursorStyle = source.mCursorStyle;
-            mReverseVideo = source.mReverseVideo;
+            copyCursorStateFrom(source);
         }
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_MODE_BITS) != 0) {
             mModeBits = source.mModeBits;
@@ -927,13 +901,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         ensureRowCapacity(source.mRows);
         copyDirtyRowsMetadataFrom(source);
         copyPersistentMetadataFrom(source);
-        mBacking = source.mBacking;
-        mTopRow = source.mTopRow;
-        mRows = source.mRows;
-        mColumns = source.mColumns;
-        mRequiredBytes = 0;
-        mFrameSequence = source.mFrameSequence;
-        mMetadataFlags = source.mMetadataFlags;
+        copyFrameHeaderFrom(source);
         if ((source.mMetadataFlags & SNAPSHOT_METADATA_IMAGES) != 0) {
             copyPlacementsFrom(source);
         }

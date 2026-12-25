@@ -42,7 +42,7 @@ import com.termux.view.FiniteMath;
  * which is what makes {@link ScrollView} run its normal drag tracking and call {@link
  * #overScrollBy}; the zero scroll range then turns the whole delta into a pull.</p>
  */
-public class SessionOverviewScrollView extends ScrollView {
+public class SessionOverviewScrollView extends ScrollView implements ElasticOverscrollState.Surface {
 
     /** Receives real scroll-position changes (not the elastic translation). */
     public interface OnScrollListener {
@@ -120,7 +120,8 @@ public class SessionOverviewScrollView extends ScrollView {
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(new Surface());
+            new ElasticOverscrollState(this);
+    private final ElasticOverscrollState.FlingFrameSink mFlingFrameSink = this::onFlingFrame;
 
     // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
     // One flag per hole in "a fling ran into the end of the list":
@@ -449,52 +450,17 @@ public class SessionOverviewScrollView extends ScrollView {
                                    int maxOverScrollX, int maxOverScrollY, boolean isTouchEvent) {
         if (deltaY != 0) {
             if (scrollRangeY > 0) {
-                final int wanted = scrollY + deltaY;
-                final int clamped = Math.max(0, Math.min(scrollRangeY, wanted));
-                // Where the grid will actually stop. The difference is finger travel it had
-                // nowhere to put — the over-pull — and the rest is travel it absorbed, i.e. real
-                // scroll.
-                final int unconsumedPx = Math.abs(wanted - clamped);
-                final int consumedPx = Math.abs(deltaY) - unconsumedPx;
-                // Direction from the delta (direction of travel), not from where the frame ends
-                // up: a clamped fling finishes with `wanted` exactly on an end, and a sign test
-                // on `wanted` would read a fling into the top as a bottom-end pull.
-                final int direction = deltaY < 0 ? DIRECTION_TOP : DIRECTION_BOTTOM;
-                if (isTouchEvent) {
-                    if (unconsumedPx > 0) {
-                        onDragDelta(direction, consumedPx, unconsumedPx);
-                    }
-                    else {
-                        mOverscroll.bleed(consumedPx);
-                    }
-                } else {
-                    onFlingFrame(direction, Math.abs(deltaY), consumedPx, clamped, scrollRangeY);
-                }
+                mOverscroll.overScrollFrame(deltaY < 0, deltaY, scrollY, scrollRangeY,
+                    isTouchEvent, mFlingFrameSink);
             } else if (isTouchEvent && scrollY == 0) {
                 // The grid fits the viewport: there is no real scroll offset to consume, so every
                 // pixel of the frame is finger travel past an end. Feed it to the same pull curve.
-                final int direction = deltaY < 0 ? DIRECTION_TOP : DIRECTION_BOTTOM;
-                mOverscroll.pull(direction == DIRECTION_TOP, Math.abs(deltaY));
+                mOverscroll.pull(deltaY < 0, Math.abs(deltaY));
             }
         }
         final boolean handled = super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
                 scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
         return handled;
-    }
-
-    /**
-     * One drag frame that ran past an end. A frame can do both at once — the last of the scroll
-     * and the first of the pull — when the finger crosses the boundary mid-frame. The scroll half
-     * is handed back first, so the pull the frame leaves behind is measured from the boundary
-     * rather than from the frame's start.
-     */
-    private void onDragDelta(int direction, int consumedPx, int unconsumedPx) {
-        if (consumedPx > 0) {
-            mOverscroll.bleed(consumedPx);
-        }
-        if (unconsumedPx > 0) {
-            mOverscroll.pull(direction == DIRECTION_TOP, unconsumedPx);
-        }
     }
 
     /**
@@ -508,7 +474,7 @@ public class SessionOverviewScrollView extends ScrollView {
      * delta would read the scroller's leftover as a frame step and saturate the band on every
      * bounce.</p>
      */
-    private void onFlingFrame(int direction, int requestedPx, int consumedPx,
+    private void onFlingFrame(boolean firstEdge, int requestedPx, int consumedPx,
                               int clampedPosition, int scrollRangeY) {
         final float dtSeconds = beginFlingFrame();
 
@@ -535,11 +501,8 @@ public class SessionOverviewScrollView extends ScrollView {
             return;
         }
 
-        final float velocity = mFlingArrivalPxPerSec > 0f
-                ? mFlingArrivalPxPerSec
-                : Math.abs(mFlingLaunchVelocityPx);
         mFlingImpactSpent = true;
-        mOverscroll.absorb(direction == DIRECTION_TOP, velocity);
+        mOverscroll.absorbFlingImpact(firstEdge, mFlingArrivalPxPerSec, mFlingLaunchVelocityPx);
     }
 
     /** Record this frame's timestamp and return the time elapsed since the previous one. */
@@ -654,7 +617,8 @@ public class SessionOverviewScrollView extends ScrollView {
      * Write the elastic component of the content's translation. It is finite and bounded by the
      * pull cap; the shrink settle is applied on top in {@link #applyContentTranslation()}.
      */
-    private void setTranslation(float px, float heightPx) {
+    @Override
+    public void setTranslation(float px, float heightPx) {
         px = ElasticOverscrollMath.coerceTranslation(px, heightPx);
         mTranslationPx = px;
         applyContentTranslation();
@@ -692,12 +656,19 @@ public class SessionOverviewScrollView extends ScrollView {
      * fraction of it. Read on demand, not cached, so rotation / split-screen / density changes
      * reflow the physics instead of keeping a stale pixel value.
      */
-    private float extentPx() {
+    @Override
+    public float extentPx() {
         return Math.max(1f, getHeight());
     }
 
+    @Override
+    public float translationPx() {
+        return mTranslationPx;
+    }
+
     /** The display density, read on demand so a move to another display is picked up. */
-    private float density() {
+    @Override
+    public float density() {
         return getResources().getDisplayMetrics().density;
     }
 
@@ -705,12 +676,7 @@ public class SessionOverviewScrollView extends ScrollView {
     private void cancelScrollSettleAnimator() {
         final ValueAnimator settle = mScrollSettle;
         mScrollSettle = null;
-        if (settle == null) {
-            return;
-        }
-        settle.removeAllUpdateListeners();
-        settle.removeAllListeners();
-        settle.cancel();
+        SessionOverviewMotion.cancel(settle);
     }
 
     // ── the "never displaced while idle" invariant ─────────────────────────────────────────
@@ -760,27 +726,4 @@ public class SessionOverviewScrollView extends ScrollView {
         mFlingFrameSeen = false;
     }
 
-    /** Adapter from the shared elastic state to this grid's view. */
-    private final class Surface implements ElasticOverscrollState.Surface {
-        @Override
-        public float extentPx() {
-            return SessionOverviewScrollView.this.extentPx();
-        }
-
-        @Override
-        public float density() {
-            return SessionOverviewScrollView.this.density();
-        }
-
-        @Override
-        public float translationPx() {
-            return mTranslationPx;
-        }
-
-        @Override
-        public void setTranslation(float px, float extentPx) {
-            SessionOverviewScrollView.this.setTranslation(px, extentPx);
-        }
-        private Surface() {}
-    }
 }

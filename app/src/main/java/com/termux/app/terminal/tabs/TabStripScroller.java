@@ -211,12 +211,18 @@ public final class TabStripScroller {
     /** Drop every queued/running strip scroll before a new owner takes over. */
     public void cancelPending() {
         mScrollSeqPending = -1;
+        clearPendingScrollCallbacks();
+    }
+
+    @Nullable
+    private HorizontalScrollView clearPendingScrollCallbacks() {
         cancelCentreScroll();
         cancelScrollAnim();
         final HorizontalScrollView scroll = mHost.tabsScroll();
         if (scroll != null) {
             scroll.removeCallbacks(mScrollRunnable);
         }
+        return scroll;
     }
 
     /** Follow a pager swipe by centring the interpolated point between two tabs. */
@@ -278,11 +284,8 @@ public final class TabStripScroller {
         mPendingTabScrollIndex = index;
         mScrollSeq++;
         mScrollSeqPending = mScrollSeq;
-        cancelCentreScroll();
-        cancelScrollAnim();
-        final HorizontalScrollView scroll = mHost.tabsScroll();
+        final HorizontalScrollView scroll = clearPendingScrollCallbacks();
         if (scroll != null) {
-            scroll.removeCallbacks(mScrollRunnable);
             scroll.post(mScrollRunnable);
         }
     }

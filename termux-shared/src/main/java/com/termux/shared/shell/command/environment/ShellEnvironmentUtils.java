@@ -2,12 +2,15 @@ package com.termux.shared.shell.command.environment;
 
 import static com.termux.shared.shell.command.environment.UnixShellEnvironment.ENV_HOME;
 
+import android.content.Context;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.shared.errors.Error;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.shell.command.ExecutionCommand;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -42,6 +45,25 @@ public class ShellEnvironmentUtils {
             }
         }
         return environmentList;
+    }
+
+    /**
+     * Set up a command environment with the given client, overlay any additional environment
+     * variables and return the sorted `environ` array.
+     */
+    @NonNull
+    public static String[] buildEnvironmentArray(@NonNull Context currentPackageContext,
+                                                 @NonNull ExecutionCommand executionCommand,
+                                                 @NonNull IShellEnvironment shellEnvironmentClient,
+                                                 @Nullable HashMap<String, String> additionalEnvironment) {
+        HashMap<String, String> environment = shellEnvironmentClient.setupShellCommandEnvironment(
+            currentPackageContext, executionCommand);
+        if (additionalEnvironment != null) {
+            environment.putAll(additionalEnvironment);
+        }
+        List<String> environmentList = convertEnvironmentToEnviron(environment);
+        Collections.sort(environmentList);
+        return environmentList.toArray(new String[0]);
     }
 
     /**

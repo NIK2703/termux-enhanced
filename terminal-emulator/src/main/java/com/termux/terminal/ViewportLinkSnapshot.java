@@ -1,7 +1,6 @@
 package com.termux.terminal;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
@@ -11,8 +10,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     private static final int NATIVE_SNAPSHOT_MAGIC = 0x54474c31;
     private static final Segment[] EMPTY_SEGMENTS = new Segment[0];
 
-    private ByteBuffer mBuffer;
-    private ByteBuffer mCachedBuffer;
     private long mFrameSequence;
     private int mTopRow;
     private int mRows;
@@ -25,37 +22,18 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     }
 
     ViewportLinkSnapshot(int capacityBytes) {
-        if (capacityBytes <= 0) {
-            throw new IllegalArgumentException("capacityBytes must be > 0");
-        }
-
-        mBuffer = ByteBuffer.allocateDirect(capacityBytes).order(ByteOrder.nativeOrder());
+        super(capacityBytes);
     }
 
     /** Drops the native buffer and parsed segments for a resource being torn down. */
     void release() {
-        // A private empty buffer: callers may still clear()/duplicate a released snapshot, so
-        // never share one static mutable ByteBuffer between instances.
-        mBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
-        mCachedBuffer = null;
+        releaseBuffer();
         mFrameSequence = 0;
         mTopRow = 0;
         mRows = 0;
         mColumns = 0;
         mRequiredBytes = 0;
         mSegments = EMPTY_SEGMENTS;
-    }
-
-    public void ensureCapacity(int minCapacity) {
-        if (minCapacity <= 0) {
-            throw new IllegalArgumentException("minCapacity must be > 0");
-        }
-        if (mBuffer.capacity() >= minCapacity) {
-            return;
-        }
-        int newCapacity = Math.max(minCapacity, mBuffer.capacity() * 2);
-        mBuffer = ByteBuffer.allocateDirect(newCapacity).order(ByteOrder.nativeOrder());
-        mCachedBuffer = null;
     }
 
     public static ViewportLinkSnapshot create(long frameSequence, int topRow, int rows, int columns,
@@ -68,14 +46,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
 
     static ViewportLinkSnapshot createEmpty(long frameSequence, int topRow, int rows, int columns) {
         return create(frameSequence, topRow, rows, columns, EMPTY_SEGMENTS);
-    }
-
-    ByteBuffer getBuffer() {
-        return mBuffer;
-    }
-
-    int getCapacityBytes() {
-        return mBuffer.capacity();
     }
 
     void markNativeSnapshot(int requiredBytes) {
@@ -303,13 +273,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
         }
 
         setParsedState(topRow, rows, columns, segments);
-    }
-
-    private ByteBuffer duplicateBuffer() {
-        if (mCachedBuffer == null) {
-            mCachedBuffer = mBuffer.duplicate().order(ByteOrder.nativeOrder());
-        }
-        return mCachedBuffer;
     }
 
     public static final class Segment {

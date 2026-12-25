@@ -149,6 +149,20 @@ public final class TerminalRow {
     }
 
     /**
+     * Write one cell's style and underline colour, recording a boundary only when either value
+     * actually changed. The exact-style write keeps a uniform row's boundary intact.
+     */
+    private void writeCellStyle(int column, long style, int underlineColor) {
+        final long oldStyle = mStyle[column];
+        final int oldUnderlineColor = mUnderlineColor[column];
+        mStyle[column] = style;
+        mUnderlineColor[column] = underlineColor;
+        if (oldStyle != style || oldUnderlineColor != underlineColor) {
+            noteStyleWritten(column);
+        }
+    }
+
+    /**
      * G3: record that the styles of columns up to {@code endExclusive} may have changed.
      * Bulk writers ({@link #copyPlainInterval}, DECCARA) use this instead of one
      * {@link #noteStyleWritten} call per column.
@@ -572,13 +586,7 @@ public final class TerminalRow {
 
         noteContentChanged();
         mBlankAndUniform = false;
-        final long oldStyle = mStyle[columnToSet];
-        final int oldUnderlineColor = mUnderlineColor[columnToSet];
-        mStyle[columnToSet] = style;
-        mUnderlineColor[columnToSet] = underlineColor;
-        if (oldStyle != style || oldUnderlineColor != underlineColor) {
-            noteStyleWritten(columnToSet);
-        }
+        writeCellStyle(columnToSet, style, underlineColor);
         mHasNonOneWidthOrSurrogateChars = true;
 
         final char[] text = ensureTextCapacity(newSpaceUsed);
@@ -729,16 +737,7 @@ public final class TerminalRow {
         final boolean wasBlankAndUniform = mBlankAndUniform;
         final long uniformStyle = mStyle[0];
         final int uniformUnderlineColor = mUnderlineColor[0];
-        final long oldStyle = mStyle[columnToSet];
-        final int oldUnderlineColor = mUnderlineColor[columnToSet];
-        mStyle[columnToSet] = style;
-        mUnderlineColor[columnToSet] = underlineColor;
-        // G3: keep the uniform-style-suffix bound valid (see the field's comment). Writing the
-        // exact style and underline colour already present at this column creates no boundary,
-        // so an emoji row painted entirely in the row's default style stays uniform.
-        if (oldStyle != style || oldUnderlineColor != underlineColor) {
-            noteStyleWritten(columnToSet);
-        }
+        writeCellStyle(columnToSet, style, underlineColor);
         if (wasBlankAndUniform && (codePoint != ' ' || style != uniformStyle
                 || underlineColor != uniformUnderlineColor)) {
             mBlankAndUniform = false;

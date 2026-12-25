@@ -290,12 +290,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      */
     public void beginOverviewProgressHide() {
         mOverviewProgressRevealSession = null;
-        mWindowProgressFadeNextSession = false;
-        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        final TerminalWindowBackgroundDrawable background = prepareWindowProgressFade();
         if (background == null) {
             return;
         }
-        mWindowProgressStatusBarHeight = visibleStatusBarHeightPx();
         background.setStatusBarProgress(
             TerminalSession.GHOSTTY_PROGRESS_STATE_NONE, -1, 0,
             mWindowProgressStatusBarHeight,
@@ -311,12 +309,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      */
     public void beginOverviewProgressReveal(@NonNull TerminalSession session) {
         mOverviewProgressRevealSession = session;
-        mWindowProgressFadeNextSession = false;
-        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        final TerminalWindowBackgroundDrawable background = prepareWindowProgressFade();
         if (background == null) {
             return;
         }
-        mWindowProgressStatusBarHeight = visibleStatusBarHeightPx();
         final int state = session.getGhosttyProgressState();
         background.setStatusBarProgress(
             state, session.getGhosttyProgressValue(), progressColorForState(session, state),
@@ -325,6 +321,17 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         mWindowProgressSession = session;
         mWindowProgressSuppressed = false;
         clearWindowProgressPair();
+    }
+
+    @Nullable
+    private TerminalWindowBackgroundDrawable prepareWindowProgressFade() {
+        mWindowProgressFadeNextSession = false;
+        final TerminalWindowBackgroundDrawable background = mWindowBackgroundDrawable;
+        if (background == null) {
+            return null;
+        }
+        mWindowProgressStatusBarHeight = visibleStatusBarHeightPx();
+        return background;
     }
 
     /** Return the band to normal session-driven updates after the closing page has landed. */
@@ -4935,50 +4942,48 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         insertTextIntoTextInput(text);
     }
 
+    private static int replaceTextInputSelection(@NonNull EditText editText, @NonNull String text) {
+        final Editable editable = editText.getText();
+        if (editable == null) {
+            return -1;
+        }
+        int selStart = editText.getSelectionStart();
+        int selEnd   = editText.getSelectionEnd();
+        if (selStart < 0) {
+            selStart = editable.length();
+        }
+        if (selEnd   < 0) {
+            selEnd   = selStart;
+        }
+        if (selStart > selEnd) {
+            int tmp = selStart;
+            selStart = selEnd;
+            selEnd = tmp;
+        }
+        editable.replace(selStart, selEnd, text);
+        return selStart;
+    }
+
     /**
      * Insert {@code text} into the text input field at the cursor, replacing any active selection.
      * Shows the panel first when it is hidden. The inserted range stays selected so it can be
      * replaced or formatted immediately. Shared by the clipboard paste and the attachment picker.
      */
     private void insertTextIntoTextInput(@NonNull String text) {
-        final EditText editText = getTerminalToolbarTextInput();
+        final EditText editText = prepareTextInputForInsertion();
         if (editText == null) {
             return;
         }
 
-        if (!isTextInputVisible()) {
-            setTextInputVisible(true);
-        }
-
-        Editable editable = editText.getText();
-        int selStart = editText.getSelectionStart();
-        int selEnd   = editText.getSelectionEnd();
-        final int insertedStart;
-        final int insertedEnd;
-        if (editable != null) {
-            if (selStart < 0) {
-                selStart = editable.length();
-            }
-            if (selEnd   < 0) {
-                selEnd   = selStart;
-            }
-            if (selStart > selEnd) {
-                int tmp = selStart;
-                selStart = selEnd;
-                selEnd = tmp;
-            }
-            editable.replace(selStart, selEnd, text);
-            insertedStart = selStart;
-            insertedEnd = selStart + text.length();
-        } else {
+        int insertedStart = replaceTextInputSelection(editText, text);
+        if (insertedStart < 0) {
             editText.setText(text);
             insertedStart = 0;
-            insertedEnd = text.length();
         }
 
         setFocusOnInputForCurrentSession(true);
         editText.requestFocus();
-        editText.setSelection(insertedStart, insertedEnd);
+        editText.setSelection(insertedStart, insertedStart + text.length());
         saveTextInputForCurrentSession();
     }
 
@@ -5073,13 +5078,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void fadeOutOverviewFloatingControls(@Nullable Runnable onEnd) {
         final int generation = ++mOverviewFloatingControlsFadeGeneration;
-        final View[] views = {
-                findViewById(R.id.terminal_toolbar_text_input_container),
-                mInputPanelActions != null
-                        ? mInputPanelActions : findViewById(R.id.input_panel_actions),
-                findViewById(R.id.toggle_text_input_button)
-        };
-        for (final View view : views) {
+        for (final View view : overviewFloatingControlViews()) {
             if (view == null || view.getVisibility() != View.VISIBLE) {
                 continue;
             }
@@ -5116,13 +5115,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /** Bring the floating controls back from zero alpha over 50 ms. */
     public void fadeInOverviewFloatingControls() {
         mOverviewFloatingControlsFadeGeneration++;
-        final View[] views = {
-                findViewById(R.id.terminal_toolbar_text_input_container),
-                mInputPanelActions != null
-                        ? mInputPanelActions : findViewById(R.id.input_panel_actions),
-                findViewById(R.id.toggle_text_input_button)
-        };
-        for (View view : views) {
+        for (final View view : overviewFloatingControlViews()) {
             if (view == null || view.getVisibility() != View.VISIBLE) {
                 continue;
             }
@@ -5133,6 +5126,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     .withEndAction(() -> view.setAlpha(1f))
                     .start();
         }
+    }
+
+    private View[] overviewFloatingControlViews() {
+        return new View[]{
+                findViewById(R.id.terminal_toolbar_text_input_container),
+                mInputPanelActions != null
+                        ? mInputPanelActions : findViewById(R.id.input_panel_actions),
+                findViewById(R.id.toggle_text_input_button)
+        };
     }
 
     /** Fade for the floating controls that sit over the terminal when the overview opens/closes. */
@@ -5649,40 +5651,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Opens the input panel and inserts the message at the caret or replaces the whole field. */
     private void insertHistoryMessage(@NonNull String message, boolean insertAtCursor) {
-        final EditText editText = getTerminalToolbarTextInput();
+        final EditText editText = prepareTextInputForInsertion();
         if (editText == null) {
             return;
-        }
-
-        if (!isTextInputVisible()) {
-            setTextInputVisible(true);
         }
 
         mAutoCompleteCtrl.invalidateHistoryVersion();
 
         if (insertAtCursor) {
             // Insert mode does not save the existing text to history; only send and clear do.
-            Editable editable = editText.getText();
-            if (editable == null) {
+            final int selStart = replaceTextInputSelection(editText, message);
+            if (selStart < 0) {
                 editText.setText(message);
                 editText.setSelection(message.length());
             } else {
-                int selStart = editText.getSelectionStart();
-                int selEnd   = editText.getSelectionEnd();
-
-                if (selStart < 0) {
-                    selStart = editable.length();
-                }
-                if (selEnd   < 0) {
-                    selEnd   = selStart;
-                }
-                if (selStart > selEnd) {
-                    int tmp = selStart;
-                    selStart = selEnd;
-                    selEnd = tmp;
-                }
-
-                editable.replace(selStart, selEnd, message);
                 editText.setSelection(selStart, selStart + message.length());
             }
         } else {
@@ -5700,6 +5682,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         editText.requestFocus();
         editText.post(() -> showSoftKeyboardImplicit(editText));
+    }
+
+    @Nullable
+    private EditText prepareTextInputForInsertion() {
+        final EditText editText = getTerminalToolbarTextInput();
+        if (editText == null) {
+            return null;
+        }
+        if (!isTextInputVisible()) {
+            setTextInputVisible(true);
+        }
+        return editText;
     }
 
     @Override
@@ -8035,6 +8029,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return null;
         }
 
+        captureExtraKeysPanelForOverview(panel);
+        return panel;
+    }
+
+    private void captureExtraKeysPanelForOverview(@NonNull View panel) {
         if (mOverviewExtraKeysPanel == panel) {
             // A quick reopening may catch the panel halfway through its return. Keep the
             // captured base alpha and let the new hide start from wherever it is now.
@@ -8051,17 +8050,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mOverviewExtraKeysAnimationGeneration++;
         mOverviewExtraKeysPanel = panel;
         mOverviewExtraKeysPanelSlidePx = overviewExtraKeysPanelSlidePx(panel);
-        return panel;
     }
 
     /** Start the captured panel's downward slide and fade, once the overlay is on screen. */
     public void startExtraKeysPanelHideForOverview() {
-        final View panel = mOverviewExtraKeysPanel;
+        final View panel = beginOverviewExtraKeysPanelAnimation();
         if (panel == null) {
             return;
         }
-        mOverviewExtraKeysAnimationGeneration++;
-        panel.animate().cancel();
         panel.animate()
             .alpha(0f)
             .translationY(mOverviewExtraKeysPanelSlidePx)
@@ -8075,14 +8071,23 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * trip to the background and while an interrupted closing flight returns to the grid.
      */
     public void keepExtraKeysPanelHiddenForOverview() {
-        final View panel = mOverviewExtraKeysPanel;
+        final View panel = beginOverviewExtraKeysPanelAnimation();
         if (panel == null) {
             return;
         }
-        mOverviewExtraKeysAnimationGeneration++;
-        panel.animate().cancel();
         panel.setAlpha(0f);
         panel.setTranslationY(mOverviewExtraKeysPanelSlidePx);
+    }
+
+    @Nullable
+    private View beginOverviewExtraKeysPanelAnimation() {
+        final View panel = mOverviewExtraKeysPanel;
+        if (panel == null) {
+            return null;
+        }
+        mOverviewExtraKeysAnimationGeneration++;
+        panel.animate().cancel();
+        return panel;
     }
 
     /** Slide the captured panel back up and fade it in as the overview leaves. */

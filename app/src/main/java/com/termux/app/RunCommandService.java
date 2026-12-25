@@ -161,14 +161,12 @@ public class RunCommandService extends Service {
     private void populateResultConfig(Intent intent, ExecutionCommand executionCommand) {
         executionCommand.resultConfig.resultPendingIntent = intent.getParcelableExtra(RUN_COMMAND_SERVICE.EXTRA_PENDING_INTENT);
         executionCommand.resultConfig.resultDirectoryPath = IntentUtils.getStringExtraIfSet(intent, RUN_COMMAND_SERVICE.EXTRA_RESULT_DIRECTORY, null);
-        if (executionCommand.resultConfig.resultDirectoryPath == null) {
-            return;
-        }
-        executionCommand.resultConfig.resultSingleFile = intent.getBooleanExtra(RUN_COMMAND_SERVICE.EXTRA_RESULT_SINGLE_FILE, false);
-        executionCommand.resultConfig.resultFileBasename = IntentUtils.getStringExtraIfSet(intent, RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_BASENAME, null);
-        executionCommand.resultConfig.resultFileOutputFormat = IntentUtils.getStringExtraIfSet(intent, RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT, null);
-        executionCommand.resultConfig.resultFileErrorFormat = IntentUtils.getStringExtraIfSet(intent, RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT, null);
-        executionCommand.resultConfig.resultFilesSuffix = IntentUtils.getStringExtraIfSet(intent, RUN_COMMAND_SERVICE.EXTRA_RESULT_FILES_SUFFIX, null);
+        executionCommand.resultConfig.loadResultFileExtras(intent,
+            RUN_COMMAND_SERVICE.EXTRA_RESULT_SINGLE_FILE,
+            RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_BASENAME,
+            RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT,
+            RUN_COMMAND_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT,
+            RUN_COMMAND_SERVICE.EXTRA_RESULT_FILES_SUFFIX);
     }
 
     @Nullable

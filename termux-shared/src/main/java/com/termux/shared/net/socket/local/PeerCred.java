@@ -69,37 +69,39 @@ public class PeerCred {
     /** Get a log {@link String} for the {@link PeerCred}. */
     @NonNull
     public String getLogString() {
-        StringBuilder logString = new StringBuilder();
-
-        logString.append("Peer Cred:");
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Process", getProcessString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("User", getUserString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Group", getGroupString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-
-        if (cmdline != null)
-        {
-            logString.append("\n").append(Logger.getMultiLineLogStringEntry("Cmdline", cmdline, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        }
-
-        return logString.toString();
+        return formatString(false);
     }
 
     /** Get a markdown {@link String} for the {@link PeerCred}. */
     @NonNull
     public String getMarkdownString() {
-        StringBuilder markdownString = new StringBuilder();
+        return formatString(true);
+    }
 
-        markdownString.append(MarkdownUtils.HEADING_PREFIX).append("Peer Cred");
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Process", getProcessString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("User", getUserString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Group", getGroupString(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
+    private String formatString(boolean markdown) {
+        final StringBuilder string = new StringBuilder();
 
-        if (cmdline != null)
-        {
-            markdownString.append("\n").append(MarkdownUtils.getMultiLineMarkdownStringEntry("Cmdline", cmdline, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+        if (markdown) {
+            string.append(MarkdownUtils.HEADING_PREFIX).append("Peer Cred");
+        } else {
+            string.append("Peer Cred:");
+        }
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Process", getProcessString(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "User", getUserString(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Group", getGroupString(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+
+        if (cmdline != null) {
+            string.append("\n").append(markdown
+                ? MarkdownUtils.getMultiLineMarkdownStringEntry("Cmdline", cmdline,
+                    CommonValues.EMPTY_VALUE_PLACEHOLDER)
+                : Logger.getMultiLineLogStringEntry("Cmdline", cmdline,
+                    CommonValues.EMPTY_VALUE_PLACEHOLDER));
         }
 
-        return markdownString.toString();
+        return string.toString();
     }
 
     @NonNull

@@ -5,8 +5,6 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.shared.android.PackageUtils;
-import com.termux.shared.settings.preferences.AppSharedPreferences;
 import com.termux.shared.settings.preferences.SharedPreferenceUtils;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_WIDGET_APP;
@@ -14,14 +12,10 @@ import com.termux.shared.termux.TermuxConstants;
 
 import java.util.UUID;
 
-public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
+public class TermuxWidgetAppSharedPreferences extends TermuxPluginAppSharedPreferences {
 
     private TermuxWidgetAppSharedPreferences(@NonNull Context context) {
-        super(context,
-            SharedPreferenceUtils.getPrivateSharedPreferences(context,
-                TermuxConstants.TERMUX_WIDGET_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION),
-            SharedPreferenceUtils.getPrivateAndMultiProcessSharedPreferences(context,
-                TermuxConstants.TERMUX_WIDGET_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION));
+        super(context, TermuxConstants.TERMUX_WIDGET_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION, TERMUX_WIDGET_APP.KEY_LOG_LEVEL);
     }
 
     /**
@@ -32,15 +26,8 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences imple
      */
     @Nullable
     public static TermuxWidgetAppSharedPreferences build(@NonNull final Context context) {
-        Context termuxWidgetPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME);
-        if (termuxWidgetPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxWidgetAppSharedPreferences(termuxWidgetPackageContext);
-        }
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME,
+            false, TermuxWidgetAppSharedPreferences::new);
     }
 
     /**
@@ -52,15 +39,8 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences imple
      * @return the {@link TermuxWidgetAppSharedPreferences}, or {@code null} if an exception is raised.
      */
     public static TermuxWidgetAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
-        Context termuxWidgetPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME, exitAppOnError);
-        if (termuxWidgetPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxWidgetAppSharedPreferences(termuxWidgetPackageContext);
-        }
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_WIDGET_PACKAGE_NAME,
+            exitAppOnError, TermuxWidgetAppSharedPreferences::new);
     }
 
     public static String getGeneratedToken(@NonNull Context context) {
@@ -78,16 +58,6 @@ public class TermuxWidgetAppSharedPreferences extends AppSharedPreferences imple
             SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_WIDGET_APP.KEY_TOKEN, token, true);
         }
         return token;
-    }
-
-    public int getLogLevel(boolean readFromFile) {
-        return TermuxPluginDebuggingPreferences.readLogLevel(readFromFile,
-            mSharedPreferences, mMultiProcessSharedPreferences, TERMUX_WIDGET_APP.KEY_LOG_LEVEL);
-    }
-
-    public void setLogLevel(Context context, int logLevel, boolean commitToFile) {
-        TermuxPluginDebuggingPreferences.writeLogLevel(context, mSharedPreferences,
-            TERMUX_WIDGET_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
     }
 
 }

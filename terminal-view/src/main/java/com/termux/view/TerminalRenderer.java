@@ -3147,6 +3147,26 @@ public final class TerminalRenderer {
             && mRunData[base + RUN_TEXT_COLUMNS] > 0;
     }
 
+    private static void configureEmojiBatchPaint(EmojiBatchShapedCache.Batch batch,
+                                                 CachedVectorPaint cachedPaint,
+                                                 boolean cellFitted) {
+        batch.cellFitted = cellFitted;
+        batch.skewBits = cachedPaint.skewBits;
+        batch.scaleXBits = cachedPaint.scaleXBits;
+        batch.textSizeBits = cachedPaint.textSizeBits;
+        batch.fakeBold = cachedPaint.fakeBold;
+    }
+
+    private static void configureEmojiBatchPaint(EmojiBatchShapedCache.PreparedBatch batch,
+                                                 CachedVectorPaint cachedPaint,
+                                                 boolean cellFitted) {
+        batch.cellFitted = cellFitted;
+        batch.skewBits = cachedPaint.skewBits;
+        batch.scaleXBits = cachedPaint.scaleXBits;
+        batch.textSizeBits = cachedPaint.textSizeBits;
+        batch.fakeBold = cachedPaint.fakeBold;
+    }
+
     /**
      * Replay a run of adjacent natural emoji runs as one shaped batch. Returns true when the
      * batch was promoted or served from the cache and already drawn; false when the caller must
@@ -3195,11 +3215,7 @@ public final class TerminalRenderer {
         batch.baselineY = heightOffset - mRenderLineSpacingAndAscent;
         batch.paint = paint;
         batch.mode = EmojiBatchShapedCache.MODE_NATURAL;
-        batch.cellFitted = mCellFitted;
-        batch.skewBits = cachedPaint.skewBits;
-        batch.scaleXBits = cachedPaint.scaleXBits;
-        batch.textSizeBits = cachedPaint.textSizeBits;
-        batch.fakeBold = cachedPaint.fakeBold;
+        configureEmojiBatchPaint(batch, cachedPaint, mCellFitted);
         setPaintLetterSpacing(paint, 0f);
         final int result = cache.drawOrShape(canvas, batch);
         if (result == EmojiBatchShapedCache.RESULT_SEEN) {
@@ -3635,13 +3651,8 @@ public final class TerminalRenderer {
                 final int pColor = in[pBase + 2];
                 if (pEnd == rects[cBase + 1] && pColor == rects[cBase + 2]
                         && in[pBase + 4] == top) {
-                    final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
-                    out[outBase] = pStart;
-                    out[outBase + 1] = pEnd;
-                    out[outBase + 2] = pColor;
-                    out[outBase + 3] = in[pBase + 3];
-                    out[outBase + 4] = bottom;
-                    outCount++;
+                    outCount = appendVisualBackgroundBand(out, outCount, pStart, pEnd, pColor,
+                        in[pBase + 3], bottom);
                     pi++;
                     ci++;
                 } else {
@@ -3654,13 +3665,8 @@ public final class TerminalRenderer {
                     in[pBase + 3], in[pBase + 4]);
                 pi++;
             } else {
-                final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
-                out[outBase] = cStart;
-                out[outBase + 1] = rects[cBase + 1];
-                out[outBase + 2] = rects[cBase + 2];
-                out[outBase + 3] = top;
-                out[outBase + 4] = bottom;
-                outCount++;
+                outCount = appendVisualBackgroundBand(out, outCount, cStart, rects[cBase + 1],
+                    rects[cBase + 2], top, bottom);
                 ci++;
             }
         }
@@ -3672,18 +3678,26 @@ public final class TerminalRenderer {
         }
         while (ci < rectCount) {
             final int cBase = ci * 3;
-            final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
-            out[outBase] = rects[cBase];
-            out[outBase + 1] = rects[cBase + 1];
-            out[outBase + 2] = rects[cBase + 2];
-            out[outBase + 3] = top;
-            out[outBase + 4] = bottom;
-            outCount++;
+            outCount = appendVisualBackgroundBand(out, outCount, rects[cBase],
+                rects[cBase + 1], rects[cBase + 2], top, bottom);
             ci++;
         }
         mPendingVisualBgBands = out;
         mPendingVisualBgScratch = in;
         mPendingVisualBgCount = outCount;
+    }
+
+    /** Append one pending band to the merged visual-background scratch list. */
+    private static int appendVisualBackgroundBand(int[] out, int outCount,
+                                                  int start, int end, int color,
+                                                  int top, int bottom) {
+        final int outBase = outCount * VISUAL_BG_BAND_STRIDE;
+        out[outBase] = start;
+        out[outBase + 1] = end;
+        out[outBase + 2] = color;
+        out[outBase + 3] = top;
+        out[outBase + 4] = bottom;
+        return outCount + 1;
     }
 
     private void ensurePendingVisualBackgroundCapacity(int bands) {
@@ -4103,13 +4117,9 @@ public final class TerminalRenderer {
             final int backgroundMode = runs[base + RUN_BACKGROUND_MODE];
             if (backgroundMode == RUN_BG_NONE) {
                 if (backgroundActive) {
-                    final int out = backgroundRectCount * 3;
-                    backgroundRects[out] = activeBackgroundStart;
-                    backgroundRects[out + 1] = activeBackgroundEnd;
-                    backgroundRects[out + 2] = opaqueBackground
-                        ? activeBackgroundColor
-                        : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
-                    backgroundRectCount++;
+                    backgroundRectCount = appendVisualBackgroundRect(backgroundRects,
+                        backgroundRectCount, activeBackgroundStart, activeBackgroundEnd,
+                        activeBackgroundColor, opaqueBackground, backgroundAlpha);
                     backgroundActive = false;
                 }
             } else {
@@ -4121,13 +4131,9 @@ public final class TerminalRenderer {
                         + runs[base + RUN_WIDTH_COLUMNS];
                 } else {
                     if (backgroundActive) {
-                        final int out = backgroundRectCount * 3;
-                        backgroundRects[out] = activeBackgroundStart;
-                        backgroundRects[out + 1] = activeBackgroundEnd;
-                        backgroundRects[out + 2] = opaqueBackground
-                            ? activeBackgroundColor
-                            : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
-                        backgroundRectCount++;
+                        backgroundRectCount = appendVisualBackgroundRect(backgroundRects,
+                            backgroundRectCount, activeBackgroundStart, activeBackgroundEnd,
+                            activeBackgroundColor, opaqueBackground, backgroundAlpha);
                     }
                     backgroundActive = true;
                     activeBackgroundColor = backgroundColor;
@@ -4234,13 +4240,9 @@ public final class TerminalRenderer {
                 && runs[base + RUN_FONT_WIDTH_MISMATCH] == 0;
         }
         if (backgroundActive) {
-            final int out = backgroundRectCount * 3;
-            backgroundRects[out] = activeBackgroundStart;
-            backgroundRects[out + 1] = activeBackgroundEnd;
-            backgroundRects[out + 2] = opaqueBackground
-                ? activeBackgroundColor
-                : (activeBackgroundColor & 0x00FFFFFF) | (backgroundAlpha << 24);
-            backgroundRectCount++;
+            backgroundRectCount = appendVisualBackgroundRect(backgroundRects,
+                backgroundRectCount, activeBackgroundStart, activeBackgroundEnd,
+                activeBackgroundColor, opaqueBackground, backgroundAlpha);
         }
         entry.backgroundRectCount = backgroundRectCount;
         entry.textSpanCount = spanCount;
@@ -4258,6 +4260,19 @@ public final class TerminalRenderer {
         } else {
             entry.minifontDecorationCount = 0;
         }
+    }
+
+    /** Append one coalesced visual background span to the cached rect array. */
+    private static int appendVisualBackgroundRect(int[] rects, int rectCount,
+                                                  int startColumn, int endColumn,
+                                                  int color, boolean opaque, int backgroundAlpha) {
+        final int out = rectCount * 3;
+        rects[out] = startColumn;
+        rects[out + 1] = endColumn;
+        rects[out + 2] = opaque
+            ? color
+            : (color & 0x00FFFFFF) | (backgroundAlpha << 24);
+        return rectCount + 1;
     }
 
     /**
@@ -4346,11 +4361,9 @@ public final class TerminalRenderer {
                     continue;
                 }
                 if (segmentStart >= 0) {
-                    opCount = appendVisualSlowOp(entry, opCount, 0, segmentColumn,
-                        segmentStart, segmentChars, 1,
-                        Float.floatToRawIntBits(mFontWidth),
-                        styledAdvanceBits(effect, foreColor, styled, text, segmentStart,
-                            segmentChars, segmentAscii));
+                    opCount = appendVisualSegmentOp(entry, opCount, segmentColumn,
+                        segmentStart, segmentChars, segmentAscii, effect, foreColor, styled,
+                        text);
                     segmentStart = -1;
                 }
                 if (atomic && clusterWidth > 0) {
@@ -4383,15 +4396,23 @@ public final class TerminalRenderer {
                 index = clusterEnd;
             }
             if (segmentStart >= 0) {
-                opCount = appendVisualSlowOp(entry, opCount, 0, segmentColumn,
-                    segmentStart, segmentChars, 1,
-                    Float.floatToRawIntBits(mFontWidth),
-                    styledAdvanceBits(effect, foreColor, styled, text, segmentStart,
-                        segmentChars, segmentAscii));
+                opCount = appendVisualSegmentOp(entry, opCount, segmentColumn,
+                    segmentStart, segmentChars, segmentAscii, effect, foreColor, styled, text);
             }
             spans[offset + VISUAL_SPAN_SLOW_OFFSET] = startOp;
             spans[offset + VISUAL_SPAN_SLOW_COUNT] = opCount - startOp;
         }
+    }
+
+    /** Flush the pending contiguous single-column segment as one cached draw op. */
+    private int appendVisualSegmentOp(VisualRunCacheEntry entry, int opCount,
+                                      int segmentColumn, int segmentStart, int segmentChars,
+                                      boolean segmentAscii, int effect, int foreColor,
+                                      boolean styled, char[] text) {
+        return appendVisualSlowOp(entry, opCount, 0, segmentColumn, segmentStart,
+            segmentChars, 1, Float.floatToRawIntBits(mFontWidth),
+            styledAdvanceBits(effect, foreColor, styled, text, segmentStart,
+                segmentChars, segmentAscii));
     }
 
     private int styledAdvanceBits(int effect, int foreColor, boolean styled, char[] text,
@@ -4900,11 +4921,7 @@ public final class TerminalRenderer {
         batch.cellWidth = cellWidth;
         batch.baselineY = mVisualTextBaseline;
         batch.paint = paint;
-        batch.cellFitted = mCellFitted;
-        batch.skewBits = cachedPaint.skewBits;
-        batch.scaleXBits = cachedPaint.scaleXBits;
-        batch.textSizeBits = cachedPaint.textSizeBits;
-        batch.fakeBold = cachedPaint.fakeBold;
+        configureEmojiBatchPaint(batch, cachedPaint, mCellFitted);
         final int result = cache.drawOrShape(canvas, batch);
         if (batch.resolvedGlyphTotal != resolvedGlyphTotal) {
             batches[bbase + VISUAL_BATCH_RESOLVED_GLYPHS] = batch.resolvedGlyphTotal;
@@ -5074,11 +5091,7 @@ public final class TerminalRenderer {
         batch.baselineY = mVisualTextBaseline;
         batch.paint = paint;
         batch.mode = EmojiBatchShapedCache.MODE_VISUAL;
-        batch.cellFitted = mCellFitted;
-        batch.skewBits = cachedPaint.skewBits;
-        batch.scaleXBits = cachedPaint.scaleXBits;
-        batch.textSizeBits = cachedPaint.textSizeBits;
-        batch.fakeBold = cachedPaint.fakeBold;
+        configureEmojiBatchPaint(batch, cachedPaint, mCellFitted);
         // The legacy cluster draw forces zero letter spacing on the shared cached paint; a hit
         // must draw with the same paint state.
         setPaintLetterSpacing(paint, 0f);
@@ -5675,27 +5688,12 @@ public final class TerminalRenderer {
         if (mRunData[firstBase + RUN_CURSOR_COLOR] == 0) {
             return;
         }
-        int minColumn = Integer.MAX_VALUE;
-        int maxColumn = Integer.MIN_VALUE;
         // Cursor runs form one contiguous range starting at mRunCursorIndex, so only the
         // cursor cells need to be measured for the outline bounds.
         final int cursorEnd = Math.min(mRunCount, mRunCursorIndex + Math.max(1, mRunCursorCount));
-        for (int i = mRunCursorIndex; i < cursorEnd; i++) {
-            final int base = i * RUN_STRIDE;
-            if (mRunData[base + RUN_CURSOR_COLOR] == 0
-                    || mRunData[base + RUN_CURSOR_STYLE]
-                        != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
-                continue;
-            }
-            final int start = mRunData[base + RUN_START_COLUMN];
-            final int end = start + mRunData[base + RUN_WIDTH_COLUMNS];
-            if (start < minColumn) {
-                minColumn = start;
-            }
-            if (end > maxColumn) {
-                maxColumn = end;
-            }
-        }
+        final long bounds = hollowCursorColumnBounds(mRunData, mRunCursorIndex, cursorEnd);
+        final int minColumn = (int) (bounds >> 32);
+        final int maxColumn = (int) bounds;
         if (maxColumn <= minColumn) {
             return;
         }
@@ -5731,13 +5729,37 @@ public final class TerminalRenderer {
         if (runs[firstBase + RUN_CURSOR_COLOR] == 0) {
             return;
         }
-        int minColumn = Integer.MAX_VALUE;
-        int maxColumn = Integer.MIN_VALUE;
         // The entry stores the contiguous cursor run range; scanning the whole row's runs
         // would repeat work proportional to the text runs for one cursor cell.
         final int cursorEnd = Math.min(entry.count,
             entry.cursorRunIndex + Math.max(1, entry.cursorRunCount));
-        for (int i = entry.cursorRunIndex; i < cursorEnd; i++) {
+        final long bounds = hollowCursorColumnBounds(runs, entry.cursorRunIndex, cursorEnd);
+        final int minColumn = (int) (bounds >> 32);
+        final int maxColumn = (int) bounds;
+        if (maxColumn <= minColumn) {
+            return;
+        }
+        final int left = visualColumnX(minColumn);
+        final int right = visualColumnX(maxColumn);
+        final int top = mVisualRowBoundaries[visualRowIndex];
+        final int bottom = mVisualRowBoundaries[visualRowIndex + 1];
+        if (right <= left || bottom <= top) {
+            return;
+        }
+        final float rowScale = mRenderLineSpacing > 0f
+            ? (bottom - top) / mRenderLineSpacing : 1f;
+        final float thickness = cursorThickness(rowScale);
+        drawHollowCursorBorder(canvas, color, left, top, right, bottom, thickness);
+    }
+
+    /**
+     * Scan the contiguous cursor-run range for the hollow-cursor block bounds. The columns are
+     * packed as {@code min << 32 | max} so the hot row path avoids allocating a bounds object.
+     */
+    private static long hollowCursorColumnBounds(int[] runs, int startRun, int endRun) {
+        int minColumn = Integer.MAX_VALUE;
+        int maxColumn = Integer.MIN_VALUE;
+        for (int i = startRun; i < endRun; i++) {
             final int base = i * RUN_STRIDE;
             if (runs[base + RUN_CURSOR_COLOR] == 0
                     || runs[base + RUN_CURSOR_STYLE]
@@ -5753,20 +5775,7 @@ public final class TerminalRenderer {
                 maxColumn = end;
             }
         }
-        if (maxColumn <= minColumn) {
-            return;
-        }
-        final int left = visualColumnX(minColumn);
-        final int right = visualColumnX(maxColumn);
-        final int top = mVisualRowBoundaries[visualRowIndex];
-        final int bottom = mVisualRowBoundaries[visualRowIndex + 1];
-        if (right <= left || bottom <= top) {
-            return;
-        }
-        final float rowScale = mRenderLineSpacing > 0f
-            ? (bottom - top) / mRenderLineSpacing : 1f;
-        final float thickness = cursorThickness(rowScale);
-        drawHollowCursorBorder(canvas, color, left, top, right, bottom, thickness);
+        return ((long) minColumn << 32) | (maxColumn & 0xFFFFFFFFL);
     }
 
     /**

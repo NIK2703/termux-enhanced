@@ -641,14 +641,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     private void applyResultDirectoryExtras(Intent intent, ExecutionCommand executionCommand) {
-        if (executionCommand.resultConfig.resultDirectoryPath == null) {
-            return;
-        }
-        executionCommand.resultConfig.resultSingleFile = intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_RESULT_SINGLE_FILE, false);
-        executionCommand.resultConfig.resultFileBasename = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_BASENAME, null);
-        executionCommand.resultConfig.resultFileOutputFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT, null);
-        executionCommand.resultConfig.resultFileErrorFormat = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT, null);
-        executionCommand.resultConfig.resultFilesSuffix = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_FILES_SUFFIX, null);
+        executionCommand.resultConfig.loadResultFileExtras(intent,
+            TERMUX_SERVICE.EXTRA_RESULT_SINGLE_FILE,
+            TERMUX_SERVICE.EXTRA_RESULT_FILE_BASENAME,
+            TERMUX_SERVICE.EXTRA_RESULT_FILE_OUTPUT_FORMAT,
+            TERMUX_SERVICE.EXTRA_RESULT_FILE_ERROR_FORMAT,
+            TERMUX_SERVICE.EXTRA_RESULT_FILES_SUFFIX);
     }
 
     private void executeTermuxTaskCommand(ExecutionCommand executionCommand) {

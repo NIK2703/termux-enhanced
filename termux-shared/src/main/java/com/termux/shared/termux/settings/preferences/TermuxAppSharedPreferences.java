@@ -7,7 +7,6 @@ import android.util.TypedValue;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.shared.android.PackageUtils;
 import com.termux.shared.settings.preferences.AppSharedPreferences;
 import com.termux.shared.settings.preferences.SharedPreferenceUtils;
 import com.termux.shared.termux.TermuxConstants;
@@ -44,20 +43,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      */
     @Nullable
     public static TermuxAppSharedPreferences build(@NonNull final Context context) {
-        Context termuxPackageContext;
-        if (TermuxConstants.TERMUX_PACKAGE_NAME.equals(context.getPackageName())) {
-            termuxPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_PACKAGE_NAME);
-        } else {
-            termuxPackageContext = context;
-        }
-        if (termuxPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxAppSharedPreferences(termuxPackageContext);
-        }
+        return build(context, false);
     }
 
     /**
@@ -79,10 +65,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         {
             return null;
         }
-        else
-        {
-            return new TermuxAppSharedPreferences(termuxPackageContext);
-        }
+        return new TermuxAppSharedPreferences(termuxPackageContext);
     }
 
     private static boolean isOneOf(String value, String first, String second, String third) {
@@ -360,9 +343,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * the landscape size follows {@link #getFontSize()}.
      */
     public int getLandscapeFontSize() {
-        int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences,
-            TERMUX_APP.KEY_FONTSIZE_LANDSCAPE, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_LANDSCAPE);
-        return fontSize <= 0 ? 0 : DataUtils.clamp(fontSize, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+        return getOptionalFontSize(TERMUX_APP.KEY_FONTSIZE_LANDSCAPE,
+            TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_LANDSCAPE);
     }
 
     /**
@@ -424,13 +406,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * positive value is clamped to the same range as the base size.
      */
     public void setLandscapeFontSize(int value) {
-        if (value <= 0) {
-            value = 0;
-        } else {
-            value = DataUtils.clamp(value, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
-        }
-        SharedPreferenceUtils.setIntStoredAsString(mSharedPreferences,
-            TERMUX_APP.KEY_FONTSIZE_LANDSCAPE, value, false);
+        setOptionalFontSize(TERMUX_APP.KEY_FONTSIZE_LANDSCAPE, value);
     }
 
     /**
@@ -438,9 +414,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * pixels, or {@code 0} when the previews follow the effective terminal size.
      */
     public int getOverviewFontSize() {
-        int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences,
-            TERMUX_APP.KEY_FONTSIZE_OVERVIEW, TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_OVERVIEW);
-        return fontSize <= 0 ? 0 : DataUtils.clamp(fontSize, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+        return getOptionalFontSize(TERMUX_APP.KEY_FONTSIZE_OVERVIEW,
+            TERMUX_APP.DEFAULT_VALUE_KEY_FONTSIZE_OVERVIEW);
     }
 
     /**
@@ -450,13 +425,21 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * terminal font size. Any positive value is clamped to the same range as the base size.
      */
     public void setOverviewFontSize(int value) {
+        setOptionalFontSize(TERMUX_APP.KEY_FONTSIZE_OVERVIEW, value);
+    }
+
+    private int getOptionalFontSize(String key, int defaultValue) {
+        int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences, key, defaultValue);
+        return fontSize <= 0 ? 0 : DataUtils.clamp(fontSize, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
+    }
+
+    private void setOptionalFontSize(String key, int value) {
         if (value <= 0) {
             value = 0;
         } else {
             value = DataUtils.clamp(value, MIN_FONTSIZE_DP, MAX_FONTSIZE_DP);
         }
-        SharedPreferenceUtils.setIntStoredAsString(mSharedPreferences,
-            TERMUX_APP.KEY_FONTSIZE_OVERVIEW, value, false);
+        SharedPreferenceUtils.setIntStoredAsString(mSharedPreferences, key, value, false);
     }
 
     /**
@@ -556,35 +539,39 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public synchronized int getAndIncrementAppShellNumberSinceBoot() {
         // Keep value at MAX_VALUE on integer overflow and not 0, since not first shell
-        return SharedPreferenceUtils.getAndIncrementInt(mSharedPreferences, TERMUX_APP.KEY_APP_SHELL_NUMBER_SINCE_BOOT,
-            TERMUX_APP.DEFAULT_VALUE_APP_SHELL_NUMBER_SINCE_BOOT, true, Integer.MAX_VALUE);
+        return getAndIncrementCounter(TERMUX_APP.KEY_APP_SHELL_NUMBER_SINCE_BOOT,
+            TERMUX_APP.DEFAULT_VALUE_APP_SHELL_NUMBER_SINCE_BOOT);
     }
 
     public synchronized void resetAppShellNumberSinceBoot() {
-        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_APP_SHELL_NUMBER_SINCE_BOOT,
-            TERMUX_APP.DEFAULT_VALUE_APP_SHELL_NUMBER_SINCE_BOOT, true);
+        resetCounter(TERMUX_APP.KEY_APP_SHELL_NUMBER_SINCE_BOOT,
+            TERMUX_APP.DEFAULT_VALUE_APP_SHELL_NUMBER_SINCE_BOOT);
     }
 
     public synchronized int getAndIncrementTerminalSessionNumberSinceBoot() {
         // Keep value at MAX_VALUE on integer overflow and not 0, since not first shell
-        return SharedPreferenceUtils.getAndIncrementInt(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_SESSION_NUMBER_SINCE_BOOT,
-            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SESSION_NUMBER_SINCE_BOOT, true, Integer.MAX_VALUE);
+        return getAndIncrementCounter(TERMUX_APP.KEY_TERMINAL_SESSION_NUMBER_SINCE_BOOT,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SESSION_NUMBER_SINCE_BOOT);
     }
 
     public synchronized void resetTerminalSessionNumberSinceBoot() {
-        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_SESSION_NUMBER_SINCE_BOOT,
-            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SESSION_NUMBER_SINCE_BOOT, true);
+        resetCounter(TERMUX_APP.KEY_TERMINAL_SESSION_NUMBER_SINCE_BOOT,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SESSION_NUMBER_SINCE_BOOT);
+    }
+
+    private int getAndIncrementCounter(String key, int defaultValue) {
+        return SharedPreferenceUtils.getAndIncrementInt(mSharedPreferences, key,
+            defaultValue, true, Integer.MAX_VALUE);
+    }
+
+    private void resetCounter(String key, int defaultValue) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, key, defaultValue, true);
     }
 
     public boolean arePluginErrorNotificationsEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_PLUGIN_ERROR_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_PLUGIN_ERROR_NOTIFICATIONS_ENABLED);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_PLUGIN_ERROR_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_PLUGIN_ERROR_NOTIFICATIONS_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_PLUGIN_ERROR_NOTIFICATIONS_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_PLUGIN_ERROR_NOTIFICATIONS_ENABLED);
     }
 
     public void setPluginErrorNotificationsEnabled(boolean value) {
@@ -600,14 +587,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public boolean areCrashReportNotificationsEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED);
-        }
-       else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, TERMUX_APP.DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED);
     }
 
     public void setCrashReportNotificationsEnabled(boolean value) {
@@ -620,14 +602,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      *                     the in-process cache.
      */
     public boolean areNotificationInlineRepliesEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_INLINE_REPLY_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_INLINE_REPLY_ENABLED);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_INLINE_REPLY_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_INLINE_REPLY_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_NOTIFICATION_INLINE_REPLY_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_INLINE_REPLY_ENABLED);
     }
 
     public void setNotificationInlineRepliesEnabled(boolean value) {
@@ -635,14 +612,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public boolean isNotificationDeduplicationEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DEDUPLICATION_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DEDUPLICATION_ENABLED);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_DEDUPLICATION_ENABLED, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DEDUPLICATION_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_NOTIFICATION_DEDUPLICATION_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DEDUPLICATION_ENABLED);
     }
 
     public void setNotificationDeduplicationEnabled(boolean value) {
@@ -651,14 +623,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     /** The JSON-encoded prefix filters for terminal notifications. */
     public String getNotificationPrefixFilters(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS, false);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS, false);
-        }
+        return SharedPreferenceUtils.getString(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_NOTIFICATION_PREFIX_FILTERS,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_PREFIX_FILTERS, false);
     }
 
     public void setNotificationPrefixFilters(String value) {
@@ -667,14 +634,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     /** The JSON-encoded tab prefix filters for OSC 133 notifications and tab statuses. */
     public String getOsc133PrefixFilters(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_OSC133_PREFIX_FILTERS, false);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, TERMUX_APP.DEFAULT_VALUE_OSC133_PREFIX_FILTERS, false);
-        }
+        return SharedPreferenceUtils.getString(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_OSC133_PREFIX_FILTERS,
+            TERMUX_APP.DEFAULT_VALUE_OSC133_PREFIX_FILTERS, false);
     }
 
     public void setOsc133PrefixFilters(String value) {
@@ -683,14 +645,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     /** The JSON-encoded tab prefix rules that disable heavy scroll caches. */
     public String getScrollCacheExcludedPrefixes(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
-        }
+        return SharedPreferenceUtils.getString(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES,
+            TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
     }
 
     public void setScrollCacheExcludedPrefixes(String value) {
@@ -699,14 +656,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     /** Whether heavy scroll caches may be enabled during vertical scrolling. */
     public boolean isScrollCacheEnabled(boolean readFromFile) {
-        if (readFromFile)
-        {
-            return SharedPreferenceUtils.getBoolean(mMultiProcessSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
-        }
-        else
-        {
-            return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
-        }
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_SCROLL_CACHE_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
     }
 
     public void setScrollCacheEnabled(boolean value) {
@@ -755,18 +707,11 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     private String getNotificationDeliveryMode(String key, String defaultValue,
                                                boolean readFromFile) {
-        String value;
-        if (readFromFile)
-        {
-            value = SharedPreferenceUtils.getString(mMultiProcessSharedPreferences, key, defaultValue, false);
-        }
-        else
-        {
-            value = SharedPreferenceUtils.getString(mSharedPreferences, key, defaultValue, false);
-        }
         // The first build of this setting called the possibility "popup". The delivery is now a
         // system toast under the value "toast"; keep a device that already chose it on that path
         // instead of silently falling back to notifications.
+        final String value = SharedPreferenceUtils.getString(getSharedPreferences(readFromFile),
+            key, defaultValue, false);
         if ("popup".equals(value)) {
             return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST;
         }

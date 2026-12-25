@@ -159,19 +159,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
      */
     @NonNull private final AutoCompleteSwipeHandler mSwipeHandler;
 
-    private final int mPopupCornerRadiusPx;
-    private final int mPopupElevationPx;
     private final int mPopupItemPadHPx;
     private final int mPopupItemPadVPx;
-    private final int mPopupMinWidthPx;
-    private final int mPopupWidthMarginPx;
-    private final float mPopupWidthFraction;
-    private final int mPopupXOffsetPx;
-    private final int mPopupEdgeMarginPx;
-    private final int mPopupYOffsetPx;
-    private final int mPopupMinYPx;
-    private final float mPopupContentAlpha;
-    private final float mPopupShadowAlpha;
 
     /**
      * @param context              the host Activity/Context (used for resources and the window).
@@ -199,27 +188,26 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         // activity applied the preference.
         mMessageHistoryCtrl.setSentenceIndexEnabled(mSentenceSuggestionsEnabled);
         Resources res = context.getResources();
-        mPopupCornerRadiusPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_corner_radius);
-        mPopupElevationPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_elevation);
         mPopupItemPadHPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_item_padding_horizontal);
         mPopupItemPadVPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_item_padding_vertical);
-        mPopupMinWidthPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_min_width);
-        mPopupWidthMarginPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_width_margin);
-        mPopupWidthFraction = res.getFraction(R.fraction.autocomplete_popup_width_fraction, 1, 1);
-        mPopupXOffsetPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_x_offset);
-        mPopupEdgeMarginPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_edge_margin);
-        mPopupYOffsetPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_y_offset);
-        mPopupMinYPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_min_y);
-        mPopupContentAlpha = res.getFraction(R.fraction.autocomplete_popup_content_alpha, 1, 1);
-        mPopupShadowAlpha = res.getFraction(R.fraction.autocomplete_popup_shadow_alpha, 1, 1);
+        final int popupCornerRadiusPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_corner_radius);
+        final int popupElevationPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_elevation);
+        final int popupMinWidthPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_min_width);
+        final int popupWidthMarginPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_width_margin);
+        final float popupWidthFraction = res.getFraction(R.fraction.autocomplete_popup_width_fraction, 1, 1);
+        final int popupXOffsetPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_x_offset);
+        final int popupEdgeMarginPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_edge_margin);
+        final int popupYOffsetPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_y_offset);
+        final int popupMinYPx = res.getDimensionPixelSize(R.dimen.autocomplete_popup_min_y);
+        final float popupContentAlpha = res.getFraction(R.fraction.autocomplete_popup_content_alpha, 1, 1);
+        final float popupShadowAlpha = res.getFraction(R.fraction.autocomplete_popup_shadow_alpha, 1, 1);
         // Build the popup-window manager with the pre-read resource dimensions.
         mPopupManager = new AutoCompletePopupManager(context, this, colorSchemeManager,
-                mPopupCornerRadiusPx, mPopupElevationPx,
-                mPopupItemPadHPx, mPopupItemPadVPx,
-                mPopupMinWidthPx, mPopupWidthMarginPx,
-                mPopupWidthFraction, mPopupXOffsetPx,
-                mPopupEdgeMarginPx, mPopupYOffsetPx,
-                mPopupMinYPx, mPopupContentAlpha, mPopupShadowAlpha);
+                popupCornerRadiusPx, popupElevationPx,
+                popupMinWidthPx, popupWidthMarginPx,
+                popupWidthFraction, popupXOffsetPx,
+                popupEdgeMarginPx, popupYOffsetPx,
+                popupMinYPx, popupContentAlpha, popupShadowAlpha);
         // Swipe-to-select gesture handler: needs the live input field (it may be swapped by
         // tests) plus callbacks to refresh suggestions and set/clear the suppression guard.
         // The swipe uses its OWN suppress flag (distinct from the tap-to-insert guard) so a

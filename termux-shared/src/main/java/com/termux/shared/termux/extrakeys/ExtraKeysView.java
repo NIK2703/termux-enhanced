@@ -2207,62 +2207,59 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     private void fireTap(@Nullable View button) {
-        int[] coord = cellCoordsOf(button);
-        if (coord == null) {
-            return;
-        }
-
-        final View fButton = button;
-        final int row = coord[0];
-        final int col = coord[1];
-
-        button.post(() -> {
-            if (!isAttachedToWindow() || mEditorListener == null) {
-                return;
+        postCellAction(button, (fButton, row, col) -> {
+            if (mEditorListener != null) {
+                mEditorListener.onKeyTap(fButton, row, col);
             }
-            mEditorListener.onKeyTap(fButton, row, col);
         });
     }
 
     private void fireLongPress(@Nullable View button) {
-        int[] coord = cellCoordsOf(button);
-        if (coord == null) {
-            return;
-        }
-
-        final View fButton = button;
-        final int row = coord[0];
-        final int col = coord[1];
-
-        button.post(() -> {
-            if (!isAttachedToWindow() || mEditorLongPressListener == null) {
-                return;
+        postCellAction(button, (fButton, row, col) -> {
+            if (mEditorLongPressListener != null) {
+                mEditorLongPressListener.onKeyLongPress(fButton, row, col);
             }
-            mEditorLongPressListener.onKeyLongPress(fButton, row, col);
         });
     }
 
     private void fireSwipe(@Nullable View button, SwipeDirection direction) {
-        int[] coord = cellCoordsOf(button);
+        postCellAction(button, () -> {
+            mGestureConsumed = true;
+            button.setPressed(false);
+            button.cancelLongPress();
+        }, (fButton, row, col) -> {
+            if (mEditorListener != null) {
+                mEditorListener.onKeySwipe(fButton, row, col, direction);
+            }
+        });
+    }
+
+    private interface CellAction {
+        void run(@NonNull View button, int row, int col);
+    }
+
+    private void postCellAction(@Nullable View button, @NonNull CellAction action) {
+        postCellAction(button, null, action);
+    }
+
+    private void postCellAction(@Nullable View button, @Nullable Runnable beforePost,
+                                @NonNull CellAction action) {
+        final int[] coord = cellCoordsOf(button);
         if (coord == null) {
             return;
         }
-
+        if (beforePost != null) {
+            beforePost.run();
+        }
         final View fButton = button;
         final int row = coord[0];
         final int col = coord[1];
-        final SwipeDirection fDir = direction;
-
-        mGestureConsumed = true;
-
-        button.setPressed(false);
-        button.cancelLongPress();
 
         button.post(() -> {
-            if (!isAttachedToWindow() || mEditorListener == null) {
+            if (!isAttachedToWindow()) {
                 return;
             }
-            mEditorListener.onKeySwipe(fButton, row, col, fDir);
+            action.run(fButton, row, col);
         });
     }
 

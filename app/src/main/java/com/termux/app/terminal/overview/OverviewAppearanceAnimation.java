@@ -62,9 +62,8 @@ public final class OverviewAppearanceAnimation {
     public static ValueAnimator hideAnimator(@NonNull View view) {
         final float fromAlpha = view.getAlpha();
         final float fromScale = view.getScaleX();
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(SessionOverviewTransitionMath.ADD_APPEAR_DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
+        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
+                SessionOverviewTransitionMath.ADD_APPEAR_DURATION_MS);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
             view.setAlpha(fromAlpha * (1f - progress));

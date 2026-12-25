@@ -186,14 +186,18 @@ public final class TermuxBubbleManager {
         if (!isSupported(context)) {
             return false;
         }
+        NotificationManager notificationManager = getEnabledNotificationManager(context);
+        return notificationManager != null && areBubblesAllowed(notificationManager);
+    }
+
+    @Nullable
+    @RequiresApi(Build.VERSION_CODES.N)
+    private static NotificationManager getEnabledNotificationManager(@NonNull Context context) {
         NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
-        if (notificationManager == null) {
-            return false;
+        if (notificationManager == null || !notificationManager.areNotificationsEnabled()) {
+            return null;
         }
-        if (!notificationManager.areNotificationsEnabled()) {
-            return false;
-        }
-        return areBubblesAllowed(notificationManager);
+        return notificationManager;
     }
 
     /**
@@ -338,11 +342,8 @@ public final class TermuxBubbleManager {
     @RequiresApi(Build.VERSION_CODES.Q)
     private static boolean showBubbleInternal(@NonNull Context context,
                                               @NonNull CharSequence sessionTitle) {
-        NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+        NotificationManager notificationManager = getEnabledNotificationManager(context);
         if (notificationManager == null) {
-            return false;
-        }
-        if (!notificationManager.areNotificationsEnabled()) {
             return false;
         }
 

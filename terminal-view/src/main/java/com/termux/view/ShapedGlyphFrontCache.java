@@ -12,8 +12,9 @@ final class ShapedGlyphFrontCache {
         mSize = size;
     }
 
-    int capacity() {
-        return mSize;
+    int indexFor(long hash) {
+        final long mixed = hash ^ (hash >>> 32);
+        return (int) mixed & (mSize - 1);
     }
 
     Object get(int index) {

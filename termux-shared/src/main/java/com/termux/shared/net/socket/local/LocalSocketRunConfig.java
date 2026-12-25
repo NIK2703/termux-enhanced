@@ -181,40 +181,43 @@ public class LocalSocketRunConfig implements Serializable {
     /** Get a log {@link String} for the {@link LocalSocketRunConfig}. */
     @NonNull
     public String getLogString() {
-        StringBuilder logString = new StringBuilder();
-
-        logString.append(mTitle).append(" Socket Server Run Config:");
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Path", mPath, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("AbstractNamespaceSocket", mAbstractNamespaceSocket, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("LocalSocketManagerClient", mLocalSocketManagerClient.getClass().getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("FD", mFD, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("ReceiveTimeout", getReceiveTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("SendTimeout", getSendTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Deadline", getDeadline(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Backlog", getBacklog(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-
-        return logString.toString();
+        return formatString(false);
     }
 
     /** Get a markdown {@link String} for the {@link LocalSocketRunConfig}. */
     @NonNull
     public String getMarkdownString() {
-        StringBuilder markdownString = new StringBuilder();
-
-        markdownString.append(MarkdownUtils.HEADING_PREFIX).append(mTitle).append(" Socket Server Run Config");
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Path", mPath, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("AbstractNamespaceSocket", mAbstractNamespaceSocket, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("LocalSocketManagerClient", mLocalSocketManagerClient.getClass().getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("FD", mFD, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("ReceiveTimeout", getReceiveTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("SendTimeout", getSendTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Deadline", getDeadline(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Backlog", getBacklog(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-
-        return markdownString.toString();
+        return formatString(true);
     }
 
+    private String formatString(boolean markdown) {
+        final StringBuilder string = new StringBuilder();
 
+        if (markdown) {
+            string.append(MarkdownUtils.HEADING_PREFIX).append(mTitle)
+                .append(" Socket Server Run Config");
+        } else {
+            string.append(mTitle).append(" Socket Server Run Config:");
+        }
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Path", mPath,
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "AbstractNamespaceSocket",
+            mAbstractNamespaceSocket, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "LocalSocketManagerClient",
+            mLocalSocketManagerClient.getClass().getName(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "FD", mFD,
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "ReceiveTimeout",
+            getReceiveTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "SendTimeout",
+            getSendTimeout(), CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Deadline", getDeadline(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Backlog", getBacklog(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+
+        return string.toString();
+    }
 
     @NonNull
     @Override

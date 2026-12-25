@@ -970,17 +970,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean forceSchemeReapply = mPendingPostStartSchemeReapply;
         final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
 
-        String sessionName = session.mSessionName;
-        if (TextUtils.isEmpty(sessionName)) {
-            sessionName = session.getTitle();
-        }
-        if (TextUtils.isEmpty(sessionName)) {
-            sessionName = null;
-        }
-
         return new PageSwitchInputs(
                 session,
-                sessionName,
+                resolveSessionName(session),
                 TermuxActivity.isNightModeActive(),
                 mDeferFocusApplyToResume,
                 forceSchemeReapply,
@@ -1014,20 +1006,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         Typeface newTypeface = null;
         try {
             final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-            fontKey = (fontFile == null) ? "-"
-                    : fontFile.lastModified() + ":" + fontFile.length();
+            fontKey = fileSignature(fontFile);
             if (!fontKey.equals(in.knownTypefaceKey)) {
-                if (fontFile != null && fontFile.exists() && fontFile.length() > 0) {
-                    try {
-                        newTypeface = Typeface.createFromFile(fontFile);
-                    } catch (Exception e) {
-                        Logger.logStackTraceWithMessage(LOG_TAG,
-                                "Failed to load terminal font in background", e);
-                        newTypeface = Typeface.MONOSPACE;
-                    }
-                } else {
-                    newTypeface = Typeface.MONOSPACE;
-                }
+                newTypeface = loadTerminalTypefaceInBackground(fontFile);
             }
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG,
@@ -1070,13 +1051,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mPendingPostStartRecovery = false;
         if (p.forceSchemeReapply) {
             mPendingPostStartSchemeReapply = false;
-            mAppliedSchemeKey = null;
-            mLoadedColorSchemeKey = null;
-            mCachedSchemeKey = null;
-            sCachedTypefaceCheckedAtMs = 0L;
-            mSchemeValidationGeneration++;
-            mSchemeValidationInFlight = false;
-            mForceSyncTypeface = true;
+            resetAppliedSchemeState();
         }
 
         if (TermuxActivity.isNightModeActive() != p.isNight) {
@@ -1338,13 +1313,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private void applySessionExtraKeys(@NonNull TerminalSession session, boolean reloadMap) {
         // mSessionName is null for unnamed sessions, so prefer it, then the emulator
         // title (what the tab shows). Both null -> no profile match -> default layout.
-        String sessionName = session.mSessionName;
-        if (TextUtils.isEmpty(sessionName)) {
-            sessionName = session.getTitle();
-        }
-        if (TextUtils.isEmpty(sessionName)) {
-            sessionName = null;
-        }
+        String sessionName = resolveSessionName(session);
         if (!reloadMap && TextUtils.equals(sessionName, mLastExtraKeysSessionName)) {
             return;
         }
@@ -1357,6 +1326,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             extraKeys.reloadSessionMap();
         }
         extraKeys.onSessionNameChanged(sessionName);
+    }
+
+    @Nullable
+    private static String resolveSessionName(@NonNull TerminalSession session) {
+        String sessionName = session.mSessionName;
+        if (TextUtils.isEmpty(sessionName)) {
+            sessionName = session.getTitle();
+        }
+        return TextUtils.isEmpty(sessionName) ? null : sessionName;
     }
 
     /**
@@ -1934,6 +1912,27 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return null;
     }
 
+    /** File identity for the scheme/font key: {@code "-"} when absent, mtime and length otherwise. */
+    @NonNull
+    private static String fileSignature(@Nullable File file) {
+        return file == null ? "-" : file.lastModified() + ":" + file.length();
+    }
+
+    /** Parse the custom font off the main thread, falling back to monospace on any failure. */
+    @NonNull
+    private static Typeface loadTerminalTypefaceInBackground(@Nullable File fontFile) {
+        if (fontFile == null || !fontFile.exists() || fontFile.length() <= 0) {
+            return Typeface.MONOSPACE;
+        }
+        try {
+            return Typeface.createFromFile(fontFile);
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG,
+                    "Failed to load terminal font in background", e);
+            return Typeface.MONOSPACE;
+        }
+    }
+
     /**
      * Identity of everything {@link #applyTerminalColorScheme} consumes. Cheap to build
      * (a few stat() calls) compared to the application itself (file read + parse, TTF parse,
@@ -1963,8 +1962,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // part of the scheme identity.
         final int transparency = prefs != null ? prefs.getTerminalBackgroundTransparency() : 0;
         return (isNight ? "n1" : "n0")
-                + "|" + (colorsFile == null ? "-" : colorsFile.lastModified() + ":" + colorsFile.length())
-                + "|" + (fontFile == null ? "-" : fontFile.lastModified() + ":" + fontFile.length())
+                + "|" + fileSignature(colorsFile)
+                + "|" + fileSignature(fontFile)
                 + "|s" + selectedScheme
                 + "|o" + monetOptions
                 + "|monet" + monetToken
@@ -2025,20 +2024,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 ColorSchemeUtils.warmUpMonet(appContext, isNight);
                 key = buildSchemeKey(isNight, appContext, prefs);
                 final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-                fontKey = (fontFile == null) ? "-"
-                        : fontFile.lastModified() + ":" + fontFile.length();
+                fontKey = fileSignature(fontFile);
                 if (!fontKey.equals(knownTypefaceKey)) {
-                    if (fontFile != null && fontFile.exists() && fontFile.length() > 0) {
-                        try {
-                            newTypeface = Typeface.createFromFile(fontFile);
-                        } catch (Exception e) {
-                            Logger.logStackTraceWithMessage(LOG_TAG,
-                                    "Failed to load terminal font in background", e);
-                            newTypeface = Typeface.MONOSPACE;
-                        }
-                    } else {
-                        newTypeface = Typeface.MONOSPACE;
-                    }
+                    newTypeface = loadTerminalTypefaceInBackground(fontFile);
                 }
             } catch (Exception e) {
                 Logger.logStackTraceWithMessage(LOG_TAG,
@@ -2093,6 +2081,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * re-applies (used after a recreate and on an explicit styling reload).
      */
     public void invalidateAppliedScheme() {
+        resetAppliedSchemeState();
+    }
+
+    private void resetAppliedSchemeState() {
         mAppliedSchemeKey = null;
         // The "palette already loaded" gate has to go as well. It survived reloads before, so an
         // explicit re-apply repainted the panel and the terminals but never re-read the newly
@@ -2144,8 +2136,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             }
         }
         final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-        final String key = (fontFile == null) ? "-"
-                : fontFile.lastModified() + ":" + fontFile.length();
+        final String key = fileSignature(fontFile);
         if (sCachedTypeface != null && key.equals(sCachedTypefaceKey)) {
             sCachedTypefaceCheckedAtMs = now;
             mForceSyncTypeface = false;

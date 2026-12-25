@@ -22,6 +22,7 @@ import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 
 import com.termux.R;
 import com.termux.app.BackupProgressController;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxBackupService;
 import com.termux.app.TermuxSettingsBackupUtils;
 import com.termux.shared.errors.Error;
@@ -112,15 +113,8 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     }
 
     private void startBackupFileChooser() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/gzip");
-        intent.putExtra(Intent.EXTRA_TITLE, getDefaultBackupFilename());
-        startActivityForResult(intent, REQUEST_CODE_BACKUP);
+        startDocumentChooser(Intent.ACTION_CREATE_DOCUMENT, "application/gzip",
+            getDefaultBackupFilename(), REQUEST_CODE_BACKUP);
     }
 
     private String getDefaultBackupFilename() {
@@ -128,14 +122,8 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     }
 
     private void startRestoreFileChooser() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(TermuxAppConstants.MimeTypes.ALL);
-        startActivityForResult(intent, REQUEST_CODE_RESTORE);
+        startDocumentChooser(Intent.ACTION_OPEN_DOCUMENT, TermuxAppConstants.MimeTypes.ALL,
+            null, REQUEST_CODE_RESTORE);
     }
 
     // ---- Settings backup ----
@@ -165,36 +153,33 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         if (activity == null) {
             return true;
         }
-        new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(R.string.backup_restore_dialog_title)
-            .setMessage(messageRes)
-            .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run())
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+        TermuxActivityUtils.showBackupRestoreConfirmDialog(activity, messageRes, onConfirm);
         return true;
     }
 
     private void startBackupSettingsFileChooser() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(TermuxAppConstants.MimeTypes.ZIP);
-        intent.putExtra(Intent.EXTRA_TITLE, getDefaultSettingsBackupFilename());
-        startActivityForResult(intent, REQUEST_CODE_BACKUP_SETTINGS);
+        startDocumentChooser(Intent.ACTION_CREATE_DOCUMENT, TermuxAppConstants.MimeTypes.ZIP,
+            getDefaultSettingsBackupFilename(), REQUEST_CODE_BACKUP_SETTINGS);
     }
 
     private void startRestoreSettingsFileChooser() {
+        startDocumentChooser(Intent.ACTION_OPEN_DOCUMENT, TermuxAppConstants.MimeTypes.ALL,
+            null, REQUEST_CODE_RESTORE_SETTINGS);
+    }
+
+    private void startDocumentChooser(@NonNull String action, @NonNull String mimeType,
+                                      @Nullable String defaultTitle, int requestCode) {
         FragmentActivity activity = getActivity();
         if (activity == null) {
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        Intent intent = new Intent(action);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(TermuxAppConstants.MimeTypes.ALL);
-        startActivityForResult(intent, REQUEST_CODE_RESTORE_SETTINGS);
+        intent.setType(mimeType);
+        if (defaultTitle != null) {
+            intent.putExtra(Intent.EXTRA_TITLE, defaultTitle);
+        }
+        startActivityForResult(intent, requestCode);
     }
 
     private String getDefaultSettingsBackupFilename() {

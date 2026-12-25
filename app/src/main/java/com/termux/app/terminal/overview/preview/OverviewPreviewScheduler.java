@@ -216,10 +216,9 @@ public final class OverviewPreviewScheduler {
         }
 
         final int topRow = mHost.scrollTopRow(card.model.session);
-        final TerminalRenderSnapshot snapshot;
-        try {
-            snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
-        } catch (RuntimeException ignored) {
+        final TerminalRenderSnapshot snapshot =
+                TerminalFrameSource.captureSnapshotOrNull(emulator, topRow);
+        if (snapshot == null) {
             // The emulator may have been resized between the size read and the copy. The next
             // output/layout callback will request again.
             return;
@@ -376,22 +375,14 @@ public final class OverviewPreviewScheduler {
     private void onRendered(@NonNull SessionOverviewCardView.Card card, @NonNull Bitmap target,
                             int generation) {
         if (!mHost.cards().contains(card) || card.render.previewGeneration != generation) {
-            card.render.previewInFlight = false;
-            if (card.render.previewBack == target) {
-                card.render.previewBack = null;
-            }
-            recycle(target);
+            discardRendered(card, target);
             return;
         }
 
         // The ghost still holds the old front bitmap. Recycle the finished back buffer and
         // keep the card untouched until the morph has landed.
         if (card == mHost.addTabFlightCard()) {
-            card.render.previewInFlight = false;
-            if (card.render.previewBack == target) {
-                card.render.previewBack = null;
-            }
-            recycle(target);
+            discardRendered(card, target);
             return;
         }
 
@@ -410,6 +401,15 @@ public final class OverviewPreviewScheduler {
             card.render.previewPending = false;
             request(card);
         }
+    }
+
+    private static void discardRendered(@NonNull SessionOverviewCardView.Card card,
+                                        @NonNull Bitmap target) {
+        card.render.previewInFlight = false;
+        if (card.render.previewBack == target) {
+            card.render.previewBack = null;
+        }
+        recycle(target);
     }
 
     /** A scroll asks only the visible dirty cards to schedule their own raster. */

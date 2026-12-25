@@ -20,4 +20,9 @@ public final class FiniteMath {
     public static boolean isFinite(double value) {
         return !Double.isNaN(value) && !Double.isInfinite(value);
     }
+
+    /** Clamp {@code value} to {@code [min, max]}. */
+    public static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(value, max));
+    }
 }

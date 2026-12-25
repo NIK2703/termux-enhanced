@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview.flight;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -625,24 +623,20 @@ public final class OverviewTabAddButtonFlightController {
         if (mMorphsIntoAddButton) {
             armAddButton();
         }
-        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
+                SessionOverviewTransitionMath.DURATION_MS);
         mAnimator = animator;
-        animator.setDuration(SessionOverviewTransitionMath.DURATION_MS);
-        animator.setInterpolator(SessionOverviewMotion.EASE_IN_OUT);
-        animator.addUpdateListener(animation ->
-                applyProgress((float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) {
-                    return;
-                }
-                // Land on the exact final paint before the real add button takes over. This
-                // matters for the strip-to-overview morph, whose hand-off must be invisible.
-                applyProgress(1f);
-                finish();
-            }
-        });
+        SessionOverviewMotion.bindProgressAnimator(animator,
+                animation -> applyProgress((float) animation.getAnimatedValue()),
+                () -> {
+                    if (mAnimator != animator) {
+                        return;
+                    }
+                    // Land on the exact final paint before the real add button takes over. This
+                    // matters for the strip-to-overview morph, whose hand-off must be invisible.
+                    applyProgress(1f);
+                    finish();
+                });
         applyProgress(0f);
         animator.start();
     }
@@ -871,11 +865,7 @@ public final class OverviewTabAddButtonFlightController {
         final boolean restoreAddButton = mMorphsIntoStrip && mHost.isShowing();
         final ValueAnimator animator = mAnimator;
         mAnimator = null;
-        if (animator != null) {
-            animator.removeAllUpdateListeners();
-            animator.removeAllListeners();
-            animator.cancel();
-        }
+        SessionOverviewMotion.cancel(animator);
         finish();
         if (restoreAddButton && mHost.addButton() != null && !mHost.isAtSessionLimit()) {
             // A cancelled return morph leaves the overview open. Put its plus back instead of

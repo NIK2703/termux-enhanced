@@ -5,21 +5,15 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.shared.android.PackageUtils;
-import com.termux.shared.settings.preferences.AppSharedPreferences;
 import com.termux.shared.settings.preferences.SharedPreferenceUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_TASKER_APP;
 
-public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences implements TermuxPluginDebuggingPreferences {
+public class TermuxTaskerAppSharedPreferences extends TermuxPluginAppSharedPreferences {
 
-    private  TermuxTaskerAppSharedPreferences(@NonNull Context context) {
-        super(context,
-            SharedPreferenceUtils.getPrivateSharedPreferences(context,
-                TermuxConstants.TERMUX_TASKER_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION),
-            SharedPreferenceUtils.getPrivateAndMultiProcessSharedPreferences(context,
-                TermuxConstants.TERMUX_TASKER_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION));
+    private TermuxTaskerAppSharedPreferences(@NonNull Context context) {
+        super(context, TermuxConstants.TERMUX_TASKER_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION, TERMUX_TASKER_APP.KEY_LOG_LEVEL);
     }
 
     /**
@@ -31,15 +25,8 @@ public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences imple
      */
     @Nullable
     public static TermuxTaskerAppSharedPreferences build(@NonNull final Context context) {
-        Context termuxTaskerPackageContext = PackageUtils.getContextForPackage(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME);
-        if (termuxTaskerPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxTaskerAppSharedPreferences(termuxTaskerPackageContext);
-        }
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME,
+            false, TermuxTaskerAppSharedPreferences::new);
     }
 
     /**
@@ -51,26 +38,9 @@ public class TermuxTaskerAppSharedPreferences extends AppSharedPreferences imple
      *                       which exits the app when dismissed.
      * @return the preferences, or {@code null} if getting the package context failed.
      */
-    public static  TermuxTaskerAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
-        Context termuxTaskerPackageContext = TermuxUtils.getContextForPackageOrExitApp(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME, exitAppOnError);
-        if (termuxTaskerPackageContext == null)
-        {
-            return null;
-        }
-        else
-        {
-            return new TermuxTaskerAppSharedPreferences(termuxTaskerPackageContext);
-        }
-    }
-
-    public int getLogLevel(boolean readFromFile) {
-        return TermuxPluginDebuggingPreferences.readLogLevel(readFromFile,
-            mSharedPreferences, mMultiProcessSharedPreferences, TERMUX_TASKER_APP.KEY_LOG_LEVEL);
-    }
-
-    public void setLogLevel(Context context, int logLevel, boolean commitToFile) {
-        TermuxPluginDebuggingPreferences.writeLogLevel(context, mSharedPreferences,
-            TERMUX_TASKER_APP.KEY_LOG_LEVEL, logLevel, commitToFile);
+    public static TermuxTaskerAppSharedPreferences build(@NonNull final Context context, final boolean exitAppOnError) {
+        return TermuxUtils.buildPluginPreferences(context, TermuxConstants.TERMUX_TASKER_PACKAGE_NAME,
+            exitAppOnError, TermuxTaskerAppSharedPreferences::new);
     }
 
     public int getLastPendingIntentRequestCode() {

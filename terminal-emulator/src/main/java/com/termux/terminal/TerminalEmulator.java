@@ -346,24 +346,25 @@ public final class TerminalEmulator implements TerminalRenderSource {
 
     @Override
     public boolean isRowDirty(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null) {
-            return false;
-        }
-        final int index = externalRow - snapshot.getTopRow();
-        return index >= 0 && index < mDirtyRows.length && mDirtyRows[index];
+        final int index = dirtyRowIndex(externalRow);
+        return index >= 0 && mDirtyRows[index];
     }
 
     @Override
     public void clearRowDirty(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null) {
-            return;
-        }
-        final int index = externalRow - snapshot.getTopRow();
-        if (index >= 0 && index < mDirtyRows.length) {
+        final int index = dirtyRowIndex(externalRow);
+        if (index >= 0) {
             mDirtyRows[index] = false;
         }
+    }
+
+    private int dirtyRowIndex(int externalRow) {
+        ScreenSnapshot snapshot = mSnapshot;
+        if (snapshot == null) {
+            return -1;
+        }
+        final int index = externalRow - snapshot.getTopRow();
+        return index >= 0 && index < mDirtyRows.length ? index : -1;
     }
 
     @Override
@@ -446,12 +447,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
     }
 
     public void markRowDirty(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null) {
-            return;
-        }
-        final int index = externalRow - snapshot.getTopRow();
-        if (index >= 0 && index < mDirtyRows.length) {
+        final int index = dirtyRowIndex(externalRow);
+        if (index >= 0) {
             mDirtyRows[index] = true;
         }
     }

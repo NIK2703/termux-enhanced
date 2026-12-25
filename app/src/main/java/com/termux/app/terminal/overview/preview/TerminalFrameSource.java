@@ -183,8 +183,8 @@ public final class TerminalFrameSource {
     /**
      * Set the card preview raster size used by the card side of a stretched flight. Zero returns
      * to the full live-terminal raster. A changed size invalidates any raster already in flight
-     * and marks the frame dirty; callers that switch sides mid-flight also request a synchronous
-     * repaint so the new geometry is active before the next animation frame is drawn.
+     * and marks the frame dirty, so the next raster is painted on the frame lane with the new
+     * geometry without blocking the animation callback.
      */
     public void setStretchedPreviewTarget(int targetWidth, int targetHeight) {
         if (mReleased) {
@@ -247,6 +247,25 @@ public final class TerminalFrameSource {
         mInvalidationCallback = callback;
     }
 
+    /**
+     * Capture a render snapshot, or null when the emulator was resized while the copy was being
+     * made. Callers keep their dirty flag and retry on the next output or layout callback.
+     */
+    @Nullable
+    static TerminalRenderSnapshot captureSnapshotOrNull(@NonNull TerminalEmulator emulator,
+                                                       int topRow) {
+        try {
+            return TerminalRenderSnapshot.capture(emulator, topRow);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private TerminalEmulator liveEmulator() {
+        return mReleased ? null : mSession.getEmulator();
+    }
+
     /** Mark the raster stale after terminal output or another emulator change. */
     public void markDirty() {
         if (mReleased || mDirty) {
@@ -265,10 +284,7 @@ public final class TerminalFrameSource {
      * the owning terminal view through {@link TopRowProvider}.
      */
     public void syncTransientState() {
-        if (mReleased) {
-            return;
-        }
-        final TerminalEmulator emulator = mSession.getEmulator();
+        final TerminalEmulator emulator = liveEmulator();
         if (emulator == null) {
             return;
         }
@@ -318,10 +334,8 @@ public final class TerminalFrameSource {
         final boolean cardFrame = isCardFrame();
         final int cardWidth = cardFrame ? mStretchedPreviewTargetWidth : 0;
         final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
-        final int renderWidth = cardFrame ? cardWidth : mWidth;
-        final int renderHeight = cardFrame ? cardHeight : mHeight;
-        mFrontRenderWidth = renderWidth;
-        mFrontRenderHeight = renderHeight;
+        mFrontRenderWidth = cardFrame ? cardWidth : mWidth;
+        mFrontRenderHeight = cardFrame ? cardHeight : mHeight;
         final TerminalEmulator emulator = mSession.getEmulator();
         if (emulator == null || mFront == null) {
             return;
@@ -341,112 +355,12 @@ public final class TerminalFrameSource {
         mDirty = false;
     }
 
-    /**
-     * Replace the front raster synchronously using the current configuration.
-     *
-     * <p>Used at the flight's midpoint, where the card-side preview becomes the live terminal
-     * frame (or the reverse on opening). Rendering that switch asynchronously would leave the
-     * previous side's bitmap in front for a frame or more while its intrinsic geometry already
-     * belongs to the other side, which is exactly the stale-card-frame flash. The old generation
-     * is invalidated first, so any raster still in flight is discarded on completion.</p>
-     */
-    public void renderCurrentSynchronously() {
-        if (mReleased) {
-            return;
-        }
-        final TerminalEmulator emulator = mSession.getEmulator();
-        if (emulator == null) {
-            return;
-        }
-        final int topRow = mTopRowProvider.getTopRow();
-        final TerminalRenderSnapshot snapshot;
-        try {
-            snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
-        } catch (RuntimeException ignored) {
-            return;
-        }
-        final Bitmap target = obtainSynchronousTarget();
-        if (target == null) {
-            return;
-        }
-        final boolean targetWasBack = target == mBack;
-        final boolean targetWasSpare = target == mSpare;
-        final boolean targetWasCreated = !targetWasBack && !targetWasSpare;
-        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        final KittyImageFrame images =
-            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
-        final boolean cardFrame = isCardFrame();
-        final int cardWidth = cardFrame ? mStretchedPreviewTargetWidth : 0;
-        final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
-        final int renderWidth = cardFrame ? cardWidth : mWidth;
-        final int renderHeight = cardFrame ? cardHeight : mHeight;
-        try {
-            TerminalPreviewRenderer.renderDpForFlight(snapshot, target, mTextSizeDp,
-                    mDensity, mTypeface, snapshot.getTopRow(),
-                    mBackgroundTransparencyPercent, mStretchToFill,
-                    cardWidth, cardHeight, images);
-        } catch (RuntimeException ignored) {
-            if (targetWasCreated) {
-                recycleBitmap(target);
-            }
-            return;
-        }
-        // Cancel any raster submitted with the previous configuration before swapping the front.
-        mGeneration++;
-        final Bitmap oldFront = mFront;
-        mFront = target;
-        if (targetWasBack) {
-            mBack = mSpare;
-            mSpare = oldFront;
-        } else {
-            // The in-flight back (if any) stays owned by its job; a spare target is now the front.
-            mSpare = oldFront;
-        }
-        mFrontRenderWidth = renderWidth;
-        mFrontRenderHeight = renderHeight;
-        recordTransientState(emulator, topRow);
-        mDirty = false;
-        final Runnable callback = mInvalidationCallback;
-        if (callback != null) {
-            callback.run();
-        }
-    }
-
-    /**
-     * Choose an offscreen bitmap for the synchronous midpoint raster. Never returns the bitmap
-     * currently displayed or the target of an in-flight job.
-     */
-    @Nullable
-    private Bitmap obtainSynchronousTarget() {
-        if (!mInFlight) {
-            if (isBackReusable() && mBack != mFront) {
-                return mBack;
-            }
-            if (canRecycleBack()) {
-                recycleBitmap(mBack);
-            }
-            mBack = null;
-        }
-        if (mSpare != null && mSpare != mFront && mSpare != mBack) {
-            if (!mSpare.isRecycled() && matchesBackSize(mSpare)) {
-                return mSpare;
-            }
-            recycleBitmap(mSpare);
-            mSpare = null;
-        }
-        try {
-            return Bitmap.createBitmap(mWidth, mHeight, TerminalPreviewRenderer.BITMAP_CONFIG);
-        } catch (OutOfMemoryError ignored) {
-            return null;
-        }
-    }
-
     /** Capture one snapshot on main and hand it to the frame raster lane. */
     private void renderIfDirty() {
-        if (!mDirty || mInFlight || mReleased) {
+        if (!mDirty || mInFlight) {
             return;
         }
-        final TerminalEmulator emulator = mSession.getEmulator();
+        final TerminalEmulator emulator = liveEmulator();
         if (emulator == null) {
             return;
         }
@@ -456,10 +370,8 @@ public final class TerminalFrameSource {
         }
 
         final int topRow = mTopRowProvider.getTopRow();
-        final TerminalRenderSnapshot snapshot;
-        try {
-            snapshot = TerminalRenderSnapshot.capture(emulator, topRow);
-        } catch (RuntimeException ignored) {
+        final TerminalRenderSnapshot snapshot = captureSnapshotOrNull(emulator, topRow);
+        if (snapshot == null) {
             // The emulator may have been resized between the geometry read and the copy. Keep the
             // dirty flag; the next output or layout callback requests another snapshot.
             return;

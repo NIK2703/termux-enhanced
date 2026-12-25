@@ -29,6 +29,7 @@ import android.view.WindowManager;
 
 import com.google.android.material.button.MaterialButton;
 import com.termux.shared.R;
+import com.termux.shared.activity.ActivityUtils;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.file.FileUtils;
@@ -130,16 +131,7 @@ public class ReportActivity extends AppCompatActivity {
         // stays readable in light mode: surface background + on-surface text/icons.
         applyAppThemeToChrome();
 
-        mBundle = null;
-        Intent intent = getIntent();
-        if (intent != null)
-        {
-            mBundle = intent.getExtras();
-        }
-        else if (savedInstanceState != null)
-        {
-            mBundle = savedInstanceState;
-        }
+        mBundle = ActivityUtils.getIntentExtrasOrSavedState(getIntent(), savedInstanceState);
 
         updateUI();
 

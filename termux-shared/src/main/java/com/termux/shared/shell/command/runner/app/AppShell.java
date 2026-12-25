@@ -25,9 +25,7 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 
 /**
  * A class that maintains info for background app shells run with {@link Runtime#exec(String[], String[], File)}.
@@ -94,15 +92,8 @@ public final class AppShell {
         final String[] commandArray = shellEnvironmentClient.setupShellCommandArguments(executionCommand.executable, executionCommand.arguments);
 
         // Setup command environment
-        HashMap<String, String> environment = shellEnvironmentClient.setupShellCommandEnvironment(currentPackageContext,
-            executionCommand);
-        if (additionalEnvironment != null)
-        {
-            environment.putAll(additionalEnvironment);
-        }
-        List<String> environmentList = ShellEnvironmentUtils.convertEnvironmentToEnviron(environment);
-        Collections.sort(environmentList);
-        String[] environmentArray = environmentList.toArray(new String[0]);
+        final String[] environmentArray = ShellEnvironmentUtils.buildEnvironmentArray(
+            currentPackageContext, executionCommand, shellEnvironmentClient, additionalEnvironment);
 
         if (!executionCommand.setState(ExecutionState.EXECUTING)) {
             failExecution(currentPackageContext, executionCommand);

@@ -18,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntSupplier;
 
 /**
  * A dedicated worker thread for Ghostty-backed terminal sessions.
@@ -533,19 +534,7 @@ final class GhosttySessionWorker extends Thread {
 
     /** Called from the UI thread when geometry changed synchronously in native content. */
     CompletableFuture<Integer> scrollToPrompt(int delta) {
-        CompletableFuture<Integer> future = new CompletableFuture<>();
-        Handler handler = getWorkerHandler();
-        boolean queued = handler != null && handler.post(() -> {
-            try {
-                future.complete(handleScrollToPrompt(delta));
-            } catch (RuntimeException error) {
-                future.completeExceptionally(error);
-            }
-        });
-        if (!queued) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
-        }
-        return future;
+        return postScrollOperation(() -> handleScrollToPrompt(delta));
     }
 
     /**
@@ -555,11 +544,15 @@ final class GhosttySessionWorker extends Thread {
      * buffer keys, or a transcript movement.
      */
     CompletableFuture<Integer> sendScrollEventAwaitingRoute(GhosttyScrollEvent event) {
+        return postScrollOperation(() -> handleScrollEvent(event));
+    }
+
+    private CompletableFuture<Integer> postScrollOperation(@NonNull IntSupplier operation) {
         CompletableFuture<Integer> future = new CompletableFuture<>();
         Handler handler = getWorkerHandler();
         boolean queued = handler != null && handler.post(() -> {
             try {
-                future.complete(handleScrollEvent(event));
+                future.complete(operation.getAsInt());
             } catch (RuntimeException error) {
                 future.completeExceptionally(error);
             }
@@ -820,9 +813,12 @@ final class GhosttySessionWorker extends Thread {
      */
     void requestFrameReplay() {
         // A pending notification already delivers the newest publication to every reader.
-        if (!mFramePublicationGate.tryScheduleUIUpdate()) {
-            return;
+        if (mFramePublicationGate.tryScheduleUIUpdate()) {
+            postFrameAvailableToMainThread();
         }
+    }
+
+    private void postFrameAvailableToMainThread() {
         mMainThreadHandler.post(() -> {
             try {
                 mSession.notifyFrameAvailable();
@@ -1865,18 +1861,7 @@ final class GhosttySessionWorker extends Thread {
             ? mViewportLinksB : mViewportLinksA;
 
         if (mFramePublicationGate.tryScheduleUIUpdate()) {
-            mMainThreadHandler.post(() -> {
-                try {
-                    mSession.notifyFrameAvailable();
-                } finally {
-                    if (mFramePublicationGate.completeUIUpdate()) {
-                        Handler handler = getWorkerHandler();
-                        if (handler != null) {
-                            handler.post(() -> scheduleSnapshotBuild());
-                        }
-                    }
-                }
-            });
+            postFrameAvailableToMainThread();
             return;
         }
 
@@ -2138,6 +2123,15 @@ final class GhosttySessionWorker extends Thread {
         publishSelectionUpdate(changed, false, appended);
     }
 
+    private boolean syncSelectionViewport(int previousTopRow) {
+        final int updatedTopRow = mContent.getViewportTopRow();
+        if (updatedTopRow == previousTopRow) {
+            return false;
+        }
+        mCurrentTopRow = updatedTopRow;
+        return true;
+    }
+
     private void handleSelectionAutoscrollTick(SelectionAutoscrollRequest request) {
         boolean appended = appendQueuedOutputBeforeInput();
         boolean changed = false;
@@ -2153,11 +2147,7 @@ final class GhosttySessionWorker extends Thread {
                     + " result=" + result);
             }
             changed = mContent.selectionRevision() != before;
-            int updatedTopRow = mContent.getViewportTopRow();
-            if (updatedTopRow != previousTopRow) {
-                mCurrentTopRow = updatedTopRow;
-                viewportChanged = true;
-            }
+            viewportChanged = syncSelectionViewport(previousTopRow);
         }
         publishSelectionUpdate(changed, viewportChanged, appended);
     }
@@ -2203,11 +2193,7 @@ final class GhosttySessionWorker extends Thread {
                     + " row=" + request.externalRow + " result=" + result);
             }
             changed = mContent.selectionRevision() != before;
-            int updatedTopRow = mContent.getViewportTopRow();
-            if (updatedTopRow != previousTopRow) {
-                mCurrentTopRow = updatedTopRow;
-                viewportChanged = true;
-            }
+            viewportChanged = syncSelectionViewport(previousTopRow);
         }
         publishSelectionUpdate(changed, viewportChanged, appended);
     }

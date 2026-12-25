@@ -67,11 +67,7 @@ public class SessionOverviewGridView extends ViewGroup {
 
     public SessionOverviewGridView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
-        mGapPx = Math.round(getResources().getDimension(R.dimen.session_overview_gap));
-        mSideGapPx = Math.round(
-                getResources().getDimension(R.dimen.session_overview_side_gap));
-        mOuterGapPx = Math.round(
-                getResources().getDimension(R.dimen.session_overview_outer_gap));
+        updateGapDimensions();
         setClipChildren(false);
         setClipToPadding(false);
     }
@@ -79,12 +75,16 @@ public class SessionOverviewGridView extends ViewGroup {
     @Override
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        updateGapDimensions();
+        requestLayout();
+    }
+
+    private void updateGapDimensions() {
         mGapPx = Math.round(getResources().getDimension(R.dimen.session_overview_gap));
         mSideGapPx = Math.round(
                 getResources().getDimension(R.dimen.session_overview_side_gap));
         mOuterGapPx = Math.round(
                 getResources().getDimension(R.dimen.session_overview_outer_gap));
-        requestLayout();
     }
 
     public void setOnGridLayoutListener(@Nullable OnGridLayoutListener listener) {

@@ -33,6 +33,12 @@ public final class ElasticOverscrollState {
         void setTranslation(float px, float extentPx);
     }
 
+    /** Receives the fling half of a scroll frame that a surface did not consume. */
+    public interface FlingFrameSink {
+        void onFlingFrame(boolean firstEdge, int requestedPx, int consumedPx,
+                          int clampedPosition, int range);
+    }
+
     private final Surface mSurface;
     private final ElasticOverscrollAnimator mAnimator =
             new ElasticOverscrollAnimator(new AnimatorHost());
@@ -78,6 +84,48 @@ public final class ElasticOverscrollState {
         apply(extent);
     }
 
+    /**
+     * One drag frame that may both scroll for real and run past an end. The scroll half is
+     * handed back first, so the pull left behind is measured from the boundary rather than from
+     * the frame's start.
+     *
+     * @param firstEdge     true for the surface's first end (left/top), false for the second
+     * @param consumedPx    travel the surface absorbed as real scroll, always non-negative
+     * @param unconsumedPx  travel past the end, always non-negative
+     */
+    public void dragFrame(boolean firstEdge, int consumedPx, int unconsumedPx) {
+        if (consumedPx > 0) {
+            bleed(consumedPx);
+        }
+        if (unconsumedPx > 0) {
+            pull(firstEdge, unconsumedPx);
+        }
+    }
+
+    /**
+     * Split one scroll frame into travel the surface can absorb as real scroll and travel past an
+     * end, then dispatch it either to the touch pull or to the fling sink.
+     *
+     * <p>A frame can do both at once — the last of the scroll and the first of the pull — when the
+     * finger crosses the boundary mid-frame. The scroll half is handed back first, so the pull
+     * left behind is measured from the boundary rather than from the frame's start. Direction is
+     * taken from the delta's sign (the direction of travel), not from where the frame ends up: a
+     * clamped fling finishes with the position exactly on an end, and a sign test on the clamped
+     * position would read a fling into the start as an end pull.</p>
+     */
+    public void overScrollFrame(boolean firstEdge, int deltaPx, int positionPx, int rangePx,
+                                boolean isTouchEvent, FlingFrameSink flingSink) {
+        final int wanted = positionPx + deltaPx;
+        final int clamped = Math.max(0, Math.min(rangePx, wanted));
+        final int unconsumedPx = Math.abs(wanted - clamped);
+        final int consumedPx = Math.abs(deltaPx) - unconsumedPx;
+        if (isTouchEvent) {
+            dragFrame(firstEdge, consumedPx, unconsumedPx);
+        } else {
+            flingSink.onFlingFrame(firstEdge, Math.abs(deltaPx), consumedPx, clamped, rangePx);
+        }
+    }
+
     /** Finger lifted (or the gesture was cancelled): spring back to the boundary. */
     public void release() {
         final float translation = mSurface.translationPx();
@@ -106,6 +154,18 @@ public final class ElasticOverscrollState {
                 ElasticOverdrag.impact(velocityPxPerSec, mSurface.extentPx(), 0f, mSurface.density());
         final float base = firstEdge ? mFirstRawPx : mSecondRawPx;
         mAnimator.startImpact(firstEdge, base, impact);
+    }
+
+    /**
+     * Absorb a fling that reached an end, using the frame's arrival speed when it is known and
+     * falling back to the launch velocity otherwise.
+     */
+    public void absorbFlingImpact(boolean firstEdge, float arrivalVelocityPxPerSec,
+                                  float launchVelocityPxPerSec) {
+        final float velocity = arrivalVelocityPxPerSec > 0f
+                ? arrivalVelocityPxPerSec
+                : Math.abs(launchVelocityPxPerSec);
+        absorb(firstEdge, velocity);
     }
 
     /**

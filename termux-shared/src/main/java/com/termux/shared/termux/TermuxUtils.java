@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.util.List;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 public class TermuxUtils {
@@ -102,6 +103,18 @@ public class TermuxUtils {
     public static Context getContextForPackageOrExitApp(@NonNull Context context, String packageName,
                                                         final boolean exitAppOnError) {
         return PackageUtils.getContextForPackageOrExitApp(context, packageName, exitAppOnError, TermuxConstants.TERMUX_GITHUB_REPO_URL);
+    }
+
+    /**
+     * Resolve the plugin package context and create its preferences, or return {@code null} when
+     * the package context is unavailable.
+     */
+    @Nullable
+    public static <T> T buildPluginPreferences(@NonNull Context context, @NonNull String packageName,
+                                               boolean exitAppOnError,
+                                               @NonNull Function<Context, T> factory) {
+        Context packageContext = getContextForPackageOrExitApp(context, packageName, exitAppOnError);
+        return packageContext == null ? null : factory.apply(packageContext);
     }
 
     /**

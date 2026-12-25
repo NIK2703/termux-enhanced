@@ -561,9 +561,7 @@ public final class TermuxBackupUtils {
                 return;
             }
 
-            final int exitCode = process.waitFor();
-            errPump.join();
-            dataPump.join();
+            final int exitCode = waitForTarProcess(process, errPump, dataPump);
 
             // Diagnostic: state AFTER extraction.
             logDirState("AFTER extract (exit=" + exitCode + ")", filesDir);
@@ -598,33 +596,10 @@ public final class TermuxBackupUtils {
                                              @Nullable ProgressCallback progress,
                                              @Nullable AtomicBoolean cancelled,
                                              AtomicReference<IOException> pumpError) {
-        long bytesCopied = 0;
-        long lastReport = 0;
-        try (InputStream i = in; OutputStream p = process.getOutputStream()) {
-            byte[] buf = new byte[32768];
-            int n;
-            while ((n = i.read(buf)) > 0) {
-                p.write(buf, 0, n);
-                bytesCopied += n;
-                if (progress != null && bytesCopied - lastReport >= 1_000_000) {
-                    lastReport = bytesCopied;
-                    // total = 0 means unknown; the caller (fragment) will provide
-                    // total from SAF stat via a wrapping callback if known.
-                    progress.onProgress(bytesCopied, 0);
-                }
-                // Honor a cancel request promptly, exactly like the backup path: stop
-                // pumping and kill tar so a large archive does not keep draining for
-                // minutes after the user tapped cancel.
-                if (cancelled != null && cancelled.get()) {
-                    process.destroy();
-                    return;
-                }
-            }
-        } catch (IOException e) {
-            pumpError.set(e);
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error feeding tar input stream", e);
-            process.destroy();
-        }
+        // total = 0 means unknown; the caller (fragment) will provide total from SAF stat via a
+        // wrapping callback if known.
+        pumpStream(in, process.getOutputStream(), process, progress, 0L, false, false,
+            cancelled, pumpError, "Error feeding tar input stream");
     }
 
     private static void handleRestoreOutcome(Context context, ResultListener listener,
@@ -647,26 +622,39 @@ public final class TermuxBackupUtils {
             listener.onResult(Result.failure(CANCELLED_ERROR));
             return;
         }
-        if (exitCode == 0) {
-            listener.onResult(Result.success());
-            return;
-        }
-        if (isBenignTarWarning(tarBinary, exitCode, stderr.toString(),
-                stderrTruncated.get(), false)) {
-            // GNU tar exit 1 after extraction means only that some metadata (for example
-            // mtime) could not be applied; the files themselves were restored. Rolling the
-            // whole tree back would destroy a good restore.
-            logTarExit(exitCode, stderr.toString(), true);
-            listener.onResult(Result.success());
+        if (finishTarOutcome(context, listener, tarBinary, exitCode, stderr,
+                stderrTruncated, false)) {
             return;
         }
         rollbackRestore(filesDir);
+        listener.onResult(Result.failure(buildTarFailureError(context, stderr, exitCode)));
+    }
+
+    private static boolean finishTarOutcome(Context context, ResultListener listener,
+                                            String tarBinary, int exitCode, StringBuilder stderr,
+                                            AtomicBoolean stderrTruncated, boolean backup) {
+        if (exitCode == 0) {
+            listener.onResult(Result.success());
+            return true;
+        }
+        if (isBenignTarWarning(tarBinary, exitCode, stderr.toString(),
+                stderrTruncated.get(), backup)) {
+            logTarExit(exitCode, stderr.toString(), true);
+            listener.onResult(backup
+                ? Result.warning(context.getString(R.string.backup_warning_some_files_changed))
+                : Result.success());
+            return true;
+        }
+        return false;
+    }
+
+    private static Error buildTarFailureError(Context context, StringBuilder stderr, int exitCode) {
         String msg = stderr.toString().trim();
         logTarExit(exitCode, msg, false);
         if (msg.isEmpty()) {
             msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
         }
-        listener.onResult(Result.failure(new Error(msg)));
+        return new Error(msg);
     }
 
     private static void rollbackRestore(final String filesDir) {
@@ -760,9 +748,7 @@ public final class TermuxBackupUtils {
                 return;
             }
 
-            final int exitCode = process.waitFor();
-            errPump.join();
-            dataPump.join();
+            final int exitCode = waitForTarProcess(process, errPump, dataPump);
 
             handleBackupOutcome(context, listener, tarBinary, exitCode, stderr,
                 stderrTruncated, pumpError, cancelled, process);
@@ -781,74 +767,70 @@ public final class TermuxBackupUtils {
             : context.getFilesDir().getAbsolutePath() + "/usr");
     }
 
+    private static int waitForTarProcess(@NonNull Process process, @NonNull Thread errPump,
+                                         @NonNull Thread dataPump) throws InterruptedException {
+        final int exitCode = process.waitFor();
+        errPump.join();
+        dataPump.join();
+        return exitCode;
+    }
+
     private static void pumpTarOutput(OutputStream out, Process process,
                                       @Nullable ProgressCallback progress, long totalBytes,
                                       @Nullable AtomicBoolean cancelled,
                                       AtomicReference<IOException> pumpError) {
-        long bytesCopied = 0;
-        long lastReport = 0;
-        // GZIPOutputStream's internal DeflaterOutputStream buffer is only 512 bytes:
-        // unbuffered it issued a write() (Binder/SAF transaction) every ~512 bytes.
-        // Wrapping in a 64 KiB BufferedOutputStream cuts syscalls by ~2 orders of
-        // magnitude on a multi-GB backup.
-        try (OutputStream gz = new java.util.zip.GZIPOutputStream(
-                 new java.io.BufferedOutputStream(out, 1 << 16));
-             OutputStream o = gz;
-             InputStream p = process.getInputStream()) {
-            byte[] buf = new byte[32768];
-            int n;
-            while ((n = p.read(buf)) > 0) {
-                o.write(buf, 0, n);
-                // count the raw (uncompressed) tar bytes so progress lines
-                // up with the du-based estimate and reaches ~100% at the end.
-                bytesCopied += n;
-                if (progress != null && bytesCopied - lastReport >= 1_000_000) {
-                    lastReport = bytesCopied;
-                    progress.onProgress(bytesCopied, totalBytes);
-                }
-                // Honor a cancel request promptly: stop pumping and kill tar.
-                if (cancelled != null && cancelled.get()) {
-                    process.destroy();
-                    return;
-                }
-            }
-            // Snap to 100% exactly at true EOF (tar stream fully drained) by
-            // reporting the actual total (= bytesCopied) so the bar reaches 100%
-            // even when the pre-job estimate was slightly too large.
-            if (progress != null) {
-                progress.onProgress(bytesCopied, bytesCopied);
-            }
-        } catch (IOException e) {
-            pumpError.set(e);
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error reading tar output stream", e);
-            process.destroy();
-        }
+        // count the raw (uncompressed) tar bytes so progress lines up with the du-based estimate.
+        pumpStream(process.getInputStream(), out, process, progress, totalBytes, true, true,
+            cancelled, pumpError, "Error reading tar output stream");
     }
 
     private static void pumpInputToTar(@Nullable InputStream in, Process process,
                                        @Nullable ProgressCallback progress, long totalBytes,
                                        AtomicReference<IOException> pumpError) {
+        pumpStream(in, process.getOutputStream(), process, progress, totalBytes, false, true,
+            null, pumpError, "Error feeding tar input stream");
+    }
+
+    private static void pumpStream(@Nullable InputStream source, OutputStream destination,
+                                   Process process, @Nullable ProgressCallback progress,
+                                   long totalBytes, boolean gzipOutput, boolean snapAtEof,
+                                   @Nullable AtomicBoolean cancelled,
+                                   AtomicReference<IOException> pumpError, String errorMessage) {
         long bytesCopied = 0;
         long lastReport = 0;
-        try (InputStream i = in; OutputStream p = process.getOutputStream()) {
-            byte[] buf = new byte[32768];
-            int n;
-            while ((n = i.read(buf)) > 0) {
-                p.write(buf, 0, n);
-                bytesCopied += n;
-                if (progress != null && bytesCopied - lastReport >= 1_000_000) {
-                    lastReport = bytesCopied;
-                    progress.onProgress(bytesCopied, totalBytes);
+        try {
+            // GZIPOutputStream's internal DeflaterOutputStream buffer is only 512 bytes:
+            // unbuffered it issued a write() (Binder/SAF transaction) every ~512 bytes.
+            // Wrapping in a 64 KiB BufferedOutputStream cuts syscalls by ~2 orders of
+            // magnitude on a multi-GB backup.
+            final OutputStream sink = gzipOutput
+                ? new java.util.zip.GZIPOutputStream(new java.io.BufferedOutputStream(destination, 1 << 16))
+                : destination;
+            try (InputStream in = source; OutputStream out = sink) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    bytesCopied += n;
+                    if (progress != null && bytesCopied - lastReport >= 1_000_000) {
+                        lastReport = bytesCopied;
+                        progress.onProgress(bytesCopied, totalBytes);
+                    }
+                    // Honor a cancel request promptly: stop pumping and kill tar.
+                    if (cancelled != null && cancelled.get()) {
+                        process.destroy();
+                        return;
+                    }
                 }
-            }
-            // Snap to 100% exactly at EOF (the loop only reports every 1MB, leaving
-            // the last partial chunk short of full).
-            if (progress != null) {
-                progress.onProgress(bytesCopied, bytesCopied);
+                // Snap to 100% exactly at EOF (the loop only reports every 1MB, leaving
+                // the last partial chunk short of full).
+                if (snapAtEof && progress != null) {
+                    progress.onProgress(bytesCopied, bytesCopied);
+                }
             }
         } catch (IOException e) {
             pumpError.set(e);
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error feeding tar input stream", e);
+            Logger.logStackTraceWithMessage(LOG_TAG, errorMessage, e);
             process.destroy();
         }
     }
@@ -870,23 +852,10 @@ public final class TermuxBackupUtils {
             listener.onResult(Result.failure(CANCELLED_ERROR));
             return;
         }
-        if (exitCode == 0) {
-            listener.onResult(Result.success());
+        if (finishTarOutcome(context, listener, tarBinary, exitCode, stderr,
+                stderrTruncated, true)) {
             return;
         }
-        if (isBenignTarWarning(tarBinary, exitCode, stderr.toString(),
-                stderrTruncated.get(), true)) {
-            // The archive is valid; keep it and report the live changes as a warning.
-            logTarExit(exitCode, stderr.toString(), true);
-            listener.onResult(Result.warning(
-                context.getString(R.string.backup_warning_some_files_changed)));
-            return;
-        }
-        String msg = stderr.toString().trim();
-        logTarExit(exitCode, msg, false);
-        if (msg.isEmpty()) {
-            msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
-        }
-        listener.onResult(Result.failure(new Error(msg)));
+        listener.onResult(Result.failure(buildTarFailureError(context, stderr, exitCode)));
     }
 }

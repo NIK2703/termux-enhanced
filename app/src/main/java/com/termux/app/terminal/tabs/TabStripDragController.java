@@ -125,37 +125,32 @@ public final class TabStripDragController {
 
     /** Abort any gesture in flight without renaming or reordering. Used on pause / settings change. */
     public void cancel() {
-        if (mState == TermuxAppConstants.Overview.STATE_IDLE) {
-            return;
-        }
-        stopAutoScroll();
-        final View tab = mTab;
-        if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
-            clearNeighbourTranslations(true);
-        }
-        if (tab != null) {
-            animateDown(tab);
-            disallowIntercept(tab, false);
-        }
-        finishPagerReservation();
-        resetGesture();
+        cancelGesture(true, true);
     }
 
     /** Abort before a structural update; the following pager sync re-arms pager input. */
     public void cancelForModelChange() {
+        cancelGesture(false, false);
+    }
+
+    private void cancelGesture(boolean animateNeighbours, boolean releasePagerReservation) {
         if (mState == TermuxAppConstants.Overview.STATE_IDLE) {
             return;
         }
         stopAutoScroll();
         final View tab = mTab;
         if (mState == TermuxAppConstants.TabStrip.STATE_DRAGGING) {
-            clearNeighbourTranslations(false);
+            clearNeighbourTranslations(animateNeighbours);
         }
         if (tab != null) {
             animateDown(tab);
             disallowIntercept(tab, false);
         }
-        mPagerInputReserved = false;
+        if (releasePagerReservation) {
+            finishPagerReservation();
+        } else {
+            mPagerInputReserved = false;
+        }
         resetGesture();
     }
 
@@ -399,6 +394,10 @@ public final class TabStripDragController {
      * position and follows the finger.
      */
     private void applyNeighbourShifts(boolean animate) {
+        applyNeighbourTranslations(mTargetIndex, animate);
+    }
+
+    private void applyNeighbourTranslations(int targetIndex, boolean animate) {
         final int count = mHost.getTabCount();
         for (int i = 0; i < count; i++) {
             if (i == mFromIndex) {
@@ -408,42 +407,27 @@ public final class TabStripDragController {
             if (view == null) {
                 continue;
             }
-            final float shift = DragMath.neighborShift(i, mFromIndex, mTargetIndex, mDragWidth);
-            if (animate) {
-                view.animate()
-                        .translationX(shift)
-                        .setDuration(GAP_DURATION_MS)
-                        .setInterpolator(DECELERATE)
-                        .start();
-            } else {
-                view.animate().cancel();
-                view.setTranslationX(shift);
-            }
+            final float shift = DragMath.neighborShift(i, mFromIndex, targetIndex, mDragWidth);
+            applyNeighbourTranslation(view, shift, animate);
+        }
+    }
+
+    private void applyNeighbourTranslation(View view, float shift, boolean animate) {
+        if (animate) {
+            view.animate()
+                    .translationX(shift)
+                    .setDuration(GAP_DURATION_MS)
+                    .setInterpolator(DECELERATE)
+                    .start();
+        } else {
+            view.animate().cancel();
+            view.setTranslationX(shift);
         }
     }
 
     /** Return every non-dragged tab to its base position. */
     private void clearNeighbourTranslations(boolean animate) {
-        final int count = mHost.getTabCount();
-        for (int i = 0; i < count; i++) {
-            if (i == mFromIndex) {
-                continue;
-            }
-            final View view = mHost.getTabAt(i);
-            if (view == null) {
-                continue;
-            }
-            if (animate) {
-                view.animate()
-                        .translationX(0f)
-                        .setDuration(GAP_DURATION_MS)
-                        .setInterpolator(DECELERATE)
-                        .start();
-            } else {
-                view.animate().cancel();
-                view.setTranslationX(0f);
-            }
-        }
+        applyNeighbourTranslations(mFromIndex, animate);
     }
 
     private void updateAutoScroll(float rawX) {
@@ -611,28 +595,24 @@ public final class TabStripDragController {
     }
 
     private void animateSettle(View tab) {
-        tab.animate()
-                .translationX(0f)
-                .translationY(0f)
-                .translationZ(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(TermuxAppConstants.Overview.SETTLE_DURATION_MS)
-                .setInterpolator(DECELERATE)
-                .start();
+        animateLiftReset(tab, TermuxAppConstants.Overview.SETTLE_DURATION_MS);
     }
 
     private void animateDown(@Nullable View tab) {
         if (tab == null) {
             return;
         }
+        animateLiftReset(tab, LIFT_DURATION_MS);
+    }
+
+    private void animateLiftReset(View tab, long durationMs) {
         tab.animate()
                 .translationX(0f)
                 .translationY(0f)
                 .translationZ(0f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(LIFT_DURATION_MS)
+                .setDuration(durationMs)
                 .setInterpolator(DECELERATE)
                 .start();
     }

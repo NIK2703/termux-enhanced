@@ -3,9 +3,11 @@ package com.termux.shared.shell.command.result;
 import com.termux.shared.CommonValues;
 
 import android.app.PendingIntent;
+import android.content.Intent;
 
 import androidx.annotation.NonNull;
 
+import com.termux.shared.data.IntentUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.markdown.MarkdownUtils;
 
@@ -52,6 +54,28 @@ public class ResultConfig {
     public String resultFilesSuffix;
 
     public ResultConfig() {
+    }
+
+    /**
+     * Load the result file extras from an intent when a result directory was configured.
+     *
+     * <p>The extra names differ between the run-command and termux-service intent contracts, so
+     * the caller passes the key set for the intent it is parsing.</p>
+     */
+    public void loadResultFileExtras(@NonNull Intent intent,
+                                     @NonNull String extraSingleFile,
+                                     @NonNull String extraFileBasename,
+                                     @NonNull String extraFileOutputFormat,
+                                     @NonNull String extraFileErrorFormat,
+                                     @NonNull String extraFilesSuffix) {
+        if (resultDirectoryPath == null) {
+            return;
+        }
+        resultSingleFile = intent.getBooleanExtra(extraSingleFile, false);
+        resultFileBasename = IntentUtils.getStringExtraIfSet(intent, extraFileBasename, null);
+        resultFileOutputFormat = IntentUtils.getStringExtraIfSet(intent, extraFileOutputFormat, null);
+        resultFileErrorFormat = IntentUtils.getStringExtraIfSet(intent, extraFileErrorFormat, null);
+        resultFilesSuffix = IntentUtils.getStringExtraIfSet(intent, extraFilesSuffix, null);
     }
 
     public boolean isCommandWithPendingResult() {
@@ -165,12 +189,12 @@ public class ResultConfig {
         }
 
         if (resultConfig.resultDirectoryPath != null) {
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result Directory Path", resultConfig.resultDirectoryPath, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result Single File", resultConfig.resultSingleFile, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result File Basename", resultConfig.resultFileBasename, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result File Output Format", resultConfig.resultFileOutputFormat, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result File Error Format", resultConfig.resultFileErrorFormat, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-            markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Result Files Suffix", resultConfig.resultFilesSuffix, CommonValues.EMPTY_VALUE_PLACEHOLDER));
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result Directory Path", resultConfig.resultDirectoryPath, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result Single File", resultConfig.resultSingleFile, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result File Basename", resultConfig.resultFileBasename, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result File Output Format", resultConfig.resultFileOutputFormat, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result File Error Format", resultConfig.resultFileErrorFormat, CommonValues.EMPTY_VALUE_PLACEHOLDER);
+            MarkdownUtils.appendSingleLineMarkdownStringEntry(markdownString, "Result Files Suffix", resultConfig.resultFilesSuffix, CommonValues.EMPTY_VALUE_PLACEHOLDER);
         }
 
         return markdownString.toString();

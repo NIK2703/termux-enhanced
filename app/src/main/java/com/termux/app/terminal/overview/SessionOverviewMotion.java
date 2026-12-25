@@ -1,7 +1,13 @@
 package com.termux.app.terminal.overview;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 /**
  * Stateless easing curves shared by the overview's animations.
@@ -27,6 +33,38 @@ public final class SessionOverviewMotion {
 
     /** Default deceleration for short scale and fade motions. */
     public static final DecelerateInterpolator DECELERATE = new DecelerateInterpolator();
+
+    /** Build a standard 0..1 ease-in-out progress animator without starting it. */
+    @NonNull
+    public static ValueAnimator newProgressAnimator(long durationMs) {
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(durationMs);
+        animator.setInterpolator(EASE_IN_OUT);
+        return animator;
+    }
+
+    /** Attach the progress update listener and end callback to a progress animator. */
+    public static void bindProgressAnimator(@NonNull ValueAnimator animator,
+                                            @NonNull ValueAnimator.AnimatorUpdateListener updateListener,
+                                            @NonNull Runnable onEnd) {
+        animator.addUpdateListener(updateListener);
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                onEnd.run();
+            }
+        });
+    }
+
+    /** Detach and cancel an animator so its listeners cannot fire while a new motion takes over. */
+    public static void cancel(@Nullable ValueAnimator animator) {
+        if (animator == null) {
+            return;
+        }
+        animator.removeAllUpdateListeners();
+        animator.removeAllListeners();
+        animator.cancel();
+    }
 
     private SessionOverviewMotion() {}
 }

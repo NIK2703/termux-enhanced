@@ -422,16 +422,16 @@ final class KittyImageLayer {
         final float sourceScaleX = bitmapWidth / (float) imageWidth;
         final float sourceScaleY = bitmapHeight / (float) imageHeight;
 
-        int sourceX = clamp(Math.round(placement.sourceX * sourceScaleX), 0, bitmapWidth);
-        int sourceY = clamp(Math.round(placement.sourceY * sourceScaleY), 0, bitmapHeight);
+        int sourceX = FiniteMath.clamp(Math.round(placement.sourceX * sourceScaleX), 0, bitmapWidth);
+        int sourceY = FiniteMath.clamp(Math.round(placement.sourceY * sourceScaleY), 0, bitmapHeight);
         int sourceWidth = placement.sourceWidth > 0
             ? Math.round(placement.sourceWidth * sourceScaleX)
             : bitmapWidth - sourceX;
         int sourceHeight = placement.sourceHeight > 0
             ? Math.round(placement.sourceHeight * sourceScaleY)
             : bitmapHeight - sourceY;
-        sourceWidth = clamp(sourceWidth, 1, bitmapWidth - sourceX);
-        sourceHeight = clamp(sourceHeight, 1, bitmapHeight - sourceY);
+        sourceWidth = FiniteMath.clamp(sourceWidth, 1, bitmapWidth - sourceX);
+        sourceHeight = FiniteMath.clamp(sourceHeight, 1, bitmapHeight - sourceY);
         if (sourceWidth <= 0 || sourceHeight <= 0) {
             return;
         }
@@ -477,10 +477,6 @@ final class KittyImageLayer {
         mImageSrcRect.set(sourceX, sourceY, sourceX + sourceWidth, sourceY + sourceHeight);
         mImageDstRect.set(dstLeft, dstTop, dstRight, dstBottom);
         canvas.drawBitmap(bitmap, mImageSrcRect, mImageDstRect, mImagePaint);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(value, max));
     }
 
     private ScreenSnapshot.ImagePlacement placementAt(int index) {

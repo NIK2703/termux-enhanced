@@ -436,30 +436,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      * show dp instead of the raw position.
      */
     private void configureLandscapeFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
-        final UnitSeekBarPreference pref = findPreference("terminal-font-size-landscape");
-        if (pref == null) {
-            return;
-        }
-
-        final int minFontSize = prefs.getMinFontSize();
-        final int maxSliderValue = prefs.getMaxFontSize() - minFontSize + 1;
-
-        pref.setPersistent(false);
-        pref.setMin(0);
-        pref.setMax(maxSliderValue);
-        pref.setSeekBarIncrement(TermuxAppSharedPreferences.FONT_SIZE_STEP);
-        pref.setValueOffset(minFontSize - 1);
-
-        final int currentFontSize = prefs.getLandscapeFontSize();
-        pref.setValue(currentFontSize == 0 ? 0 : currentFontSize - minFontSize + 1);
-
-        pref.setOnPreferenceChangeListener((preference, newValue) -> {
-            final int sliderValue = (Integer) newValue;
-            final int fontSizeDp = sliderValue == 0 ? 0 : sliderValue + minFontSize - 1;
-            prefs.setLandscapeFontSize(fontSizeDp);
-            TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
-            return true;
-        });
+        configureFontSizeSeekBar(prefs, "terminal-font-size-landscape", false);
     }
 
     /**
@@ -470,7 +447,12 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      * position.
      */
     private void configureOverviewFontSizeSeekBar(TermuxAppSharedPreferences prefs) {
-        final UnitSeekBarPreference pref = findPreference("terminal-font-size-overview");
+        configureFontSizeSeekBar(prefs, "terminal-font-size-overview", true);
+    }
+
+    private void configureFontSizeSeekBar(TermuxAppSharedPreferences prefs, @NonNull String key,
+                                          boolean overview) {
+        final UnitSeekBarPreference pref = findPreference(key);
         if (pref == null) {
             return;
         }
@@ -484,13 +466,19 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         pref.setSeekBarIncrement(TermuxAppSharedPreferences.FONT_SIZE_STEP);
         pref.setValueOffset(minFontSize - 1);
 
-        final int currentFontSize = prefs.getOverviewFontSize();
+        final int currentFontSize = overview
+            ? prefs.getOverviewFontSize()
+            : prefs.getLandscapeFontSize();
         pref.setValue(currentFontSize == 0 ? 0 : currentFontSize - minFontSize + 1);
 
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             final int sliderValue = (Integer) newValue;
             final int fontSizeDp = sliderValue == 0 ? 0 : sliderValue + minFontSize - 1;
-            prefs.setOverviewFontSize(fontSizeDp);
+            if (overview) {
+                prefs.setOverviewFontSize(fontSizeDp);
+            } else {
+                prefs.setLandscapeFontSize(fontSizeDp);
+            }
             TermuxActivityBroadcastManager.notifyFontSizeChanged(requireContext());
             return true;
         });

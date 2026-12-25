@@ -778,23 +778,14 @@ public final class Minifont {
             // Ghostty packs six booleans in the low bits of this counter; blocks are skipped
             // every 20 values, hence the index/20 adjustment.
             final int sextant = index + index / 20 + 1;
-            if ((sextant & 1) != 0) {
-                fillFraction(canvas, x, y, width, height, 0, 1, 2, 0, 1, 3, paint);
-            }
-            if ((sextant & 2) != 0) {
-                fillFraction(canvas, x, y, width, height, 1, 2, 2, 0, 1, 3, paint);
-            }
-            if ((sextant & 4) != 0) {
-                fillFraction(canvas, x, y, width, height, 0, 1, 2, 1, 2, 3, paint);
-            }
-            if ((sextant & 8) != 0) {
-                fillFraction(canvas, x, y, width, height, 1, 2, 2, 1, 2, 3, paint);
-            }
-            if ((sextant & 16) != 0) {
-                fillFraction(canvas, x, y, width, height, 0, 1, 2, 2, 3, 3, paint);
-            }
-            if ((sextant & 32) != 0) {
-                fillFraction(canvas, x, y, width, height, 1, 2, 2, 2, 3, 3, paint);
+            for (int cell = 0; cell < 6; cell++) {
+                if ((sextant & (1 << cell)) == 0) {
+                    continue;
+                }
+                final int column = cell & 1;
+                final int row = cell >> 1;
+                fillFraction(canvas, x, y, width, height,
+                    column, column + 1, 2, row, row + 1, 3, paint);
             }
             return;
         }
@@ -1233,73 +1224,44 @@ public final class Minifont {
         final float right = x + width;
         final float top = y;
         final float bottom = y + height;
-        final float centerX = x + width / 2f;
-        final float centerY = y + height / 2f;
+        final float[] xs = {left, x + width / 2f, right};
+        final float[] ys = {top, y + height / 2f, bottom};
+        int index = codePoint - 0x1FBD0;
+        if (index < 0 || index >= LEGACY_CELL_DIAGONALS.length) {
+            index = LEGACY_CELL_DIAGONALS.length - 1;
+        }
         paint.setAntiAlias(true);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setStrokeWidth(light);
-        switch (codePoint) {
-            case 0x1FBD0:
-                canvas.drawLine(right, centerY, left, bottom, paint);
-                break;
-            case 0x1FBD1:
-                canvas.drawLine(right, top, left, centerY, paint);
-                break;
-            case 0x1FBD2:
-                canvas.drawLine(left, top, right, centerY, paint);
-                break;
-            case 0x1FBD3:
-                canvas.drawLine(left, centerY, right, bottom, paint);
-                break;
-            case 0x1FBD4:
-                canvas.drawLine(left, top, centerX, bottom, paint);
-                break;
-            case 0x1FBD5:
-                canvas.drawLine(centerX, top, right, bottom, paint);
-                break;
-            case 0x1FBD6:
-                canvas.drawLine(right, top, centerX, bottom, paint);
-                break;
-            case 0x1FBD7:
-                canvas.drawLine(centerX, top, left, bottom, paint);
-                break;
-            case 0x1FBD8:
-                canvas.drawLine(left, top, centerX, centerY, paint);
-                canvas.drawLine(centerX, centerY, right, top, paint);
-                break;
-            case 0x1FBD9:
-                canvas.drawLine(right, top, centerX, centerY, paint);
-                canvas.drawLine(centerX, centerY, right, bottom, paint);
-                break;
-            case 0x1FBDA:
-                canvas.drawLine(left, bottom, centerX, centerY, paint);
-                canvas.drawLine(centerX, centerY, right, bottom, paint);
-                break;
-            case 0x1FBDB:
-                canvas.drawLine(left, top, centerX, centerY, paint);
-                canvas.drawLine(centerX, centerY, left, bottom, paint);
-                break;
-            case 0x1FBDC:
-                canvas.drawLine(left, top, centerX, bottom, paint);
-                canvas.drawLine(centerX, bottom, right, top, paint);
-                break;
-            case 0x1FBDD:
-                canvas.drawLine(right, top, left, centerY, paint);
-                canvas.drawLine(left, centerY, right, bottom, paint);
-                break;
-            case 0x1FBDE:
-                canvas.drawLine(left, bottom, centerX, top, paint);
-                canvas.drawLine(centerX, top, right, bottom, paint);
-                break;
-            default: // 0x1FBDF
-                canvas.drawLine(left, top, right, centerY, paint);
-                canvas.drawLine(right, centerY, left, bottom, paint);
-                break;
+        final int[] segments = LEGACY_CELL_DIAGONALS[index];
+        for (int i = 0; i < segments.length && segments[i] >= 0; i += 4) {
+            canvas.drawLine(xs[segments[i]], ys[segments[i + 1]],
+                xs[segments[i + 2]], ys[segments[i + 3]], paint);
         }
         paint.setStyle(Paint.Style.FILL);
         paint.setAntiAlias(false);
     }
+
+    /** Segment endpoints in cell coordinates: x 0=left/1=center/2=right, y 0=top/1=center/2=bottom. */
+    private static final int[][] LEGACY_CELL_DIAGONALS = {
+        {2, 1, 0, 2, -1, -1, -1, -1}, // 1FBD0
+        {2, 0, 0, 1, -1, -1, -1, -1}, // 1FBD1
+        {0, 0, 2, 1, -1, -1, -1, -1}, // 1FBD2
+        {0, 1, 2, 2, -1, -1, -1, -1}, // 1FBD3
+        {0, 0, 1, 2, -1, -1, -1, -1}, // 1FBD4
+        {1, 0, 2, 2, -1, -1, -1, -1}, // 1FBD5
+        {2, 0, 1, 2, -1, -1, -1, -1}, // 1FBD6
+        {1, 0, 0, 2, -1, -1, -1, -1}, // 1FBD7
+        {0, 0, 1, 1, 1, 1, 2, 0}, // 1FBD8
+        {2, 0, 1, 1, 1, 1, 2, 2}, // 1FBD9
+        {0, 2, 1, 1, 1, 1, 2, 2}, // 1FBDA
+        {0, 0, 1, 1, 1, 1, 0, 2}, // 1FBDB
+        {0, 0, 1, 2, 1, 2, 2, 0}, // 1FBDC
+        {2, 0, 0, 1, 0, 1, 2, 2}, // 1FBDD
+        {0, 2, 1, 0, 1, 0, 2, 2}, // 1FBDE
+        {0, 0, 2, 1, 2, 1, 0, 2}, // 1FBDF
+    };
 
     /** U+1FBE0..U+1FBEF: quarter circles and small centred blocks. */
     private static void drawLegacyCircleOrBlock(Canvas canvas, int codePoint, int x, int y,
@@ -1358,16 +1320,13 @@ public final class Minifont {
         }
         final boolean filled = codePoint >= 0x1FBE8;
         final float radius = 0.5f * Math.min(width, height);
-        paint.setAntiAlias(true);
         if (filled) {
+            paint.setAntiAlias(true);
             canvas.drawCircle(cx, cy, radius, paint);
+            paint.setAntiAlias(false);
         } else {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(light);
-            canvas.drawCircle(cx, cy, Math.max(0f, radius - light / 2f), paint);
-            paint.setStyle(Paint.Style.FILL);
+            drawSupplementOutlineCircle(canvas, cx, cy, radius, light, paint);
         }
-        paint.setAntiAlias(false);
     }
 
     /**
@@ -1510,20 +1469,15 @@ public final class Minifont {
         final int w = (width - gap * 2 - midGapX) / 2;
         final int h = (height - gap * 2 - midGapY) / 2;
         final int bits = codePoint - 0x1CC20;
-        if ((bits & 1) != 0) {
-            canvas.drawRect(x + gap, y + gap, x + gap + w, y + gap + h, paint);
-        }
-        if ((bits & 2) != 0) {
-            canvas.drawRect(x + gap + w + midGapX, y + gap, x + gap + w + midGapX + w,
-                y + gap + h, paint);
-        }
-        if ((bits & 4) != 0) {
-            canvas.drawRect(x + gap, y + gap + h + midGapY, x + gap + w,
-                y + gap + h + midGapY + h, paint);
-        }
-        if ((bits & 8) != 0) {
-            canvas.drawRect(x + gap + w + midGapX, y + gap + h + midGapY,
-                x + gap + w + midGapX + w, y + gap + h + midGapY + h, paint);
+        final int right = gap + w + midGapX;
+        final int bottom = gap + h + midGapY;
+        for (int cell = 0; cell < 4; cell++) {
+            if ((bits & (1 << cell)) == 0) {
+                continue;
+            }
+            final int cellX = (cell & 1) == 0 ? gap : right;
+            final int cellY = (cell & 2) == 0 ? gap : bottom;
+            canvas.drawRect(x + cellX, y + cellY, x + cellX + w, y + cellY + h, paint);
         }
     }
 
@@ -1532,28 +1486,34 @@ public final class Minifont {
     private static final int CORNER_BL = 2;
     private static final int CORNER_BR = 3;
 
+    /** {@code {cellX, cellY, cellW, cellH, corner}} for U+1CC30..U+1CC3F. */
+    private static final int[][] SUPPLEMENT_CIRCLE_PIECES = {
+        {0, 0, 2, 2, CORNER_TL}, // 0x1CC30
+        {1, 0, 2, 2, CORNER_TL}, // 0x1CC31
+        {2, 0, 2, 2, CORNER_TR}, // 0x1CC32
+        {3, 0, 2, 2, CORNER_TR}, // 0x1CC33
+        {0, 1, 2, 2, CORNER_TL}, // 0x1CC34
+        {0, 0, 1, 1, CORNER_TL}, // 0x1CC35
+        {1, 0, 1, 1, CORNER_TR}, // 0x1CC36
+        {3, 1, 2, 2, CORNER_TR}, // 0x1CC37
+        {0, 2, 2, 2, CORNER_BL}, // 0x1CC38
+        {0, 1, 1, 1, CORNER_BL}, // 0x1CC39
+        {1, 1, 1, 1, CORNER_BR}, // 0x1CC3A
+        {3, 2, 2, 2, CORNER_BR}, // 0x1CC3B
+        {0, 3, 2, 2, CORNER_BL}, // 0x1CC3C
+        {1, 3, 2, 2, CORNER_BL}, // 0x1CC3D
+        {2, 3, 2, 2, CORNER_BR}, // 0x1CC3E
+        {3, 3, 2, 2, CORNER_BR}, // 0x1CC3F
+    };
+
     /** U+1CC30..U+1CC3F: twelfth and quarter circle outline pieces. */
     private static void drawSupplementCirclePiece(Canvas canvas, int codePoint, int x, int y,
                                                   int width, int height, int light,
                                                   Paint paint) {
-        switch (codePoint) {
-            case 0x1CC30: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 0, 2, 2, CORNER_TL, paint); break;
-            case 0x1CC31: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 1, 0, 2, 2, CORNER_TL, paint); break;
-            case 0x1CC32: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 2, 0, 2, 2, CORNER_TR, paint); break;
-            case 0x1CC33: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 3, 0, 2, 2, CORNER_TR, paint); break;
-            case 0x1CC34: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 1, 2, 2, CORNER_TL, paint); break;
-            case 0x1CC35: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 0, 1, 1, CORNER_TL, paint); break;
-            case 0x1CC36: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 1, 0, 1, 1, CORNER_TR, paint); break;
-            case 0x1CC37: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 3, 1, 2, 2, CORNER_TR, paint); break;
-            case 0x1CC38: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 2, 2, 2, CORNER_BL, paint); break;
-            case 0x1CC39: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 1, 1, 1, CORNER_BL, paint); break;
-            case 0x1CC3A: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 1, 1, 1, 1, CORNER_BR, paint); break;
-            case 0x1CC3B: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 3, 2, 2, 2, CORNER_BR, paint); break;
-            case 0x1CC3C: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 0, 3, 2, 2, CORNER_BL, paint); break;
-            case 0x1CC3D: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 1, 3, 2, 2, CORNER_BL, paint); break;
-            case 0x1CC3E: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 2, 3, 2, 2, CORNER_BR, paint); break;
-            default: drawSupplementCirclePieceAt(canvas, x, y, width, height, light, 3, 3, 2, 2, CORNER_BR, paint); break;
-        }
+        final int[] piece = SUPPLEMENT_CIRCLE_PIECES[
+            codePoint - MinifontGeometry.SUPPLEMENT_CIRCLE_PIECE_START];
+        drawSupplementCirclePieceAt(canvas, x, y, width, height, light,
+            piece[0], piece[1], piece[2], piece[3], piece[4], paint);
     }
 
     /** Port of Ghostty's {@code circlePiece}: a cubic quarter arc clipped to the cell. */
@@ -1599,13 +1559,7 @@ public final class Minifont {
                     (float) (ox + wdth - xp), (float) (oy + hght * 2 - ht - yp));
                 break;
         }
-        paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(light);
-        canvas.drawPath(path, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setAntiAlias(false);
+        drawStrokedPath(canvas, path, light, paint);
     }
 
     /** U+1CD00..U+1CDE5: octants from the transcribed Ghostty table. */
@@ -1649,25 +1603,16 @@ public final class Minifont {
         final int right = gap + w + midGapX;
         final int middleTop = gap + h + midGapY;
         final int bottomTop = middleTop + hMiddle + midGapY;
-        if ((bits & 1) != 0) { // tl
-            canvas.drawRect(x + gap, y + gap, x + gap + w, y + gap + h, paint);
-        }
-        if ((bits & 2) != 0) { // tr
-            canvas.drawRect(x + right, y + gap, x + right + w, y + gap + h, paint);
-        }
-        if ((bits & 4) != 0) { // ml
-            canvas.drawRect(x + gap, y + middleTop, x + gap + w, y + middleTop + hMiddle,
-                paint);
-        }
-        if ((bits & 8) != 0) { // mr
-            canvas.drawRect(x + right, y + middleTop, x + right + w, y + middleTop + hMiddle,
-                paint);
-        }
-        if ((bits & 16) != 0) { // bl
-            canvas.drawRect(x + gap, y + bottomTop, x + gap + w, y + bottomTop + h, paint);
-        }
-        if ((bits & 32) != 0) { // br
-            canvas.drawRect(x + right, y + bottomTop, x + right + w, y + bottomTop + h, paint);
+        for (int cell = 0; cell < 6; cell++) {
+            if ((bits & (1 << cell)) == 0) {
+                continue;
+            }
+            final int cellX = (cell & 1) == 0 ? gap : right;
+            final int row = cell >> 1;
+            final int cellY = row == 0 ? gap : row == 1 ? middleTop : bottomTop;
+            final int cellHeight = row == 1 ? hMiddle : h;
+            canvas.drawRect(x + cellX, y + cellY,
+                x + cellX + w, y + cellY + cellHeight, paint);
         }
     }
 
@@ -1911,65 +1856,23 @@ public final class Minifont {
                                       int width, int height, int light, Paint paint) {
         final float left = x;
         final float top = y;
-        final float right = x + width;
         final float bottom = y + height;
-        final float midY = y + height * 0.5f;
         final Path path = new Path();
+        if (codePoint >= 0xE0B0 && codePoint <= 0xE0B3
+                || codePoint >= 0xE0B8 && codePoint <= 0xE0BE
+                    && (codePoint & 1) == 0) {
+            final int offset = codePoint - 0xE0B0;
+            final int shape = offset <= 3 ? offset >> 1 : ((offset >> 1) - 4) + 2;
+            final boolean stroke = offset <= 3 && (offset & 1) == 1;
+            final float[] triangle = POWERLINE_TRIANGLES[shape];
+            path.moveTo(left + triangle[0] * width, top + triangle[1] * height);
+            path.lineTo(left + triangle[2] * width, top + triangle[3] * height);
+            path.lineTo(left + triangle[4] * width, top + triangle[5] * height);
+            path.close();
+            drawPowerlinePath(canvas, path, paint, stroke, stroke ? light : 0f);
+            return;
+        }
         switch (codePoint) {
-            case 0xE0B0:
-                path.moveTo(left, top);
-                path.lineTo(right, midY);
-                path.lineTo(left, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0B2:
-                path.moveTo(right, top);
-                path.lineTo(left, midY);
-                path.lineTo(right, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0B8:
-                path.moveTo(left, top);
-                path.lineTo(right, bottom);
-                path.lineTo(left, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0BA:
-                path.moveTo(right, top);
-                path.lineTo(right, bottom);
-                path.lineTo(left, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0BC:
-                path.moveTo(left, top);
-                path.lineTo(right, top);
-                path.lineTo(left, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0BE:
-                path.moveTo(left, top);
-                path.lineTo(right, top);
-                path.lineTo(right, bottom);
-                path.close();
-                drawPowerlinePath(canvas, path, paint, false, 0f);
-                return;
-            case 0xE0B1:
-                path.moveTo(left, top);
-                path.lineTo(right, midY);
-                path.lineTo(left, bottom);
-                drawPowerlinePath(canvas, path, paint, true, light);
-                return;
-            case 0xE0B3:
-                path.moveTo(right, top);
-                path.lineTo(left, midY);
-                path.lineTo(right, bottom);
-                drawPowerlinePath(canvas, path, paint, true, light);
-                return;
             case 0xE0B4:
             case 0xE0B6:
                 drawPowerlineRounded(canvas, codePoint == 0xE0B6, left, top, bottom,
@@ -1988,6 +1891,16 @@ public final class Minifont {
             default:
         }
     }
+
+    /** Normalized {@code {x0, y0, x1, y1, x2, y2}} triangle edges for U+E0B0..U+E0BE. */
+    private static final float[][] POWERLINE_TRIANGLES = {
+        {0f, 0f, 1f, 0.5f, 0f, 1f}, // 0xE0B0 / 0xE0B1
+        {1f, 0f, 0f, 0.5f, 1f, 1f}, // 0xE0B2 / 0xE0B3
+        {0f, 0f, 1f, 1f, 0f, 1f}, // 0xE0B8
+        {1f, 0f, 1f, 1f, 0f, 1f}, // 0xE0BA
+        {0f, 0f, 1f, 0f, 0f, 1f}, // 0xE0BC
+        {0f, 0f, 1f, 0f, 1f, 1f}, // 0xE0BE
+    };
 
     private static void drawPowerlinePath(Canvas canvas, Path path, Paint paint,
                                           boolean stroke, float strokeWidth) {
@@ -2012,33 +1925,26 @@ public final class Minifont {
     private static void drawPowerlineRounded(Canvas canvas, boolean mirror,
                                              float left, float top, float bottom,
                                              int width, int height, Paint paint) {
-        final float radius = Math.min(width, height * 0.5f);
-        if (!(radius > 0f)) {
-            return;
-        }
-        // Cubic Bezier coefficient for a quarter-circle arc: (sqrt(2) - 1) * 4 / 3.
-        final float arc = radius * 0.55228475f;
-        final float x0 = powerlineX(mirror, left, width, 0f);
-        final float xArc = powerlineX(mirror, left, width, arc);
-        final float xRadius = powerlineX(mirror, left, width, radius);
-        final float yArc = top + radius;
-        final float yLower = bottom - radius;
-        final Path path = new Path();
-        path.moveTo(x0, top);
-        path.cubicTo(xArc, top, xRadius, yArc - arc, xRadius, yArc);
-        path.lineTo(xRadius, yLower);
-        path.cubicTo(xRadius, yLower + arc, xArc, bottom, x0, bottom);
-        path.close();
-        drawPowerlinePath(canvas, path, paint, false, 0f);
+        drawPowerlineRoundedShape(canvas, mirror, left, top, bottom, width, height,
+            false, 0, paint);
     }
 
     private static void drawPowerlineRoundedStroke(Canvas canvas, boolean mirror,
                                                    float left, float top, float bottom,
                                                    int width, int height, int light, Paint paint) {
+        drawPowerlineRoundedShape(canvas, mirror, left, top, bottom, width, height,
+            true, light, paint);
+    }
+
+    private static void drawPowerlineRoundedShape(Canvas canvas, boolean mirror,
+                                                  float left, float top, float bottom,
+                                                  int width, int height, boolean stroke,
+                                                  int light, Paint paint) {
         final float radius = Math.min(width, height * 0.5f);
         if (!(radius > 0f)) {
             return;
         }
+        // Cubic Bezier coefficient for a quarter-circle arc: (sqrt(2) - 1) * 4 / 3.
         final float arc = radius * 0.55228475f;
         final float x0 = powerlineX(mirror, left, width, 0f);
         final float xOne = powerlineX(mirror, left, width, 1f);
@@ -2048,12 +1954,19 @@ public final class Minifont {
         final float yLower = bottom - radius;
         final Path path = new Path();
         path.moveTo(x0, top);
-        path.lineTo(xOne, top);
+        if (stroke) {
+            path.lineTo(xOne, top);
+        }
         path.cubicTo(xArc, top, xRadius, yArc - arc, xRadius, yArc);
         path.lineTo(xRadius, yLower);
-        path.cubicTo(xRadius, yLower + arc, xArc, bottom, xOne, bottom);
-        path.lineTo(x0, bottom);
-        drawPowerlinePath(canvas, path, paint, true, light);
+        if (stroke) {
+            path.cubicTo(xRadius, yLower + arc, xArc, bottom, xOne, bottom);
+            path.lineTo(x0, bottom);
+        } else {
+            path.cubicTo(xRadius, yLower + arc, xArc, bottom, x0, bottom);
+            path.close();
+        }
+        drawPowerlinePath(canvas, path, paint, stroke, stroke ? light : 0f);
     }
 
     private static void drawPowerlineDivider(Canvas canvas, boolean mirror,
@@ -2181,48 +2094,17 @@ public final class Minifont {
                 drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TR);
                 drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TL);
                 return;
-            case 0xF5E6:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, false);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TL);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TR);
-                return;
-            case 0xF5E7:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, false);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BL);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BR);
-                return;
-            case 0xF5E8:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, true);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BL);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TL);
-                return;
-            case 0xF5E9:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, true);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TR);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BR);
-                return;
-            case 0xF5EA:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, false);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TL);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BR);
-                return;
-            case 0xF5EB:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, false);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TR);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BL);
-                return;
-            case 0xF5EC:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, true);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TL);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BR);
-                return;
-            case 0xF5ED:
-                drawBranchMiddleLine(canvas, x, y, width, height, light, paint, true);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_TR);
-                drawBranchArc(canvas, x, y, width, height, light, paint, BRANCH_CORNER_BL);
-                return;
             default:
                 break;
+        }
+
+        int joinIndex = codePoint - 0xF5E6;
+        if (joinIndex >= 0 && joinIndex < BRANCH_JOIN_GLYPHS.length) {
+            final int[] join = BRANCH_JOIN_GLYPHS[joinIndex];
+            drawBranchMiddleLine(canvas, x, y, width, height, light, paint, join[0] != 0);
+            drawBranchArc(canvas, x, y, width, height, light, paint, join[1]);
+            drawBranchArc(canvas, x, y, width, height, light, paint, join[2]);
+            return;
         }
 
         final int arms;
@@ -2295,6 +2177,18 @@ public final class Minifont {
         drawBranchNode(canvas, arms, (codePoint & 1) == 0,
             x, y, width, height, light, paint);
     }
+
+    /** {middle line horizontal, first corner, second corner} for U+F5E6..U+F5ED joins. */
+    private static final int[][] BRANCH_JOIN_GLYPHS = {
+        {0, BRANCH_CORNER_TL, BRANCH_CORNER_TR}, // F5E6
+        {0, BRANCH_CORNER_BL, BRANCH_CORNER_BR}, // F5E7
+        {1, BRANCH_CORNER_BL, BRANCH_CORNER_TL}, // F5E8
+        {1, BRANCH_CORNER_TR, BRANCH_CORNER_BR}, // F5E9
+        {0, BRANCH_CORNER_TL, BRANCH_CORNER_BR}, // F5EA
+        {0, BRANCH_CORNER_TR, BRANCH_CORNER_BL}, // F5EB
+        {1, BRANCH_CORNER_TL, BRANCH_CORNER_BR}, // F5EC
+        {1, BRANCH_CORNER_TR, BRANCH_CORNER_BL}, // F5ED
+    };
 
     private static void drawBranchMiddleLine(Canvas canvas, int x, int y,
                                              int width, int height, int light,
@@ -2374,10 +2268,14 @@ public final class Minifont {
                 path.lineTo(right, centerY);
                 break;
         }
+        drawStrokedPath(canvas, path, light, paint);
+    }
+
+    private static void drawStrokedPath(Canvas canvas, Path path, float strokeWidth, Paint paint) {
         paint.setAntiAlias(true);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(light);
+        paint.setStrokeWidth(strokeWidth);
         canvas.drawPath(path, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setAntiAlias(false);
@@ -2438,10 +2336,8 @@ public final class Minifont {
             fillRect(canvas, x, y, width, height, 2, 1, 1, 0, 2, 1, paint);
         } else if (codePoint <= 0x2595) {
             drawBlockEighthEdge(canvas, codePoint, x, y, width, height, paint);
-        } else if (codePoint <= 0x259A) {
-            drawBlockQuadrantLower(canvas, codePoint, x, y, width, height, paint);
         } else {
-            drawBlockQuadrantUpper(canvas, codePoint, x, y, width, height, paint);
+            drawBlockQuadrant(canvas, codePoint, x, y, width, height, paint);
         }
     }
 
@@ -2501,55 +2397,31 @@ public final class Minifont {
         }
     }
 
-    private static void drawBlockQuadrantLower(Canvas canvas, int codePoint, int x, int y,
-                                               int width, int height, Paint paint) {
-        switch (codePoint) {
-            case 0x2596: // lower left
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 1, 2, paint);
-                break;
-            case 0x2597: // lower right
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 1, 2, 2, paint);
-                break;
-            case 0x2598: // upper left
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 1, 1, paint);
-                break;
-            case 0x2599: // upper left, lower left, lower right
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 1, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 2, 2, paint);
-                break;
-            case 0x259A: // upper left, lower right
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 1, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 1, 2, 2, paint);
-                break;
-            default:
-                break;
-        }
-    }
+    /** Quadrant masks for U+2596..U+259F; bit 0 TL, bit 1 TR, bit 2 BL, bit 3 BR. */
+    private static final int[] BLOCK_QUADRANT_MASKS = {
+        0b0100, // 0x2596 lower left
+        0b1000, // 0x2597 lower right
+        0b0001, // 0x2598 upper left
+        0b1101, // 0x2599 upper left, lower left, lower right
+        0b1001, // 0x259A upper left, lower right
+        0b0111, // 0x259B upper left, upper right, lower left
+        0b1011, // 0x259C upper left, upper right, lower right
+        0b0010, // 0x259D upper right
+        0b0110, // 0x259E upper right, lower left
+        0b1110, // 0x259F upper right, lower left, lower right
+    };
 
-    private static void drawBlockQuadrantUpper(Canvas canvas, int codePoint, int x, int y,
-                                               int width, int height, Paint paint) {
-        switch (codePoint) {
-            case 0x259B: // upper left, upper right, lower left
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 2, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 1, 2, paint);
-                break;
-            case 0x259C: // upper left, upper right, lower right
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 0, 2, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 1, 2, 2, paint);
-                break;
-            case 0x259D: // upper right
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 0, 2, 1, paint);
-                break;
-            case 0x259E: // upper right, lower left
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 0, 2, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 1, 2, paint);
-                break;
-            case 0x259F: // upper right, lower left, lower right
-                fillRect(canvas, x, y, width, height, 2, 2, 1, 0, 2, 1, paint);
-                fillRect(canvas, x, y, width, height, 2, 2, 0, 1, 2, 2, paint);
-                break;
-            default:
-                break;
+    private static void drawBlockQuadrant(Canvas canvas, int codePoint, int x, int y,
+                                          int width, int height, Paint paint) {
+        final int mask = BLOCK_QUADRANT_MASKS[codePoint - 0x2596];
+        for (int cell = 0; cell < 4; cell++) {
+            if ((mask & (1 << cell)) == 0) {
+                continue;
+            }
+            final int column = cell & 1;
+            final int row = cell >> 1;
+            fillRect(canvas, x, y, width, height, 2, 2,
+                column, row, column + 1, row + 1, paint);
         }
     }
 

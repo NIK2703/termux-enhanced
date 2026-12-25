@@ -10,7 +10,6 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.errors.Error;
@@ -146,12 +145,7 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
 
     /** Show the same warning dialog the "Backup / restore" settings screen shows before an action. */
     private static void confirm(@NonNull Activity activity, int messageRes, @NonNull Runnable onConfirm) {
-        new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
-            .setTitle(R.string.backup_restore_dialog_title)
-            .setMessage(messageRes)
-            .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run())
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+        TermuxActivityUtils.showBackupRestoreConfirmDialog(activity, messageRes, onConfirm);
     }
 
     private static void chooseDestinationFile(@NonNull Activity activity, int requestCode,
