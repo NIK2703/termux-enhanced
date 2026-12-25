@@ -89,6 +89,13 @@ public final class TerminalFrameSource {
     private boolean mInFlight;
     private boolean mReleased;
     private int mGeneration;
+    /**
+     * Grid the next raster must see in the emulator after an asynchronous hand-off resize.
+     * While it differs, rendering stays parked with {@link #mDirty} set so the old front keeps
+     * its own geometry instead of drawing the old grid under the new pitch. Zero means ready.
+     */
+    private int mExpectedGridColumns;
+    private int mExpectedGridRows;
 
     private int mLastTopRow = Integer.MIN_VALUE;
     private int mLastCursorRow = Integer.MIN_VALUE;
@@ -199,6 +206,23 @@ public final class TerminalFrameSource {
     }
 
     /**
+     * Wait for the session's asynchronous resize to publish this grid before rasterizing the
+     * next side of the flight. The hand-off callback never blocks on the native reflow; the
+     * publication or the next animation frame calls {@link #markDirty()} and wakes the drawable.
+     */
+    public void expectGrid(int columns, int rows) {
+        if (mReleased || columns <= 0 || rows <= 0) {
+            return;
+        }
+        if (mExpectedGridColumns == columns && mExpectedGridRows == rows) {
+            return;
+        }
+        mExpectedGridColumns = columns;
+        mExpectedGridRows = rows;
+        onRenderConfigChanged();
+    }
+
+    /**
      * Invalidate an in-flight raster after a configuration change and request a repaint.
      *
      * <p>The generation bump is separate from {@link #markDirty()} because the dirty flag may
@@ -268,7 +292,16 @@ public final class TerminalFrameSource {
 
     /** Mark the raster stale after terminal output or another emulator change. */
     public void markDirty() {
-        if (mReleased || mDirty) {
+        if (mReleased) {
+            return;
+        }
+        final boolean wake = mExpectedGridColumns > 0
+                && gridMatchesExpected(liveEmulator());
+        if (wake) {
+            // The deferred hand-off resize just published (or was already on this grid). Dirty
+            // may already be set from the hand-off; still wake the drawable to render.
+            clearExpectedGrid();
+        } else if (mDirty) {
             return;
         }
         mDirty = true;
@@ -276,6 +309,20 @@ public final class TerminalFrameSource {
         if (callback != null) {
             callback.run();
         }
+    }
+
+    private boolean gridMatchesExpected(@Nullable TerminalEmulator emulator) {
+        if (mExpectedGridColumns <= 0) {
+            return true;
+        }
+        return emulator != null
+                && emulator.mColumns == mExpectedGridColumns
+                && emulator.mRows == mExpectedGridRows;
+    }
+
+    private void clearExpectedGrid() {
+        mExpectedGridColumns = 0;
+        mExpectedGridRows = 0;
     }
 
     /**
@@ -364,6 +411,11 @@ public final class TerminalFrameSource {
         if (emulator == null) {
             return;
         }
+        if (!gridMatchesExpected(emulator)) {
+            // The worker is still resizing to the hand-off grid. Keep the old front and retry
+            // when the publication or the next animation frame marks us dirty again.
+            return;
+        }
         final Bitmap target = obtainBack();
         if (target == null) {
             return;
@@ -376,6 +428,7 @@ public final class TerminalFrameSource {
             // dirty flag; the next output or layout callback requests another snapshot.
             return;
         }
+        clearExpectedGrid();
         final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
         final KittyImageFrame images =
             mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));

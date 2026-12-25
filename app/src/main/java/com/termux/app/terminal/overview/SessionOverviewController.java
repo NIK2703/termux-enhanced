@@ -3065,7 +3065,13 @@ public final class SessionOverviewController {
             return;
         }
         card.render.previewDirty = true;
-        this.mPreviewScheduler.request(card);
+        if (mTransition != null) {
+            // The opening flight is still animating; do not capture a card preview inside the
+            // publication callback that also wakes the flight frame.
+            postPreviewRequest(card);
+        } else {
+            this.mPreviewScheduler.request(card);
+        }
     }
 
     public void refreshTitles() {
@@ -4313,10 +4319,11 @@ public final class SessionOverviewController {
             refreshSessionSizesToCurrentWindow(mOverviewGrid);
         }
         // The live ghost may have shown output that the card bitmap did not have yet. Repaint
-        // the slot from the same emulator now that the card is visible again.
+        // the slot from the same emulator now that the card is visible again. Post it so the
+        // landing frame does not also capture and schedule a card preview.
         if (active != null && mCards.contains(active)) {
             active.render.previewDirty = true;
-            mPreviewScheduler.request(active);
+            postPreviewRequest(active);
         }
         applyPendingStretchGridRefresh();
     }
@@ -7363,13 +7370,21 @@ public final class SessionOverviewController {
      */
     private void finishOpeningFontHandoff(@NonNull Transition transition) {
         final TerminalSession session = transition.session;
+        final ViewportGrid grid = mOverviewGrid;
+        boolean resizeDeferred = false;
         if (session != null && session == mOpeningGridHandoffSession) {
             mOpeningGridHandoffSession = null;
-            applyGridToSession(mOverviewGrid, session);
+            resizeDeferred = applyGridToSessionDeferred(grid, session);
             final SessionOverviewCardView.Card card = transition.activeCard;
             if (card != null && card.model.session == session) {
                 card.render.previewDirty = true;
-                mPreviewScheduler.request(card);
+                if (!resizeDeferred) {
+                    // No asynchronous resize is pending; still post the preview so the animation
+                    // callback does not capture it inline.
+                    postPreviewRequest(card);
+                }
+                // Otherwise the publication marks the card dirty and requests this preview from
+                // onSessionTextChanged with the new grid already in place.
             }
         }
         if (transition.frame != null) {
@@ -7383,6 +7398,9 @@ public final class SessionOverviewController {
                         card != null ? cardPreviewTargetWidth(card) : 0,
                         card != null ? cardPreviewTargetHeight(card) : 0);
             }
+            if (resizeDeferred && grid != null) {
+                transition.frame.expectGrid(grid.columns, grid.rows);
+            }
             // The new side is rasterized on the frame lane. Until it lands, the old front keeps
             // its own render geometry, so this callback never blocks the animation thread.
         }
@@ -7390,17 +7408,34 @@ public final class SessionOverviewController {
 
     /** Switch the closing flight from the overview pitch to the live terminal pitch. */
     private void finishClosingFontHandoff(@NonNull ClosingTransition transition) {
-        applyGridToSession(transition.terminalGrid, transition.session);
+        final ViewportGrid grid = transition.terminalGrid;
+        final boolean resizeDeferred = applyGridToSessionDeferred(grid, transition.session);
         if (transition.frame != null) {
             transition.frame.setTextSizeDp(terminalTextSizeDp(), previewDensity());
             transition.frame.setStretchToFill(transition.stretchGlyphGrid);
             if (transition.stretchGlyphGrid) {
                 transition.frame.setStretchedPreviewTarget(0, 0);
             }
+            if (resizeDeferred && grid != null) {
+                transition.frame.expectGrid(grid.columns, grid.rows);
+            }
             // Repaint the terminal side on the frame lane. The old card raster stays mapped to
-            // its card geometry until the new raster swaps in, so no synchronous render runs
-            // inside the animation callback.
+            // its card geometry until the new raster swaps in, so no synchronous render or
+            // native resize runs inside the animation callback.
         }
+    }
+
+    private void postPreviewRequest(@NonNull SessionOverviewCardView.Card card) {
+        final View grid = mViews.grid;
+        if (grid == null || !grid.isAttachedToWindow()) {
+            mPreviewScheduler.request(card);
+            return;
+        }
+        grid.post(() -> {
+            if (mShowing && mCards.contains(card)) {
+                mPreviewScheduler.request(card);
+            }
+        });
     }
 
     /** Resting preview width used to fit the card side of a stretched flight. */
@@ -7433,10 +7468,47 @@ public final class SessionOverviewController {
             return;
         }
         final TerminalEmulator emulator = session.getEmulator();
-        if (emulator == null || grid.matches(emulator)) {
+        if (emulator == null) {
+            return;
+        }
+        // The session fields hold the requested grid, which can run ahead of the emulator while
+        // an asynchronous hand-off resize publishes. Compare both so a synchronous restore also
+        // cancels a queued resize whose frame has not landed yet.
+        final boolean alreadyOnGrid = grid.matches(emulator)
+                && session.hasSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+        if (alreadyOnGrid) {
             return;
         }
         session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+    }
+
+    /**
+     * Hand-off variant of {@link #applyGridToSession}: queue the pty resize on the Ghostty worker
+     * and let the emulator adopt the published frame on the main loop.
+     *
+     * @return true while the requested grid is still waiting for an asynchronous publication
+     */
+    private boolean applyGridToSessionDeferred(@Nullable ViewportGrid grid,
+                                               @Nullable TerminalSession session) {
+        if (grid == null || session == null) {
+            return false;
+        }
+        final TerminalEmulator emulator = session.getEmulator();
+        if (emulator == null) {
+            return false;
+        }
+        if (grid.matches(emulator)) {
+            if (!session.hasSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx)) {
+                // A deferred resize to another grid is still queued in the session fields while
+                // the emulator has not published it yet. Restore the session synchronously so
+                // the queued worker resize is replaced instead of landing later on the wrong grid.
+                session.updateSize(grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+            }
+            return false;
+        }
+        final boolean queued = session.updateSizeDeferred(
+                grid.columns, grid.rows, grid.cellWidthPx, grid.cellHeightPx);
+        return queued || !grid.matches(session.getEmulator());
     }
 
     /**
